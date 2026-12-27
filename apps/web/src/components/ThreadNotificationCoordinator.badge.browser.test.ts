@@ -682,24 +682,24 @@ const needs = [
   {
     title: "Question for you",
     change: askedQuestion,
-    card: '<div id="thread-question-Q1" style="height: 80px">Question</div>',
+    card: '<div data-attention-card="question:Q1" style="height: 80px">Question</div>',
   },
   {
     title: "Approval needed",
     change: { hasPendingApprovals: true },
-    card: '<div id="pending-approval-request-1" style="height: 80px">Approval</div>',
+    card: '<div data-attention-card="approval:request-1" style="height: 80px">Approval</div>',
   },
   {
     title: "Input needed",
     change: { hasPendingUserInput: true },
-    card: '<button data-pending-user-input-toggle="expanded" style="height: 40px">Question</button>',
+    card: '<div data-attention-card="input:request-1" style="height: 40px">Question</div>',
   },
   {
     title: "Thread failed",
     change: {
       latestTurn: { turnId: "turn", state: "error", completedAt: "2026-09-13T07:00:01Z" },
     },
-    card: '<div data-failed-run="turn" style="height: 40px">Error</div>',
+    card: '<div data-attention-card="failure:turn" style="height: 40px">Error</div>',
   },
 ];
 
@@ -788,27 +788,100 @@ it("sends the desktop notification at once when the window is not in front", asy
   expect(state.toast).not.toHaveBeenCalled();
 });
 
-it("shows no late notice for a request that was answered meanwhile", async () => {
-  await using app = setup();
-  using _placed = placeNotificationThread();
-  using _shown = showTile("");
+/** Notices are on, and the user looks at the window. */
+function setupLooking() {
+  const app = setup();
   state.inApp = true;
   focused = true;
+  return app;
+}
+
+it("shows no late notice for a request that was replaced or answered meanwhile", async () => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using _shown = showTile("");
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
-  state.shells.set("one", shell({ hasPendingApprovals: true }, { id: "other" }));
-  state.shells.set("one", shell({}, { id: "other" }));
-  // The other thread is in no tile, but its notice comes after the same wait would have ended.
-  using clock = vi.spyOn(performance, "now");
-  await vi.waitFor(() => expect(clock.mock.results.length).toBeGreaterThan(0));
-  clock.mockReturnValue(Number.MAX_SAFE_INTEGER);
-  const looks = clock.mock.calls.length;
-  await vi.waitFor(() => expect(clock.mock.calls.length).toBeGreaterThan(looks));
-  state.shells.set("one", shell({}, { id: "other", hasPendingApprovals: true }));
-  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ title: "Approval needed" }),
+  using _timers = fakeTimers();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.advanceTimersByTimeAsync(500);
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledOnce();
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-3" }));
+  await vi.advanceTimersByTimeAsync(500);
+  state.shells.set("one", shell());
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledOnce();
+});
+
+it("does not take the card of an older request for this one", async () => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using _shown = showTile(
+    '<div data-attention-card="input:request-0" style="height: 40px">Older question</div>',
+  );
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell({ hasPendingUserInput: true }));
+  await vi.waitFor(
+    () =>
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ title: "Input needed" }),
+      ),
+    { timeout: 5_000 },
   );
 });
+
+const second = { ...askedQuestion.waiting[0]!, ref: "Q2", key: "Q2", title: "And the size?" };
+it.each([
+  { name: "the first is seen", waiting: [askedQuestion.waiting[0]!, second] },
+  { name: "the first is answered meanwhile", waiting: [second] },
+])("tells about a second question below the fold when $name", async ({ waiting }) => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using shown = showTile(
+    '<div data-attention-card="question:Q1" style="height: 80px">Question</div>' +
+      '<div data-attention-card="question:Q2" style="height: 80px; margin-top: 400px">Size</div>',
+  );
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set(
+    "one",
+    shell({ ...askedQuestion, waiting: [askedQuestion.waiting[0]!, second] }),
+  );
+  state.shells.set("one", shell({ ...askedQuestion, waiting }));
+  expect(shown.tile.isConnected).toBe(true);
+  await vi.waitFor(
+    () =>
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ description: "Test thread: And the size?" }),
+      ),
+    { timeout: 5_000 },
+  );
+});
+
+it.each(["blur", "hide"] as const)(
+  "sends the desktop notification at once when the user leaves meanwhile (%s)",
+  async (leaves) => {
+    await using app = setupLooking();
+    using _placed = placeNotificationThread();
+    using shown = showTile("");
+    app.openThread(tileHost.environmentId, tileHost.threadId);
+    app.start();
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    expect(TestNotification.sent).toEqual([]);
+    // The card is drawn only in a window nobody looks at any more.
+    shown.tile.innerHTML = needs[1]!.card;
+    focused = false;
+    if (leaves === "hide") visibility = "hidden";
+    if (leaves === "blur") window.dispatchEvent(new Event("blur"));
+    else document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Approval needed"]);
+    expect(state.toast).not.toHaveBeenCalled();
+  },
+);
 
 it.each(needs)("keeps the main chat without a $title notice", async (need) => {
   await using app = setup();

@@ -6,20 +6,20 @@ import type { WaitingItemSummary } from "@weave/contracts";
 
 export type ThreadNotificationKind = "input" | "completion";
 
-/** The first question or task for the user that the agent added since `startedAt`, still open. */
+/** The questions and tasks for the user that the agent added since `startedAt`, still open. */
 export function askedSince(
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
   startedAt: number | null,
-): WaitingItemSummary | null {
-  if (startedAt === null) return null;
+): ReadonlyArray<WaitingItemSummary> {
+  if (startedAt === null) return [];
   return (
-    waiting?.find(
+    waiting?.filter(
       (item) =>
         item.state === "open" &&
         item.sent !== true &&
         item.since !== undefined &&
         Date.parse(item.since) >= startedAt,
-    ) ?? null
+    ) ?? []
   );
 }
 

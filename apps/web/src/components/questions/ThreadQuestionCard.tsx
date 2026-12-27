@@ -457,6 +457,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   return (
     <ThreadCard
       id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+      attentionCard={question.state === "open" ? `question:${original.id}` : undefined}
       label={`${original.id}: ${question.prompt}`}
       waiting={editable && question.state === "open"}
       heading={

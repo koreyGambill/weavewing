@@ -325,7 +325,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     return (
       <WorkLogRow
         data-v2-item-type="error"
-        data-failed-run={failureItem.runId ?? undefined}
+        data-attention-card={
+          failureItem.runId === null ? undefined : `failure:${failureItem.runId}`
+        }
         data-v2-item-visibility={workEntry.projectedItem?.visibility}
         wrapLabel
         icon={
