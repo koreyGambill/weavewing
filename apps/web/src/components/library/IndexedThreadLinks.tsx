@@ -1,7 +1,8 @@
 import { Tabs } from "@base-ui/react/tabs";
+import { useRouter } from "@tanstack/react-router";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { linkDateBounds } from "@weave/client-runtime/state/links";
 import {
   AuthOrchestrationReadScope,
@@ -16,12 +17,10 @@ import {
 } from "@weave/contracts";
 import { webLinkService, type WebLinkService } from "@weave/shared/workspaceMarks";
 import { LinkIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { getClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
@@ -29,6 +28,7 @@ import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/quer
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { LibraryFileLink, useOpenLibraryFile } from "./LibraryFileLink";
 import {
   SideToolCopyButton,
   SideToolEmpty,
@@ -82,6 +82,17 @@ import {
 } from "../ui/menu";
 
 const PAGE_SIZE = 50;
+
+export type LibraryLinksPosition = {
+  readonly threadKey: string;
+  readonly scope: Scope;
+  readonly search: string;
+  readonly kinds: ReadonlyArray<KindFilter>;
+  readonly preset: ChosenRange;
+  readonly customDays: typeof NO_DAYS;
+  readonly pages: { readonly base: string; readonly cursors: ReadonlyArray<string> };
+  readonly scrollTop: number;
+};
 /** How long to wait before searching again while the server is still indexing older messages. */
 const INDEXING_RETRY_MS = 2_000;
 
@@ -206,21 +217,51 @@ function IndexedLinksList({
   const canReadSources = useAtomValue(
     orchestrationEnvironment.linksOccurrences.permissionAtom(environmentId),
   );
+  const router = useRouter();
+  const threadKey = scopedThreadKey(threadRef);
+  const remembered = router.history.location.state.libraryFileReturn?.links;
+  const saved = remembered?.threadKey === threadKey ? remembered : undefined;
   const preferences = useSideToolPreferences();
   const { copy, isCopied } = useSideToolCopy();
   const theme = useRenderedAppearance();
-  const [scope, setScope] = useState<Scope>("thread");
-  const [search, setSearch] = useState("");
+  const [scope, setScope] = useState<Scope>(saved?.scope ?? "thread");
+  const [search, setSearch] = useState(saved?.search ?? "");
   const query = useDebouncedValue(search.trim(), 250);
-  const [kinds, setKinds] = useState<ReadonlyArray<KindFilter>>([]);
-  const [preset, setPreset] = useState<ChosenRange>(ALL_TIME);
-  const [customDays, setCustomDays] = useState(NO_DAYS);
+  const [kinds, setKinds] = useState<ReadonlyArray<KindFilter>>(saved?.kinds ?? []);
+  const [preset, setPreset] = useState<ChosenRange>(saved?.preset ?? ALL_TIME);
+  const [customDays, setCustomDays] = useState(saved?.customDays ?? NO_DAYS);
   const [laterPages, setLaterPages] = useState<{
     readonly base: string;
     readonly cursors: ReadonlyArray<string>;
     /** When the first page was asked for again; its old cursor waits for the new one. */
     readonly restartedAfter?: number;
-  }>({ base: "", cursors: [] });
+  }>(saved?.pages ?? { base: "", cursors: [] });
+  const list = useRef<HTMLDivElement>(null);
+  const returnScroll = useRef(saved?.scrollTop ?? 0);
+  const openFile = useOpenLibraryFile(() => ({
+    threadKey,
+    scope,
+    search,
+    kinds,
+    preset,
+    customDays,
+    pages: { base: laterPages.base, cursors: laterPages.cursors },
+    scrollTop: list.current ? (scrollParent(list.current)?.scrollTop ?? 0) : 0,
+  }));
+  const restoreScroll = useCallback((node: HTMLDivElement | null) => {
+    list.current = node;
+    if (!node || returnScroll.current === 0) return;
+    const scroller = scrollParent(node);
+    if (!scroller) return;
+    const observer = new ResizeObserver(() => {
+      if (scroller.scrollHeight - scroller.clientHeight < returnScroll.current) return;
+      scroller.scrollTop = returnScroll.current;
+      returnScroll.current = 0;
+      observer.disconnect();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   useLinksReveal(followsPanelReveal, (threads) => {
     setScope("thread");
     setSearch("");
@@ -352,6 +393,7 @@ function IndexedLinksList({
     isCopied,
     canReadSources,
     restart,
+    openFile,
   };
 
   const filtered = query !== "" || kinds.length > 0 || hasBounds(range);
@@ -499,7 +541,7 @@ function IndexedLinksList({
           </>
         }
       />
-      <Tabs.Panel value={scope}>
+      <Tabs.Panel value={scope} ref={restoreScroll}>
         {preset.choice === "custom" ? (
           <div
             role="group"
@@ -644,6 +686,7 @@ interface IndexedRowContext {
   readonly canReadSources: boolean;
   /** Searches from the first page again, as a page whose cursor has expired needs. */
   readonly restart: () => void;
+  readonly openFile: ReturnType<typeof useOpenLibraryFile>;
 }
 
 function StatusRow({ children }: { children: string }) {
@@ -791,69 +834,52 @@ function indexedLinkRow(
   const file = entry.file;
   const copyLabel = file ? "Copy path" : ticket ? "Copy ticket ID" : "Copy link";
   const source = entry.latest;
-  // A file path belongs to the workspace of the thread that mentioned it, so another thread's
-  // file opens through that thread rather than through this one's workspace.
-  const ownFile = file !== undefined && source.threadId === threadRef.threadId;
+  const threadFile = file
+    ? {
+        source: scopeThreadRef(threadRef.environmentId, source.threadId),
+        path: file.panelPath,
+        range: file.ranges[0],
+      }
+    : null;
   const pullRequest =
     !file && !ticket && sourceControlClients.parseChangeRequestUrl(entry.target) !== null;
   const inWorkspace = !file && !ticket && linkOpensInWorkspace(entry.target);
-  const openFile =
-    file && ownFile
-      ? () =>
-          useRightPanelStore
-            .getState()
-            .openFile(
-              threadRef,
-              file.panelPath,
-              file.ranges[0],
-              getClientSettings().linkTileDestination,
-            )
-      : null;
   // A link nobody named has only its address, which then stands alone.
   const unnamed = !file && !ticket && !annotation?.description && label === entry.target;
   const shownLabel =
     unnamed || messageLabel !== undefined
       ? entry.target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
       : label;
-  const link = file ? (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <PierreEntryIcon
-        pathValue={file.basename}
-        kind="file"
-        theme={context.theme}
-        className="mt-0.5 size-3.5 shrink-0"
-      />
-      {openFile ? (
-        <button
-          type="button"
+  const link =
+    file && threadFile ? (
+      <div className="flex min-w-0 items-center gap-1.5">
+        <PierreEntryIcon
+          pathValue={file.basename}
+          kind="file"
+          theme={context.theme}
+          className="mt-0.5 size-3.5 shrink-0"
+        />
+        <LibraryFileLink
+          {...threadFile}
+          openFile={context.openFile}
+          messageId={source.messageId}
           className={`${linkClass} text-left`}
-          onClick={openFile}
-          aria-label={file.basename}
+          label={file.basename}
         >
           <MiddleTruncate value={file.basename} title={file.panelPath} />
-        </button>
-      ) : (
-        <ThreadOpenLink
-          thread={scopeThreadRef(threadRef.environmentId, source.threadId)}
-          className={linkClass}
-          aria-label={file.basename}
-          title={`Mentioned in ${source.threadTitle}`}
-        >
-          <MiddleTruncate value={file.basename} showTitle={false} />
-        </ThreadOpenLink>
-      )}
-    </div>
-  ) : ticket ? (
-    <span className="block font-mono">
-      <MiddleTruncate value={label} />
-    </span>
-  ) : inWorkspace ? (
-    <PullRequestToolLink href={entry.target} threadRef={threadRef}>
-      {shownLabel}
-    </PullRequestToolLink>
-  ) : (
-    <ExternalToolLink href={entry.target}>{shownLabel}</ExternalToolLink>
-  );
+        </LibraryFileLink>
+      </div>
+    ) : ticket ? (
+      <span className="block font-mono">
+        <MiddleTruncate value={label} />
+      </span>
+    ) : inWorkspace ? (
+      <PullRequestToolLink href={entry.target} threadRef={threadRef}>
+        {shownLabel}
+      </PullRequestToolLink>
+    ) : (
+      <ExternalToolLink href={entry.target}>{shownLabel}</ExternalToolLink>
+    );
   const mentions = `${entry.occurrenceCount} ${entry.occurrenceCount === 1 ? "mention" : "mentions"}${
     entry.threadCount > 1 ? ` in ${entry.threadCount} threads` : ""
   }`;
@@ -924,7 +950,11 @@ function indexedLinkRow(
       <>
         <MenuItem onClick={() => copy(entry.target)}>{copyLabel}</MenuItem>
         {label !== entry.target ? <MenuItem onClick={() => copy(label)}>Copy name</MenuItem> : null}
-        {openFile ? <MenuItem onClick={openFile}>Open file</MenuItem> : null}
+        {threadFile ? (
+          <MenuItem onClick={() => void context.openFile(threadFile, source.messageId)}>
+            Open file
+          </MenuItem>
+        ) : null}
         {file || ticket ? null : inWorkspace ? (
           <WorkspaceLinkMenuItem href={entry.target} threadRef={threadRef}>
             Open link

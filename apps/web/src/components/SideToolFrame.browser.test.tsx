@@ -930,8 +930,11 @@ it("opens another thread's file through its source thread", async () => {
       indexing: false,
     }),
   );
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [{ kind: "file" as const }] }),
+  );
   using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
-  const { stack } = await mountTools([thread, source], { linksIndex: true });
+  const { stack, router } = await mountTools([thread, source], { linksIndex: true });
   await using _app = stack;
   const panel = await showIndexedLinks();
   await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
@@ -944,13 +947,20 @@ it("opens another thread's file through its source thread", async () => {
   const named = table.getByRole("row", { name: /entry\.ts/ }).element().textContent;
   expect(named).toContain("src/entry.ts");
   expect(named).toContain("Where it starts");
+  const search = panel.getByRole("searchbox", { name: "Search links" });
+  await userEvent.fill(search, "other");
   await userEvent.click(table.getByRole("link", { name: "other.ts" }));
+  await expect.element(page.getByRole("tab", { name: "other.ts", exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${source.id}`);
   expect(
     selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
-      scopeThreadRef(ENVIRONMENT_ID, thread.id),
+      scopeThreadRef(ENVIRONMENT_ID, source.id),
     ),
-  ).toMatchObject({ kind: "related-thread", threadRef: scopeThreadRef(ENVIRONMENT_ID, source.id) });
+  ).toMatchObject({ kind: "file", relativePath: "src/other.ts" });
+  await act(() => router.history.back());
+  await expect.element(search).toHaveValue("other");
+  await expect.element(table.getByRole("link", { name: "other.ts" })).toBeVisible();
 });
 
 it("starts a link's sources from a fresh first page after its next page expires", async () => {
