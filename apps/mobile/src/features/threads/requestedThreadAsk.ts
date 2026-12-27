@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@weave/contracts";
+import type { RuntimeRequestId, ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails } from "../../state/threads";
 
 /** What a thread's screen is asked to open. */
 export type ThreadAskTarget =
@@ -37,10 +38,12 @@ export function clearRequestedThreadAsk() {
 }
 
 /**
- * Gives the way back from the request this thread was opened on, once: where to go when it is
- * answered, or null to stay. A thread left without an answer forgets it.
+ * Gives the way back from the request this thread was opened on, once: where to go when one is
+ * answered, or null to stay, as it does while the thread still waits for something else. A thread
+ * left without an answer forgets it.
  */
-export function useRequestReturn(threadKey: string | null) {
+export function useRequestReturn(thread: ScopedThreadRef | null) {
+  const threadKey = thread === null ? null : scopedThreadKey(thread.environmentId, thread.threadId);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the ask outlives the screen, and a later visit to this thread must not leave it by itself
   useEffect(
     () => () => {
@@ -50,9 +53,19 @@ export function useRequestReturn(threadKey: string | null) {
     },
     [threadKey],
   );
-  return () => {
+  return (answeredId: RuntimeRequestId) => {
     const requested = appAtomRegistry.get(requestedAtom);
-    if (requested?.threadKey !== threadKey || requested.ask.kind !== "request") return null;
+    if (thread === null || requested?.threadKey !== threadKey || requested.ask.kind !== "request")
+      return null;
+    // Read now: another request can have arrived while this answer was on its way.
+    const waiting = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(thread));
+    if (
+      waiting === null ||
+      [...waiting.approvals, ...waiting.userInputs].some(
+        ({ requestId }) => requestId !== answeredId,
+      )
+    )
+      return null;
     clearRequestedThreadAsk();
     return requested.ask.returnTo;
   };

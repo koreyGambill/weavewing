@@ -1,17 +1,24 @@
-import { ThreadId, EnvironmentId } from "@weave/contracts";
+import { ThreadId, EnvironmentId, RuntimeRequestId } from "@weave/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import type { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   opened: [] as Array<unknown>,
   onTop: true,
+  pending: null as unknown,
   navigation: { addListener: () => () => {}, isFocused: () => true },
 }));
 
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness.navigation,
 }));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  harness.pending = Atom.make(null).pipe(Atom.keepAlive);
+  return { environmentThreadDetails: { pendingRequestsAtom: () => harness.pending } };
+});
 vi.mock("../../lib/appState", () => ({
   isAppActive: () => true,
   subscribeAppState: () => () => {},
@@ -126,7 +133,7 @@ it("gives the way back from an answered request once, and forgets it when the th
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let wayBack: ReturnType<typeof useRequestReturn> | undefined;
   function Thread() {
-    wayBack = useRequestReturn("env-1:asker");
+    wayBack = useRequestReturn(target);
     return null;
   }
   const visit = () => {
@@ -134,16 +141,28 @@ it("gives the way back from an answered request once, and forgets it when the th
     act(() => root.render(<Thread />));
     return () => act(() => root.unmount());
   };
+  const answered = RuntimeRequestId.make("answered");
+  const waiting = (approvals: ReadonlyArray<string>, userInputs: ReadonlyArray<string>) =>
+    appAtomRegistry.set(harness.pending as Atom.Writable<unknown>, {
+      approvals: approvals.map((requestId) => ({ requestId })),
+      userInputs: userInputs.map((requestId) => ({ requestId })),
+    });
   requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
   let leave = visit();
-  expect(wayBack!()).toBe("waiting-list");
-  expect(wayBack!()).toBeNull();
+  // Another one that arrived with the answer on its way, or a second question, keeps the user here.
+  waiting(["answered", "arrived"], []);
+  expect(wayBack!(answered)).toBeNull();
+  waiting([], ["answered", "second"]);
+  expect(wayBack!(answered)).toBeNull();
+  waiting(["answered"], []);
+  expect(wayBack!(answered)).toBe("waiting-list");
+  expect(wayBack!(answered)).toBeNull();
   leave();
 
   requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
   leave = visit();
   leave();
   leave = visit();
-  expect(wayBack!()).toBeNull();
+  expect(wayBack!(answered)).toBeNull();
   leave();
 });

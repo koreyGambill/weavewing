@@ -36,6 +36,7 @@ import {
   MessageId,
   ThreadId,
   type ProjectScript,
+  type RuntimeRequestId,
 } from "@weave/contracts";
 import {
   projectScriptCwd,
@@ -534,7 +535,9 @@ function ThreadRouteContent(
     selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
   );
   const requestReturn = useRequestReturn(
-    selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
+    selectedThread
+      ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+      : null,
   );
   const rewindRun =
     selectedThread &&
@@ -1286,19 +1289,18 @@ function ThreadRouteContent(
     requestWaitingList(returnTo === "waiting-list");
     navigation.goBack();
   };
-  const requestsWaiting =
-    requests.activePendingApprovals.length + (requests.activePendingUserInput === null ? 0 : 1);
   const leaveOnceAnswered = <Result extends { readonly _tag: string }>(
     result: Result | undefined,
+    answeredId: RuntimeRequestId | undefined,
   ) => {
-    if (result?._tag === "Success" && requestsWaiting === 1 && navigation.isFocused())
-      returnToWaiting(requestReturn());
+    if (result?._tag === "Success" && answeredId !== undefined && navigation.isFocused())
+      returnToWaiting(requestReturn(answeredId));
     return result;
   };
   const respondToApproval: typeof requests.onRespondToApproval = async (requestId, ...answer) => {
     const result = await requests.onRespondToApproval(requestId, ...answer);
     // The agent answers a discussed approval in this chat.
-    if (answer[0] !== "discuss") leaveOnceAnswered(result);
+    if (answer[0] !== "discuss") leaveOnceAnswered(result, requestId);
     if (
       requestedAsk?.kind === "approval" &&
       requestedAsk.id === requestId &&
@@ -1518,8 +1520,18 @@ function ThreadRouteContent(
           onRespondToApproval={respondToApproval}
           onSelectUserInputOption={requests.onSelectUserInputOption}
           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmitUserInput={async () => leaveOnceAnswered(await requests.onSubmitUserInput())}
-          onDismissUserInput={async () => leaveOnceAnswered(await requests.onDismissUserInput())}
+          onSubmitUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onSubmitUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
+          onDismissUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onDismissUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
         />
       </>
     </>
