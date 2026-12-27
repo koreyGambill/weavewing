@@ -1,10 +1,13 @@
-import type { TileLayoutArea, ViewTileLayoutArea } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { ScopedThreadRef, TileLayoutArea, ViewTileLayoutArea } from "@weave/contracts";
 import { isViewArea, normalizeStoredViewTabId } from "./views/viewTiles.logic";
 
 /** An area a tile can wait for: one of the saved-layout areas, or a side panel view. */
 export type TileArea = TileLayoutArea | ViewTileLayoutArea;
 
 export const CONVERSATION_TAB_ID = "conversation";
+export const relatedThreadTabId = (thread: ScopedThreadRef) =>
+  `related-thread:${scopedThreadKey(thread)}` as const;
 const NEW_TAB_PREFIX = "new-tab:";
 /** An empty tab that shows the area chooser until an area replaces it. */
 export const newTabId = (id: string) => `${NEW_TAB_PREFIX}${id}`;

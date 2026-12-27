@@ -103,6 +103,7 @@ import {
   type TileResizeSplit,
   tileGeometry,
   tileDropOrder,
+  visibleTileGroups,
   type TileRect,
 } from "../../threadTileGeometry";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -843,8 +844,7 @@ export function ThreadTileWorkspace(props: {
   const floatingGroups = compact
     ? []
     : shownGroups.filter((group) => group.floating && !zoomedIds.has(group.id));
-  const compactGroup =
-    shownGroups.find((group) => group.id === layout.focusedGroupId) ?? shownGroups[0]!;
+  const compactGroup = compact ? visibleTileGroups(layout, true)[0]! : shownGroups[0]!;
   const displayGroups = compact
     ? [compactGroup]
     : [...(dockedRoot ? getTileGroups(dockedRoot) : []), ...floatingGroups];
@@ -3215,6 +3215,14 @@ export function ThreadTileWorkspace(props: {
             const visible = Boolean(placed && group?.activeTabId === tabId);
             const rect = placed?.rect ?? { x: 0, y: 0, width: 1, height: 1 };
             const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
+            const paneThreadRef =
+              tabId === CONVERSATION_TAB_ID
+                ? props.threadRef
+                : surface?.kind === "related-thread"
+                  ? surface.threadRef
+                  : surface?.kind === "side-chat"
+                    ? scopeThreadRef(props.threadRef.environmentId, surface.threadId)
+                    : null;
             const contentVisible =
               visible &&
               !(
@@ -3270,14 +3278,8 @@ export function ThreadTileWorkspace(props: {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
                 }}
               >
-                {visible && (tabId === CONVERSATION_TAB_ID || surface?.kind === "side-chat") && (
-                  <ThreadPaneAttention
-                    threadRef={
-                      surface?.kind === "side-chat"
-                        ? { ...props.threadRef, threadId: surface.threadId }
-                        : props.threadRef
-                    }
-                  />
+                {visible && paneThreadRef !== null && (
+                  <ThreadPaneAttention threadRef={paneThreadRef} />
                 )}
                 {tabId === CONVERSATION_TAB_ID
                   ? props.conversation

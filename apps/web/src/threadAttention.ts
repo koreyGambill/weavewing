@@ -1,7 +1,7 @@
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 
 import { visibleTileGroups } from "./threadTileGeometry";
-import { CONVERSATION_TAB_ID, type ThreadTileLayout } from "./threadTileLayout";
+import { CONVERSATION_TAB_ID, relatedThreadTabId, type ThreadTileLayout } from "./threadTileLayout";
 
 export const THREAD_ATTENTION_DURATION_MS = 1000;
 export const THREAD_PANE_ATTENTION_DURATION_MS = 750;
@@ -11,12 +11,19 @@ export function isThreadVisible(
   route: ScopedThreadRef | null,
   layout: ThreadTileLayout,
   documentVisible: boolean,
+  compact = false,
 ) {
-  if (!documentVisible || route === null || route.environmentId !== thread.environmentId)
-    return false;
-  const tabId =
-    thread.threadId === route.threadId ? CONVERSATION_TAB_ID : `side-chat:${thread.threadId}`;
-  return visibleTileGroups(layout).some((group) => group.activeTabId === tabId);
+  if (!documentVisible || route === null) return false;
+  const localTab =
+    route.environmentId !== thread.environmentId
+      ? null
+      : thread.threadId === route.threadId
+        ? CONVERSATION_TAB_ID
+        : `side-chat:${thread.threadId}`;
+  const relatedTab = relatedThreadTabId(thread);
+  return visibleTileGroups(layout, compact).some(
+    ({ activeTabId }) => activeTabId === localTab || activeTabId === relatedTab,
+  );
 }
 
 type ThreadAttention = {
