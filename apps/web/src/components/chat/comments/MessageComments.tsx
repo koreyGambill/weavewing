@@ -155,18 +155,14 @@ export function MessageComments({
       const marker = rootRef.current
         ?.querySelector('[data-comment-marker][aria-expanded="true"]')
         ?.getBoundingClientRect();
-      const line = openRangeRef.current
-        ? Array.from(openRangeRef.current.getClientRects()).find((rect) => rect.height > 0)
-        : undefined;
-      // The marker's own width keeps it uncovered when the card flips to the text's side.
-      return marker !== undefined
-        ? new DOMRect(
-            marker.left,
-            line?.top ?? marker.top,
-            marker.width,
-            line?.height ?? marker.height,
-          )
-        : new DOMRect(line?.right ?? 0, line?.top ?? 0, 0, line?.height ?? 0);
+      const passage = openRangeRef.current?.getBoundingClientRect();
+      if (passage === undefined || passage.height === 0) return marker ?? new DOMRect();
+      // A card that flips to the left must clear the highlighted text as well as the marker.
+      const left = Math.min(passage.left, marker?.left ?? passage.left);
+      const right = Math.max(passage.right, marker?.right ?? passage.right);
+      const top = Math.min(passage.top, marker?.top ?? passage.top);
+      const bottom = Math.max(passage.bottom, marker?.bottom ?? passage.bottom);
+      return new DOMRect(left, top, right - left, bottom - top);
     },
   }));
 
@@ -195,7 +191,10 @@ export function MessageComments({
             event.clientY <= rect.bottom,
         ),
       );
-      if (hit) setOpen({ threadKey, commentId: hit.view.comment.id });
+      if (hit) {
+        openRangeRef.current = hit.range;
+        setOpen({ threadKey, commentId: hit.view.comment.id });
+      }
     };
     root.addEventListener("click", onClick);
     return () => root.removeEventListener("click", onClick);
@@ -226,6 +225,9 @@ export function MessageComments({
   const openMarker = openMarkerIndex === -1 ? null : markers[openMarkerIndex]!;
 
   const openComment = (view: CommentView) => {
+    openRangeRef.current =
+      placement.placed.find(({ view: placed }) => placed.comment.id === view.comment.id)?.range ??
+      null;
     setOpen({ threadKey, commentId: view.comment.id });
     markRevisionSeen(setSeen, seen, view.comment);
   };
