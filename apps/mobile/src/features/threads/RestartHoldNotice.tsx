@@ -18,10 +18,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  clearComposerDraftContent,
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
-  sameComposerDraftState,
-  undoComposerDraftMerge,
   useComposerDraft,
 } from "../../state/use-composer-drafts";
 import {
@@ -97,21 +96,19 @@ export function RestartHoldNotice(props: {
   };
   // The draft is stored first, so closing the app in between cannot lose the message.
   const takeBack = async () => {
-    const before = getComposerDraftSnapshot(props.threadKey);
+    const placed = stripAttachmentOnlyBootstrapPrompt(text);
     await mergeComposerDraftContent(props.threadKey, {
-      text: stripAttachmentOnlyBootstrapPrompt(text),
+      text: placed,
       attachments: [],
       ...(context ? { context } : {}),
     });
-    const saved = getComposerDraftSnapshot(props.threadKey);
     const result = await cancel(
       buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }),
     );
-    if (
-      refusedByServer(result) &&
-      sameComposerDraftState(getComposerDraftSnapshot(props.threadKey), saved)
-    )
-      await undoComposerDraftMerge(props.threadKey, before, saved);
+    // Only what was put there goes away again. In doubt the text stays, twice rather than never.
+    const now = getComposerDraftSnapshot(props.threadKey);
+    if (refusedByServer(result) && now.text === placed && now.attachments.length === 0)
+      clearComposerDraftContent(props.threadKey);
     return result;
   };
   return (

@@ -674,12 +674,47 @@ it("shows messages that wait together as one, which only goes out or away as a w
     ],
   };
   await using _screen = await renderQueue();
-  await expect.element(page.getByText("Helper: The import too")).toBeVisible();
-  await expect.element(page.getByText("One of these messages isn't yours.")).toBeVisible();
+  await expect.element(page.getByText(/Helper: The import too/)).toBeVisible();
+  await expect.element(page.getByText(/One of these messages isn't yours/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
   await page.getByRole("button", { name: "Take back" }).click({ force: true });
   expect(state.commands).toHaveLength(0);
   await page.getByRole("button", { name: "Send now" }).click();
   expect(state.commands).toMatchObject([{ input: { runId: "run:held" } }]);
   await expect.element(page.getByRole("button", { name: "Remove queued message" })).toBeEnabled();
+});
+
+it("names a file that is no picture, unless the text already does", async () => {
+  setup();
+  const file = (name: string) => ({
+    type: "file",
+    id: `attachment:${name}`,
+    name,
+    mimeType: "application/pdf",
+    sizeBytes: 1,
+  });
+  const held = heldByRestart("maybe-received", [file("report.pdf"), file("notes.pdf")]);
+  state.workflow = {
+    ...held,
+    queuedRuns: [{ ...held.queuedRuns[0]!, text: "Compare with notes.pdf" }],
+  };
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText("report.pdf", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Compare with notes.pdf", { exact: true })).toBeVisible();
+});
+
+it("removes nothing when the draft could not be saved, and says why", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent");
+  await using _screen = await renderUi(
+    <ToastProvider>
+      <QueuedRunsControl
+        {...baseProps}
+        takeBack={{ blockedReason: null, target, restore: () => null }}
+      />
+    </ToastProvider>,
+  );
+  await page.getByRole("button", { name: "Take back" }).click();
+  await expect.element(page.getByText(/no space left to save it as a draft/)).toBeVisible();
+  expect(state.commands).toHaveLength(0);
 });

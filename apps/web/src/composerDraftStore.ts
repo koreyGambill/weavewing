@@ -406,8 +406,15 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
-/** Writes drafts to storage now instead of after the debounce. */
-export const flushComposerDrafts = () => composerDebouncedStorage.flush();
+/** Writes drafts to storage now instead of after the debounce. False when their text did not fit. */
+export function flushComposerDrafts(): boolean {
+  try {
+    composerDebouncedStorage.flush();
+  } catch {
+    return false;
+  }
+  return composerDraftStoragePressure !== "text";
+}
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {
@@ -1219,7 +1226,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
 }
 
 /** Keep these content fields aligned with composerDraftHasUserContent. */
-function composerDraftContent({
+export function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,

@@ -38,6 +38,7 @@ import {
   ChevronDownIcon,
   Clock3Icon,
   MessagesSquareIcon,
+  PaperclipIcon,
   PencilIcon,
   Undo2Icon,
   XIcon,
@@ -72,13 +73,13 @@ export interface TakeBackQueuedRun {
   readonly blockedReason: string | null;
   /** The composer the message goes back to: the one shown when the user asks for it. */
   readonly target: ComposerThreadTarget;
-  /** Stores the message as the draft, and returns how to undo that. */
+  /** Stores the message as the draft, and returns how to undo that; null when it did not fit. */
   readonly restore: (message: {
     readonly target: ComposerThreadTarget;
     readonly text: string;
     readonly context: OrchestrationMessageContext | undefined;
     readonly trackedAsks: NonNullable<ThreadQueueProjection["thread"]["trackedAsks"]>;
-  }) => () => void;
+  }) => (() => void) | null;
 }
 
 // A longer queue shows its first messages and a button that shows the rest.
@@ -351,6 +352,17 @@ export function QueuedRunsControl({
     const { target, restore } = props.takeBack;
     const trackedAsks = projection?.thread.trackedAsks ?? [];
     const undo = restore({ target, text: entry.text, context: entry.context, trackedAsks });
+    if (undo === null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "The message stays here",
+          description:
+            "This browser has no space left to save it as a draft. Free some up, then try again.",
+        }),
+      );
+      return;
+    }
     if (refusedByServer(await remove(runId))) undo();
   };
 
@@ -374,6 +386,11 @@ export function QueuedRunsControl({
             : assistantCitationsToPlainText(
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
+          // Pictures show as such, and a file that the text points at shows its name there.
+          const otherFiles = item.attachments.filter(
+            (attachment) =>
+              !isImageAttachment(attachment) && !previewText.includes(attachment.name),
+          );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           const sendNowHint = item.switchesProvider
             ? "Starts on its new provider when the current run ends"
@@ -393,6 +410,7 @@ export function QueuedRunsControl({
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
+                fileNames={otherFiles.map(({ name }) => name).join(", ")}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
@@ -580,6 +598,7 @@ function QueuedMessage(props: {
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
+  readonly fileNames: string;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -680,6 +699,12 @@ function QueuedMessage(props: {
               {/* In full, like a sent turn: a queued message is read before it is sent. */}
               {props.previewText ? (
                 <p className="whitespace-pre-wrap wrap-anywhere">{props.previewText}</p>
+              ) : null}
+              {props.fileNames ? (
+                <p className="flex items-start gap-1 text-xs wrap-anywhere">
+                  <PaperclipIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+                  {props.fileNames}
+                </p>
               ) : null}
             </div>
           ) : null}

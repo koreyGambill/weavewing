@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
   failure: undefined as string | undefined,
   refused: true,
   settled: undefined as Promise<void> | undefined,
+  saved: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("react-native", () => ({
@@ -73,11 +74,10 @@ vi.mock("../../state/use-composer-drafts", () => ({
   mergeComposerDraftContent: async (key: string, content: { text: string }) => {
     harness.calls.push(["merge", key, content]);
     harness.draft = { text: content.text, attachments: [] };
+    await harness.saved;
   },
-  sameComposerDraftState: (a: { text: string }, b: { text: string }) => a.text === b.text,
-  undoComposerDraftMerge: async (key: string, before: typeof harness.draft) => {
-    harness.calls.push(["undo", key]);
-    harness.draft = before;
+  clearComposerDraftContent: () => {
+    harness.draft = { text: "", attachments: [] };
   },
 }));
 
@@ -121,6 +121,7 @@ beforeEach(() => {
   harness.failure = undefined;
   harness.refused = true;
   harness.settled = undefined;
+  harness.saved = undefined;
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -237,4 +238,17 @@ it("shows everything that waits together, and says why it cannot be taken back",
   expect(container.textContent).toContain("One of these messages isn't yours.");
   expect(button("Take back").disabled).toBe(true);
   expect(button("Send now").disabled).toBe(false);
+});
+
+it("keeps what the user types while the draft is still being saved", async () => {
+  harness.workflow = held("not-sent");
+  harness.failure = "This message was edited in the meantime.";
+  let saved = () => {};
+  harness.saved = new Promise((resolve) => (saved = resolve));
+  await render();
+  await act(async () => button("Take back").click());
+  harness.draft = { text: "Fix the export today", attachments: [] };
+  await act(async () => saved());
+  expect(harness.alerts).toEqual([["Message not taken back", harness.failure]]);
+  expect(harness.draft.text).toBe("Fix the export today");
 });
