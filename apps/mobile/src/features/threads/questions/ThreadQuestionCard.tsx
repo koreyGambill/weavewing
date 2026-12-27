@@ -29,6 +29,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../../components/
 import { Button } from "../../../components/ui/Button";
 import { Menu } from "../../../components/ui/Menu";
 import { Notice } from "../../../components/ui/Notice";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { cn } from "../../../lib/cn";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
@@ -424,6 +425,7 @@ function QuestionCard(props: {
     if (flushed === null) setError(refusedError());
     return flushed;
   };
+  const largeText = useLargeText();
   const changeState = async (
     state: "open" | "deferred" | "withdrawn",
     snooze?: { readonly wake: ThreadQuestionSnoozeWake },
@@ -560,8 +562,11 @@ function QuestionCard(props: {
   }
 
   const heading = (
-    <View className="flex-row items-start gap-2">
-      <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
+    <View className={largeText ? "items-start gap-2" : "flex-row items-start gap-2"}>
+      <Text
+        selectable
+        className={cn("min-w-0 font-weave-bold text-base text-foreground", !largeText && "flex-1")}
+      >
         <Text className="text-foreground-muted">{threadQuestionRefLabel(original)} </Text>
         {question.prompt}
       </Text>
@@ -660,9 +665,34 @@ function QuestionCard(props: {
       {threadQuestionSnoozeLabel(question.snooze?.wake)}
     </Text>
   ) : null;
+  const addAction = (
+    <View className={largeText ? undefined : "flex-[1.6]"}>
+      <Button
+        fullWidth
+        size="row"
+        tone={staged || !canAdd ? "secondary" : "primary"}
+        label={staged ? "Cancel" : "Add to message"}
+        accessibilityLabel={
+          staged ? `Take ${original.id} out of your message` : `Add ${original.id} to your message`
+        }
+        accessibilityHint={
+          staged
+            ? "Your choices and note stay on the question"
+            : reopenFirst
+              ? "Reopen it to add it to your message"
+              : "Stays on this question. Later edits update the message."
+        }
+        disabled={!canAdd}
+        onPress={() =>
+          staged ? removeQuestionResponseFromComposer(threadRef, question.id) : void addToMessage()
+        }
+      />
+    </View>
+  );
   const actions = (
-    <View className="flex-row gap-2" {...form.actions}>
-      <View className="flex-1">
+    <View className={largeText ? "gap-2" : "flex-row gap-2"} {...form.actions}>
+      {largeText ? addAction : null}
+      <View className={largeText ? undefined : "flex-1"}>
         {deferred ? (
           <Button
             fullWidth
@@ -681,7 +711,7 @@ function QuestionCard(props: {
           />
         )}
       </View>
-      <View className="flex-1">
+      <View className={largeText ? undefined : "flex-1"}>
         <Button
           fullWidth
           size="row"
@@ -692,32 +722,7 @@ function QuestionCard(props: {
           onPress={() => void changeState("withdrawn")}
         />
       </View>
-      <View className="flex-[1.6]">
-        <Button
-          fullWidth
-          size="row"
-          tone={staged || !canAdd ? "secondary" : "primary"}
-          label={staged ? "Cancel" : "Add to message"}
-          accessibilityLabel={
-            staged
-              ? `Take ${original.id} out of your message`
-              : `Add ${original.id} to your message`
-          }
-          accessibilityHint={
-            staged
-              ? "Your choices and note stay on the question"
-              : reopenFirst
-                ? "Reopen it to add it to your message"
-                : "Stays on this question. Later edits update the message."
-          }
-          disabled={!canAdd}
-          onPress={() =>
-            staged
-              ? removeQuestionResponseFromComposer(threadRef, question.id)
-              : void addToMessage()
-          }
-        />
-      </View>
+      {largeText ? null : addAction}
       {pickingTimeFor === original.id && usable && !agentWithdrew && !deferred ? (
         <CustomSnoozeSheet
           title="Snooze until"

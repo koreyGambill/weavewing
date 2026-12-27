@@ -39,6 +39,7 @@ import {
   type ThreadFeedCache,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
+  threadHasUnfinishedRun,
 } from "./threadActivity";
 
 const threadId = ThreadId.make("thread-1");
@@ -2914,4 +2915,24 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+describe("an empty feed", () => {
+  it.each([
+    ["queued", true],
+    ["preparing", true],
+    ["starting", true],
+    ["running", true],
+    ["waiting", true],
+    ["cancelled", false],
+    ["completed", false],
+    ["rolled_back", false],
+  ] as const)("still has a message of its own while its run is %s: %s", (status, expected) => {
+    expect(threadHasUnfinishedRun([{ status }])).toBe(expected);
+  });
+
+  it("is an empty chat without any run", () => {
+    expect(threadHasUnfinishedRun([])).toBe(false);
+    expect(threadHasUnfinishedRun(undefined)).toBe(false);
+  });
 });

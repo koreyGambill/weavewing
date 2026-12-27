@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@weave/contracts";
+import {
+  ProviderDriverKind,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
   compactionCommandOutcome,
   contextCompactionExplanation,
   resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
   workEntryIconPresentation,
   toolGroupIconPresentation,
   toolItemForDisplay,
@@ -346,4 +353,111 @@ it("tells how a compaction command ended from its run", () => {
   );
   expect(compactionCommandOutcome({ status: "running", completedAt: null })).toBeNull();
   expect(compactionCommandOutcome(undefined)).toBeNull();
+});
+
+describe("summarizeToolGroup with approvals", () => {
+  type Approval = Extract<OrchestrationV2TurnItem, { type: "approval_request" }>;
+  type Status = OrchestrationV2TurnItem["status"];
+  const entry = (
+    structuredPayload: OrchestrationV2TurnItem,
+    fields: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: structuredPayload.id,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    label: "Call",
+    tone: "tool",
+    itemType: structuredPayload.type,
+    structuredPayload,
+    ...fields,
+  });
+  const ref = (nativeId: string) => ({
+    driver: ProviderDriverKind.make("codex"),
+    nativeId,
+    strength: "strong" as const,
+  });
+  /** A command as its provider reported it, and the approval it waited for. */
+  const asked = (
+    id: string,
+    command: Status,
+    approval: Pick<Approval, "status" | "declinedByUser">,
+  ) => {
+    const { input: _input, ...base } = commandItem();
+    return [
+      entry(commandItem({ status: command, nativeItemRef: ref(id) })),
+      entry({
+        ...base,
+        ...approval,
+        id: TurnItemId.make(`approval-${id}`),
+        type: "approval_request",
+        requestId: RuntimeRequestId.make(id),
+        requestKind: "command",
+        nativeItemRef: ref(id),
+      }),
+    ];
+  };
+
+  it.each([
+    ["approved", "completed", { status: "completed" }, "Ran 1 command"],
+    ["declined", "failed", { status: "cancelled", declinedByUser: true }, "Declined 1 command"],
+    ["expired or cancelled", "cancelled", { status: "cancelled" }, "Cancelled 1 command"],
+    ["waiting", "running", { status: "waiting" }, "1 command waits for your approval"],
+  ] as const)(
+    "says what became of a command whose approval is %s",
+    (_name, command, approval, summary) => {
+      expect(summarizeToolGroup(asked("a", command, approval)).summary).toBe(summary);
+    },
+  );
+
+  it("counts only the commands that ran as run", () => {
+    const entries = [
+      ...asked("a", "completed", { status: "completed" }),
+      ...asked("b", "failed", { status: "cancelled", declinedByUser: true }),
+      ...asked("c", "failed", { status: "cancelled", declinedByUser: true }),
+      entry(commandItem({ nativeItemRef: ref("d") })),
+    ];
+    expect(summarizeToolGroup(entries).summary).toBe("Ran 2 commands and declined 2 commands");
+  });
+
+  // Waiting wins, then declined; between the rest the latest approval decides.
+  const states = {
+    waiting: { status: "waiting" },
+    declined: { status: "cancelled", declinedByUser: true },
+    cancelled: { status: "cancelled" },
+    approved: { status: "completed" },
+  } as const;
+  it.each([
+    ["waiting", "approved", "1 command waits for your approval"],
+    ["approved", "waiting", "1 command waits for your approval"],
+    ["declined", "waiting", "1 command waits for your approval"],
+    ["waiting", "declined", "1 command waits for your approval"],
+    ["declined", "approved", "Declined 1 command"],
+    ["approved", "declined", "Declined 1 command"],
+    ["declined", "cancelled", "Declined 1 command"],
+    ["cancelled", "approved", "Ran 1 command"],
+    ["approved", "cancelled", "Cancelled 1 command"],
+  ] as const)("sums up one command asked for twice, %s then %s", (first, second, summary) => {
+    const [command, approval] = asked("a", "running", states[first]);
+    const [, again] = asked("a", "running", states[second]);
+    expect(summarizeToolGroup([command!, approval!, again!]).summary).toBe(summary);
+    // Without the call itself the two approvals still stand for one command.
+    if (summary !== "Ran 1 command")
+      expect(summarizeToolGroup([approval!, again!]).summary).toBe(summary);
+  });
+
+  it("counts each prompt of one MCP server, which share an id", () => {
+    const prompts = ["first", "second"].map((id) => {
+      const [, approval] = asked("mcp-elicitation:acme", "failed", states.declined);
+      const item = approval!.structuredPayload as Approval;
+      return entry({ ...item, id: TurnItemId.make(id), requestKind: "mcp-elicitation" });
+    });
+    expect(summarizeToolGroup(prompts).summary).toBe("Declined 2 requests");
+  });
+
+  it("keeps a failed command apart from a declined approval that names no call", () => {
+    const [, approval] = asked("request", "failed", states.declined);
+    const failed = entry(commandItem({ status: "failed", nativeItemRef: ref("call") }));
+    expect(summarizeToolGroup([failed, approval!]).summary).toBe(
+      "Ran 1 command and declined 1 command",
+    );
+  });
 });

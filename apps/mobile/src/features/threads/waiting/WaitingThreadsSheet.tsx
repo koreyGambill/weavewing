@@ -47,11 +47,11 @@ function useWaitingRowsBySnooze() {
 
 type OpenWaitingThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
 
-/** A thread with open questions opens on them, unless it has stopped on a card in its chat. */
-const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined =>
-  attention.questions > 0 && attention.request === null
-    ? { kind: "questions", returnTo: "screen" }
-    : undefined;
+/** A thread opens on the card in its chat it has stopped on, or else on its open questions. */
+const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined => {
+  if (attention.request !== null) return { kind: "request", returnTo: "screen" };
+  return attention.questions > 0 ? { kind: "questions", returnTo: "screen" } : undefined;
+};
 
 /**
  * The thread list's entry to what waits on the user, hidden while nothing does and nothing is
@@ -73,7 +73,7 @@ export function WaitingEverywhereEntry() {
     if (waits) setOpen(true);
   }, [requested, waits]);
   const only = awake.length === 1 && snoozed.length === 0 ? awake[0] : undefined;
-  const onlyAsk = only && waitingRowAsk(only);
+  const onlyAsk = only && !only.stopped ? waitingRowAsk(only) : undefined;
   const entry = waitingEverywhere({
     allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
     threads: awake.filter((row) => row.attention.total > 0).length,
@@ -134,7 +134,7 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
         onOpenThread={(thread, ask) =>
           navigation.openThread(
             thread,
-            ask?.kind === "questions" ? { ...ask, returnTo: "waiting-list" } : ask,
+            ask !== undefined && "returnTo" in ask ? { ...ask, returnTo: "waiting-list" } : ask,
           )
         }
       />
@@ -179,7 +179,7 @@ export function WaitingThreadRows(props: {
 }) {
   const split = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
-  const machines = useAtomValue(waitingMachineLabelsAtom);
+  const labels = useAtomValue(waitingMachineLabelsAtom);
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { exclude } = props;
   const kept = (all: ReadonlyArray<WaitingThreadRow>) =>
@@ -193,6 +193,9 @@ export function WaitingThreadRows(props: {
   const rows = kept(split.awake);
   const snoozed = kept(split.snoozed);
   if (props.heading !== undefined && rows.length === 0 && snoozed.length === 0) return null;
+  // A name every row shares tells none of them apart.
+  const machines =
+    new Set([...rows, ...snoozed].map((row) => row.ref.environmentId)).size > 1 ? labels : null;
   return (
     <View className="gap-1">
       {props.heading === undefined ? null : (
@@ -242,23 +245,30 @@ export function WaitingThreadRows(props: {
 
 function WaitingThreadItem(props: {
   readonly row: WaitingThreadRow;
-  /** The thread's machine, named while more than one is enabled. */
+  /** The thread's machine, named while the list holds threads of more than one. */
   readonly machine: string | null;
   /** A snoozed thread's row, which reads quietly since it is not counted. */
   readonly snoozed?: boolean;
   readonly onPress: () => void;
 }) {
   const { row } = props;
-  const phrase = [
-    row.attention.total > 0 ? waitingAttentionPhrase(row.attention) : null,
-    row.flagged > 0 ? flaggedPhrase(row.flagged) : null,
-  ]
-    .filter((part) => part !== null)
-    .join(", ");
-  const detail = [props.machine, phrase].filter((part) => part !== null).join(" · ");
+  const { ask, attention, flagged } = row;
+  const join = (parts: ReadonlyArray<string | null>, separator: string) =>
+    parts.filter((part) => part !== null).join(separator);
+  const flags = flagged > 0 ? flaggedPhrase(flagged) : null;
+  const phrase = join(
+    [attention.total > 0 ? waitingAttentionPhrase(attention) : null, flags],
+    ", ",
+  );
+  const detail = join(
+    ask === undefined
+      ? [phrase, props.machine]
+      : [ask.more > 0 ? `and ${ask.more} more` : null, flags, props.machine],
+    " · ",
+  );
   const spoken = [
-    row.requestText,
-    row.attention.total > 0 ? `${row.attention.total} waiting on you: ${phrase}` : phrase,
+    ask?.text ?? null,
+    attention.total > 0 ? `${attention.total} waiting on you: ${phrase}` : phrase,
   ]
     .filter((part) => part !== null)
     .join(". ");
@@ -267,7 +277,9 @@ function WaitingThreadItem(props: {
       accessibilityRole="button"
       accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${spoken}`}
       accessibilityHint={
-        waitingRowAsk(row) === undefined ? "Opens the thread" : "Opens the thread's questions"
+        waitingRowAsk(row)?.kind === "questions"
+          ? "Opens the thread's questions"
+          : "Opens the thread"
       }
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
@@ -291,12 +303,20 @@ function WaitingThreadItem(props: {
         <Text className="font-sans text-sm text-foreground" numberOfLines={2}>
           {row.title}
         </Text>
-        {row.requestText === null ? null : (
-          <Text className="font-weave-medium text-sm text-warning-foreground" numberOfLines={2}>
-            {row.requestText}
+        {ask === undefined ? null : (
+          <Text
+            className={
+              row.stopped
+                ? "font-weave-medium text-sm text-warning-foreground"
+                : "font-sans text-sm text-foreground-secondary"
+            }
+          >
+            {ask.text}
           </Text>
         )}
-        <Text className="font-sans text-xs text-foreground-muted">{detail}</Text>
+        {detail === "" ? null : (
+          <Text className="font-sans text-xs text-foreground-muted">{detail}</Text>
+        )}
       </View>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-foreground-muted" />
     </Pressable>

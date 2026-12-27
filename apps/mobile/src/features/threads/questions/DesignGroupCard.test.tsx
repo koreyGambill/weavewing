@@ -25,6 +25,7 @@ vi.mock("../chatFormField", () => ({
   useChatFormField: () => ({ field: {}, actions: {} }),
 }));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Pressable: (props: {
     children: ReactNode;
     accessibilityLabel?: string;

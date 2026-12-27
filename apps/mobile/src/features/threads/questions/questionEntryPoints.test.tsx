@@ -38,6 +38,7 @@ vi.mock("../chatFormField", () => ({
   useChatFormField: () => ({ field: {}, actions: {} }),
 }));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Keyboard: { dismiss: () => {} },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -241,6 +242,7 @@ async function render(node: ReactNode) {
 const allQuestions = async (onClose = vi.fn()) => {
   const sheet = await render(
     <ThreadQuestionsSheet
+      threadTitle="Fix the shop"
       threadRef={threadRef}
       workspaceRoot={null}
       composerActionsDisabled={false}

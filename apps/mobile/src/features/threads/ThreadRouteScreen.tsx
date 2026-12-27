@@ -36,6 +36,7 @@ import {
   MessageId,
   ThreadId,
   type ProjectScript,
+  type RuntimeRequestId,
 } from "@weave/contracts";
 import {
   projectScriptCwd,
@@ -60,6 +61,7 @@ import {
   requestedApproval,
   requestWaitingList,
   useRequestedThreadAsk,
+  useRequestReturn,
 } from "./requestedThreadAsk";
 import { questionAnswersInComposer } from "./questions/questionComposer";
 import { beginThreadSubmission } from "../../state/thread-submission";
@@ -531,6 +533,11 @@ function ThreadRouteContent(
   const focused = useIsFocused();
   const requestedAsk = useRequestedThreadAsk(
     selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
+  );
+  const requestReturn = useRequestReturn(
+    selectedThread
+      ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+      : null,
   );
   const rewindRun =
     selectedThread &&
@@ -1276,8 +1283,24 @@ function ThreadRouteContent(
     summaryRequestId: selectedThread.source.pendingRuntimeRequest?.id ?? null,
     loaded: selectedThreadDetail !== null,
   });
+  /** Leaves a thread opened from a list of waiting ones for that list again. */
+  const returnToWaiting = (returnTo: "screen" | "waiting-list" | null) => {
+    if (returnTo === null || layout.usesSplitView) return;
+    requestWaitingList(returnTo === "waiting-list");
+    navigation.goBack();
+  };
+  const leaveOnceAnswered = <Result extends { readonly _tag: string }>(
+    result: Result | undefined,
+    answeredId: RuntimeRequestId | undefined,
+  ) => {
+    if (result?._tag === "Success" && answeredId !== undefined && navigation.isFocused())
+      returnToWaiting(requestReturn(answeredId));
+    return result;
+  };
   const respondToApproval: typeof requests.onRespondToApproval = async (requestId, ...answer) => {
     const result = await requests.onRespondToApproval(requestId, ...answer);
+    // The agent answers a discussed approval in this chat.
+    if (answer[0] !== "discuss") leaveOnceAnswered(result, requestId);
     if (
       requestedAsk?.kind === "approval" &&
       requestedAsk.id === requestId &&
@@ -1395,16 +1418,12 @@ function ThreadRouteContent(
             // Answers still in the message box need this thread's Send, so the user stays with them.
             if (
               questionsAsk?.kind === "questions" &&
-              questionsAsk.returnTo !== null &&
-              !layout.usesSplitView &&
               questionAnswersInComposer({
                 environmentId: selectedThread.environmentId,
                 threadId: selectedThread.id,
               }).size === 0
-            ) {
-              requestWaitingList(questionsAsk.returnTo === "waiting-list");
-              navigation.goBack();
-            }
+            )
+              returnToWaiting(questionsAsk.returnTo);
           }}
           onQuestionsSheetShowChat={closeQuestions}
           contentPresentation={contentPresentation}
@@ -1501,8 +1520,18 @@ function ThreadRouteContent(
           onRespondToApproval={respondToApproval}
           onSelectUserInputOption={requests.onSelectUserInputOption}
           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmitUserInput={requests.onSubmitUserInput}
-          onDismissUserInput={requests.onDismissUserInput}
+          onSubmitUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onSubmitUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
+          onDismissUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onDismissUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
         />
       </>
     </>

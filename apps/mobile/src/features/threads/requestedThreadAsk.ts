@@ -1,19 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@weave/contracts";
+import type { RuntimeRequestId, ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails } from "../../state/threads";
 
 /** What a thread's screen is asked to open. */
 export type ThreadAskTarget =
   | { readonly kind: "question" | "task" | "approval"; readonly id: string }
   /**
-   * The first open question. `returnTo` is where the user is answering from, when the thread was
-   * opened on top of it: closing the questions leaves the thread again, for the screen below or for
-   * the list of waiting threads that was open on it.
+   * The first open question, or the request the thread has stopped on. `returnTo` is where the user
+   * is answering from, when the thread was opened on top of it: once answered it leaves the thread
+   * again, for the screen below or for the list of waiting threads that was open on it.
    */
-  | { readonly kind: "questions"; readonly returnTo: "screen" | "waiting-list" | null };
+  | {
+      readonly kind: "questions" | "request";
+      readonly returnTo: "screen" | "waiting-list" | null;
+    };
 
 const requestedAtom = Atom.make<{
   readonly threadKey: string;
@@ -30,6 +35,40 @@ export function requestThreadAsk(thread: ScopedThreadRef, ask: ThreadAskTarget) 
 
 export function clearRequestedThreadAsk() {
   appAtomRegistry.set(requestedAtom, null);
+}
+
+/**
+ * Gives the way back from the request this thread was opened on, once: where to go when one is
+ * answered, or null to stay, as it does while the thread still waits for something else. A thread
+ * left without an answer forgets it.
+ */
+export function useRequestReturn(thread: ScopedThreadRef | null) {
+  const threadKey = thread === null ? null : scopedThreadKey(thread.environmentId, thread.threadId);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the ask outlives the screen, and a later visit to this thread must not leave it by itself
+  useEffect(
+    () => () => {
+      const requested = appAtomRegistry.get(requestedAtom);
+      if (requested?.threadKey === threadKey && requested.ask.kind === "request")
+        clearRequestedThreadAsk();
+    },
+    [threadKey],
+  );
+  return (answeredId: RuntimeRequestId) => {
+    const requested = appAtomRegistry.get(requestedAtom);
+    if (thread === null || requested?.threadKey !== threadKey || requested.ask.kind !== "request")
+      return null;
+    // Read now: another request can have arrived while this answer was on its way.
+    const waiting = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(thread));
+    if (
+      waiting === null ||
+      [...waiting.approvals, ...waiting.userInputs].some(
+        ({ requestId }) => requestId !== answeredId,
+      )
+    )
+      return null;
+    clearRequestedThreadAsk();
+    return requested.ask.returnTo;
+  };
 }
 
 /** Asks the thread list to show its waiting threads again, once it is back in front. */
