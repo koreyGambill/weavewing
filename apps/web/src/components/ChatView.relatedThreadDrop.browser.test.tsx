@@ -18,6 +18,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { showThreadAttention } from "~/threadAttention";
 import { getTileGroups } from "~/threadTileLayout";
 import {
   ENVIRONMENT_ID,
@@ -150,6 +151,19 @@ it("previews a sidebar thread over a tile edge, opens a dropped one there, and c
   await expect
     .element(pane.getByRole("button", { name: `Switch workspace to ${other.title}` }))
     .toBeVisible();
+  await act(() =>
+    showThreadAttention({
+      ...otherRef,
+      title: other.title,
+      seed: undefined,
+      presentation: "pane",
+    }),
+  );
+  expect(
+    document
+      .querySelector(`[data-tile-content="${CSS.escape(tabId)}"] [data-thread-pane-attention]`)
+      ?.getAttribute("data-thread-pane-attention"),
+  ).toBe(other.id);
   const tabsByTile = () => getTileGroups(layout()).map((group) => group.tabs);
   const opened = tabsByTile();
 

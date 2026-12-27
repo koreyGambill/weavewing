@@ -1,4 +1,5 @@
 import type { NotificationInbox } from "@weave/client-runtime/state/notifications";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useChannelSelection } from "./channels/channelNavigation";
 import type { AnyRouter } from "@tanstack/react-router";
 import {
@@ -6,6 +7,7 @@ import {
   NotificationId,
   RunId,
   ScheduledTaskId,
+  ThreadId,
   type Notification as InboxNotification,
   type Channel,
   type ChannelPost,
@@ -152,6 +154,8 @@ vi.mock(import("../state/server"), async (original) => {
 });
 
 import { threadHandoffStore } from "../threadHandoff";
+import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
+import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -591,6 +595,119 @@ it.each([false, true])(
     expect(state.glyph).toHaveBeenCalledTimes(1);
   },
 );
+
+const tileHost = scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("notification-host"));
+const tiledThread = scopeThreadRef(tileHost.environmentId, ThreadId.make(thread.id));
+const completedTurn = { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01Z" };
+
+function placeNotificationThread(
+  placement: "shown" | "inactive tab" | "behind maximized tile" | "minimized" = "shown",
+) {
+  const store = useRightPanelStore.getState();
+  store.openRelatedThread(tileHost, tiledThread, "thread", thread.title, "tile-2");
+  if (placement === "inactive tab") store.open(tileHost, "notes", "tile-2");
+  if (placement === "behind maximized tile" || placement === "minimized") {
+    const groups = getTileGroups(
+      selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, tileHost),
+    );
+    const host = groups.find((group) => group.tabs.includes(CONVERSATION_TAB_ID))!;
+    const target = groups.find((group) => group.id !== host.id)!;
+    store.applyTileAction(
+      tileHost,
+      placement === "minimized"
+        ? { type: "minimize-group", groupId: target.id }
+        : { type: "maximize", groupId: host.id },
+    );
+  }
+  return { [Symbol.dispose]: () => store.removeThread(tileHost) };
+}
+
+it.each(["shown", "inactive tab", "behind maximized tile", "minimized"] as const)(
+  "uses the same completion cue and notice visibility when the thread tile is %s",
+  async (placement) => {
+    await using app = setup();
+    using _tile = placeNotificationThread(placement);
+    state.inApp = true;
+    state.glyphAlerts = true;
+    focused = true;
+    app.openThread(tileHost.environmentId, tileHost.threadId);
+    app.start();
+    state.shells.set("one", shell({ latestTurn: completedTurn }));
+    if (placement === "shown") {
+      expect(state.toast).not.toHaveBeenCalled();
+    } else {
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ title: "Thread completed" }),
+      );
+    }
+    expect(state.glyph).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ presentation: placement === "shown" ? "pane" : "overlay" }),
+    );
+    expect(TestNotification.sent).toEqual([]);
+  },
+);
+
+it.each(["hidden", "unfocused"] as const)(
+  "keeps desktop completion notifications and sound when the window is %s",
+  async (windowState) => {
+    await using app = setup();
+    using _tile = placeNotificationThread();
+    state.inApp = true;
+    state.mode = "notifications-and-sound";
+    focused = windowState === "hidden";
+    visibility = windowState === "hidden" ? "hidden" : "visible";
+    app.openThread(tileHost.environmentId, tileHost.threadId);
+    app.start();
+    state.shells.set("one", shell({ latestTurn: completedTurn }));
+    expect(state.toast).not.toHaveBeenCalled();
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+    expect(state.sound).toHaveBeenCalledExactlyOnceWith("completion", expect.any(Function));
+  },
+);
+
+it.each([
+  { title: "Question for you", placement: "related tile" },
+  { title: "Approval needed", placement: "related tile" },
+  { title: "Question for you", placement: "main chat" },
+  { title: "Approval needed", placement: "main chat" },
+] as const)(
+  "keeps the existing $title notice behavior in $placement",
+  async ({ title, placement }) => {
+    await using app = setup();
+    using _tile = placement === "related tile" ? placeNotificationThread() : undefined;
+    state.inApp = true;
+    focused = true;
+    const route = placement === "related tile" ? tileHost : tiledThread;
+    app.openThread(route.environmentId, route.threadId);
+    app.start();
+    state.shells.set(
+      "one",
+      shell(
+        title === "Approval needed"
+          ? { hasPendingApprovals: true }
+          : {
+              latestTurn: completedTurn,
+              waiting: [
+                {
+                  kind: "question",
+                  ref: "Q1",
+                  key: "Q1",
+                  title: "Which copy should I use?",
+                  state: "open",
+                  since: "2026-09-13T07:00:00Z",
+                },
+              ],
+            },
+      ),
+    );
+    if (placement === "related tile") {
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title }));
+    } else {
+      expect(state.toast).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("opening a thread or removing its environment closes only its in-app toasts, and disabling notifications closes the rest", async () => {
   await using app = setup();
   state.inApp = true;

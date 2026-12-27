@@ -22,6 +22,7 @@ import {
   getTileGroups,
   isNewTab,
   parseTileLayout,
+  relatedThreadTabId,
   renameTileTab,
   syncTileLayout,
   tileCloseFallback,
@@ -1235,7 +1236,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           threadOpenAction(state, scopedThreadKey(ref), destination, (current) => {
             // One tab per thread: a side chat already open as a related thread stays there.
-            const related = `related-thread:${scopedThreadKey(scopeThreadRef(rightPanelHostRef(ref).environmentId, threadId))}`;
+            const related = relatedThreadTabId(
+              scopeThreadRef(rightPanelHostRef(ref).environmentId, threadId),
+            );
             if (current.surfaces.some((surface) => surface.id === related))
               return activated(current, related);
             const surface: RightPanelSurface = {
@@ -1285,7 +1288,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               current.surfaces.some((surface) => surface.id === sideChat)
             )
               return activated(current, sideChat);
-            const id = `related-thread:${scopedThreadKey(threadRef)}` as const;
+            const id = relatedThreadTabId(threadRef);
             const existing = current.surfaces.some((surface) => surface.id === id);
             const surface: RightPanelSurface = {
               id,

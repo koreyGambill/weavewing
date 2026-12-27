@@ -37,6 +37,7 @@ import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { isThreadVisible, showThreadAttention } from "../threadAttention";
 import { cacheFightPresentation, dismissCacheFight, showCacheFight } from "../cacheFight";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
 import {
   hasDesktopNotifications,
@@ -190,17 +191,19 @@ export function startThreadNotifications(
       threadGlyphAlertsEnabled,
     } = getClientSettings();
     const active = activeThread();
-    if (threadGlyphAlertsEnabled && document.visibilityState === "visible") {
-      const route =
-        active.environmentId && active.threadId
-          ? { environmentId: active.environmentId, threadId: active.threadId }
-          : null;
-      const visible = isThreadVisible(
-        { environmentId, threadId: thread.id },
-        route,
-        selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, route),
-        document.visibilityState === "visible",
-      );
+    const route =
+      active.environmentId && active.threadId
+        ? { environmentId: active.environmentId, threadId: active.threadId }
+        : null;
+    const documentVisible = document.visibilityState === "visible";
+    const visible = isThreadVisible(
+      { environmentId, threadId: thread.id },
+      route,
+      selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, route),
+      documentVisible,
+      window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches,
+    );
+    if (threadGlyphAlertsEnabled && documentVisible) {
       showThreadAttention({
         environmentId,
         threadId: thread.id,
@@ -234,12 +237,11 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-    if (
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
-    ) {
+    const alreadyInView =
+      kind === "completion" && asked === null
+        ? visible
+        : active.environmentId === environmentId && active.threadId === thread.id;
+    if (inAppNotificationsEnabled && documentVisible && document.hasFocus() && !alreadyInView) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
@@ -284,7 +286,7 @@ export function startThreadNotifications(
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
+      (documentVisible && document.hasFocus()) ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
