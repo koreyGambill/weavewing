@@ -192,23 +192,53 @@ describe("attachTimelineViewport", () => {
       await thread.sendUntilHeard();
     });
 
-    it("is heard right after the first paint, however long the next frame takes", async () => {
-      await using thread = await renderThread("shown");
+    it.each([{ row: "shown" as const }, { row: "hidden" as const }])(
+      "is heard right after the first paint of a row $row until then, however long the next frame takes",
+      async ({ row }) => {
+        await using thread = await renderThread(row);
+        const element = thread.screen.getByTestId("row").element() as HTMLElement;
+        thread.viewport.awaitFirstView("first", true);
+        await new Promise<void>((resolve) => {
+          // Runs in the first frame that shows the thread, after the viewport's own callback in it.
+          // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the moment between a paint and the next frame is what this tests
+          requestAnimationFrame(() => {
+            element.style.opacity = "1";
+            thread.send();
+            expect(thread.heard).not.toHaveBeenCalled();
+            const afterPaint = new MessageChannel();
+            afterPaint.port1.onmessage = () => {
+              thread.send();
+              afterPaint.port1.close();
+              resolve();
+            };
+            afterPaint.port2.postMessage(null);
+          });
+        });
+        expect(thread.heard).toHaveBeenCalledWith(gesture);
+      },
+    );
+
+    it("is not heard before a row is drawn, also when an earlier frame is reported late", async () => {
+      await using thread = await renderThread("hidden");
+      const element = thread.screen.getByTestId("row").element() as HTMLElement;
       thread.viewport.awaitFirstView("first", true);
       await new Promise<void>((resolve) => {
-        // Runs in the first frame that shows the thread, after the viewport's own look at it.
-        // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the moment between a paint and the next frame is what this tests
+        // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the row must appear between a paint and the next frame
         requestAnimationFrame(() => {
           const afterPaint = new MessageChannel();
-          afterPaint.port1.onmessage = () => {
-            thread.send();
+          afterPaint.port1.onmessage = async () => {
             afterPaint.port1.close();
+            element.style.opacity = "1";
+            // Lets the viewport hear of the change, but draws nothing.
+            await Promise.resolve();
+            thread.send();
             resolve();
           };
           afterPaint.port2.postMessage(null);
         });
       });
-      expect(thread.heard).toHaveBeenCalledWith(gesture);
+      expect(thread.heard).not.toHaveBeenCalled();
+      await thread.sendUntilHeard();
     });
 
     it("is heard at once in a thread without rows, which can show other things", async () => {

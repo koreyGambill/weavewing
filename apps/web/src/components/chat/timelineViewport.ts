@@ -143,34 +143,70 @@ export function attachTimelineViewport(
   let inputCountsFrom = 0;
   let viewFrame: number | undefined;
   let awaitedThread: string | undefined;
+  let rowShownSince = 0;
+  let framesAwaited = 0;
+  const noteShownRow = () => {
+    const row = scrollNode.querySelector("[data-timeline-row-id]");
+    if (!row?.checkVisibility({ opacityProperty: true })) rowShownSince = Number.POSITIVE_INFINITY;
+    else if (rowShownSince === Number.POSITIVE_INFINITY) rowShownSince = performance.now();
+  };
+  const rowChanges = new MutationObserver(noteShownRow);
+  // One for each frame, since a report can come after the next frame is drawn. A frame callback
+  // alone is no measure: rows can appear after it, and the next one waits for the costly first paint.
+  const frameReports = new Set<IntersectionObserver>();
+  const stopAwaitingView = () => {
+    if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
+    viewFrame = undefined;
+    for (const report of frameReports) report.disconnect();
+    frameReports.clear();
+    rowChanges.disconnect();
+  };
+  const noteDrawnFrame = (report: IntersectionObserver, drawn: IntersectionObserverEntry) => {
+    report.disconnect();
+    frameReports.delete(report);
+    // A row can be there by now that this frame did not draw yet.
+    if (rowShownSince > drawn.time && framesAwaited < FIRST_VIEW_MAX_FRAMES) return;
+    stopAwaitingView();
+    inputCountsFrom = drawn.time;
+  };
+  const awaitFrame = () => {
+    framesAwaited += 1;
+    const report = new IntersectionObserver(([drawn]) => {
+      if (drawn) noteDrawnFrame(report, drawn);
+    });
+    report.observe(scrollNode);
+    frameReports.add(report);
+    viewFrame = requestAnimationFrame(awaitFrame);
+  };
   const awaitFirstView = (thread: string, expectsRows: boolean) => {
     if (thread === awaitedThread) return;
     awaitedThread = thread;
-    if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
+    framesAwaited = 0;
     inputCountsFrom = Number.POSITIVE_INFINITY;
-    let frames = 0;
-    const look = () => {
-      viewFrame = undefined;
-      frames += 1;
-      const row = scrollNode.querySelector("[data-timeline-row-id]");
-      const shown = !expectsRows || row?.checkVisibility({ opacityProperty: true }) === true;
-      if (!shown && frames < FIRST_VIEW_MAX_FRAMES) {
-        viewFrame = requestAnimationFrame(look);
-        return;
-      }
-      // A message from a frame arrives right after its paint; the next frame can be long in coming.
-      const { port1, port2 } = new MessageChannel();
-      port1.addEventListener("message", () => {
-        port1.close();
-        if (thread === awaitedThread) inputCountsFrom = performance.now();
+    stopAwaitingView();
+    rowShownSince = expectsRows ? Number.POSITIVE_INFINITY : 0;
+    if (expectsRows) {
+      noteShownRow();
+      rowChanges.observe(scrollNode, {
+        attributeFilter: ["class", "style"],
+        childList: true,
+        subtree: true,
       });
-      port1.start();
-      port2.postMessage(null);
-    };
-    viewFrame = requestAnimationFrame(look);
+    }
+    awaitFrame();
   };
+  const hasBeenSeen = () => {
+    // Input can overtake the report of the frame it answers.
+    for (const report of frameReports) {
+      const [drawn] = report.takeRecords();
+      if (drawn) noteDrawnFrame(report, drawn);
+    }
+    return inputCountsFrom !== Number.POSITIVE_INFINITY;
+  };
+  const beganBeforeFirstView = (event: Event) =>
+    !hasBeenSeen() || event.timeStamp < inputCountsFrom;
   const handleWheel = (event: WheelEvent) => {
-    if (event.timeStamp < inputCountsFrom) return;
+    if (beganBeforeFirstView(event)) return;
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
     const direction = event.deltaY < 0 ? "up" : "down";
@@ -186,7 +222,7 @@ export function attachTimelineViewport(
   const handleTouchMove = (event: TouchEvent) => {
     const previous = touchY;
     touchY = singleTouchY(event);
-    if (event.timeStamp < inputCountsFrom) return;
+    if (beganBeforeFirstView(event)) return;
     emit({ source: "touch" });
     if (previous === undefined || touchY === undefined) return;
     const delta = previous - touchY;
@@ -326,7 +362,7 @@ export function attachTimelineViewport(
     resetUserScrollIntent,
     awaitFirstView,
     scrollbarHeld: () => heldScrollbarPointer !== undefined,
-    hasBeenSeen: () => inputCountsFrom !== Number.POSITIVE_INFINITY,
+    hasBeenSeen,
     holdProgrammaticScroll: () => {
       resetUserScrollIntent();
       programmaticHolds += 1;
@@ -345,7 +381,7 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
-      if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
+      stopAwaitingView();
       window.removeEventListener("message", handleFrameResize, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerEnd, true);
