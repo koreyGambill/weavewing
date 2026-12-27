@@ -3119,6 +3119,7 @@ it.effect.each(
             Layer.mergeAll(
               threads,
               EffectOutbox.layer,
+              Layer.mock(EventSink.EventSinkV2)({}),
               Layer.mock(PeerMcpClient.PeerMcpClient)({}),
               Layer.mock(ServerEnvironment.ServerEnvironment)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:here")),

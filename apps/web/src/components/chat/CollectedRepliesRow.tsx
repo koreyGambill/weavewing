@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import type { ThreadId } from "@weave/contracts";
+import type { OrchestrationV2AskedThreads, ThreadId } from "@weave/contracts";
 import { ChevronRightIcon, MessageCircleIcon } from "lucide-react";
-import { use, useState, type KeyboardEvent } from "react";
+import { use, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
@@ -14,6 +14,7 @@ import {
   answeredThreadIds,
   type CollectedReplies,
   firstLine,
+  isShortText,
   startsOpen,
 } from "./collectedReplies.logic";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -53,31 +54,48 @@ function ReplyThreadLink(props: { readonly threadId: ThreadId; readonly title: s
   );
 }
 
-/** Replies from several threads to one question, each under its thread's name. */
-export function CollectedRepliesRow(props: {
-  readonly id: string;
-  readonly summary: string;
-  readonly source: CollectedReplies;
-  readonly createdAt: string;
-  readonly onToggle: ((collapsed: boolean) => void) | undefined;
-}) {
-  const { source } = props;
+/** A thread named as missing in one message may have answered in a later one. */
+function useAnsweredThreadIds(ask: string): ReadonlyArray<string> {
   const ctx = use(TimelineRowCtx);
-  const [open, setOpen] = useState(() => startsOpen(source));
-  // A thread named as missing here may have answered in a later message.
-  const answered = useAtomValue(
+  return useAtomValue(
     environmentThreadDetails.threadAtom(
       ctx.threadRef ?? scopeThreadRef(ctx.activeThreadEnvironmentId, "" as ThreadId),
     ),
     (thread) =>
       [
         ...answeredThreadIds(
-          source.ask,
+          ask,
           (thread?.projection.messages ?? []).map((message) => message.notification?.source),
         ),
       ].join("\n"),
   ).split("\n");
-  const missing = source.waitingFor.filter(({ threadId }) => !answered.includes(threadId));
+}
+
+function ThreadLinks(props: {
+  readonly label: string;
+  readonly threads: CollectedReplies["waitingFor"];
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+      <span>{props.label}</span>
+      {props.threads.map(({ threadId, title }) => (
+        <ReplyThreadLink key={threadId} threadId={threadId} title={title} />
+      ))}
+    </div>
+  );
+}
+
+function SeveralThreadsRow(props: {
+  readonly id: string;
+  readonly itemType: "notification" | "system_notice";
+  readonly summary: string;
+  readonly createdAt: string;
+  readonly startsOpen: boolean;
+  readonly onToggle: ((collapsed: boolean) => void) | undefined;
+  readonly children: (open: boolean) => ReactNode;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const [open, setOpen] = useState(props.startsOpen);
   const toggle = () => {
     props.onToggle?.(open);
     setOpen(!open);
@@ -85,7 +103,7 @@ export function CollectedRepliesRow(props: {
   return (
     <WorkLogRow
       data-work-entry-id={props.id}
-      data-v2-item-type="notification"
+      data-v2-item-type={props.itemType}
       role="button"
       tabIndex={0}
       aria-expanded={open}
@@ -116,6 +134,29 @@ export function CollectedRepliesRow(props: {
         <div
           className={cn("ms-7 flex flex-col py-1 text-sm select-text", open ? "gap-4" : "gap-1")}
         >
+          {props.children(open)}
+        </div>
+      </WorkLogDetails>
+    </WorkLogRow>
+  );
+}
+
+/** Replies from several threads to one question, each under its thread's name. */
+export function CollectedRepliesRow(props: {
+  readonly id: string;
+  readonly summary: string;
+  readonly source: CollectedReplies;
+  readonly createdAt: string;
+  readonly onToggle: ((collapsed: boolean) => void) | undefined;
+}) {
+  const { source } = props;
+  const ctx = use(TimelineRowCtx);
+  const answered = useAnsweredThreadIds(source.ask);
+  const missing = source.waitingFor.filter(({ threadId }) => !answered.includes(threadId));
+  return (
+    <SeveralThreadsRow {...props} itemType="notification" startsOpen={startsOpen(source)}>
+      {(open) => (
+        <>
           {source.replies.map((reply) =>
             open ? (
               <section key={reply.threadId} className="flex min-w-0 flex-col gap-1">
@@ -159,16 +200,54 @@ export function CollectedRepliesRow(props: {
               </div>
             ),
           )}
+          {missing.length > 0 ? <ThreadLinks label="Still waiting for" threads={missing} /> : null}
+        </>
+      )}
+    </SeveralThreadsRow>
+  );
+}
+
+/** What the user sent to several threads, in the thread where the replies arrive. */
+export function AskedThreadsRow(props: {
+  readonly id: string;
+  readonly asked: OrchestrationV2AskedThreads;
+  readonly createdAt: string;
+  readonly onToggle: ((collapsed: boolean) => void) | undefined;
+}) {
+  const { ask, text, threads } = props.asked;
+  const ctx = use(TimelineRowCtx);
+  const answered = useAnsweredThreadIds(ask);
+  const missing = threads.filter(({ threadId }) => !answered.includes(threadId));
+  return (
+    <SeveralThreadsRow
+      {...props}
+      itemType="system_notice"
+      summary={`Sent to ${threads.length} ${threads.length === 1 ? "thread" : "threads"}`}
+      startsOpen={isShortText(text)}
+    >
+      {(open) => (
+        <>
+          {open ? (
+            <ChatMarkdown
+              className="text-foreground"
+              text={text}
+              cwd={ctx.markdownCwd}
+              threadRef={ctx.threadRef ?? undefined}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onImageExpand={ctx.onImageExpand}
+              lineBreaks
+            />
+          ) : (
+            <span className="min-w-0 truncate text-muted-foreground">{firstLine(text)}</span>
+          )}
           {missing.length > 0 ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-              <span>Still waiting for</span>
-              {missing.map(({ threadId, title }) => (
-                <ReplyThreadLink key={threadId} threadId={threadId} title={title} />
-              ))}
-            </div>
-          ) : null}
-        </div>
-      </WorkLogDetails>
-    </WorkLogRow>
+            <ThreadLinks label="Replies arrive here. Waiting for" threads={missing} />
+          ) : (
+            <ThreadLinks label="Sent to" threads={threads} />
+          )}
+        </>
+      )}
+    </SeveralThreadsRow>
   );
 }

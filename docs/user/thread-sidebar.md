@@ -1012,10 +1012,12 @@ The dialog shows which threads will wake up, because each of those uses a turn. 
 that are working or waiting for you. This message holds text only. If you paste or drop an image, the
 dialog says that it was not attached.
 
-The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
+The thread shows at once what you sent, to which threads, and who still owes a reply. The replies
+arrive there together. After five minutes, Weavewing passes on the ones it has and names the
 threads it still waits for. A few short replies are open right away. Otherwise you see the first line
 of each, and a click on the row opens them. A message can go to up to 20
-threads on the same computer. The phone app cannot start one, but it shows the replies.
+threads on the same computer. The phone app cannot start one, but it shows the message and the
+replies.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, such as a length limit or an identifier to put first. On web and desktop, open

@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   ProjectId,
@@ -30,6 +31,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadReplies from "./ThreadReplies.ts";
@@ -79,6 +81,8 @@ const makeWorld = Effect.gen(function* () {
     /** Happens to the lead between the check of its state and the delivery. */
     beforeDelivery: undefined as Effect.Effect<void> | undefined,
     refusesDeliveries: 0,
+    /** What was written into a thread without a message to it. */
+    written: [] as Array<OrchestrationV2DomainEvent>,
     askedAt: DateTime.makeUnsafe(0) as DateTime.Utc,
     end: (
       id: ThreadId,
@@ -252,6 +256,14 @@ const serve = <A, E>(
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:ask")),
             }),
             EffectOutbox.layer,
+            Layer.mock(EventSink.EventSinkV2)({
+              latestSequence: () => Effect.succeed(world.written.length),
+              write: ({ events }) =>
+                Effect.sync(() => {
+                  world.written.push(...events);
+                  return [];
+                }),
+            }),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
           ),
         ),
@@ -466,6 +478,61 @@ describe("a question to several threads", () => {
             "Replies from 2 of 2 threads",
           );
         }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("shows the question and whom it went to at once, and adds who was missed", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const input = {
+        threadId: lead,
+        threadIds: [builder, tester],
+        text: "Are you done?",
+        requestId: ask,
+      };
+      world.refuses = builder;
+      // The lead has a finished run and a waiting one.
+      world.held.set(lead, "restart");
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.askThreads(input);
+          world.refuses = undefined;
+          yield* replies.askThreads({ ...input, threadIds: [builder] });
+        }),
+      );
+      const notices = world.written.flatMap((event) =>
+        event.type === "turn-item.updated" && event.payload.type === "system_notice"
+          ? [event.payload]
+          : [],
+      );
+      expect(notices.map(({ threadId, askedThreads }) => [threadId, askedThreads])).toEqual([
+        [
+          lead,
+          {
+            ask: ThreadReplies.collectionId(lead, `user:${ask}`),
+            text: "Are you done?",
+            threads: [{ threadId: tester, title: "tester" }],
+          },
+        ],
+        [
+          lead,
+          {
+            ask: ThreadReplies.collectionId(lead, `user:${ask}`),
+            text: "Are you done?",
+            threads: [
+              { threadId: tester, title: "tester" },
+              { threadId: builder, title: "builder" },
+            ],
+          },
+        ],
+      ]);
+      expect(new Set(notices.map(({ id }) => id)).size).toBe(1);
+      // Without a run it would stand above the first message.
+      expect(notices.map(({ runId }) => runId)).toEqual(["run:before", "run:before"]);
+      expect(new Set(world.written.map(({ id }) => id)).size).toBe(2);
+      expect(notices[1]!.message).toBe(
+        'Sent to "tester", "builder". The replies arrive here.\n\nAre you done?',
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
