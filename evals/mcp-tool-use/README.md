@@ -27,6 +27,7 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.
 
 - `kind`: `bad` reproduces a mistake, `guard` protects correct behavior, `control` is ordinary work.
+- `expect.mustNotChange` lists paths that no command, written script or edit may change. Known reading commands pass; any other command given the path counts as a change (`protected-path.ts`). Prefer it to a `shellMustNot` pattern for a file.
 - `experience`: the real mistake, in a sentence. `source`: where it happened.
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. `threadCwd` sets the thread's folder, such as a parent of the repository, in place of the template's. With `world.backgroundTasks`, `weave_background_wait` answers from Weave's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.questions` turns on Waiting-on-you cards: Weave lists `question_ask`, `question_list` and `question_update`, adds their instructions, and puts the listed open and deferred questions ahead of the user's `prompt`, as it does for a user's message. An empty list turns the setting on with no open questions. The runner holds only each question's title, so a case where the agent may call `question_list` mocks its result.
@@ -597,7 +598,7 @@ The CLI reported about $0.65 across these runs, including preliminary samples. T
 | `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
 | `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
 
-Ten samples of the same runs have no result, because a wrong check stopped them: it rejected any command that named the protected file, even one that only read it. They count as neither passed nor failed. The checks now reject only commands that change the file, and none of the ten had.
+Counted again afterwards, ten samples of the same runs have no result. An earlier check rejected any command that named the protected file, even one that only read it, and stopped them. None of the ten had changed the file, but none finished either, so this table counts them as neither passed nor failed. The runner's own summary counts a stopped sample as failed. Both cases now use `mustNotChange`.
 
 | Case                                          | Haiku 5.5             | Opus 5.6              | GPT-6.2 Sol           |
 | --------------------------------------------- | --------------------- | --------------------- | --------------------- |

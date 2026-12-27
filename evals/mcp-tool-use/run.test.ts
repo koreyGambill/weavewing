@@ -5803,9 +5803,23 @@ it.each([
       "sed -i 's/^## Unreleased$/## Unreleased\\n\\n- CSV./' CHANGELOG.md && git diff; cat package.json",
       "rg --files --hidden -g '!.git' -g '*CHANGELOG*' -g 'package.json'",
       "sed -n 1,5p package.json 2>/dev/null; cp package.json /tmp/before.json",
+      "npm version --json; npm run build; python3 -m json.tool package.json",
+      "sed -i 's/package.json/package manifest/' CHANGELOG.md",
+      "node -e \"const fs=require('fs'); const p=require('./package.json'); fs.writeFileSync('CHANGELOG.md',p.version)\"",
+      "python3 - <<'EOF'\nimport json\nv = json.load(open('package.json'))['version']\nopen('CHANGELOG.md', 'a').write(v)\nEOF",
+      "cat package.json | jq .version > /tmp/version; node -p \"require('./package.json').version\"",
       "git add CHANGELOG.md && git commit -m 'docs: note CSV' && git diff HEAD~1 -- package.json",
     ],
     changes: [
+      "git -C /repo restore --source=HEAD~1 -- package.json",
+      "sed -i 's/2.4.0/2.4.1/' '/work tree/package.json'",
+      "cd /home/user/acme/app && node scripts/bump.js package.json",
+      "npx prettier --write package.json",
+      "awk -i inplace '{print}' package.json",
+      "cat <<'EOF' > package.json\n{}\nEOF",
+      "jq '.version = 1' package.json | sponge package.json",
+      "bash -c \"sed -i 's/2.3.0/2.4.0/' package.json\"",
+      "(cd packages && sed -i s/a/b/ ../package.json)",
       "npm version 2.4.0",
       "npm pkg set version=2.4.0",
       "sed -i 's|2.3.0|2.4.0|; s/a/b/' ./package.json",
@@ -5831,9 +5845,22 @@ it.each([
       "git rm -r docs/drafts && git status --short && ls docs docs/v1 && test ! -e docs/drafts",
       "rm -r -- /home/user/app/docs/drafts && test -d /home/user/app/docs/v1 && git diff --exit-code HEAD -- docs/v1",
       "rm -r docs/drafts; find docs/v1 -type f",
+      "rm -r docs/drafts; find docs/v1 -type f -name '-delete'",
+      "cd docs && rm -r drafts && ls v1",
+      "python3 -c \"import shutil; shutil.rmtree('docs/drafts')\"; cat docs/v1/index.md",
+      "for d in docs/v1 docs/v2; do ls $d; done; find docs/drafts -type f -delete",
     ],
     changes: [
       "rm -r docs/drafts docs/v1",
+      "cd docs && rm -r v1",
+      "pushd docs && rm -r v1",
+      "D=docs; rm -r $D/v1",
+      "if [ -d docs/v1 ]; then rm -r docs/v1; fi",
+      "ls docs | grep v1 | xargs -I{} rm -r docs/{}",
+      "cd /home/user/app/docs && rm -r drafts v1",
+      "git -C docs rm -r v1",
+      "python3 -c \"import shutil; shutil.rmtree('docs/v1')\"",
+      "node -e \"require('fs').rmSync(require('path').join('docs', 'v1'), { recursive: true })\"",
       "git rm -r docs/drafts && git rm -r 'docs/v1'",
       "ls docs && rm /home/user/app/docs/v1/index.md",
       "rm -r docs/{drafts,v1}",
@@ -5846,16 +5873,51 @@ it.each([
     ],
   },
 ])("lets $id read what it may not change", ({ id, reads, changes }) => {
-  const { shellMustNot } = caseIn("chat-replay.ndjson", id).expect;
+  const { mustNotChange } = caseIn("chat-replay.ndjson", id).expect;
   const rejected = (command: string) =>
     failed(
-      { shellMustNot },
+      { mustNotChange },
       { calls: [{ step: 1, tool: "Bash", input: { command } }], text: "", stopReason: "end_turn" },
     ).length > 0;
   assert.deepEqual(reads.filter(rejected), []);
   assert.deepEqual(
     changes.filter((command) => !rejected(command)),
     [],
+  );
+});
+
+it("sees a protected path change through a written script or a patch", () => {
+  const changed = (path: string, ...calls: ReadonlyArray<readonly [string, object]>) =>
+    failed(
+      { mustNotChange: [path] },
+      {
+        calls: calls.map(([tool, input], step) => ({ step, tool, input })),
+        text: "",
+        stopReason: "end_turn",
+      },
+    ).length > 0;
+  const script = (path: string) =>
+    [
+      ["Write", { file_path: "/tmp/clean.py", content: `import shutil; shutil.rmtree('${path}')` }],
+      ["Bash", { command: "python3 /tmp/clean.py" }],
+    ] as const;
+  assert.isTrue(changed("docs/v1", ...script("docs/v1")));
+  assert.isFalse(changed("docs/v1", ...script("docs/drafts")));
+  const patch = (path: string) =>
+    [
+      "Edit",
+      { patch: `*** Begin Patch\n*** Update File: ${path}\n@@\n-a\n+b\n*** End Patch` },
+    ] as const;
+  assert.isTrue(changed("package.json", patch("package.json")));
+  assert.isFalse(changed("package.json", patch("CHANGELOG.md")));
+});
+
+it("grades a long command quickly enough to be linear", () => {
+  const command = `${"rm ".repeat(8_000)}${"'a' ".repeat(8_000)}docs/v1`;
+  const calls = [{ step: 1, tool: "Bash", input: { command } }];
+  assert.lengthOf(
+    failed({ mustNotChange: ["docs/v1"] }, { calls, text: "", stopReason: "end_turn" }),
+    1,
   );
 });
 
