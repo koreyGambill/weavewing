@@ -2723,6 +2723,8 @@ it.each([
       await page.elementLocator(lastFold(outer)).click();
       await expect.poll(() => lastFold(outer).ariaExpanded).toBe("true");
       await scrollTimelineToEnd();
+      // Content that opens is too tall for a frame, so the end reached in it is not the last one.
+      await expectSettledAtEnd();
     }
     const press = async (input: "mouse" | "keyboard", expanded: "true" | "false") => {
       const top = lastFold(name).getBoundingClientRect().top;

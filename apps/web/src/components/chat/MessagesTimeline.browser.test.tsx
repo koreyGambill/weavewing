@@ -1791,6 +1791,94 @@ describe("MessagesTimeline messages", () => {
     });
   });
 
+  /** Switches from a short thread to one the reader left in its middle, 10 pixels into a row. */
+  async function switchToThreadLeftInItsMiddle(lineCounts: ReadonlyArray<number>, width: number) {
+    setup();
+    const base = baseProps();
+    const other = `environment-local:thread-left-in-its-middle-${width}`;
+    const entriesOf = (id: string, counts: ReadonlyArray<number>) =>
+      counts.map((count, index) =>
+        message(lines(Math.abs(count)), count < 0 ? { role: "assistant" } : {}, `${id}-${index}`),
+      );
+    const saved = `entry-other-${Math.floor(lineCounts.length / 2)}`;
+    rememberTimelinePosition(
+      other,
+      { rowId: saved, offsetWithinRow: 10, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    const timeline = (timelineEntries: Entry[], props: Partial<TimelineProps> = {}) => (
+      <div style={{ width, height: 600, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline {...base} timelineEntries={timelineEntries} {...props} />
+      </div>
+    );
+    const screen = await renderElement(timeline(entriesOf("first", [3, -40, 2, -30])));
+    const painted = recordPaintedRows(base.listRef);
+    await screen.rerender(
+      timeline(entriesOf("other", lineCounts), {
+        routeThreadKey: other,
+        liveFollowEnabled: false,
+      }),
+    );
+    const viewport = base.listRef.current!.getScrollableNode()!;
+    return {
+      viewport,
+      painted,
+      /**
+       * How far each frame has scrolled into the saved row, its largest gap, and whether it still
+       * mixes in the thread before, from the first frame that shows the thread. A frame without the
+       * saved row has no number.
+       */
+      shown: () => {
+        const shows = ({ tops }: PaintedRows, id: string) =>
+          [...tops.keys()].some((row) => row.startsWith(`entry-${id}-`));
+        const first = painted.frames.findIndex((frame) => shows(frame, "other"));
+        return painted.frames.slice(first === -1 ? painted.frames.length : first).map((frame) => ({
+          above: Math.round(
+            viewport.getBoundingClientRect().top - (frame.tops.get(saved) ?? Number.NaN),
+          ),
+          filled: frame.gap <= 60,
+          mixed: shows(frame, "first"),
+        }));
+      },
+      [Symbol.asyncDispose]: async () => {
+        painted[Symbol.dispose]();
+        await screen[Symbol.asyncDispose]();
+      },
+    };
+  }
+
+  it.each(
+    [900, 360].flatMap((width) =>
+      RECORDED_MESSAGE_MIXES.map((lineCounts, mix) => ({ width, mix, lineCounts })),
+    ),
+  )(
+    "shows a thread where the reader left it from its first frame, recorded mix $mix at $width px",
+    async ({ lineCounts, width }) => {
+      await using thread = await switchToThreadLeftInItsMiddle(lineCounts, width);
+      await thread.painted.next(12);
+      const shown = thread.shown();
+      expect(shown.length).toBeGreaterThan(5);
+      expect(shown).toEqual(shown.map(() => ({ above: 10, filled: true, mixed: false })));
+    },
+  );
+
+  it("leaves a thread to a reader who scrolls while it is still finding its place", async () => {
+    await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900);
+    const { viewport } = thread;
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+    const from = viewport.scrollTop;
+    expect(from).toBeGreaterThan(300);
+    viewport.scrollTop = from - 300;
+    // Scrolling up mounts and measures rows above, which moves the saved row's place in the list.
+    await thread.painted.next(12);
+    expect(
+      thread
+        .shown()
+        .slice(-10)
+        .map(({ above }) => above),
+    ).toEqual(Array.from({ length: 10 }, () => -290));
+  });
+
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {
     setup();
     const base = baseProps();
