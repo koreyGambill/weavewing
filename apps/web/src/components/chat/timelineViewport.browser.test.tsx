@@ -166,7 +166,7 @@ describe("attachTimelineViewport", () => {
     it("is heard once the reader has seen the thread, whatever it still loads", async () => {
       await using thread = await renderThread("hidden");
       const begunBefore = move();
-      thread.viewport.awaitFirstView("first");
+      thread.viewport.awaitFirstView("first", true);
       thread.send();
       expect(thread.viewport.hasBeenSeen()).toBe(false);
       await expect.element(thread.screen.getByTestId("row")).toHaveStyle({ opacity: "0" });
@@ -181,12 +181,12 @@ describe("attachTimelineViewport", () => {
       thread.heard.mockClear();
       thread.send(begunBefore);
       expect(thread.heard).not.toHaveBeenCalled();
-      thread.viewport.awaitFirstView("first");
+      thread.viewport.awaitFirstView("first", true);
       thread.send();
       expect(thread.heard).toHaveBeenCalledTimes(1);
 
       thread.heard.mockClear();
-      thread.viewport.awaitFirstView("second");
+      thread.viewport.awaitFirstView("second", true);
       thread.send();
       expect(thread.heard).not.toHaveBeenCalled();
       await thread.sendUntilHeard();
@@ -194,7 +194,7 @@ describe("attachTimelineViewport", () => {
 
     it("is heard right after the first paint, however long the next frame takes", async () => {
       await using thread = await renderThread("shown");
-      thread.viewport.awaitFirstView("first");
+      thread.viewport.awaitFirstView("first", true);
       await new Promise<void>((resolve) => {
         // Runs in the first frame that shows the thread, after the viewport's own look at it.
         // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the moment between a paint and the next frame is what this tests
@@ -211,12 +211,20 @@ describe("attachTimelineViewport", () => {
       expect(thread.heard).toHaveBeenCalledWith(gesture);
     });
 
-    it.each([
-      { state: "is empty or failed to load", row: "none" },
-      { state: "never shows, as in a hidden pane", row: "hidden" },
-    ] as const)("is heard again in a thread that $state", async ({ row }) => {
-      await using thread = await renderThread(row);
-      thread.viewport.awaitFirstView("first");
+    it("is heard at once in a thread without rows, which can show other things", async () => {
+      await using thread = await renderThread("none");
+      thread.viewport.awaitFirstView("first", false);
+      thread.send();
+      expect(thread.heard).not.toHaveBeenCalled();
+      // Well before the wait for a row would end by itself.
+      await vi.waitFor(() => expect(thread.viewport.hasBeenSeen()).toBe(true), { timeout: 500 });
+      thread.send();
+      expect(thread.heard).toHaveBeenCalledWith(gesture);
+    });
+
+    it("is heard again in a thread that never shows, as in a hidden pane", async () => {
+      await using thread = await renderThread("hidden");
+      thread.viewport.awaitFirstView("first", true);
       thread.send();
       expect(thread.heard).not.toHaveBeenCalled();
       await thread.sendUntilHeard();
@@ -225,7 +233,7 @@ describe("attachTimelineViewport", () => {
     it("is heard in a chat while the one beside it has not been seen", async () => {
       await using beside = await renderThread("shown");
       await using main = await renderThread("shown");
-      main.viewport.awaitFirstView("main");
+      main.viewport.awaitFirstView("main", true);
       beside.send();
       main.send();
       expect(beside.heard).toHaveBeenCalledWith(gesture);
@@ -253,7 +261,7 @@ describe("attachTimelineViewport", () => {
           touches: [new Touch({ identifier: 1, target: row, clientY })],
         }),
       );
-    viewport.awaitFirstView("first");
+    viewport.awaitFirstView("first", true);
     finger("touchstart", 100);
     finger("touchmove", 60);
     expect(onUserScrollUp).not.toHaveBeenCalled();

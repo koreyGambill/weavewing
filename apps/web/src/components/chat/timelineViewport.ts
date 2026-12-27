@@ -64,11 +64,14 @@ export interface TimelineViewport {
   readonly resetUserScrollIntent: () => void;
   /**
    * Another thread shows. A wheel or touch gesture that began before the reader could see it, such
-   * as trackpad momentum, was not meant for it and stays unheard until its first shown frame.
+   * as trackpad momentum, was not meant for it and stays unheard until its first shown frame. That
+   * is the first with a row, or, where none is expected, the first with whatever else it holds.
    */
-  readonly awaitFirstView: (thread: string) => void;
+  readonly awaitFirstView: (thread: string, expectsRows: boolean) => void;
   /** Whether the reader can have seen the thread, in whatever place, since `awaitFirstView`. */
   readonly hasBeenSeen: () => boolean;
+  /** Whether the reader holds the scrollbar, which reports its press but no movement. */
+  readonly scrollbarHeld: () => boolean;
   /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
@@ -86,7 +89,7 @@ const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,vide
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
-// A thread without rows or in a hidden pane never shows. Past this it hears everything again.
+// A thread in a hidden pane never shows. Past this it hears everything again.
 const FIRST_VIEW_MAX_FRAMES = 120;
 
 /**
@@ -106,6 +109,8 @@ export function attachTimelineViewport(
   let scrollbarIdleTimer: number | undefined;
   let upwardIntent = false;
   let scrollbarPointer: number | undefined;
+  // Unlike the intent above, no reset ends it: the reader still holds the scrollbar.
+  let heldScrollbarPointer: number | undefined;
   let touchY: number | undefined;
   const scrollPosition = () => ({ top: scrollNode.scrollTop, height: scrollNode.scrollHeight });
   const scrolledUp = createUpwardScrollDetector(scrollPosition());
@@ -138,7 +143,7 @@ export function attachTimelineViewport(
   let inputCountsFrom = 0;
   let viewFrame: number | undefined;
   let awaitedThread: string | undefined;
-  const awaitFirstView = (thread: string) => {
+  const awaitFirstView = (thread: string, expectsRows: boolean) => {
     if (thread === awaitedThread) return;
     awaitedThread = thread;
     if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
@@ -148,7 +153,8 @@ export function attachTimelineViewport(
       viewFrame = undefined;
       frames += 1;
       const row = scrollNode.querySelector("[data-timeline-row-id]");
-      if (!row?.checkVisibility({ opacityProperty: true }) && frames < FIRST_VIEW_MAX_FRAMES) {
+      const shown = !expectsRows || row?.checkVisibility({ opacityProperty: true }) === true;
+      if (!shown && frames < FIRST_VIEW_MAX_FRAMES) {
         viewFrame = requestAnimationFrame(look);
         return;
       }
@@ -196,11 +202,15 @@ export function attachTimelineViewport(
       scrollNode.getBoundingClientRect().right - event.clientX <=
         Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth);
     resetUserScrollIntent();
-    if (onScrollbar && event.button === 0) scrollbarPointer = event.pointerId;
+    if (onScrollbar && event.button === 0) {
+      scrollbarPointer = event.pointerId;
+      heldScrollbarPointer = event.pointerId;
+    }
     emit({ source: "pointer", onScrollbar });
   };
   const handlePointerEnd = (event: PointerEvent) => {
     if (scrollbarPointer === event.pointerId) scrollbarPointer = undefined;
+    if (heldScrollbarPointer === event.pointerId) heldScrollbarPointer = undefined;
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
@@ -315,6 +325,7 @@ export function attachTimelineViewport(
     },
     resetUserScrollIntent,
     awaitFirstView,
+    scrollbarHeld: () => heldScrollbarPointer !== undefined,
     hasBeenSeen: () => inputCountsFrom !== Number.POSITIVE_INFINITY,
     holdProgrammaticScroll: () => {
       resetUserScrollIntent();

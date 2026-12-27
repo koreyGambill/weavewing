@@ -1308,11 +1308,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (viewportRef.current?.hasBeenSeen() === false) unchosenPlaceRef.current = identity;
     setPositionedThreadKey(identity);
   });
+  const awaitFirstView = useStableCallback((identity: string) => {
+    // Without a placeholder, an empty thread is one whose messages are still loading.
+    viewportRef.current?.awaitFirstView(identity, rows.length > 0 || hideEmptyPlaceholder);
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the scroll node, which every thread here shares, that it shows another one
   useLayoutEffect(() => {
     unchosenPlaceRef.current = null;
-    viewportRef.current?.awaitFirstView(listIdentityKey);
-  }, [listIdentityKey]);
+    awaitFirstView(listIdentityKey);
+  }, [awaitFirstView, listIdentityKey]);
   const loadingRememberedRow = useRememberedRowHistory({
     identity: listIdentityKey,
     position:
@@ -1576,6 +1580,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () => rememberPosition(liveFollowEnabled && !anchoredEndSpace)?.remembered !== false,
   );
   const handleScroll = () => {
+    if (viewportRef.current?.scrollbarHeld() && viewportRef.current.hasBeenSeen()) {
+      unchosenPlaceRef.current = null;
+    }
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const place = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (place?.isAtEnd !== undefined && !citationPositioning) {
@@ -1900,7 +1907,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         )
       : null;
     viewportRef.current = viewport;
-    viewport?.awaitFirstView(listIdentityKey);
+    awaitFirstView(listIdentityKey);
     // Subscribed first, so a movement that ends a search is not taken for one after it.
     viewport?.subscribe(() => {
       unchosenPlaceRef.current = null;

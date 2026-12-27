@@ -72,7 +72,7 @@ import { parseMarkdownWithMath } from "@weave/shared/markdownMath";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
 import type { CitedHistory } from "./citationProcedure";
-import type { TimelineNavigation } from "./timelineViewport";
+import type { TimelineNavigation, TimelineViewport } from "./timelineViewport";
 import {
   readStoredTimelinePositions,
   readTimelinePosition,
@@ -2015,6 +2015,26 @@ describe("MessagesTimeline messages", () => {
     },
   );
 
+  it("remembers where a scrollbar held since before the first view was dragged to", async () => {
+    const press = (viewport: HTMLElement) => {
+      const { right, top } = viewport.getBoundingClientRect();
+      viewport.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: right - 2, clientY: top + 20 }),
+      );
+    };
+    await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900, {
+      onShow: press,
+    });
+    const { viewport } = thread;
+    await thread.painted.next(4);
+    viewport.scrollTop += 300;
+    const dragged = viewport.scrollTop;
+    await vi.waitFor(() =>
+      expect(readTimelinePosition(thread.key)).toMatchObject({ scrollOffset: dragged }),
+    );
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  });
+
   it("hears a scroll in a thread shorter than the window, also when it was empty first", async () => {
     setup();
     const base = baseProps();
@@ -2047,6 +2067,37 @@ describe("MessagesTimeline messages", () => {
     base.listRef.current!.getScrollableNode()!.dispatchEvent(begunBefore);
     expect(heard).not.toHaveBeenCalledWith("wheel");
     await scrollUntilHeard();
+  });
+
+  it.each([
+    { state: "holds other things but no messages", loading: false, hears: true },
+    { state: "is still loading its messages", loading: true, hears: false },
+  ])("a thread that $state hears a scroll at once: $hears", async ({ loading, hears }) => {
+    setup();
+    const base = baseProps();
+    let viewport: TimelineViewport | undefined;
+    const timeline = (thread: string, timelineEntries: Entry[]) => (
+      <MessagesTimeline
+        {...base}
+        routeThreadKey={thread}
+        timelineEntries={timelineEntries}
+        footer={<div style={{ height: 2000 }}>Queued messages</div>}
+        hideEmptyPlaceholder={loading}
+        onViewportAttach={(attached) => {
+          viewport = attached;
+          return () => {};
+        }}
+      />
+    );
+    await using screen = await renderElement(
+      timeline("environment-local:a", [message("Short", {}, "a")]),
+    );
+    await screen.rerender(timeline("environment-local:b", []));
+    for (let frame = 0; frame < 8; frame += 1) {
+      // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the rule counts frames, and without rows nothing else tells of one
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(viewport?.hasBeenSeen()).toBe(hears);
   });
 
   it("leaves a thread to a reader who scrolls while it is still finding its place", async () => {
