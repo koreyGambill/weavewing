@@ -57,6 +57,7 @@ import {
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { toastManager } from "../ui/toast";
@@ -71,7 +72,11 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
-import { isInSideChatPane } from "../../lib/sideChatPane";
+import {
+  isInSideChatPane,
+  messageBoxPaneKey,
+  RelatedThreadWorkspaceContext,
+} from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 /**
@@ -740,6 +745,8 @@ export function useComposerStash(input: {
   // dialog even when a focused widget (the model picker search) stops the key.
   const backgroundThread = use(BackgroundThreadContext);
   const isOutgoing = use(OutgoingConversationCheck);
+  const paneKey =
+    use(RelatedThreadWorkspaceContext) === null ? null : scopedThreadKey(routeThreadRef);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(
@@ -756,10 +763,13 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        when: (event) => !isOutgoing() && !isInSideChatPane(event.target),
+        when: (event) =>
+          !isOutgoing() &&
+          !isInSideChatPane(event.target) &&
+          messageBoxPaneKey(event.target) === paneKey,
       },
     );
-  }, [backgroundThread, handleStashShortcut, isOutgoing, readShortcutContext]);
+  }, [backgroundThread, handleStashShortcut, isOutgoing, paneKey, readShortcutContext]);
 
   return {
     stashQueue,

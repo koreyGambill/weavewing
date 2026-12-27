@@ -13,10 +13,12 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  isActiveChat,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  isActiveChat?: ShortcutInput["isActiveChat"];
 }) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -25,6 +27,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
+    ...(isActiveChat ? { isActiveChat } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
@@ -59,6 +62,25 @@ it("leaves the browser shortcut alone when dictation is off", async () => {
   await using _screen = await render(<Probe speech={speech} />);
   expect(press()).toBe(true);
   expect(speech.start).not.toHaveBeenCalled();
+});
+
+it("dictates into the active one of two chats", async () => {
+  const main = actions(true, "toggle");
+  const second = actions(true, "toggle");
+  let active = second;
+  await using _screen = await render(
+    <>
+      <Probe speech={main} isActiveChat={() => active === main} />
+      <Probe speech={second} isActiveChat={() => active === second} />
+    </>,
+  );
+  press();
+  expect(main.start).not.toHaveBeenCalled();
+  expect(second.start).toHaveBeenCalledOnce();
+  active = main;
+  press();
+  expect(main.start).toHaveBeenCalledOnce();
+  expect(second.start).toHaveBeenCalledOnce();
 });
 
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {

@@ -27,6 +27,30 @@ export function isInSideChatPane(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
 }
 
+const paneKeyOf = (pane: Element | null | undefined) =>
+  pane?.getAttribute("data-related-thread-pane") ?? null;
+
+/** The chat opened beside the main one that `target` lies in, or null for the main chat. */
+export function relatedPaneKeyOf(target: EventTarget | null): string | null {
+  return target instanceof Element ? paneKeyOf(target.closest("[data-related-thread-pane]")) : null;
+}
+
+/**
+ * The chat whose message box takes a key or paste from `target`: the one that holds the keyboard,
+ * else the one in the active tile. Null is the main chat.
+ */
+export function messageBoxPaneKey(target: EventTarget | null): string | null {
+  const paneKey = relatedPaneKeyOf(target);
+  if (paneKey !== null) return paneKey;
+  const tile = target instanceof Element ? target.closest("[data-tile-content]") : null;
+  if (tile !== null && tile !== target) return null;
+  return paneKeyOf(
+    (
+      tile ?? document.querySelector('[data-tile-content][data-focused="true"]:not([hidden])')
+    )?.querySelector("[data-related-thread-pane]"),
+  );
+}
+
 /**
  * Opens an embedded side chat's tool diffs in its parent's diff panel and runs its shell commands
  * in the parent's terminal drawer, since the embedded view hides its own. Other panel actions reach
