@@ -341,13 +341,15 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     // Notes still waiting or in flight are part of what the user means to queue.
     const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
-    if (
-      addQuestionResponseToComposer(threadRef, question, flushed, {
-        keepOpen: keep,
-        ref: original.id,
-      })
-    )
-      onQueued?.();
+    return addQuestionResponseToComposer(threadRef, question, flushed, {
+      keepOpen: keep,
+      ref: original.id,
+    });
+  };
+  // Only this moves the user on to the message box. A changed pick updates the message there and
+  // leaves the keyboard on the card, where the next Ctrl+Enter must send nothing.
+  const addToMessage = async () => {
+    if (await toComposer()) onQueued?.();
   };
   const removeFromComposer = () => {
     removeQuestionAnswerFromComposer(threadRef, question.id);
@@ -374,7 +376,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const closed = outcome !== null;
   const cardRef = useRef<HTMLElement>(null);
   const answerShortcut = useQuestionAnswerShortcut(cardRef, !closed, () => {
-    if (usable && !inComposer && responseKind !== null && blocked === null) void toComposer();
+    if (usable && !inComposer && responseKind !== null && blocked === null) void addToMessage();
   });
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const reopen = () => {
@@ -697,7 +699,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
                     : "contrast-outline"
                 }
                 disabled={!usable || (!inComposer && (responseKind === null || blocked !== null))}
-                onClick={() => (inComposer ? removeFromComposer() : void toComposer())}
+                onClick={() => (inComposer ? removeFromComposer() : void addToMessage())}
               >
                 {inComposer ? "Remove from message" : "Add to message"}
               </HelpButton>
