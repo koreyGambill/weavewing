@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, Text } from "react-native";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
@@ -54,7 +54,21 @@ export function HighlightedCodeBlock(props: {
     enabled: props.complete,
   });
   const fence = props.fence.toLowerCase();
+  const highlighted: ReactNode[] = [];
   let offset = 0;
+  for (const [lineIndex, line] of (lines ?? []).entries()) {
+    const separator = lineIndex > 0 ? "\n" : "";
+    offset += separator.length;
+    highlighted.push(separator);
+    for (const token of line) {
+      highlighted.push(
+        <Text key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </Text>,
+      );
+      offset += token.content.length;
+    }
+  }
   const text = (
     // Not selectable: as in the native block, a long-press opens the copy menu instead.
     <Text
@@ -65,22 +79,7 @@ export function HighlightedCodeBlock(props: {
         lineHeight: codeStyle.lineHeight,
       }}
     >
-      {lines?.flatMap((line, lineIndex) => {
-        const separator = lineIndex > 0 ? "\n" : "";
-        offset += separator.length;
-        return [
-          separator,
-          ...line.map((token) => {
-            const start = offset;
-            offset += token.content.length;
-            return (
-              <Text key={start} style={token.color ? { color: token.color } : undefined}>
-                {token.content}
-              </Text>
-            );
-          }),
-        ];
-      }) ?? code}
+      {lines === null ? code : highlighted}
     </Text>
   );
   // Inside the scroller: on iOS an ancestor JS responder disables a ScrollView's panning.

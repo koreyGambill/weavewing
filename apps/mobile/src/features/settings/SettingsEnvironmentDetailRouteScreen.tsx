@@ -175,6 +175,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     });
   }
 
+  const removeEnvironment = () =>
+    connections.onRemoveEnvironmentPress(environmentId, () => {
+      if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
+    });
+
   return (
     <SettingsScreen title={environment?.environmentLabel ?? "Environment"}>
       <ScreenScrollView
@@ -195,7 +200,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 expanded={connectionExpanded}
                 onToggle={() => setConnectionExpanded((value) => !value)}
                 onReconnect={connections.onReconnectEnvironment}
-                onRemove={connections.onRemoveEnvironmentPress}
+                onRemove={removeEnvironment}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
                 onUpdate={connections.onUpdateEnvironment}
               />
@@ -210,7 +215,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               onAddRoute={() =>
                 navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
               }
-              onRemoveEnvironment={connections.onRemoveEnvironmentPress}
+              onRemoveEnvironment={removeEnvironment}
             />
             <EnvironmentClientsSection
               environmentId={environmentId}

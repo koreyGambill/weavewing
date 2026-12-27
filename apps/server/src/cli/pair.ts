@@ -33,6 +33,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { isTestCopy } from "../environment/ServerEnvironmentLabel.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -218,6 +219,7 @@ const formatPairOutput = (input: {
   readonly appUrl: string | undefined;
   readonly token: string;
   readonly expiresAt: DateTime.Utc;
+  readonly testCopy: boolean;
   readonly notes: ReadonlyArray<string>;
 }): string =>
   [
@@ -638,6 +640,7 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
           : undefined,
       token: issued.credential,
       expiresAt: issued.expiresAt,
+      testCopy: yield* isTestCopy(config.stateDir),
       notes,
     }),
   );

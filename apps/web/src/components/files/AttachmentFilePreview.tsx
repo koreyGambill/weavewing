@@ -170,23 +170,23 @@ export function AttachmentFilePreview(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
-    let cancelled = false;
+    const request = { cancelled: false };
     // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
     setRemoteUrl(null);
     setError(null);
     void refresh()
       .then((url) => {
-        if (cancelled) return;
+        if (request.cancelled) return;
         if (!url) throw new Error("Reconnect to the environment and try again.");
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
       })
       .catch((cause: unknown) => {
-        if (!cancelled)
+        if (!request.cancelled)
           setError(cause instanceof Error ? cause.message : "The attachment is unavailable.");
       });
     return () => {
-      cancelled = true;
+      request.cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);

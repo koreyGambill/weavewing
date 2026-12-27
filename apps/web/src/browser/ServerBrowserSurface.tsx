@@ -323,10 +323,12 @@ export function ServerBrowserSurface(props: {
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
     if (!element) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let capTimer: ReturnType<typeof setTimeout> | null = null;
+    const timers: {
+      resize: ReturnType<typeof setTimeout> | null;
+      cap: ReturnType<typeof setTimeout> | null;
+    } = { resize: null, cap: null };
     const growCap = () => {
-      capTimer = null;
+      timers.cap = null;
       const size = sizeRef.current;
       if (!size) return;
       const ratio = window.devicePixelRatio || 1;
@@ -342,7 +344,7 @@ export function ServerBrowserSurface(props: {
       );
     };
     const measure = () => {
-      timer = null;
+      timers.resize = null;
       const rect = element.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
@@ -351,17 +353,17 @@ export function ServerBrowserSurface(props: {
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
       // Growing the cap reconnects the stream; wait until resizing settles.
-      if (capTimer !== null) clearTimeout(capTimer);
-      capTimer = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
+      if (timers.cap !== null) clearTimeout(timers.cap);
+      timers.cap = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
     };
     const stopObserving = observeResize(element, () => {
-      if (timer !== null) return;
-      timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
+      if (timers.resize !== null) return;
+      timers.resize = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
     });
     return () => {
       stopObserving();
-      if (timer !== null) clearTimeout(timer);
-      if (capTimer !== null) clearTimeout(capTimer);
+      if (timers.resize !== null) clearTimeout(timers.resize);
+      if (timers.cap !== null) clearTimeout(timers.cap);
     };
   }, [followSize]);
 
@@ -369,7 +371,7 @@ export function ServerBrowserSurface(props: {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const accessRefresh: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
@@ -439,7 +441,7 @@ export function ServerBrowserSurface(props: {
             setAccessDenied(true);
             return;
           }
-          refreshTimer = setTimeout(
+          accessRefresh.timer = setTimeout(
             () => refreshPreviewStreamAccess(environmentId),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
           );
@@ -449,7 +451,7 @@ export function ServerBrowserSurface(props: {
     clientRef.current = client;
     return () => {
       painter.stop();
-      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      if (accessRefresh.timer !== null) clearTimeout(accessRefresh.timer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;

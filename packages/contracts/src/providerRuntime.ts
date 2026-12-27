@@ -68,6 +68,9 @@ const TurnTokenUsageCommonFields = {
   otherUsage: Schema.optional(
     Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
   ),
+  // `otherUsage` and the cost are this turn's own. Without it, a turn that resumed a Claude session
+  // may hold all that the session had used before.
+  otherUsageIsOwn: Schema.optional(Schema.Literal(true)),
   // The provider's own list-price figure for all of the turn's model work, `otherUsage` included.
   reportedCostUsd: Schema.optional(
     Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),

@@ -79,14 +79,16 @@ function PdfPage(props: {
   const { document: pdf, index, paintWidth, onSize, onError } = props;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
-    let cancelled = false;
-    let paint: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | undefined;
-    let layer: TextLayer | undefined;
-    let loadedPage: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined;
+    const rendering: {
+      cancelled: boolean;
+      paint?: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]>;
+      layer?: TextLayer;
+      loadedPage?: Awaited<ReturnType<PDFDocumentProxy["getPage"]>>;
+    } = { cancelled: false };
     void (async () => {
       const page = await pdf.getPage(index + 1);
-      loadedPage = page;
-      if (cancelled || !canvas.current || !text.current) {
+      rendering.loadedPage = page;
+      if (rendering.cancelled || !canvas.current || !text.current) {
         page.cleanup();
         return;
       }
@@ -102,7 +104,7 @@ function PdfPage(props: {
       const buffer = document.createElement("canvas");
       buffer.width = Math.ceil(viewport.width * ratio);
       buffer.height = Math.ceil(viewport.height * ratio);
-      paint = page.render({
+      rendering.paint = page.render({
         canvas: buffer,
         viewport,
         transform: [ratio, 0, 0, ratio, 0, 0],
@@ -110,7 +112,7 @@ function PdfPage(props: {
       });
       text.current.replaceChildren();
       text.current.style.setProperty("--pdf-painted-scale", String(viewport.scale));
-      layer = new TextLayer({
+      rendering.layer = new TextLayer({
         container: text.current,
         viewport,
         textContentSource: page.streamTextContent(),
@@ -135,29 +137,31 @@ function PdfPage(props: {
           if (target !== null && target >= 0 && target < pdf.numPages)
             found.push({ box, page: target });
         }
-        if (!cancelled) setLinks(found);
+        if (!rendering.cancelled) setLinks(found);
       });
       // A page whose annotations cannot be read still renders, without links.
       const linkedOrNone = linked.catch(() => undefined);
-      const shown = paint.promise.then(() => {
+      const shown = rendering.paint.promise.then(() => {
         const visible = canvas.current;
-        if (cancelled || !visible) return;
+        if (rendering.cancelled || !visible) return;
         visible.width = buffer.width;
         visible.height = buffer.height;
         visible.getContext("2d", { alpha: false })?.drawImage(buffer, 0, 0);
         buffer.width = 0;
       });
-      await Promise.all([shown, layer.render(), linkedOrNone]);
+      await Promise.all([shown, rendering.layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
-      if (!cancelled)
+      if (!rendering.cancelled)
         onError(cause instanceof Error ? cause.message : "This PDF page could not render.");
     });
     return () => {
-      cancelled = true;
-      paint?.cancel();
-      layer?.cancel();
+      rendering.cancelled = true;
+      rendering.paint?.cancel();
+      rendering.layer?.cancel();
       // Release operator lists when virtual pages leave the viewport.
-      void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
+      void Promise.allSettled([rendering.paint?.promise]).then(() =>
+        rendering.loadedPage?.cleanup(),
+      );
     };
   }, [pdf, index, paintWidth, onSize, onError]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
@@ -298,12 +302,11 @@ export default function PdfViewer(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Own the PDF fetch, load timeout, and pdf.js document task across source changes, retries, and unmounts.
   useEffect(() => {
     const controller = new AbortController();
-    let disposed = false;
-    let task: ReturnType<typeof openPdf> | undefined;
+    const loading: { disposed: boolean; task?: ReturnType<typeof openPdf> } = { disposed: false };
     const timeout = setTimeout(() => {
       setError("This PDF took too long to load. Try again.");
       controller.abort();
-      void task?.destroy();
+      void loading.task?.destroy();
     }, 30_000);
     void readBoundedDocument(
       src,
@@ -314,8 +317,8 @@ export default function PdfViewer(props: {
       .then(async (bytes) => {
         controller.signal.throwIfAborted();
         setRetrying(false);
-        task = openPdf(bytes);
-        const document = await task.promise;
+        loading.task = openPdf(bytes);
+        const document = await loading.task.promise;
         if (document.numPages > MAX_PAGES)
           throw new Error("Preview limited to 2,000 pages. Save this PDF to read it in full.");
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
@@ -338,25 +341,26 @@ export default function PdfViewer(props: {
         setPdf(document);
       })
       .catch((cause: unknown) => {
-        if (!disposed && !controller.signal.aborted)
+        if (!loading.disposed && !controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "Unable to open PDF.");
       })
       .finally(() => clearTimeout(timeout));
     return () => {
-      disposed = true;
+      loading.disposed = true;
       controller.abort();
       clearTimeout(timeout);
-      void task?.destroy();
+      void loading.task?.destroy();
     };
   }, [src, revision, initialPage, savedPosition]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Measure the PDF viewport before paint and observe resizes for fit-width sizing and visible-page selection.
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    let width = node.clientWidth;
-    let paintTimer: ReturnType<typeof setTimeout> | undefined;
-    setViewport({ width, height: node.clientHeight });
-    setPaintViewportWidth(width);
+    const resize: { width: number; paintTimer?: ReturnType<typeof setTimeout> } = {
+      width: node.clientWidth,
+    };
+    setViewport({ width: resize.width, height: node.clientHeight });
+    setPaintViewportWidth(resize.width);
 
     const disconnect = observeResize(node, () => {
       const nextWidth = node.clientWidth;
@@ -366,15 +370,15 @@ export default function PdfViewer(props: {
           ? previous
           : { width: nextWidth, height },
       );
-      if (nextWidth === width) return;
-      width = nextWidth;
+      if (nextWidth === resize.width) return;
+      resize.width = nextWidth;
       // Keep the current bitmap scaled during a drag. Rasterize at the final size.
-      clearTimeout(paintTimer);
-      paintTimer = setTimeout(() => setPaintViewportWidth(nextWidth), RESIZE_PAINT_DELAY_MS);
+      clearTimeout(resize.paintTimer);
+      resize.paintTimer = setTimeout(() => setPaintViewportWidth(nextWidth), RESIZE_PAINT_DELAY_MS);
     });
 
     return () => {
-      clearTimeout(paintTimer);
+      clearTimeout(resize.paintTimer);
       disconnect();
     };
   }, []);

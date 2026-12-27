@@ -29,8 +29,7 @@ export default function ProviderAuthTerminal({
     written.current = offset;
   }, [surface, output, offset]);
   const mountSurface = (element: HTMLDivElement) => {
-    let disposed = false;
-    let created: GhosttyTerminalSurface | null = null;
+    const mount = { disposed: false, created: null as GhosttyTerminalSurface | null };
     void GhosttyTerminalSurface.create(element, {
       theme: terminalThemeFromApp(element),
       font: { size: 13 },
@@ -48,18 +47,18 @@ export default function ProviderAuthTerminal({
       },
     })
       .then((terminal) => {
-        if (disposed) {
+        if (mount.disposed) {
           terminal.dispose();
           return;
         }
-        created = terminal;
+        mount.created = terminal;
         written.current = 0;
         setSurface(terminal);
       })
       .catch(() => setError("Could not load the sign-in terminal. Cancel and retry sign-in."));
     return () => {
-      disposed = true;
-      created?.dispose();
+      mount.disposed = true;
+      mount.created?.dispose();
       setSurface(null);
     };
   };

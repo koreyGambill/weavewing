@@ -29,11 +29,11 @@ export function useComposerMultilinePrompt(): readonly [
     if (!body) return;
     // Measuring reads layout, so one measurement per frame runs after all of the frame's DOM
     // writes instead of forcing a layout after each mutation.
-    let frame: number | null = null;
+    const scheduled: { frame: number | null } = { frame: null };
     const measure = () => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
+      if (scheduled.frame !== null) return;
+      scheduled.frame = requestAnimationFrame(() => {
+        scheduled.frame = null;
         const next = measureComposerMultilinePrompt(body);
         if (next !== null) setIsMultiline(next);
       });
@@ -44,7 +44,7 @@ export function useComposerMultilinePrompt(): readonly [
     const mutationObserver = new MutationObserver(measure);
     mutationObserver.observe(body, { childList: true, characterData: true, subtree: true });
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
       stopObserving();
       mutationObserver.disconnect();
     };

@@ -683,12 +683,15 @@ export const threadQuestionAnswerable = (
 /** A question's card label: its id, and "Task" for work only the user can do. */
 export const threadQuestionRefLabel = (question: Pick<ThreadQuestion, "id" | "kind">): string =>
   question.kind === "task" ? `${question.id} · Task` : question.id;
-/** A question's short title: its prompt's first eight words, at most 80 characters. */
-export const threadQuestionTitle = (prompt: string): string => {
+const shortTitle = (prompt: string, words: number, characters: number): string => {
   const normalized = prompt.replace(/\s+/g, " ").trim();
-  const title = normalized.split(" ").slice(0, 8).join(" ").slice(0, 80);
+  const title = normalized.split(" ").slice(0, words).join(" ").slice(0, characters);
   return title.length < normalized.length ? `${title}…` : title;
 };
+/** A question's short title: its prompt's first eight words, at most 80 characters. */
+export const threadQuestionTitle = (prompt: string): string => shortTitle(prompt, 8, 80);
+/** A question as lists of waiting items name it, long enough to read it without opening it. */
+export const threadQuestionListTitle = (prompt: string): string => shortTitle(prompt, 20, 120);
 /**
  * A design group with its current choices, in the order the agent asked them; undefined if
  * unknown. A replaced choice leaves the group: `question_ask` with `replaces` asks a plain

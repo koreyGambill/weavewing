@@ -1399,6 +1399,12 @@ it.effect("record reads find the messages with context and the attempts of some 
       messages.map((message) => message.id),
       ["answer"],
     );
+    const countSince = (time: DateTime.Utc) =>
+      store
+        .getThreadRecords(threadId, ["messages"], { messagesSince: DateTime.formatIso(time) })
+        .pipe(Effect.map((records) => records.messages.length));
+    assert.equal(yield* countSince(now), 2);
+    assert.equal(yield* countSince(DateTime.add(now, { seconds: 1 })), 0);
 
     const runIds = [RunId.make("run:first"), RunId.make("run:second")];
     for (const runId of runIds) {
@@ -1430,6 +1436,46 @@ it.effect("record reads find the messages with context and the attempts of some 
         .pipe(Effect.map(({ attempts }) => attempts.map((attempt) => attempt.id)));
     assert.deepEqual(yield* attemptsOf([runIds[1]!]), [RunAttemptId.make("attempt:run:second")]);
     assert.deepEqual(yield* attemptsOf([]), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("run outlines say what the whole runs say", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("outlines");
+    const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("outlines:merged"),
+      type: "run.created",
+      threadId,
+      driver,
+      occurredAt: now,
+      payload: {
+        ...runs[0]!,
+        id: RunId.make("run:outlines:merged"),
+        ordinal: 2,
+        status: "completed",
+        completedAt: now,
+        inputMessageIds: [MessageId.make("first"), MessageId.make("second")],
+        mergedIntoRunId: runs[0]!.id,
+      },
+    });
+    const whole = yield* store.getThreadRecords(threadId, ["runs"]);
+    assert.lengthOf(whole.runs, 2);
+    assert.deepEqual(
+      yield* store.getRunOutlines(threadId),
+      whole.runs.map((run) => ({
+        id: run.id,
+        ordinal: run.ordinal,
+        status: run.status,
+        completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+        userMessageId: run.userMessageId,
+        ...(run.inputMessageIds === undefined ? {} : { inputMessageIds: run.inputMessageIds }),
+        ...(run.mergedIntoRunId === undefined ? {} : { mergedIntoRunId: run.mergedIntoRunId }),
+      })),
+    );
+    assert.deepEqual(yield* store.getRunOutlines(ThreadId.make("missing")), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4657,8 +4703,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           ],
         };
+        const contextUsageAtEnd = {
+          usedTokens: 18_000,
+          maxTokens: 20_000,
+          updatedAt: "2026-08-29T12:00:01.500Z",
+        };
         for (const [index, payload] of [
-          { ...providerTurn, status: "completed" as const, completedAt: now, contextBreakdown },
+          {
+            ...providerTurn,
+            status: "completed" as const,
+            completedAt: now,
+            contextBreakdown,
+            contextUsageAtEnd,
+          },
           { ...providerTurn, status: "completed" as const, completedAt: now },
         ].entries()) {
           yield* projectionStore.apply({
@@ -4673,6 +4730,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         const measured = yield* projectionStore.getThreadProjection(threadId);
         assert.deepEqual(measured.providerTurns[0]?.contextBreakdown, contextBreakdown);
+        assert.deepEqual(measured.providerTurns[0]?.contextUsageAtEnd, contextUsageAtEnd);
+        assert.deepEqual(
+          measured.providerTurns[0]?.tokenUsage,
+          replaced.providerTurns[0]?.tokenUsage,
+        );
 
         // A turn whose first report carried no input count never takes a later report's.
         const unmeasuredTurn = {
@@ -8248,7 +8310,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isDefined(threadQuery);
       const plan = yield* planOf(threadQuery);
       const stopRequestLookups = plan.filter((detail) => detail.startsWith("SEARCH stop_request "));
-      assert.lengthOf(stopRequestLookups, 2);
+      assert.lengthOf(stopRequestLookups, 3);
       for (const lookup of stopRequestLookups) {
         assert.include(lookup, "orchestration_v2_projection_turn_items_stop_request_idx");
       }

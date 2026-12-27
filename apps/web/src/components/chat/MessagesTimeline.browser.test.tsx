@@ -4511,6 +4511,64 @@ describe("question cards of a turn", () => {
     }
   });
 
+  it.each(["message", "question"])(
+    "holds a %s it jumped to while a row above it grows, until the reader scrolls",
+    async (kind) => {
+      setup({ questions: [askedQuestion] });
+      const props = baseProps();
+      const filler = (prefix: string, count: number) =>
+        Array.from({ length: count }, (_, index) =>
+          message(`${prefix} ${index}`, {}, `${prefix}-${index}`),
+        );
+      const [asked] = entries("").filter((entry) => entry.kind === "thread-questions");
+      const target =
+        kind === "message" ? message("the cited answer", { role: "assistant" }, "cited") : asked!;
+      const rowId = kind === "message" ? "entry-cited" : "questions-q1";
+      await using screen = await renderElement(
+        <MessagesTimeline
+          {...props}
+          // The chat stops following the end as soon as a jump starts.
+          liveFollowEnabled={false}
+          timelineEntries={[...filler("before", 30), target, ...filler("after", 2)]}
+          {...(kind === "message"
+            ? { citationRequest: CITATION_REQUEST, citationHistory: { _tag: "found" as const } }
+            : {})}
+        />,
+      );
+      const row = (id: string) =>
+        screen.container.querySelector<HTMLElement>(`[data-timeline-row-id="${id}"]`);
+      const top = () => Math.round(row(rowId)?.getBoundingClientRect().top ?? Number.NaN);
+      const list = props.listRef.current!;
+      const viewportTop = list.getScrollableNode()!.getBoundingClientRect().top;
+      if (kind === "question") revealQuestionInChat(props.routeThreadKey, askedQuestion.id);
+      const viewportBottom = viewportTop + list.getScrollableNode()!.clientHeight;
+      // Too near the end to reach the top of the viewport, so rows above it stay in view.
+      let landed = Number.NaN;
+      await vi.waitFor(() => {
+        const previous = landed;
+        landed = top();
+        expect(landed).toBe(previous);
+        expect(landed).toBeLessThan(viewportBottom);
+        const bottom = row("entry-before-29")?.getBoundingClientRect().bottom;
+        expect(bottom).toBeGreaterThan(viewportTop);
+      });
+      const above = row("entry-before-29")!;
+
+      const height = above.offsetHeight;
+      above.style.minHeight = `${height + 500}px`;
+      const measured = () =>
+        list.getState().sizeAtIndex(list.getState().indexByKey("entry-before-29")!);
+      await vi.waitFor(() => expect(measured()).toBeGreaterThan(500));
+      await vi.waitFor(() => expect(Math.abs(top() - landed)).toBeLessThanOrEqual(1));
+
+      // The reader's own scroll lets go.
+      const scroller = list.getScrollableNode()!;
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true }));
+      scroller.scrollTop -= 60;
+      await vi.waitFor(() => expect(top() - landed).toBeGreaterThan(50));
+    },
+  );
+
   it("keeps submitted corrections on the original card across separate timeline calls", async () => {
     const submitted = (notes: string) => ({
       chosenOptionIds: ["local"],

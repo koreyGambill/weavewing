@@ -77,6 +77,9 @@ export interface EnvironmentThreadStructure {
   readonly projection: ThreadStructure;
 }
 
+/** `other` covers an agent's stop and records that do not say who asked. */
+export type RunCutShortBy = "user" | "restart" | "other";
+
 export interface ThreadRunSummary {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
@@ -95,6 +98,8 @@ export interface ThreadRunSummary {
    * instead of "Thinking".
    */
   readonly providerStartingLabel?: string;
+  /** Who or what ended the run before it finished. Set only on a run that was cut short. */
+  readonly cutShortBy?: RunCutShortBy;
   readonly sourcePlanRef?: {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
@@ -174,6 +179,7 @@ export interface EnvironmentThreadShell {
   readonly latestRun: ThreadRunSummary | null;
   readonly latestRunReactionOnly?: boolean;
   readonly latestRunStoppedByUserAt?: string;
+  readonly latestRunHelpersStoppedByUserAt?: string;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   /** Threads the blocked run waits on, when it names them. */
@@ -377,6 +383,9 @@ export function presentThreadShell(
     ...(thread.latestRunStoppedByUserAt === undefined
       ? {}
       : { latestRunStoppedByUserAt: iso(thread.latestRunStoppedByUserAt) }),
+    ...(thread.latestRunHelpersStoppedByUserAt === undefined
+      ? {}
+      : { latestRunHelpersStoppedByUserAt: iso(thread.latestRunHelpersStoppedByUserAt) }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),

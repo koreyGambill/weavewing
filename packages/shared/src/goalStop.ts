@@ -41,6 +41,7 @@ export function goalStoppedAt(
 
 /**
  * When the user stopped the arc's lead, while nobody in the arc has gone on since; null otherwise.
+ * A stop on the lead's thread that cut only its helpers counts as one of the lead.
  * Nobody records which goal a lead works on, so its stop shows on the arc and on none of its goals.
  */
 export function arcStoppedAt(

@@ -791,3 +791,54 @@ it("names the post and the channel in their delete confirmations", async () => {
   await act(async () => root.unmount());
   registry.dispose();
 });
+
+it("says why messages wait, lets the thread go on and opens the one without a folder", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const onThread = vi.fn();
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (shown: Channel, canManage: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={shown}
+            environmentId={environmentId}
+            canManage={canManage}
+            onThread={onThread}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const press = (label: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent === label)
+        ?.click(),
+    );
+  const waiting = { ...channel, listenerPausedAfter: 10, listenerWithoutFolder: "front-desk" };
+  await render(waiting, true);
+  expect(container.textContent).toContain("paused after 10 messages without you.");
+  expect(container.textContent).not.toContain("desktop app");
+  expect(container.textContent).toContain("because its folder could not be set up.");
+  await press("Let it go on");
+  expect(updateFeed).toHaveBeenCalledWith(environmentId, {
+    type: "channel.resume-listener",
+    channelId: channel.id,
+  });
+  await press("Open thread");
+  expect(onThread).toHaveBeenCalledWith({
+    environmentId,
+    threadId: ThreadId.make("front-desk"),
+  });
+  await render(waiting, false);
+  expect(container.textContent).toContain("You can let it go on in the desktop app.");
+  expect(container.textContent).not.toContain("Let it go on");
+  expect(container.textContent).toContain("Open thread");
+  await render(channel, true);
+  expect(container.textContent).not.toContain("paused after");
+  expect(container.textContent).not.toContain("Messages wait.");
+  await act(async () => root.unmount());
+  registry.dispose();
+});

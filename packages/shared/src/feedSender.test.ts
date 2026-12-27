@@ -24,6 +24,9 @@ it.each([
 
 it("shows other names on one line, and this machine's own as they are", () => {
   expect(named("weave", "here")).toBe("weave");
+  expect(named("weave thread cli", "here")).toBe("A script on this computer");
+  // Only a post from here is known to come from the command line.
+  expect(named("weave thread cli", "outside")).toBe("weave thread cli");
   expect(named("Backup reporter")).toBe("Backup reporter");
   expect(named("Weaver")).toBe("Weaver");
   expect(named("Backup\n\u202ereporter", "outside")).toBe("Backup reporter");

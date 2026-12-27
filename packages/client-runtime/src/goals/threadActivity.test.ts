@@ -44,9 +44,10 @@ function shell(
     ...extra,
   } as unknown as EnvironmentThreadShell;
 }
-const under = (parent: string, id: string, status: string | null) =>
+const under = (parent: string, id: string, status: string | null, extra = {}) =>
   shell(id, status, {
     lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    ...extra,
   });
 const key = (id: string, environmentId = home) =>
   scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
@@ -194,6 +195,20 @@ describe("what an arc asks for", () => {
     });
     const stopOf = (...threads: EnvironmentThreadShell[]) => asks(projection, threads).stop;
     expect(stopOf(lead)).toEqual({ text: "Stopped by you", at: stoppedAt });
+    // Its turn had ended by itself; the stop cut a helper, which no list has to hold.
+    const resting = shell("lead", "completed", {
+      latestRun: { status: "completed", completedAt: "2026-01-02T09:55:00.000Z" },
+      latestRunHelpersStoppedByUserAt: stoppedAt,
+    });
+    expect(stopOf(resting)).toEqual({ text: "Stopped by you", at: stoppedAt });
+    expect(stopOf(resting, under("lead", "helper", "running"))).toBeNull();
+    // A helper stopped on its own thread is no stop of the arc.
+    const helper = under("lead", "helper", "interrupted", {
+      latestRun: { status: "interrupted", completedAt: "2026-01-02T10:00:02.000Z" },
+      latestRunStoppedByUserAt: stoppedAt,
+    });
+    const { latestRunHelpersStoppedByUserAt: _, ...untouched } = resting;
+    expect(stopOf(untouched as EnvironmentThreadShell, helper)).toBeNull();
     expect(stopOf(shell("lead", "running"))).toBeNull();
     expect(stopOf(lead, under("lead", "helper", "running"))).toBeNull();
     const reported = { ...projection.groups[1]!, reportedAt: "2026-01-02T10:05:00.000Z" };

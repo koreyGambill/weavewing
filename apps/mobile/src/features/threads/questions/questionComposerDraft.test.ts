@@ -15,6 +15,7 @@ import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-it
 import { describe, expect, it } from "vite-plus/test";
 
 import { referencedComposerContext } from "../../../lib/composerContext";
+import { leftOutAnswers } from "./leftOutAnswers";
 import {
   composerQuestionChipId,
   composerQuestionRecords,
@@ -41,6 +42,30 @@ const question = (overrides: Partial<ThreadQuestion> = {}): ThreadQuestion => ({
 
 const answerOf = (overrides: Partial<ThreadQuestion> = {}) =>
   threadQuestionAnswerRecord("thread-1", question(overrides))!;
+
+it("offers only unchanged answers left out of an acknowledged message", () => {
+  const left = answerOf();
+  const queued = answerOf({ id: "Q2" });
+  const carried = answerOf({ id: "Q3" });
+  const edited = answerOf({ id: "Q4" });
+  const newPick = answerOf({ id: "Q5" });
+  const input = {
+    threadId: "thread-1",
+    submitted: true,
+    atSend: [left, queued, carried, edited],
+    current: [left, queued, carried, { ...edited, note: "Changed" }, newPick],
+    pendingContexts: [{ version: 1 as const, records: [queued] }],
+    deliveredContexts: [{ version: 1 as const, records: [carried] }],
+  };
+  expect(leftOutAnswers(input)).toEqual([left]);
+  expect(leftOutAnswers({ ...input, submitted: false })).toEqual([]);
+  expect(
+    leftOutAnswers({
+      ...input,
+      pendingContexts: [...input.pendingContexts, { version: 1, records: [left] }],
+    }),
+  ).toEqual([]);
+});
 
 const mention: ComposerContextRecord = {
   version: 1,
@@ -73,6 +98,18 @@ describe("withComposerQuestionRecords", () => {
     expect(next.text).toBe(first.text);
     expect(composerQuestionRecords(next.context)).toEqual([newer]);
     expect(composerQuestionRecords(next.context)[0]?.choice).toBe("Redis");
+  });
+
+  it("relabels a staged correction in the message without moving its reference", () => {
+    const record = answerOf({ id: "Q2" });
+    const renamed = { ...record, label: "Q1: Which database should the cache use?" };
+    const draft = {
+      text: `Before ${formatComposerContextReference(record)} after`,
+      context: { version: 1 as const, records: [record] },
+    };
+    const next = withComposerQuestionRecords(draft, [renamed])!;
+    expect(next.text).toBe(`Before ${formatComposerContextReference(renamed)} after`);
+    expect(composerQuestionChipId(next.text, next.context)).toBe("Q2");
   });
 
   it("removes a record's reference and the space beside it", () => {

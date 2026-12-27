@@ -300,6 +300,13 @@ it("acknowledges the override and keeps every change in Context's Overrides Hist
   const block = page.getByRole("region", { name: "Override changes by agents" });
   await expect.element(block.getByText("Agent applied override")).toBeVisible();
 
+  // Its title and end stand once, and both answers side by side.
+  expect(block.getByText(before.label, { exact: true }).elements()).toHaveLength(1);
+  expect(block.getByText("Ends", { exact: true }).elements()).toHaveLength(1);
+  const top = (name: string) =>
+    block.getByRole("button", { name, exact: true }).element().getBoundingClientRect().top;
+  expect(top("Acknowledge")).toBe(top("Undo"));
+
   await block.getByRole("button", { name: "Acknowledge" }).click();
   await expect.element(block).not.toBeInTheDocument();
   expect(

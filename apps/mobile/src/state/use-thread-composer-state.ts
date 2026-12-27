@@ -39,6 +39,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ArtifactAnswerContextRecord,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -53,6 +54,7 @@ import {
   type CodexFeedbackSubmission,
 } from "@weave/client-runtime/state/threads";
 import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
+import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import {
@@ -94,6 +96,7 @@ import {
   clearComposerDraft,
   clearComposerDraftContent,
   composerContextImportsAtom,
+  composerDraftsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
   isSideChatRefreshArmed,
@@ -153,7 +156,12 @@ import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-t
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useThreadQuestionsWorkspace } from "./thread-questions";
-import { settleComposerQuestionAnswers } from "../features/threads/questions/questionComposer";
+import {
+  addQuestionRecordsToComposer,
+  settleComposerQuestionAnswers,
+} from "../features/threads/questions/questionComposer";
+import { leftOutAnswers } from "../features/threads/questions/leftOutAnswers";
+import { designGroupAnswerRecords } from "../features/threads/questions/questionCard.logic";
 import { questionDraft } from "../features/threads/questions/questionDrafts";
 import {
   saveDiscussedNotes,
@@ -292,6 +300,11 @@ export function useThreadComposerState(input: {
     ? { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id }
     : null;
   const { workspace: questionWorkspace } = useThreadQuestionsWorkspace(questionThreadRef);
+  const [answerSubmission, setAnswerSubmission] = useState<{
+    readonly threadKey: string;
+    readonly messageId: MessageId;
+    readonly drafts: readonly ArtifactAnswerContextRecord[];
+  } | null>(null);
   /**
    * Saves the notes of discussed cards still waiting to save, so the server compares the note the
    * message cites with the draft it holds. A failed save still sends; its note stays on the card.
@@ -336,6 +349,57 @@ export function useThreadComposerState(input: {
     }));
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
+  const questionComposerContext = useAtomValue(composerDraftsAtom, (drafts) =>
+    selectedThreadKey === null ? undefined : drafts[selectedThreadKey]?.context,
+  );
+  const acceptedMessages = acknowledgedMessages.filter(
+    (entry) => scopedThreadKey(entry.environmentId, entry.threadId) === selectedThreadKey,
+  );
+  const omittedAnswers =
+    questionThreadRef === null ||
+    answerSubmission === null ||
+    answerSubmission.threadKey !== selectedThreadKey
+      ? []
+      : leftOutAnswers({
+          threadId: questionThreadRef.threadId,
+          submitted:
+            acceptedMessages.some((message) => message.messageId === answerSubmission.messageId) ||
+            selectedThreadMessages?.some((message) => message.id === answerSubmission.messageId) ===
+              true,
+          atSend: answerSubmission.drafts,
+          current:
+            draftedAnswersForComposer(questionThreadRef.threadId, questionWorkspace ?? null, {
+              saved: null,
+            }) ?? [],
+          pendingContexts: [
+            questionComposerContext,
+            selectedThreadMessages?.find((message) => message.id === answerSubmission.messageId)
+              ?.context,
+            ...selectedThreadQueuedMessages.map((message) => message.context),
+            ...acceptedMessages.map((message) => message.context),
+          ],
+          deliveredContexts: (selectedThreadMessages ?? []).map((message) => message.context),
+        });
+  const addOmittedAnswers = async () => {
+    if (questionThreadRef === null || questionWorkspace == null || omittedAnswers.length === 0)
+      return;
+    const questionIds = omittedAnswers.map((answer) => answer.questionId);
+    const flushed = await Promise.all(
+      questionIds.map((id) => questionDraft(questionThreadRef, id).flush()),
+    );
+    const records = designGroupAnswerRecords({
+      threadId: questionThreadRef.threadId,
+      workspace: questionWorkspace,
+      questionIds,
+      flushed,
+      discussing: new Set(),
+    });
+    if (records === null) {
+      Dialog.alert("An answer did not save", "Try again once the connection is back.");
+    } else {
+      addQuestionRecordsToComposer(questionThreadRef, records);
+    }
+  };
   const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
   const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
   const selectedThreadSequence = useAtomValue(
@@ -1092,6 +1156,12 @@ export function useThreadComposerState(input: {
     }
     onWillEnqueue?.();
     clearRenderedThreadComposerError(threadKey, renderedComposerError);
+    setAnswerSubmission({
+      threadKey,
+      messageId,
+      drafts:
+        draftedAnswersForComposer(thread.id, questionWorkspace ?? null, { saved: null }) ?? [],
+    });
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
@@ -1244,6 +1314,8 @@ export function useThreadComposerState(input: {
     onNativePasteText,
     onRemoveDraftImage,
     onSendMessage,
+    omittedAnswerCount: omittedAnswers.length,
+    addOmittedAnswers,
     sideChatUnavailableReason,
   };
 }

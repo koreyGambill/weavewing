@@ -4286,6 +4286,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readonly cache_read_input_tokens: number;
     };
     readonly modelUsage?: SDKResultMessage["modelUsage"];
+    readonly resultIndex?: number;
   }) =>
     claudeSdkFrame({
       type: "result",
@@ -4308,6 +4309,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(input.resultIndex === undefined ? {} : { result_index: input.resultIndex }),
       ...(input.errors === undefined ? {} : { errors: input.errors }),
       ...(input.apiErrorStatus === undefined ? {} : { api_error_status: input.apiErrorStatus }),
       ...(input.terminalReason === null
@@ -5711,6 +5713,164 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
     );
   });
+
+  it.effect("charges a turn that resumes a session only for its own use", () =>
+    Effect.gen(function* () {
+      // Claude reports the use of the whole session so far, also from a process that resumes it.
+      const session = (input: number, output: number, costUSD: number) => ({
+        "claude-opus-5-5": {
+          inputTokens: input,
+          outputTokens: output,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          webSearchRequests: 0,
+          costUSD,
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000,
+        },
+      });
+      const turn = Effect.fnUntraced(function* (
+        harness: Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>,
+        runtime: typeof harness.runtime,
+        events: typeof harness.events,
+        ended: Queue.Dequeue<unknown>,
+        ordinal: number,
+        total: ReturnType<typeof session> | Record<string, never>,
+      ) {
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-session-cost-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Go on.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: `00000000-0000-4000-8000-00000000090${ordinal}`,
+            result: "Done.",
+            usage: {
+              input_tokens: 100,
+              output_tokens: 10,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+            modelUsage: total,
+            resultIndex: 0,
+          }),
+        );
+        yield* Queue.take(ended);
+        const updated = events.findLast((event) => event.type === "provider_turn.updated");
+        return updated?.type === "provider_turn.updated"
+          ? updated.providerTurn.turnTokenUsage
+          : undefined;
+      });
+      const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+      const first = yield* turn(
+        harness,
+        harness.runtime,
+        harness.events,
+        harness.terminalReceipts,
+        1,
+        session(100, 10, 5),
+      );
+      assert.equal(first?.reportedCostUsd, 5);
+
+      // An idle session was released, so the same adapter opens another one.
+      const reopened = yield* harness.adapter.openSession({
+        threadId: harness.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-reopened"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      const events: typeof harness.events = [];
+      const ended = yield* Queue.unbounded<unknown>();
+      yield* reopened.events.pipe(
+        Stream.runForEach((event) => {
+          events.push(event);
+          return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      const resumed = yield* turn(harness, reopened, events, ended, 2, session(200, 20, 5.5));
+      assert.equal(harness.getOpenedOptions()?.resume, WAKE_NATIVE_SESSION);
+      assert.equal(resumed?.reportedCostUsd, 0.5);
+      assert.deepEqual(resumed?.otherUsage, { inputTokens: 0, outputTokens: 0 });
+
+      // The first process answers late. The session's total stays the newer one.
+      yield* Queue.offer(
+        harness.processQueues[0]!,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000909",
+          result: "Late.",
+          modelUsage: session(110, 11, 5.1),
+        }),
+      );
+      const resume = Effect.fnUntraced(function* (
+        ordinal: number,
+        total: ReturnType<typeof session> | Record<string, never>,
+      ) {
+        const runtime = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-claude-${ordinal}`),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => {
+            events.push(event);
+            return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        return yield* turn(harness, runtime, events, ended, ordinal, total);
+      });
+      const third = yield* resume(5, session(300, 30, 5.75));
+      assert.equal(third?.reportedCostUsd, 0.25);
+
+      // A process that fails before it counts anything says nothing about the total.
+      const failed = yield* resume(6, {});
+      assert.isUndefined(failed?.reportedCostUsd);
+      const retried = yield* resume(7, session(400, 40, 6));
+      assert.equal(retried?.reportedCostUsd, 0.25);
+
+      // A restarted server doesn't know the total, so the turn keeps only its own tokens.
+      const restarted = yield* makeWakeHarnessWithOptions();
+      const unknown = yield* turn(
+        restarted,
+        restarted.runtime,
+        restarted.events,
+        restarted.terminalReceipts,
+        3,
+        session(300, 30, 6),
+      );
+      assert.equal(restarted.getOpenedOptions()?.resume, WAKE_NATIVE_SESSION);
+      assert.isUndefined(unknown?.reportedCostUsd);
+      assert.isUndefined(unknown?.otherUsage);
+      assert.equal(unknown?.inputTokens, 100);
+      const known = yield* turn(
+        restarted,
+        restarted.runtime,
+        restarted.events,
+        restarted.terminalReceipts,
+        4,
+        session(400, 40, 6.25),
+      );
+      assert.equal(known?.reportedCostUsd, 0.25);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each(["auto-accept-edits", "full-access"] as const)(
     "refreshes linked directory permissions between turns in %s",

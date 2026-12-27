@@ -403,6 +403,36 @@ it.effect("hands a scheduled message back on delete, sends it now, and refuses e
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("takes a message for a time under a minute ahead, but no wake and no past time", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("10 minutes");
+      const at = (runAt: string, message?: typeof scheduledMessage) =>
+        decode({
+          ...input,
+          commandId: `at-${runAt}-${message !== undefined}`,
+          schedule: { type: "once", runAt },
+          ...(message === undefined ? {} : { message }),
+        }).pipe(
+          Effect.flatMap((decoded) =>
+            service.upsert(decoded, message === undefined ? { wake: true } : {}),
+          ),
+        );
+      // One minute, minus the way here.
+      yield* at("1970-01-01T00:10:59Z", scheduledMessage);
+      const past = yield* at("1970-01-01T00:09:59Z", scheduledMessage).pipe(Effect.flip);
+      expect(past.message).toContain("has passed");
+      const wake = yield* at("1970-01-01T00:10:59Z").pipe(Effect.flip);
+      expect(wake.message).toContain("at least a minute");
+      yield* TestClock.adjust("59 seconds");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(1);
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "keeps a failed scheduled message visible until retried and releases claimed files on delete",
   () =>

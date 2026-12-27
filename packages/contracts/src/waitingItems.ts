@@ -5,6 +5,7 @@ import { GroupId } from "./groups.ts";
 import {
   ThreadQuestionSnoozeWake,
   questionCorrectionChains,
+  threadQuestionListTitle,
   threadQuestionTitle,
   type ListItem,
   type ThreadDesignGroup,
@@ -266,7 +267,7 @@ export const questionWaitingItems = (workspace: {
       kind: "question" as const,
       ref: corrections.get(question.id)?.prior[0]?.id ?? question.id,
       key: question.id,
-      title: threadQuestionTitle(question.prompt),
+      title: threadQuestionListTitle(question.prompt),
       since: question.createdAt,
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
       ...(question.design ? { group: question.design.groupId } : {}),

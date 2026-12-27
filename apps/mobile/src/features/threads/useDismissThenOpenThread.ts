@@ -8,6 +8,19 @@ import { requestThreadAsk, type ThreadAskTarget } from "./requestedThreadAsk";
 import { ThreadHostRouteFocus } from "./thread-host-route-focus";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
+/** Opens a thread, and with an ask, opens it on that question, task or approval. */
+export function useOpenThreadAt() {
+  const openLinkedThread = useOpenLinkedThread();
+  return (target: ScopedThreadRef, ask: ThreadAskTarget | undefined) => {
+    const onTop = openLinkedThread(target);
+    if (ask !== undefined)
+      requestThreadAsk(
+        target,
+        ask.kind === "questions" && !onTop ? { ...ask, returnTo: null } : ask,
+      );
+  };
+}
+
 /**
  * Opens a thread from a sheet only after the sheet has dismissed, so the thread never opens
  * underneath it. Leaving the screen before then cancels the open, and a second open while one
@@ -20,7 +33,7 @@ export function useDismissThenOpenThread(
 ) {
   const navigation = useNavigation();
   const routeFocus = use(ThreadHostRouteFocus) ?? navigation;
-  const openLinkedThread = useOpenLinkedThread();
+  const openThreadAt = useOpenThreadAt();
   const [open, setOpen] = useState(true);
   const pending = useRef<{
     target: ScopedThreadRef;
@@ -53,10 +66,8 @@ export function useDismissThenOpenThread(
       routeFocus.isFocused() &&
       isAppActive() &&
       canOpenThread?.(link.target) !== false
-    ) {
-      if (link.ask !== undefined) requestThreadAsk(link.target, link.ask);
-      openLinkedThread(link.target);
-    }
+    )
+      openThreadAt(link.target, link.ask);
   };
   return {
     open,

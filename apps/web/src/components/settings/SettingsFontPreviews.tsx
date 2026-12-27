@@ -183,21 +183,23 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
 
   const mountSurface = (mount: HTMLDivElement) => {
     mountRef.current = mount;
-    let cancelled = false;
-    let created: GhosttyTerminalSurface | null = null;
-    let lineLength = 0;
+    const terminal = {
+      cancelled: false,
+      created: null as GhosttyTerminalSurface | null,
+      lineLength: 0,
+    };
 
     const echo = (data: string) => {
-      if (!created) return;
+      if (!terminal.created) return;
       if (data === "\r") {
-        created.write(`\r\n${TERMINAL_PROMPT}`);
-        lineLength = 0;
+        terminal.created.write(`\r\n${TERMINAL_PROMPT}`);
+        terminal.lineLength = 0;
         return;
       }
       if (data === "\x7f" || data === "\b") {
-        if (lineLength > 0) {
-          created.write("\b \b");
-          lineLength -= 1;
+        if (terminal.lineLength > 0) {
+          terminal.created.write("\b \b");
+          terminal.lineLength -= 1;
         }
         return;
       }
@@ -206,8 +208,8 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
         .filter((character) => character >= " " && character !== "\x7f")
         .join("");
       if (printable.length === 0) return;
-      created.write(printable);
-      lineLength += printable.length;
+      terminal.created.write(printable);
+      terminal.lineLength += printable.length;
     };
 
     void GhosttyTerminalSurface.create(mount, {
@@ -221,18 +223,18 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       beforeKey: (event) => event.key !== "Tab",
       onLinkActivate: noop,
     }).then((next) => {
-      if (cancelled) {
+      if (terminal.cancelled) {
         next.dispose();
         return;
       }
-      created = next;
+      terminal.created = next;
       next.write(TERMINAL_PREVIEW_TRANSCRIPT);
       setSurface(next);
     });
 
     return () => {
-      cancelled = true;
-      created?.dispose();
+      terminal.cancelled = true;
+      terminal.created?.dispose();
       mountRef.current = null;
       setSurface(null);
     };

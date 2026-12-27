@@ -99,7 +99,8 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
-import { localQuestionAnswers, submittedCorrectionRef } from "../questions/questionPlacement.logic";
+import { localQuestionAnswers } from "../questions/questionPlacement.logic";
+import { submittedCorrectionRef } from "@weave/client-runtime/state/thread-questions";
 import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
   SentContextBlocks,
