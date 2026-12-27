@@ -10200,12 +10200,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       sql.literal(`t.deleted_at IS NULL AND CASE WHEN json_valid(t.payload_json)
       THEN json_extract(t.payload_json, '$.archivedAt') IS NULL
         AND json_extract(t.payload_json, '$.settledOverride') IS NULL
-      ELSE 0 END`);
+      ELSE 1 END`);
+
+    // The sweep runs every minute, so each unreadable thread is named once while the server runs.
+    const loggedUnreadableThreads = new Set<string>();
+    const logUnreadableThreads = sql<{ readonly thread_id: string }>`
+      SELECT t.thread_id FROM orchestration_v2_projection_threads t
+      WHERE json_valid(t.payload_json) = 0 AND ${UNSETTLED_THREAD}
+    `.pipe(
+      Effect.flatMap((rows) => {
+        const threadIds = rows
+          .map((row) => row.thread_id)
+          .filter((id) => !loggedUnreadableThreads.has(id));
+        for (const id of threadIds) loggedUnreadableThreads.add(id);
+        return threadIds.length === 0
+          ? Effect.void
+          : Effect.logWarning("Threads with an unreadable record cannot settle on their own").pipe(
+              Effect.annotateLogs({ threadIds }),
+            );
+      }),
+    );
 
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
+            if (threadId === undefined) yield* logUnreadableThreads;
             const rows = yield* sql<SettlementThreadRow>`
             SELECT t.thread_id, t.payload_json,
               r.run_id AS latest_run_id,
@@ -10238,7 +10258,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
-            WHERE ${UNSETTLED_THREAD}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
+            WHERE json_valid(t.payload_json) = 1 AND ${UNSETTLED_THREAD}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (

@@ -20,7 +20,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("158_UnsettledThreadI
         WHERE deleted_at IS NULL AND CASE WHEN json_valid(payload_json)
           THEN json_extract(payload_json, '$.archivedAt') IS NULL
             AND json_extract(payload_json, '$.settledOverride') IS NULL
-          ELSE 0 END
+          ELSE 1 END
         ORDER BY thread_id`.pipe(Effect.map((rows) => rows.map((row) => row.id)));
       const open = '{"archivedAt":null,"settledOverride":null}';
       const settled = '{"archivedAt":null,"settledOverride":"settled"}';
@@ -32,7 +32,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("158_UnsettledThreadI
       yield* insert("settled", settled);
       yield* insert("unreadable", "{");
       yield* runMigrations({ toMigrationInclusive: 158 });
-      assert.deepEqual(yield* indexed, ["open"]);
+      assert.deepEqual(yield* indexed, ["open", "unreadable"]);
 
       yield* insert("later", open);
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${settled}
@@ -40,7 +40,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("158_UnsettledThreadI
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${open}
         WHERE thread_id = 'settled'`;
       yield* UnsettledThreadIndex;
-      assert.deepEqual(yield* indexed, ["later", "settled"]);
+      assert.deepEqual(yield* indexed, ["later", "settled", "unreadable"]);
     }),
   );
 });

@@ -18,6 +18,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -634,7 +636,7 @@ it.effect("sql: the sweep reads only unsettled threads, and follows settling and
 
     assert.deepEqual(yield* ids(), new Set([open, changing]));
     assert.deepEqual(yield* threadReads(), [
-      "SCAN t USING INDEX orchestration_v2_projection_threads_unsettled_idx",
+      "SEARCH t USING INDEX orchestration_v2_projection_threads_unsettled_idx (<expr>=?)",
     ]);
 
     const thread = yield* store.getThread(changing);
@@ -660,3 +662,28 @@ it.effect("sql: the sweep reads only unsettled threads, and follows settling and
     for (const step of yield* threadReads()) assert.match(step, /^SEARCH t .*\(thread_id=\?\)$/);
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: the sweep passes over an unreadable thread and logs it once", () => {
+  const logged: Array<string> = [];
+  const logger = Logger.make(({ message, fiber }) => {
+    const text = JSON.stringify([message, fiber.getRef(References.CurrentLogAnnotations)]);
+    if (text.includes("unreadable record")) logged.push(text);
+  });
+  return Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const open = yield* createThread("readable");
+    const broken = yield* createThread("unreadable");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"private'
+      WHERE thread_id = ${broken}`;
+    for (let sweep = 0; sweep < 3; sweep += 1)
+      assert.deepEqual(
+        (yield* store.getSettlementCandidates()).map((row) => row.id),
+        [open],
+      );
+    assert.deepEqual(yield* store.getSettlementCandidates(broken), []);
+    assert.lengthOf(logged, 1);
+    assert.include(logged[0], broken);
+    assert.notInclude(logged[0], "private");
+  }).pipe(Effect.provide(Layer.merge(layerSql, Logger.layer([logger]))));
+});
