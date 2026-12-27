@@ -785,12 +785,17 @@ describe("a user's message that a restart kept from the agent", () => {
             threadId,
             branch: "weave/0123abcd",
             worktreePath: "/worktrees/restart-resend",
+            workspaceChange: "preparation",
           });
           yield* prepare("prepared-run.release", "release");
           yield* settle;
         }).pipe(Effect.provide(server({ worker: true })));
         yield* start();
-        assert.deepEqual(yield* sent, ["First", "Later"]);
+        // The test provider cannot resume, so the later message arrives with a handoff before it.
+        assert.deepEqual(
+          (yield* sent).map((text) => text.split("\n").at(-1)),
+          ["First", "Later"],
+        );
       }),
     ),
   );
