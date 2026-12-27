@@ -11,6 +11,8 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@weave/contracts";
+import { connectionCatalogDisplayUrl } from "@weave/client-runtime/connection";
+import { compactEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { refreshUsage, usageSummaryInput } from "@weave/client-runtime/state/usage";
 import {
   resolveUsageAccess,
@@ -41,6 +43,15 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
 
+    const labels = compactEnvironmentLabels(
+      Array.from(presentations, ([environmentId, { entry, serverConfig }]) => ({
+        environmentId,
+        label: entry.target.label,
+        displayUrl: connectionCatalogDisplayUrl(entry),
+        entry,
+        serverConfig,
+      })),
+    );
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
@@ -53,7 +64,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
-          label: presentation.entry.target.label,
+          label: labels.get(environmentId) ?? presentation.entry.target.label,
           isConnected,
           ...access,
           summary: null,
@@ -72,7 +83,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
-        label: presentation.entry.target.label,
+        label: labels.get(environmentId) ?? presentation.entry.target.label,
         isPending: result.waiting,
         canReadDiagnostics: true,
         isConnected,
