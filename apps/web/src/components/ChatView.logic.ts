@@ -50,7 +50,10 @@ import {
   type WorktreeSetupSnapshot,
   type OrchestrationV2Run,
 } from "@weave/contracts";
-import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
+import {
+  worktreeSetupAgentStarted,
+  worktreeSetupEndMissed,
+} from "@weave/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
 import { resolveAssetUrl } from "@weave/client-runtime/state/assets";
 import {
@@ -289,12 +292,6 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export { resolveVisibleWorktreeSetup } from "@weave/client-runtime/worktree-setup";
 
-const ENDED_SETUP_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
-  "failed",
-  "cancelled",
-  "interrupted",
-]);
-
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
@@ -306,15 +303,7 @@ export function resolveWorktreeSetupProgress(input: {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
   const newest = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
-  // The last update can be missed: the subscription closes when the run ends, and a server that
-  // restarted sends none. The run then says that its setup is over.
-  const preparedRun = input.runs.findLast((run) => run.workspacePreparation !== undefined);
-  const missedEnd =
-    newest?.phase === "running" &&
-    !worktreeSetupAgentStarted(newest) &&
-    preparedRun !== undefined &&
-    ENDED_SETUP_STATUSES.has(preparedRun.status);
-  const snapshot = missedEnd ? null : newest;
+  const snapshot = newest && worktreeSetupEndMissed(newest, input.runs) ? null : newest;
   return {
     snapshot,
     isPreparingWorktree:

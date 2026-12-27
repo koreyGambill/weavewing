@@ -23,8 +23,8 @@ export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): bool
 }
 
 /**
- * Whether a setup that still reads as running is over. A restarted server sends no last update for
- * it, but its run has ended.
+ * Whether a setup that still reads as running is over. The last update can be missed: a client may
+ * stop listening when the run ends, and a restarted server sends none. The run then tells.
  */
 export function worktreeSetupEndMissed(
   snapshot: WorktreeSetupSnapshot,
