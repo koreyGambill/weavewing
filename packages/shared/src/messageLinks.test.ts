@@ -106,4 +106,13 @@ describe("messageLinkMentions", () => {
     expect(reply(text, "C:\\repo").map((m) => m.identity)).toEqual(["src/main.ts"]);
     expect(reply(text).map((m) => m.identity)).toEqual(["src/Main.ts", "src/main.ts"]);
   });
+
+  // Long enough that a parser which is quadratic in the length runs into the test limit.
+  it.each([
+    ["table", "| File | Done |\n| --- | --- |\n", "| a | b |\n"],
+    ["task list", "", "- [ ] a\n  - [x] b\n"],
+  ])("finds the last link of a very long %s without holding up the server", (_name, head, row) => {
+    const text = `${head}${row.repeat(Math.ceil(400_000 / row.length))}\n\nSee [the end](docs/end.md).`;
+    expect(reply(text).map(({ target }) => target)).toEqual(["docs/end.md"]);
+  });
 });

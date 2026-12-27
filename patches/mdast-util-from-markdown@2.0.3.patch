@@ -1,0 +1,190 @@
+diff --git a/dev/lib/index.js b/dev/lib/index.js
+--- a/dev/lib/index.js
++++ b/dev/lib/index.js
+@@ -226,6 +226,8 @@
+     }
+     /** @type {Array<number>} */
+     const listStack = []
++    /** @type {Array<[number, Event]>} */
++    const listItems = []
+     let index = -1
+ 
+     while (++index < events.length) {
+@@ -240,11 +242,12 @@
+         } else {
+           const tail = listStack.pop()
+           assert(typeof tail === 'number', 'expected list to be open')
+-          index = prepareList(events, tail, index)
++          prepareList(events, tail, index, listItems)
+         }
+       }
+     }
+ 
++    events = withListItems(events, listItems)
+     index = -1
+ 
+     while (++index < events.length) {
+@@ -290,12 +293,37 @@
+   }
+ 
+   /**
++   * Adds all list items at once, because one insertion each is quadratic in long lists.
++   *
++   * @param {Array<Event>} events
++   * @param {Array<[number, Event]>} listItems
++   * @returns {Array<Event>}
++   */
++  function withListItems(events, listItems) {
++    if (listItems.length === 0) return events
++    // The sort is stable: an item that ends where the next one starts stays before it.
++    listItems.sort((a, b) => a[0] - b[0])
++    /** @type {Array<Event>} */
++    const result = []
++    let next = 0
++    for (let index = 0; index < events.length; index++) {
++      while (next < listItems.length && listItems[next][0] === index) {
++        result.push(listItems[next++][1])
++      }
++      result.push(events[index])
++    }
++    return result
++  }
++
++  /**
+    * @param {Array<Event>} events
+    * @param {number} start
+    * @param {number} length
+-   * @returns {number}
++   * @param {Array<[number, Event]>} listItems
++   *   Where to put the events of the list items; filled here.
++   * @returns {undefined}
+    */
+-  function prepareList(events, start, length) {
++  function prepareList(events, start, length, listItems) {
+     let index = start - 1
+     let containerBalance = -1
+     let listSpread = false
+@@ -413,9 +441,7 @@
+             lineIndex ? events[lineIndex][1].start : event[1].end
+           )
+ 
+-          events.splice(lineIndex || index, 0, ['exit', listItem, event[2]])
+-          index++
+-          length++
++          listItems.push([lineIndex || index, ['exit', listItem, event[2]]])
+         }
+ 
+         // Create a new list item.
+@@ -429,9 +455,7 @@
+             end: undefined
+           }
+           listItem = item
+-          events.splice(index, 0, ['enter', item, event[2]])
+-          index++
+-          length++
++          listItems.push([index, ['enter', item, event[2]]])
+           firstBlankLineIndex = undefined
+           atMarker = true
+         }
+@@ -439,7 +463,6 @@
+     }
+ 
+     events[start][1]._spread = listSpread
+-    return length
+   }
+ 
+   /**
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -217,6 +217,8 @@
+     };
+     /** @type {Array<number>} */
+     const listStack = [];
++    /** @type {Array<[number, Event]>} */
++    const listItems = [];
+     let index = -1;
+     while (++index < events.length) {
+       // We preprocess lists to add `listItem` tokens, and to infer whether
+@@ -226,10 +228,11 @@
+           listStack.push(index);
+         } else {
+           const tail = listStack.pop();
+-          index = prepareList(events, tail, index);
++          prepareList(events, tail, index, listItems);
+         }
+       }
+     }
++    events = withListItems(events, listItems);
+     index = -1;
+     while (++index < events.length) {
+       const handler = config[events[index][0]];
+@@ -270,12 +273,37 @@
+   }
+ 
+   /**
++   * Adds all list items at once, because one insertion each is quadratic in long lists.
++   *
++   * @param {Array<Event>} events
++   * @param {Array<[number, Event]>} listItems
++   * @returns {Array<Event>}
++   */
++  function withListItems(events, listItems) {
++    if (listItems.length === 0) return events;
++    // The sort is stable: an item that ends where the next one starts stays before it.
++    listItems.sort((a, b) => a[0] - b[0]);
++    /** @type {Array<Event>} */
++    const result = [];
++    let next = 0;
++    for (let index = 0; index < events.length; index++) {
++      while (next < listItems.length && listItems[next][0] === index) {
++        result.push(listItems[next++][1]);
++      }
++      result.push(events[index]);
++    }
++    return result;
++  }
++
++  /**
+    * @param {Array<Event>} events
+    * @param {number} start
+    * @param {number} length
+-   * @returns {number}
++   * @param {Array<[number, Event]>} listItems
++   *   Where to put the events of the list items; filled here.
++   * @returns {undefined}
+    */
+-  function prepareList(events, start, length) {
++  function prepareList(events, start, length, listItems) {
+     let index = start - 1;
+     let containerBalance = -1;
+     let listSpread = false;
+@@ -353,9 +381,7 @@
+ 
+           // Fix position.
+           listItem.end = Object.assign({}, lineIndex ? events[lineIndex][1].start : event[1].end);
+-          events.splice(lineIndex || index, 0, ['exit', listItem, event[2]]);
+-          index++;
+-          length++;
++          listItems.push([lineIndex || index, ['exit', listItem, event[2]]]);
+         }
+ 
+         // Create a new list item.
+@@ -369,16 +395,13 @@
+             end: undefined
+           };
+           listItem = item;
+-          events.splice(index, 0, ['enter', item, event[2]]);
+-          index++;
+-          length++;
++          listItems.push([index, ['enter', item, event[2]]]);
+           firstBlankLineIndex = undefined;
+           atMarker = true;
+         }
+       }
+     }
+     events[start][1]._spread = listSpread;
+-    return length;
+   }
+ 
+   /**
