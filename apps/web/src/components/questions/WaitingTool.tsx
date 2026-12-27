@@ -1104,10 +1104,12 @@ function WorkspaceRowDetail({
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
-  const frame = (children: ReactNode, loaded = workspace != null) => (
+  const frame = (children: ReactNode, loaded?: boolean) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
       {children}
-      {loaded ? <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} /> : null}
+      {(loaded ?? workspace != null) ? (
+        <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />
+      ) : null}
     </div>
   );
   const questionSummary =
