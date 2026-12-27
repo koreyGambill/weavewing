@@ -14,7 +14,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
@@ -477,21 +477,48 @@ it.each([
   },
 );
 
+/**
+ * Makes this page's styles and scripts see a finger. Chromium's touch emulation would leave the whole
+ * browser without a mouse for good, and later tests could not hover.
+ */
+function pretendTouchScreen() {
+  const COARSE = "(pointer: coarse)";
+  const changed: CSSMediaRule[] = [];
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && rule.media.mediaText === COARSE) {
+        rule.media.mediaText = "all";
+        changed.push(rule);
+      }
+      if ("cssRules" in rule) visit(rule.cssRules as CSSRuleList);
+    }
+  };
+  for (const sheet of document.styleSheets) visit(sheet.cssRules);
+  const realMatchMedia = window.matchMedia.bind(window);
+  const matchMedia = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) => realMatchMedia(query === COARSE ? "all" : query));
+  return {
+    [Symbol.dispose]: () => {
+      matchMedia.mockRestore();
+      for (const rule of changed) rule.media.mediaText = COARSE;
+    },
+  };
+}
+
 it("opens a picture with a tap on a phone, and leaves room to hit the X", async () => {
   const before = [window.innerWidth, window.innerHeight] as const;
   await setViewport(390, 844);
-  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true });
   try {
     await using draft = await mountDraft("images-tap");
     await expect.element(draft.chip("narrow.png")).toBeVisible();
-    expect(matchMedia("(pointer: coarse)").matches).toBe(true);
+    using _touch = pretendTouchScreen();
     const x = draft.editor.getByRole("button", { name: "Remove narrow.png from the message" });
     const { width, height } = x.element().getBoundingClientRect();
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(32);
     await draft.chip("narrow.png").click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
   } finally {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
     await setViewport(...before);
   }
 });
