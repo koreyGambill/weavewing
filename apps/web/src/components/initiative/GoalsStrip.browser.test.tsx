@@ -3244,6 +3244,34 @@ it.effect("opens a question once, on its card in the chat, with the arc still be
   }),
 );
 
+it.effect("names a goal's arc on its thread, which was never added to the arc itself", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    // A helper given a goal joins only that goal, not its arc.
+    yield* fixture
+      .dispatchGroup({
+        commands: [
+          {
+            type: "membership.remove",
+            groupId: fixture.initiativeId,
+            threadId: fixture.helper.id,
+          },
+        ],
+      } as never)
+      .pipe(Effect.orDie);
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
+      const chip = page.getByRole("banner").getByRole("button", { name: "Improve navigation" });
+      await chip.click();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Add to Improve navigation" }))
+        .not.toBeInTheDocument();
+      await page.getByRole("menuitem", { name: "Improve navigation / First goal" }).click();
+      await expect.element(arcHeading("First goal")).toBeVisible();
+    });
+  }),
+);
+
 it.effect("names each goal's tagged questions and opens that exact Waiting row", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ requests: true });

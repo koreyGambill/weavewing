@@ -593,7 +593,7 @@ lists goals across arcs with the most recently updated first. Choose
 or watches. **Needs you** leaves the goals that wait for you, **Working** shows current activity and
 **Finished** shows closed work.
 
-A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+A helper given a goal joins that goal, and its arc shows it there. The helper's title bar names that arc. A helper without a goal joins
 its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
 except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
 yourself at any time.
