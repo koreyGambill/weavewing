@@ -2420,7 +2420,11 @@ function TaskForm({
         (offersLimits || editedLimitFields(draft).length > 0) ? (
           <LimitFields
             limits={draft.limits}
-            costNotice={grantTask == null ? null : costLimitNotice(grantTask)}
+            costNotice={
+              grantTask != null && draft.modelSelection?.model === grantTask.modelSelection.model
+                ? costLimitNotice(grantTask)
+                : null
+            }
             eventTrigger={draft.schedule.mode === "event"}
             subagentModels={subagentModels}
             disabled={!canOperate || saving || environmentUnavailable}

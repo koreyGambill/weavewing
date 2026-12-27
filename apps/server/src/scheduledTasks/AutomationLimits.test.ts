@@ -83,7 +83,14 @@ const insertMessage = (sql: SqlClient.SqlClient, id: string, threadId: string, p
 
 const insertRun = (
   sql: SqlClient.SqlClient,
-  run: { id: string; threadId: string; ordinal?: number; status?: string; message?: object },
+  run: {
+    id: string;
+    threadId: string;
+    ordinal?: number;
+    status?: string;
+    message?: object;
+    continues?: string;
+  },
 ) =>
   Effect.gen(function* () {
     if (run.message !== undefined)
@@ -95,9 +102,11 @@ const insertRun = (
       provider: "claudeAgent",
       status: run.status ?? "running",
       requested_at: now,
-      payload_json: JSON.stringify(
-        run.message === undefined ? {} : { userMessageId: `message:${run.id}` },
-      ),
+      payload_json: JSON.stringify({
+        startedAt: now,
+        ...(run.message === undefined ? {} : { userMessageId: `message:${run.id}` }),
+        ...(run.continues === undefined ? {} : { restartContinuationOfRunId: run.continues }),
+      }),
     })}`;
   });
 
@@ -288,7 +297,11 @@ it.effect("keeps a limited automation's agents inside its limits", () =>
     const count = (all: ReadonlyArray<string>, id: string) =>
       all.filter((entry) => entry === id).length;
     const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-      streamDomainEvents: Stream.fromQueue(events),
+      latestDomainEventSequence: Effect.succeed(0),
+      streamDomainEventsFrom: () =>
+        Stream.fromQueue(events).pipe(
+          Stream.map((event) => ({ event, sequence: 1_000, commandId: null })),
+        ),
       dispatch: (command) =>
         Ref.update(cancelled, (all) => [...all, (command as { runId: string }).runId]).pipe(
           Effect.as({} as never),
@@ -508,7 +521,8 @@ it.effect("keeps a limited automation's agents inside its limits", () =>
       const restarted = AutomationLimits.layer.pipe(
         Layer.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            streamDomainEvents: Stream.never,
+            latestDomainEventSequence: Effect.succeed(0),
+            streamDomainEventsFrom: () => Stream.never,
           }),
         ),
       );
@@ -649,24 +663,70 @@ it.effect.each([
       status: "cancelled",
       payload: request(110_000),
     });
-    for (const [index, inputTokens] of [90_000, 110_000].entries())
-      yield* sql`INSERT INTO orchestration_events ${sql.insert({
-        event_id: `event:${index}`,
-        aggregate_kind: "thread",
-        stream_id: "thread:child",
-        stream_version: index + 1,
-        event_type: "provider-turn.updated",
-        occurred_at: now,
-        actor_kind: "system",
-        payload_json: JSON.stringify({ id: "turn:cut-off", ...request(inputTokens) }),
-        metadata_json: "{}",
-        application_event_version: 2,
-      })}`;
+    const log = Effect.fnUntraced(function* (
+      threadId: string,
+      id: string,
+      version: number,
+      inputTokens: number,
+    ) {
+      const [row] = yield* sql<{ sequence: number }>`
+        INSERT INTO orchestration_events ${sql.insert({
+          event_id: `event:${id}:${version}`,
+          aggregate_kind: "thread",
+          stream_id: threadId,
+          stream_version: version,
+          event_type: "provider-turn.updated",
+          occurred_at: now,
+          actor_kind: "system",
+          payload_json: JSON.stringify({ id, ...request(inputTokens) }),
+          metadata_json: "{}",
+          application_event_version: 2,
+        })} RETURNING sequence`;
+      return row!.sequence;
+    });
+    yield* log("thread:child", "turn:cut-off", 1, 90_000);
+    yield* log("thread:child", "turn:cut-off", 2, 110_000);
+
+    // Someone bound another automation to a thread this run delegated: that spend is not its own.
+    yield* insertThread(sql, "thread:child-bound", {
+      id: "thread:bound",
+      relationship: "subagent",
+    });
+    yield* delegated("thread:child-bound", "orun:bound");
+    yield* insertTask(sql, "task:elsewhere", "thread:child-bound", { budget });
+    yield* storedTurn({
+      id: "turn:child-bound",
+      threadId: "thread:child-bound",
+      runId: "orun:child-bound",
+      payload: ledger(400_000),
+    });
+
+    // The restart goes on with the run as a new one, in a turn that is still at work.
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled'
+      WHERE run_id = 'orun:bound'`;
+    yield* insertRun(sql, {
+      id: "orun:continued",
+      threadId: "thread:bound",
+      ordinal: 2,
+      continues: "orun:bound",
+      message: { creationSource: "server" },
+    });
+    yield* storedTurn({
+      id: "turn:after",
+      threadId: "thread:bound",
+      runId: "orun:continued",
+      status: "running",
+      payload: request(30_000),
+    });
+    // Both updates are stored before the limits hear of the first; neither may count twice.
+    const first = yield* log("thread:bound", "turn:after", 1, 80_000);
+    const second = yield* log("thread:bound", "turn:after", 2, 30_000);
 
     const events = yield* Queue.unbounded<never>();
     const interrupts = yield* Queue.unbounded<string>();
     const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-      streamDomainEvents: Stream.fromQueue(events),
+      latestDomainEventSequence: Effect.succeed(0),
+      streamDomainEventsFrom: () => Stream.fromQueue(events),
       interruptThread: (input) =>
         Queue.offer(interrupts, input.threadId).pipe(Effect.as({ type: "no_active_run" } as const)),
     });
@@ -685,27 +745,117 @@ it.effect.each([
       yield* AutomationLimits.AutomationLimits;
       const otherStops = (threadId: string) =>
         Queue.offer(events, {
-          type: "subagent.updated",
-          threadId: ThreadId.make(threadId),
-          payload: { origin: "provider_native" },
+          sequence: second,
+          event: {
+            type: "subagent.updated",
+            threadId: ThreadId.make(threadId),
+            payload: { origin: "provider_native" },
+          },
         } as never);
-      const turn = (id: string, inputTokens: number) =>
+      const turn = (sequence: number, inputTokens: number) =>
         Queue.offer(events, {
-          type: "provider-turn.updated",
-          threadId: ThreadId.make("thread:bound"),
-          payload: { id, status: "running", ...request(inputTokens) },
+          sequence,
+          event: {
+            type: "provider-turn.updated",
+            threadId: ThreadId.make("thread:bound"),
+            payload: {
+              id: "turn:after",
+              runAttemptId: "attempt:turn:after",
+              status: "running",
+              ...request(inputTokens),
+            },
+          },
         } as never);
       // 480k in all stays inside the limit, so the first stop is the other automation's.
-      yield* turn("turn:after", 80_000);
+      yield* turn(first, 80_000);
       yield* otherStops(owned);
       assert.equal(yield* Queue.take(interrupts), owned);
       // 30k more passes it only together with the turns from before the restart.
-      yield* turn("turn:after", 30_000);
+      yield* turn(second, 30_000);
       yield* otherStops(ownedEarlier);
       assert.include(["thread:bound", "thread:child"], yield* Queue.take(interrupts));
       const [row] = yield* sql<{ status: string }>`
-          SELECT status FROM scheduled_task_runs WHERE id = 'run:bound'`;
+        SELECT status FROM scheduled_task_runs WHERE id = 'run:bound'`;
       assert.equal(row?.status, "budget_stopped");
+    }).pipe(
+      Effect.provide(AutomationLimits.layer.pipe(Layer.provide(Layer.merge(threads, usage)))),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("counts an update that arrives late toward the run it came from", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    // The run's last update is stored, and the next run starts before the limits hear of it.
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+      attempt_id: "attempt:last",
+      thread_id: "thread:bound",
+      run_id: "orun:bound",
+      attempt_ordinal: 1,
+      root_node_id: "node:root",
+      provider: "claudeAgent",
+      provider_thread_id: "session:last",
+      status: "completed",
+      payload_json: "{}",
+    })}`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'
+      WHERE run_id = 'orun:bound'`;
+    yield* sql`UPDATE scheduled_task_runs SET ended_at = ${now}, status = 'quiet'
+      WHERE id = 'run:bound'`;
+    yield* insertRun(sql, {
+      id: "orun:next",
+      threadId: "thread:bound",
+      ordinal: 2,
+      message: { scheduledTaskId: "task:bound" },
+    });
+    yield* sql`INSERT INTO scheduled_task_runs ${sql.insert({
+      id: "run:next",
+      task_id: "task:bound",
+      started_at: now,
+      status: "running",
+      trigger_json: '{"type":"schedule","summary":"On schedule"}',
+      thread_id: "thread:bound",
+      orchestration_run_id: "orun:next",
+    })}`;
+    const late = {
+      sequence: 1,
+      event: {
+        type: "provider-turn.updated",
+        threadId: "thread:bound",
+        payload: {
+          id: "turn:last",
+          runAttemptId: "attempt:last",
+          status: "completed",
+          tokenUsage: { usedTokens: 900_000, inputTokens: 900_000, updatedAt: now },
+        },
+      },
+    };
+    const other = {
+      sequence: 2,
+      event: { type: "subagent.updated", threadId: owned, payload: { origin: "provider_native" } },
+    };
+    const interrupts = yield* Queue.unbounded<string>();
+    const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      latestDomainEventSequence: Effect.succeed(0),
+      streamDomainEventsFrom: () => Stream.fromIterable([late, other] as never),
+      interruptThread: (input) =>
+        Queue.offer(interrupts, input.threadId).pipe(Effect.as({ type: "no_active_run" } as const)),
+    });
+    const usage = Layer.mock(UsageService.UsageService)({
+      priceRecords: () => Effect.succeed(0.9),
+    });
+    yield* Effect.gen(function* () {
+      const limits = yield* AutomationLimits.AutomationLimits;
+      assert.equal(yield* Queue.take(interrupts), owned);
+      const [next] = yield* sql<{ status: string }>`
+        SELECT status FROM scheduled_task_runs WHERE id = 'run:next'`;
+      assert.equal(next?.status, "running");
+      const bound = ThreadId.make("thread:bound");
+      assert.equal(
+        yield* failure(limits.admitSend({ callerThreadId: bound, targetThreadId: bound })),
+        "allowed",
+      );
     }).pipe(
       Effect.provide(AutomationLimits.layer.pipe(Layer.provide(Layer.merge(threads, usage)))),
     );

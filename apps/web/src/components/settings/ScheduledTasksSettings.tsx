@@ -2976,7 +2976,12 @@ function ScheduledTaskEditorForm({
           {offersLimits ? (
             <LimitFields
               draft={draft}
-              costNotice={task === null ? null : costLimitNotice(task)}
+              costNotice={
+                task !== null &&
+                draft.modelKey === `${task.modelSelection.instanceId}:${task.modelSelection.model}`
+                  ? costLimitNotice(task)
+                  : null
+              }
               setDraft={setDraft}
             />
           ) : null}

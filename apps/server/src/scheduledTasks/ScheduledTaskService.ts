@@ -782,7 +782,12 @@ export const layer = Layer.effect(
       }
       const models = new Set([
         task.modelSelection.model,
-        ...(task.grant.subagents?.models ?? []).map(({ model }) => model),
+        ...(task.grant.subagents === undefined
+          ? yield* RunHistory.delegatedModels(task.id).pipe(
+              withSql,
+              Effect.orElseSucceed(() => []),
+            )
+          : task.grant.subagents.models.map(({ model }) => model)),
       ]);
       const unpriced = yield* Effect.filter([...models], (model) =>
         usage.value

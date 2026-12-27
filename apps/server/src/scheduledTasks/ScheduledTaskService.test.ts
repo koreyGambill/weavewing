@@ -1309,6 +1309,42 @@ it.effect("names the models a cost limit has no price for, never for other limit
         "task:helper": ["gpt-helper"],
         "task:tokens": undefined,
       });
+      // Without a list of allowed helpers, those its runs used so far count.
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-12-01T00:00:00.000Z";
+      yield* sql`INSERT INTO scheduled_task_runs ${sql.insert({
+        id: "run:known",
+        task_id: "task:known",
+        started_at: at,
+        status: "quiet",
+        trigger_json: '{"type":"schedule","summary":"On schedule"}',
+        thread_id: "thread:known",
+        orchestration_run_id: "orun:known",
+      })}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: "thread:helper",
+        project_id: "project:test",
+        title: "Helper",
+        default_provider: "codex",
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_at: at,
+        updated_at: at,
+        payload_json: JSON.stringify({ modelSelection: model }),
+      })}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+        subagent_id: "subagent:helper",
+        thread_id: "thread:known",
+        run_id: "orun:known",
+        parent_node_id: "node:root",
+        provider: "codex",
+        child_thread_id: "thread:helper",
+        origin: "app_owned",
+        status: "completed",
+        updated_at: at,
+        payload_json: "{}",
+      })}`;
+      assert.deepEqual((yield* listed)["task:known"], ["gpt-helper"]);
       // The price list gained them.
       yield* Ref.set(priced, ["gpt-known", "gpt-new", "gpt-helper"]);
       assert.deepEqual(Object.values(yield* listed).filter(Boolean), []);

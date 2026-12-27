@@ -184,15 +184,19 @@ export const finishRun = Effect.fn("ScheduledTaskRunHistory.finishRun")(function
   );
 });
 
-/** The open run of `threadId` stopped at its budget; its close keeps this outcome. */
+/** The open run that dispatched `runId` stopped at its budget; its close keeps this outcome. */
 export const markBudgetStopped = Effect.fn("ScheduledTaskRunHistory.markBudgetStopped")(function* (
   threadId: ThreadId,
+  runId: RunId,
   error: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ task_id: string }>`UPDATE scheduled_task_runs
     SET status = 'budget_stopped', error = ${error}
     WHERE thread_id = ${threadId} AND ended_at IS NULL AND status = 'running'
+      AND (orchestration_run_id = ${runId} OR message_id = (
+        SELECT json_extract(payload_json, '$.userMessageId') FROM orchestration_v2_projection_runs
+        WHERE run_id = ${runId}))
     RETURNING task_id`;
   return rows.map((row) => ScheduledTaskId.make(row.task_id));
 });
@@ -242,6 +246,23 @@ export const recordCapped = Effect.fn("ScheduledTaskRunHistory.recordCapped")(fu
   })}`;
   yield* sql`UPDATE scheduled_tasks SET last_run_ended_at = ${input.at} WHERE task_id = ${input.taskId}`;
   yield* prune(input.taskId);
+});
+
+/** The models of the threads its kept runs delegated to. */
+export const delegatedModels = Effect.fn("ScheduledTaskRunHistory.delegatedModels")(function* (
+  taskId: ScheduledTaskId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ model: string }>`
+    SELECT DISTINCT json_extract(child.payload_json, '$.modelSelection.model') AS model
+    FROM scheduled_task_runs run
+    JOIN orchestration_v2_projection_subagents task
+      ON task.thread_id = run.thread_id AND task.run_id = run.orchestration_run_id
+    JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
+    WHERE run.task_id = ${taskId} AND model IS NOT NULL ORDER BY model`.pipe(
+    NodeSqliteClient.readOnly,
+  );
+  return rows.map(({ model }) => model);
 });
 
 export const deleteRun = Effect.fn("ScheduledTaskRunHistory.deleteRun")(function* (
@@ -368,7 +389,8 @@ export function turnUsage(
 }
 
 /**
- * The main agent's tokens and priceable records for one orchestration run, kept apart from
+ * The main agent's tokens and priceable records for one orchestration run, with the runs it went
+ * on from after a restart or a rewind, kept apart from
  * `otherUsage`, which takes the run's most used native subagent model.
  */
 export const runUsage = Effect.fn("ScheduledTaskRunHistory.runUsage")(function* (
@@ -387,7 +409,15 @@ export const runUsage = Effect.fn("ScheduledTaskRunHistory.runUsage")(function* 
       json_extract(t.payload_json, '$.model') AS model
     FROM orchestration_v2_projection_provider_turns t
     JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id
-    WHERE t.thread_id = ${threadId} AND a.run_id = ${runId}`.pipe(NodeSqliteClient.readOnly);
+    WHERE t.thread_id = ${threadId} AND a.run_id IN (
+      WITH RECURSIVE chain(run_id) AS (
+        SELECT ${runId}
+        UNION
+        SELECT coalesce(json_extract(r.payload_json, '$.restartContinuationOfRunId'),
+          json_extract(r.payload_json, '$.contextRewindOfRunId'))
+        FROM orchestration_v2_projection_runs r JOIN chain ON r.run_id = chain.run_id
+      )
+      SELECT run_id FROM chain WHERE run_id IS NOT NULL)`.pipe(NodeSqliteClient.readOnly);
   const [subagentModel] = yield* sql<{ model: string }>`
     SELECT json_extract(payload_json, '$.model') AS model
     FROM orchestration_v2_projection_subagents
