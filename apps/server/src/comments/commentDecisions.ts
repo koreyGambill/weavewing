@@ -18,7 +18,6 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadComments,
   isListedThreadLineage,
-  type OrchestrationV2Run,
 } from "@weave/contracts";
 
 export type CommentCommand = Extract<
@@ -112,29 +111,23 @@ function pendingQuickAnswer(input: {
 const isCheckActive = (comment: Comment) =>
   comment.check.state === "queued" || comment.check.state === "running";
 
-type MessageRun = Pick<OrchestrationV2Run, "userMessageId" | "inputMessageIds">;
-
-/** Whether the run was given this message, also together with others that waited beside it. */
-export const runCarries = (run: MessageRun, messageId: MessageId): boolean =>
-  (run.inputMessageIds ?? [run.userMessageId]).includes(messageId);
-
 /**
  * The check turn a `comment_answer` call from the fork answers for: the fork's running run, when it
  * is the turn the check claimed. A thread runs one turn at a time, so that run is the caller's.
  */
 export function verdictTurn(input: {
   readonly comment: Comment;
-  readonly run: MessageRun | undefined;
+  readonly run: { readonly userMessageId: MessageId | null } | undefined;
 }): { readonly messageId: MessageId; readonly ordinal: number } | null {
   const { check } = input.comment;
   if (
     input.run === undefined ||
-    check.messageId === undefined ||
-    !runCarries(input.run, check.messageId) ||
+    input.run.userMessageId === null ||
+    input.run.userMessageId !== check.messageId ||
     check.ordinal === undefined
   )
     return null;
-  return { messageId: check.messageId, ordinal: check.ordinal };
+  return { messageId: input.run.userMessageId, ordinal: check.ordinal };
 }
 
 /**

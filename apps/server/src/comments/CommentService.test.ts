@@ -380,15 +380,14 @@ it.effect("starts nothing after a restart held a check back, and leaves the user
   ),
 );
 
-it.effect("keeps a held turn that also carries a message of the user", () =>
+it.effect("keeps a held turn into which an earlier version put a message of the user", () =>
   withService(
     {
       runs: [
         {
           id: "run-check",
-          // The user's message goes first when both go into one turn.
-          userMessageId: MessageId.make("message-user"),
-          inputMessageIds: [MessageId.make("message-user"), claimedTurn],
+          userMessageId: claimedTurn,
+          inputMessageIds: [claimedTurn, MessageId.make("message-user")],
           status: "queued",
           queueHeld: true,
         },

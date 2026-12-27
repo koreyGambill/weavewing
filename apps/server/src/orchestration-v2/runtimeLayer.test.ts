@@ -1,7 +1,7 @@
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { PullRequestProviderError } from "@weave/source-control-core/server/PullRequestProvider";
-import { SourceControlProviderKind } from "@weave/contracts";
+import { COMMENT_CHECK_MESSAGE_PREFIX, SourceControlProviderKind } from "@weave/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
@@ -11341,70 +11341,77 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     },
     { waiting: ["report", "automation"], turns: [["report"], ["automation"]] },
     { waiting: ["automation", "report"], turns: [["automation"], ["report"]] },
-  ])("gives an automation's prompt its own turn: $waiting", ({ waiting, turns }) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make(`runtime-layer-automation-turn:${waiting.join("-")}`);
-      const messageId = (key: string) => MessageId.make(`${threadId}:${key}`);
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${threadId}:create`),
-        threadId,
-        projectId: ProjectId.make(`${threadId}:project`),
-        title: "Automation beside messages",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-      });
-      for (const key of ["active", ...waiting]) {
-        const isReport = key === "report";
+    { waiting: ["person", "check"], turns: [["person"], ["check"]] },
+    { waiting: ["check", "person"], turns: [["check"], ["person"]] },
+  ])(
+    "gives the prompt of an automation or a comment check its own turn: $waiting",
+    ({ waiting, turns }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`runtime-layer-automation-turn:${waiting.join("-")}`);
+        const messageId = (key: string) =>
+          MessageId.make(
+            `${key === "check" ? COMMENT_CHECK_MESSAGE_PREFIX : ""}${threadId}:${key}`,
+          );
         yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: isReport ? { kind: "system", event: "goal update" } : { kind: "user" },
-          createdBy: isReport ? "agent" : "user",
-          creationSource: isReport ? "server" : "web",
-          ...(key.startsWith("automation")
-            ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:${key}`) }
-            : {}),
-          commandId: CommandId.make(`${threadId}:message:${key}`),
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
           threadId,
-          messageId: messageId(key),
-          text: key,
-          attachments: [],
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Automation beside messages",
           modelSelection,
-          dispatchMode: { type: key === "active" ? "start_immediately" : "queue_after_active" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
         });
-      }
-      const delivered: Array<ReadonlyArray<string>> = [];
-      for (let turn = 0; turn <= turns.length; turn++) {
-        const { runs } = yield* orchestrator.getThreadProjection(threadId);
-        const live = runs.find((run) => run.status === "starting");
-        assert.isDefined(live);
-        delivered.push([...(live.inputMessageIds ?? [live.userMessageId])]);
-        const now = yield* DateTime.now;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`${threadId}:ended:${turn}`),
-              type: "run.updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...live, status: "completed", completedAt: now },
-            },
-          ],
-        });
-        yield* orchestrator.resumeQueuedRuns;
-      }
-      assert.deepEqual(
-        delivered,
-        [["active"], ...turns].map((keys) => keys.map(messageId)),
-      );
-    }),
+        for (const key of ["active", ...waiting]) {
+          const isReport = key === "report";
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: isReport ? { kind: "system", event: "goal update" } : { kind: "user" },
+            createdBy: isReport ? "agent" : key === "check" ? "system" : "user",
+            creationSource: isReport || key === "check" ? "server" : "web",
+            ...(key.startsWith("automation")
+              ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:${key}`) }
+              : {}),
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: messageId(key),
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: key === "active" ? "start_immediately" : "queue_after_active" },
+          });
+        }
+        const delivered: Array<ReadonlyArray<string>> = [];
+        for (let turn = 0; turn <= turns.length; turn++) {
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          const live = runs.find((run) => run.status === "starting");
+          assert.isDefined(live);
+          delivered.push([...(live.inputMessageIds ?? [live.userMessageId])]);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:ended:${turn}`),
+                type: "run.updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...live, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.resumeQueuedRuns;
+        }
+        assert.deepEqual(
+          delivered,
+          [["active"], ...turns].map((keys) => keys.map(messageId)),
+        );
+      }),
   );
 
   it.effect("combines held queued messages with a new user turn in delivery order", () =>

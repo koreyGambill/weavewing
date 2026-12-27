@@ -195,7 +195,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
-import { commentEntryEventType, commentEventType } from "@weave/contracts";
+import { commentEntryEventType, commentEventType, isCommentCheckMessage } from "@weave/contracts";
 import {
   type CommentCommand,
   decideCommentCommand,
@@ -1494,6 +1494,8 @@ function queuedRunBatch(projection: OrchestrationV2ThreadProjection, first: Orch
       message !== undefined &&
       // An automation's prompt keeps a run of its own, which its limit and history go by.
       message.scheduledTaskId === undefined &&
+      // So does a comment check's, which its verdict and its slot go by.
+      !isCommentCheckMessage(message) &&
       message.context?.sideChatRefresh === undefined &&
       batch.length < 20 &&
       textBytes + Buffer.byteLength(message.text, "utf8") <= 100_000 &&

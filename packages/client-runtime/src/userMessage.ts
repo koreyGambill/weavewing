@@ -1,5 +1,5 @@
 import {
-  COMMENT_CHECK_MESSAGE_PREFIX,
+  isCommentCheckMessage,
   type ChatAttachment,
   type TurnOrigin,
   type ChatFileAttachment,
@@ -62,14 +62,6 @@ export function resolveUserMessageFileCards(message: {
   return remaining.trim() === "" ? files : null;
 }
 
-/** The prompt of a comment's background check. It is stored as the user's, who never wrote it. */
-const isCommentCheck = (message: {
-  readonly id?: string;
-  readonly createdBy?: OrchestrationV2Actor;
-}) =>
-  // The server never lets a client write as the system, but a client may pick any id.
-  message.createdBy === "system" && message.id?.startsWith(COMMENT_CHECK_MESSAGE_PREFIX) === true;
-
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
@@ -90,7 +82,8 @@ export function resolveUserMessagePresentation(message: {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
   }
-  if (isCommentCheck(message))
+  // Stored as the user's, who never wrote it.
+  if (isCommentCheckMessage(message))
     return { text: message.text, attribution: "weave", scheduledTaskId: undefined };
   // A server without structured origins still names a linked environment's sending thread.
   const origin =
@@ -269,7 +262,7 @@ export function senderCardDetails(
 export function nonUserMessageOrigin(
   message: Parameters<typeof resolveUserMessagePresentation>[0],
 ): Exclude<TurnOrigin, { kind: "user" }> | null {
-  if (message.role === "user" && isCommentCheck(message))
+  if (message.role === "user" && isCommentCheckMessage(message))
     return { kind: "system", event: COMMENT_CHECK_EVENT };
   if (message.origin !== undefined) return message.origin.kind === "user" ? null : message.origin;
   const presentation = resolveUserMessagePresentation(message);

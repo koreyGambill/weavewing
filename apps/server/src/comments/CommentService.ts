@@ -20,7 +20,6 @@ import {
   type RunId,
   type ThreadComments,
   type ThreadPullRequestKey,
-  type OrchestrationV2Run,
 } from "@weave/contracts";
 import { diffCommentText, fileSideLines } from "@weave/shared/commentAnchors";
 import * as Cause from "effect/Cause";
@@ -67,7 +66,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   COMMENT_QUICK_MODEL,
   holdsCheckSlot,
-  runCarries,
   latestAskedOrdinal,
   nextRebuildBaseId,
   rebuildCandidates,
@@ -929,14 +927,14 @@ const make = Effect.gen(function* () {
   // none. Only the run the claim names counts; an earlier turn of the same fork changes nothing.
   const settleCheck = Effect.fn("CommentService.settleCheck")(function* (
     forkThreadId: ThreadId,
-    run: Pick<OrchestrationV2Run, "status" | "userMessageId" | "inputMessageIds">,
+    run: { readonly status: string; readonly userMessageId: MessageId | null },
   ) {
     const comment = yield* projections
       .getCommentByForkThread(forkThreadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (comment === null) return;
     const claim = comment.check.messageId;
-    if (claim === undefined || !runCarries(run, claim)) return;
+    if (claim === undefined || run.userMessageId !== claim) return;
     yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
     yield* startChecks({ threadId: comment.threadId });
   });
@@ -984,14 +982,14 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
       // A claimed turn that ended, was never sent or is held frees its slot; a live one settles
       // when it ends. A restart starts no check by itself, so nothing is spent unasked.
-      const claimedRun = runs.find((run) => runCarries(run, claim));
+      const claimedRun = runs.find((run) => run.userMessageId === claim);
       const held = claimedRun?.status === "queued" && claimedRun.queueHeld === true;
       if (claimedRun !== undefined && !held && !isTerminalRunStatus(claimedRun.status)) continue;
       yield* settle(comment, claim, claimedRun?.status === "completed" ? "no-verdict" : "failed", {
         afterRestart: true,
       });
       // Settled first, so the run's own end finds no check. What the user queued stays held, also
-      // when it was put into the same turn as the check.
+      // where an earlier version had put it into the check's turn.
       if (held && (claimedRun.inputMessageIds ?? [claim]).every((id) => id === claim))
         yield* dispatchQuiet({
           type: "queued-run.cancel",
