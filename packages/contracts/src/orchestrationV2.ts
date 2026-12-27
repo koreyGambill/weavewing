@@ -1164,6 +1164,9 @@ export const OrchestrationV2ApprovedSwitch = Schema.Struct({
 });
 export type OrchestrationV2ApprovedSwitch = typeof OrchestrationV2ApprovedSwitch.Type;
 
+const OrchestrationV2HeldByRestart = Schema.Literals(["not-sent", "maybe-received"]);
+export type OrchestrationV2HeldByRestart = typeof OrchestrationV2HeldByRestart.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1187,7 +1190,7 @@ export const OrchestrationV2Run = Schema.Struct({
    * Why a restart holds this message: it was never sent, or it was being sent and the agent may have
    * received it. Absent for any other hold, and meaningless without `queueHeld`.
    */
-  heldByRestart: Schema.optional(Schema.Literals(["not-sent", "maybe-received"])),
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -3073,6 +3076,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * sent or removed. Absent from older servers.
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
+  /** Why a restart holds the user's next queued message. Absent when none is held so. */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),

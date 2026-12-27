@@ -4,7 +4,7 @@ import { arcStoppedAt } from "@weave/shared/goalStop";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
-import { threadWaitingAttention } from "../waitingAttention.ts";
+import { HELD_BY_RESTART_TEXT, threadWaitingAttention } from "../waitingAttention.ts";
 import {
   goalAsks,
   goalStops,
@@ -105,6 +105,7 @@ type NeedingThread = Partial<
     | "pendingSubagentRequest"
     | "waiting"
     | "waitingCounts"
+    | "heldByRestart"
     | "runtime"
     | "latestRun"
   >
@@ -193,6 +194,10 @@ export function threadAsks(
             ? `${shell.title} hit a usage limit`
             : `${shell.title} stopped on an error`,
         ),
+      );
+    if (shell.heldByRestart !== undefined)
+      asks.push(
+        plainAsk(shell, "held", `${shell.title}: ${HELD_BY_RESTART_TEXT[shell.heldByRestart]}`),
       );
     asks.push(...waitingAsks(shell, context, known));
   }

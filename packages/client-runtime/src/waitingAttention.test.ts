@@ -44,6 +44,21 @@ describe("threadWaitingAttention", () => {
     });
   });
 
+  it("counts a message held by a restart once, in its own words, with waiting cards off too", () => {
+    const held = (heldByRestart: ThreadRequestSource["heldByRestart"]) => ({ heldByRestart });
+    expect(threadRequest(held("not-sent"))?.text).toBe("Not sent: Weavewing restarted");
+    expect(threadRequest(held("maybe-received"))?.text).toBe("Maybe not received");
+    expect(threadWaitingAttention(held("not-sent"), false)).toMatchObject({
+      request: "held",
+      total: 1,
+    });
+    // An approval is more pressing, and one visit settles both.
+    expect(
+      threadWaitingAttention({ ...held("not-sent"), hasPendingApprovals: true }, false),
+    ).toMatchObject({ request: "approval", total: 1 });
+    expect(threadRequest(held(undefined))).toBeNull();
+  });
+
   it("counts nothing where waiting cards are off, even with proposals waiting", () => {
     expect(threadWaitingAttention(shell, false).total).toBe(0);
   });

@@ -1,6 +1,7 @@
 import {
   isListedThreadLineage,
   type EnvironmentId,
+  type OrchestrationV2HeldByRestart,
   type ThreadId,
   type WaitingCounts,
 } from "@weave/contracts";
@@ -14,13 +15,23 @@ import { threadRaisedHandWhileSnoozed } from "./state/threadSettled.ts";
 export type ThreadRequestSource = Partial<
   Pick<
     EnvironmentThreadShell,
-    "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest" | "lineage"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "heldByRestart"
+    | "lineage"
   >
 > & { readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> };
 
-/** What a thread has stopped on until the user approves or answers. */
+/** How a thread's row names a message that a restart holds. */
+export const HELD_BY_RESTART_TEXT = {
+  "not-sent": "Not sent: Weavewing restarted",
+  "maybe-received": "Maybe not received",
+} as const satisfies Record<OrchestrationV2HeldByRestart, string>;
+
+/** What a thread has stopped on until the user approves, answers, or sends a held message. */
 export interface ThreadRequest {
-  readonly kind: "approval" | "input";
+  readonly kind: "approval" | "input" | "held";
   /** What it asks, in its own words where it gave some. */
   readonly text: string;
   /** The questions it asks beyond the one in `text`. */
@@ -44,7 +55,10 @@ export function threadRequest(thread: ThreadRequestSource): ThreadRequest | null
   }
   if (thread.pendingSubagentRequest === "approval")
     return { kind: "approval", text: "Subagent needs approval", more: 0 };
-  if (!thread.hasPendingUserInput && thread.pendingSubagentRequest == null) return null;
+  if (!thread.hasPendingUserInput && thread.pendingSubagentRequest == null)
+    return thread.heldByRestart === undefined
+      ? null
+      : { kind: "held", text: HELD_BY_RESTART_TEXT[thread.heldByRestart], more: 0 };
   const asked = thread.hasPendingUserInput && own?.userOnly !== true ? own?.action : undefined;
   return {
     kind: "input",

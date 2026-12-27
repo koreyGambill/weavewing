@@ -1,5 +1,6 @@
 import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
 import type { ThreadActivity } from "@weave/client-runtime/thread-activity";
+import { HELD_BY_RESTART_TEXT } from "@weave/client-runtime/waiting-attention";
 import type { Group } from "@weave/contracts";
 
 import type { ThreadListV2Status } from "./threadListV2";
@@ -13,6 +14,16 @@ interface StatusLabel {
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
   approval: { label: "Approval", status: "needs you", className: "text-warning-foreground" },
   input: { label: "Input", status: "needs you", className: "text-warning-foreground" },
+  "not-sent": {
+    label: HELD_BY_RESTART_TEXT["not-sent"],
+    status: "needs you",
+    className: "text-warning-foreground",
+  },
+  "maybe-received": {
+    label: HELD_BY_RESTART_TEXT["maybe-received"],
+    status: "needs you",
+    className: "text-warning-foreground",
+  },
   working: { label: null, status: "working", className: "text-adaptive-sky-600-400" },
   waiting: { label: null, status: "waiting", className: "text-foreground-muted" },
   failed: { label: "Failed", status: "needs you", className: "text-danger-foreground" },

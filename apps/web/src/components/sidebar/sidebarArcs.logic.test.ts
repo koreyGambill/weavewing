@@ -706,6 +706,16 @@ describe("what a row says it needs", () => {
     ).toEqual({ tone: "ask", text: "Pick a color", more: 2 });
   });
 
+  it("says that a restart held the user's message, whatever the thread does", () => {
+    for (const status of ["ready", "working"] as const) {
+      expect(need({ heldByRestart: "not-sent" }, status)).toEqual({
+        tone: "ask",
+        text: "Not sent: Weavewing restarted",
+        more: 0,
+      });
+    }
+  });
+
   it("shows a provider's first question and counts the others, but no secret card's words", () => {
     const asks = (request: object) =>
       need({ hasPendingUserInput: true, source: { pendingRuntimeRequest: request } }, "input");

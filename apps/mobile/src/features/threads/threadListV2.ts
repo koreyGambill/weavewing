@@ -1,4 +1,4 @@
-import { isIndefiniteThreadSnooze } from "@weave/contracts";
+import { isIndefiniteThreadSnooze, type OrchestrationV2HeldByRestart } from "@weave/contracts";
 import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import {
   canSnooze,
@@ -67,6 +67,7 @@ export function resolveThreadListV2ProviderDrivers(
 export type ThreadListV2Status =
   | "approval"
   | "input"
+  | OrchestrationV2HeldByRestart
   | "working"
   | "waiting"
   | "failed"
@@ -355,9 +356,11 @@ export function threadListV2RowAccessibilityLabel(input: {
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListV2RowStatus(
   thread: Parameters<typeof resolveThreadListV2Status>[0] &
-    Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
+    Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt" | "heldByRestart">,
 ): ThreadListV2Status {
   const status = resolveThreadListV2Status(thread);
+  if (thread.heldByRestart !== undefined && status !== "approval" && status !== "input")
+    return thread.heldByRestart;
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
