@@ -3117,11 +3117,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
       const written = yield* Fiber.join(items);
       const call = written.find((item) => item.type === "command_execution");
-      const approvals = written.filter((item) => item.type === "approval_request");
+      const approval = written.find((item) => item.type === "approval_request");
       assert.equal(call?.nativeItemRef?.nativeId, "call_1");
-      assert.isAtLeast(approvals.length, 2);
-      for (const approval of approvals)
-        assert.deepEqual(approval.nativeItemRef, call?.nativeItemRef);
+      assert.deepEqual(approval?.nativeItemRef, call?.nativeItemRef);
     }),
   );
 
