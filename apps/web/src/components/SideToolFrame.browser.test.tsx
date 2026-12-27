@@ -917,8 +917,13 @@ it("opens another thread's file through its source thread", async () => {
       entries: [
         indexedEntry(source.id, "file", "src/other.ts", {
           kind: "file",
-          label: "other.ts",
+          label: "other.ts:12",
           file: { panelPath: "src/other.ts", basename: "other.ts" },
+        }),
+        indexedEntry(source.id, "named-file", "src/entry.ts", {
+          kind: "file",
+          label: "Where it starts",
+          file: { panelPath: "src/entry.ts", basename: "entry.ts" },
         }),
       ],
       nextCursor: null,
@@ -936,6 +941,9 @@ it("opens another thread's file through its source thread", async () => {
       "src/other.ts",
     ),
   );
+  const named = table.getByRole("row", { name: /entry\.ts/ }).element().textContent;
+  expect(named).toContain("src/entry.ts");
+  expect(named).toContain("Where it starts");
   await userEvent.click(table.getByRole("link", { name: "other.ts" }));
   expect(
     selectActiveRightPanelSurface(

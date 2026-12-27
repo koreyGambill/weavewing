@@ -861,7 +861,11 @@ function indexedLinkRow(
     annotation.description
   ) : file ? (
     <>
-      <MiddleTruncate value={messageLabel ?? file.panelPath} />
+      <MiddleTruncate value={file.panelPath} />
+      {/* A name such as `index.ts:12` says nothing the row does not already show. */}
+      {messageLabel && !messageLabel.startsWith(file.basename) ? (
+        <div className="truncate">{messageLabel}</div>
+      ) : null}
       {showThread ? (
         <div className="truncate text-muted-foreground">{source.threadTitle}</div>
       ) : null}
