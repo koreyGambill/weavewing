@@ -266,7 +266,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
         ) : null}
         {looking ? (
           <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
-            Still looking through older things…
+            Still going through your messages and documents, so some things may be missing.
           </p>
         ) : null}
         {settled && late > 0 ? (
