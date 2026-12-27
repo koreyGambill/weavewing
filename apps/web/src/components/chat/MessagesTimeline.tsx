@@ -223,6 +223,12 @@ import {
 import { useClientSettings } from "../../hooks/useSettings";
 import { openQuestionCard, openWaitingTile } from "../questions/openThreadQuestions";
 
+function retryEachFrame(attempt: () => boolean, frames: number) {
+  requestAnimationFrame(() => {
+    if (!attempt() && frames > 1) retryEachFrame(attempt, frames - 1);
+  });
+}
+
 function timelineListStateFor(
   identity: string,
   positionKey: string,
@@ -1515,10 +1521,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
+    let remembered = true;
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);
       const row = index === undefined ? undefined : state.elementAtIndex(index);
+      remembered = row != null;
       const element = listRef.current?.getScrollableNode();
       if (row && element) {
         const measured = {
@@ -1538,7 +1546,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         rememberTimelinePosition(positionKey, measured, followingEnd);
       }
     }
-    return isAtEnd;
+    return { isAtEnd, remembered };
   };
   // A follow release without a scroll after it would leave the position
   // remembered as following.
@@ -1549,12 +1557,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
 
+  const rememberDrawnPlace = useStableCallback(
+    () => rememberPosition(liveFollowEnabled && !anchoredEndSpace)?.remembered !== false,
+  );
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+    const place = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+    if (place?.isAtEnd !== undefined && !citationPositioning) {
+      onIsAtEndChange(place.isAtEnd);
     }
+    // A jump gets to its place before the rows there are drawn, and may be the last scroll.
+    if (place?.remembered === false) retryEachFrame(rememberDrawnPlace, 10);
     scheduleMinimapRefresh();
   };
 

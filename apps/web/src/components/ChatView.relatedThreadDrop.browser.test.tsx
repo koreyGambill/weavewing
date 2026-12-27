@@ -4,8 +4,8 @@ import { type ScopedThreadRef, WS_METHODS } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -273,8 +273,8 @@ it("switches to an embedded main chat's own workspace and returns to the host's 
 
 it("opens a beside chat's file and restores both conversations on Back", async () => {
   await page.viewport(1400, 900);
-  const host = threadWithHistory("file-host", 22);
-  const other = threadWithHistory("file-beside", 22);
+  const host = threadWithHistory("file-host", 12);
+  const other = threadWithHistory("file-beside", 12);
   const source = {
     ...other,
     items: other.items.map((item) =>
@@ -283,6 +283,14 @@ it("opens a beside chat's file and restores both conversations on Back", async (
         : item,
     ),
   };
+  // PageUp then jumps in one scroll, which the app has to remember by itself, and nothing glides on
+  // after the click.
+  await cdp().send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+  });
   using _environment = installFakeEnvironment([host, source]);
   using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
     Effect.succeed({ entries: [{ kind: "file" as const }] }),
@@ -302,7 +310,7 @@ it("opens a beside chat's file and restores both conversations on Back", async (
   await using _app = app;
   const main = () =>
     document.querySelector<HTMLElement>('[data-chat-column="route"] .messages-timeline-scroll')!;
-  await expect.element(page.getByText("Answer 21 for file-host.", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("Answer 11 for file-host.", { exact: false })).toBeVisible();
   await act(() =>
     useRightPanelStore
       .getState()
@@ -313,7 +321,7 @@ it("opens a beside chat's file and restores both conversations on Back", async (
       `[data-tile-content="${CSS.escape(sourceTab)}"] .messages-timeline-scroll`,
     )!;
   await expect
-    .element(page.getByText("Answer 21 for file-beside.", { exact: false }))
+    .element(page.getByText("Answer 11 for file-beside.", { exact: false }))
     .toBeVisible();
   await vi.waitFor(() => {
     expect(main()?.clientHeight ?? 0, "Main chat viewport height").toBeGreaterThan(0);
@@ -324,12 +332,15 @@ it("opens a beside chat's file and restores both conversations on Back", async (
   const moveUp = async (viewport: HTMLElement, key: string) => {
     await act(() => viewport.focus({ preventScroll: true }));
     await userEvent.keyboard("{PageUp}");
-    await vi.waitFor(() => {
-      expect(readTimelinePosition(key)).toMatchObject({ atEnd: false });
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(
-        100,
-      );
-    });
+    await vi.waitFor(
+      () => {
+        expect(readTimelinePosition(key)).toMatchObject({ atEnd: false });
+        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(
+          100,
+        );
+      },
+      { timeout: 5_000 },
+    );
   };
   const besidePositionKey = JSON.stringify([scopedThreadKey(hostRef), scopedThreadKey(sourceRef)]);
   await moveUp(main(), scopedThreadKey(hostRef));
@@ -354,7 +365,7 @@ it("opens a beside chat's file and restores both conversations on Back", async (
   let saved: ReadonlyArray<ReturnType<typeof visiblePosition>> = [];
   const layout = selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, hostRef);
   const link = visibleLink()!;
-  // PageUp glides, so only the click itself tells where the reader left both chats.
+  // The click can scroll the link into view first, so it tells where the reader left both chats.
   link.addEventListener(
     "click",
     () => {
