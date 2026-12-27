@@ -169,6 +169,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 import { projectScriptCwd, resolveProjectScripts } from "@weave/shared/projectScripts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@weave/shared/orchestrationV2ThreadError";
@@ -991,10 +992,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(resumeReleases) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null

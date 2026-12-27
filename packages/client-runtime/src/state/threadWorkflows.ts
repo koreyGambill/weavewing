@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
@@ -45,6 +46,7 @@ export interface QueuedThreadRun {
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
+  /** Resume would let something out. A message that only its own Send now releases does not count. */
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
@@ -325,7 +327,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(resumeReleases),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

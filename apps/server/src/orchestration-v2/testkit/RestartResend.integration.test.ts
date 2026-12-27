@@ -410,6 +410,52 @@ describe("a user's message that a restart kept from the agent", () => {
   );
 
   live(
+    "goes out through Resume only if it certainly never arrived",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({});
+          yield* send("Second", { dispatchMode: { type: "queue_after_active" } });
+        }).pipe(Effect.provide(server()));
+        const held = yield* start();
+        assert.deepEqual(
+          held.runs.map((run) => run.heldByRestart),
+          ["maybe-received", "not-sent"],
+        );
+        const first = held.runs[0]!;
+        yield* Effect.gen(function* () {
+          const resume = (press: number) =>
+            dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make(`restart-resend:resume:${press}`),
+              threadId,
+            }).pipe(Effect.andThen(settle));
+          yield* resume(1);
+          assert.deepEqual(yield* sent, ["Second"]);
+          // An older client may still offer Resume when nothing but the doubtful message waits.
+          yield* resume(2);
+          assert.deepEqual(yield* sent, ["Second"]);
+          assert.deepEqual(
+            (yield* read).runs.find((run) => run.id === first.id),
+            first,
+          );
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-doubtful"),
+            threadId,
+            runId: first.id,
+          });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["Second", "First"]);
+        }).pipe(Effect.provide(server({ worker: true })));
+      }),
+    ),
+  );
+
+  live(
     "goes out once after an orderly shutdown, with its attachment and model",
     scoped(
       Effect.gen(function* () {

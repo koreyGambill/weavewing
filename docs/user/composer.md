@@ -286,6 +286,9 @@ prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
+**Resume** also sends the messages that a restart held before they were sent. One that the agent may
+have received waits for its own **Send now**, and Resume isn't offered for it.
+
 Sending a new message also resumes a queue that you paused by stopping the agent, unless it steers a
 turn that is already running. A message that a restart holds stays held: your new message goes out, and
 the held one waits for its own button, so that the agent never gets it twice unasked. You can edit

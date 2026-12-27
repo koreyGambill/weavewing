@@ -229,6 +229,32 @@ describe("thread workflows", () => {
     }
   });
 
+  it.each([
+    ["Stop holds it", [undefined], true],
+    ["a restart held it before it was sent", ["not-sent"], true],
+    ["the agent may have received it", ["maybe-received"], false],
+    ["another message waits beside a doubtful one", ["maybe-received", "not-sent"], true],
+  ])("knows whether Resume has a held message to send when %s", (_name, holds, offered) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      contextTransfers: [],
+      runs: holds.map((heldByRestart, index) => ({
+        id: `held-${index}`,
+        status: "queued",
+        userMessageId: `message-${index}`,
+        ordinal: index + 1,
+        queueHeld: true,
+        heldByRestart,
+      })),
+      messages: [],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+    expect(state.isHeld).toBe(offered);
+    expect(state.queuedRuns).toHaveLength(holds.length);
+  });
+
   it("hides automatic completion delivery from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

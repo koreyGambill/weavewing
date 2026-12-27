@@ -244,6 +244,7 @@ import {
   followsCurrentConversation,
   isAutomaticCompletionRun,
   queuedRunsInDeliveryOrder,
+  resumeReleases,
 } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -19605,7 +19606,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
+        // Send now vouches for one message. Others that a restart holds each wait for their own.
+        const released = queued.filter((run) =>
+          selectedRun === undefined
+            ? run.queueHeld !== true || resumeReleases(run)
+            : run === selectedRun || run.heldByRestart === undefined,
+        );
+        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder({ runs: released, messages })[0];
         const nextInstanceId =
           nextRun === undefined
             ? projection.thread.providerInstanceId
@@ -19646,11 +19653,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        // Send now vouches for one message. Others that a restart holds each wait for their own.
-        const released = queued.filter(
-          (run) =>
-            selectedRun === undefined || run === selectedRun || run.heldByRestart === undefined,
-        );
         for (const run of released) {
           yield* emit(
             events,
@@ -19664,7 +19666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: releasedRun(run),
           });
         }
-        if (queued.length === 0) {
+        if (released.length === 0) {
           yield* emit(
             events,
             command,
