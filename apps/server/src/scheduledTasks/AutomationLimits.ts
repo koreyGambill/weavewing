@@ -167,6 +167,19 @@ const ownsLimits = (sql: SqlClient.SqlClient) => sql`(r.status <> 'queued'
   AND (json_extract(m.payload_json, '$.createdBy') = 'user'
     OR json_extract(m.payload_json, '$.scheduledTaskId') IS NOT NULL))`;
 
+/**
+ * Joins message `m`, the one run `r` began with. A message sent into a running turn that restarts
+ * the turn takes the first one's place in the run, but the run is still the one it was.
+ */
+const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
+  SELECT first.message_id FROM orchestration_v2_projection_run_attempts restart
+  JOIN orchestration_v2_projection_messages first
+    ON first.run_id = restart.run_id AND first.role = 'user'
+  WHERE restart.run_id = r.run_id
+    AND json_extract(restart.payload_json, '$.reason') = 'steering_restart'
+  ORDER BY first.created_at, first.rowid LIMIT 1
+), json_extract(r.payload_json, '$.userMessageId'))`;
+
 /** The run whose limits `attemptId`'s run shares, or without one the thread's latest run. */
 const ownerRun = Effect.fn("AutomationLimits.ownerRun")(function* (
   threadId: ThreadId,
@@ -177,7 +190,7 @@ const ownerRun = Effect.fn("AutomationLimits.ownerRun")(function* (
     SELECT r.run_id, json_extract(m.payload_json, '$.scheduledTaskId') AS task_id
     FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_messages m
-      ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+      ON ${firstMessage(sql)}
     WHERE r.thread_id = ${threadId} AND ${ownsLimits(sql)}
       AND r.ordinal <= coalesce((
         SELECT ran.ordinal FROM orchestration_v2_projection_run_attempts a
@@ -203,7 +216,7 @@ const spawningRun = Effect.fn("AutomationLimits.spawningRun")(function* (
     JOIN orchestration_v2_projection_runs r
       ON r.thread_id = spawn.thread_id AND r.ordinal <= spawn.ordinal
     LEFT JOIN orchestration_v2_projection_messages m
-      ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+      ON ${firstMessage(sql)}
     WHERE task.thread_id = ${threadId} AND task.child_thread_id = ${childThreadId}
       AND ${ownsLimits(sql)}
     ORDER BY spawn.ordinal, r.ordinal DESC LIMIT 1`.pipe(NodeSqliteClient.readOnly);
@@ -421,7 +434,7 @@ const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
     following AS (
       SELECT MIN(r.ordinal) AS ordinal FROM orchestration_v2_projection_runs r
       LEFT JOIN orchestration_v2_projection_messages m
-        ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+        ON ${firstMessage(sql)}
       WHERE r.thread_id = ${scope.threadId} AND ${ownsLimits(sql)}
         AND r.ordinal > (SELECT ordinal FROM owner)
     ),
