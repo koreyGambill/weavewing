@@ -252,6 +252,21 @@ describe("attachTimelineViewport", () => {
       expect(thread.heard).toHaveBeenCalledWith(gesture);
     });
 
+    it("is heard soon after something around the thread shows it", async () => {
+      await using thread = await renderThread("shown");
+      const around = thread.viewport.scrollNode.parentElement!;
+      around.style.opacity = "0";
+      thread.viewport.awaitFirstView("first", true);
+      await expect.element(thread.screen.getByTestId("row")).toBeInTheDocument();
+      thread.send();
+      expect(thread.heard).not.toHaveBeenCalled();
+      around.style.opacity = "1";
+      // Well before the wait for a row would end by itself.
+      await vi.waitFor(() => expect(thread.viewport.hasBeenSeen()).toBe(true), { timeout: 500 });
+      thread.send();
+      expect(thread.heard).toHaveBeenCalledWith(gesture);
+    });
+
     it("is heard again in a thread that never shows, as in a hidden pane", async () => {
       await using thread = await renderThread("hidden");
       thread.viewport.awaitFirstView("first", true);

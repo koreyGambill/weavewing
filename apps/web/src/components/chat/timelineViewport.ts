@@ -147,7 +147,8 @@ export function attachTimelineViewport(
   let framesAwaited = 0;
   const noteShownRow = () => {
     const row = scrollNode.querySelector("[data-timeline-row-id]");
-    if (!row?.checkVisibility({ opacityProperty: true })) rowShownSince = Number.POSITIVE_INFINITY;
+    const shown = row?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    if (!shown) rowShownSince = Number.POSITIVE_INFINITY;
     else if (rowShownSince === Number.POSITIVE_INFINITY) rowShownSince = performance.now();
   };
   const rowChanges = new MutationObserver(noteShownRow);
@@ -163,7 +164,8 @@ export function attachTimelineViewport(
   };
   const noteDrawnFrame = (report: IntersectionObserver, drawn: IntersectionObserverEntry) => {
     report.disconnect();
-    frameReports.delete(report);
+    // A browser may still deliver the report of a wait that is over.
+    if (!frameReports.delete(report)) return;
     // A row can be there by now that this frame did not draw yet.
     if (rowShownSince > drawn.time && framesAwaited < FIRST_VIEW_MAX_FRAMES) return;
     stopAwaitingView();
@@ -171,6 +173,8 @@ export function attachTimelineViewport(
   };
   const awaitFrame = () => {
     framesAwaited += 1;
+    // Something around the scroll node can show the row too, which no change in it tells.
+    if (rowShownSince > 0) noteShownRow();
     const report = new IntersectionObserver(([drawn]) => {
       if (drawn) noteDrawnFrame(report, drawn);
     });
@@ -186,7 +190,6 @@ export function attachTimelineViewport(
     stopAwaitingView();
     rowShownSince = expectsRows ? Number.POSITIVE_INFINITY : 0;
     if (expectsRows) {
-      noteShownRow();
       rowChanges.observe(scrollNode, {
         attributeFilter: ["class", "style"],
         childList: true,
