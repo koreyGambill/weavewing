@@ -145,6 +145,7 @@ import {
   isSilentShellRun as isSilentShellRunSql,
   messageHeldByRestart as messageHeldByRestartSql,
   presentedShellRunId as presentedShellRunIdSql,
+  runMessageNeverSent as runMessageNeverSentSql,
 } from "./presentedRunSql.ts";
 
 import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
@@ -155,6 +156,7 @@ import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts"
 import { readableSearchText } from "./messageSearchIndex.ts";
 import {
   threadHasHeldQueuedRun,
+  runMessageNeverSent,
   threadMessageHeldByRestart,
   threadWorkInFlight,
 } from "./threadWork.ts";
@@ -1540,6 +1542,7 @@ type ShellThreadRow = {
   readonly latest_run_stop_requested: string | null;
   readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
+  readonly latest_run_never_sent: number | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
@@ -2239,6 +2242,7 @@ export function threadShellFromProjection(
       projection.turnItems,
       providerSession?.lastError ?? null,
     ) ?? latestUnheldRun(runs);
+  const latestFailure = latestRootProviderFailure(latestRun, projection.turnItems);
   const activeRun =
     runs
       .filter(isInterruptibleRunForShell)
@@ -2426,15 +2430,21 @@ export function threadShellFromProjection(
     ...awaitedThreadsField(deriveAwaitedThreads({ activeRun, turnItems: projection.turnItems })),
     workInFlight: threadWorkInFlight(projection),
     hasQueuedRun: threadHasHeldQueuedRun(projection),
-    ...heldByRestartField(threadMessageHeldByRestart(projection)),
+    ...heldByRestartField(
+      threadMessageHeldByRestart(projection) ??
+        (runMessageNeverSent({
+          run: latestRun,
+          failure: latestFailure,
+          messages: projection.messages,
+        })
+          ? "not-sent"
+          : undefined),
+    ),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
     status: latestRun?.status ?? "idle",
-    ...threadErrorSummary(
-      latestRootProviderFailure(latestRun, projection.turnItems),
-      providerSession?.lastError ?? null,
-    ),
+    ...threadErrorSummary(latestFailure, providerSession?.lastError ?? null),
     pendingRuntimeRequest,
     ...(projection.runs.some(
       (run) =>
@@ -9915,6 +9925,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
               ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              ${runMessageNeverSentSql(sql, "presented")} AS latest_run_never_sent,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               (
@@ -10557,6 +10568,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
               AND NOT EXISTS (${messageHeldByRestart(sql`t.thread_id`)})
+              AND ${runMessageNeverSentSql(sql, "r")} IS NOT 1
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -10922,7 +10934,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
           hasQueuedRun: row.has_held_queued_run === 1,
-          heldByRestart: row.held_by_restart ?? undefined,
+          heldByRestart:
+            row.held_by_restart ??
+            (row.latest_run_never_sent === 1 && latestRunId === row.latest_run_id
+              ? "not-sent"
+              : undefined),
           activityRunStartedAt:
             row.activity_run_started_at === null
               ? null
