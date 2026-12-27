@@ -971,6 +971,40 @@ describe("ChatMarkdown inline code selection", () => {
   });
 });
 
+it("uses the tile's color scheme for every Markdown callout heading", async () => {
+  setup();
+  const text = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+    .map((kind) => `> [!${kind}]\n> Sample text.`)
+    .join("\n\n");
+  const workspace = (dark: boolean) => (
+    <div className={dark ? "dark" : undefined} style={{ colorScheme: dark ? "dark" : "light" }}>
+      <section style={{ colorScheme: "light" }} aria-label="Light tile">
+        <ChatMarkdown cwd="/tmp/project" text={text} />
+      </section>
+      <section style={{ colorScheme: "dark" }} aria-label="Dark tile">
+        <ChatMarkdown cwd="/tmp/project" text={text} />
+      </section>
+    </div>
+  );
+  await using screen = await render(workspace(false));
+  const headingColors = (tile: string) =>
+    Array.from(
+      screen
+        .getByRole("region", { name: tile })
+        .element()
+        .querySelectorAll("[data-markdown-alert-label]"),
+      (heading) => getComputedStyle(heading).color,
+    );
+  const light = headingColors("Light tile");
+  const dark = headingColors("Dark tile");
+  expect(light).toHaveLength(5);
+  expect(dark).toHaveLength(5);
+  await screen.rerender(workspace(true));
+  expect(headingColors("Light tile")).toEqual(light);
+  expect(headingColors("Dark tile")).toEqual(dark);
+  expect(dark.filter((color, i) => color !== light[i])).toHaveLength(5);
+});
+
 describe("ChatMarkdown copy", () => {
   it("copies a fully selected callout as alert Markdown and a partial one as text", async () => {
     setup();
