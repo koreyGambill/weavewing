@@ -356,20 +356,40 @@ export function turnUsage(
   const output = usage.outputTokens ?? 0;
   const cached = usage.cachedInputTokens ?? 0;
   const cacheCreation = usage.cacheCreationTokens ?? 0;
-  const record =
+  const long = usage.longPrompts;
+  const record: PricedRecord | null =
     model === null && reported === null
       ? null
-      : pricedRecord(
-          model ?? "",
-          {
-            uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
-            cachedInputTokens: cached,
-            cacheCreationTokens: cacheCreation,
-            outputTokens: output,
-            reasoningTokens: usage.reasoningTokens ?? 0,
-          },
-          reported,
-        );
+      : {
+          ...pricedRecord(
+            model ?? "",
+            {
+              uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
+              cachedInputTokens: cached,
+              cacheCreationTokens: cacheCreation,
+              outputTokens: output,
+              reasoningTokens: usage.reasoningTokens ?? 0,
+            },
+            reported,
+          ),
+          ...(long === undefined
+            ? {}
+            : {
+                longPrompts: {
+                  thresholdTokens: long.thresholdTokens,
+                  totals: {
+                    uncachedInputTokens: Math.max(
+                      0,
+                      long.inputTokens - long.cachedInputTokens - long.cacheCreationTokens,
+                    ),
+                    cachedInputTokens: long.cachedInputTokens,
+                    cacheCreationTokens: long.cacheCreationTokens,
+                    outputTokens: long.outputTokens,
+                    reasoningTokens: 0,
+                  },
+                },
+              }),
+        };
   const otherRecordModel = otherModel ?? model;
   const otherCached =
     other === undefined || input === 0 ? 0 : Math.round((other.inputTokens * cached) / input);

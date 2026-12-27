@@ -9,12 +9,21 @@ type CodexCumulativeTokenUsage = {
   readonly reasoningTokens: number;
 };
 
+/** OpenAI bills a request with a longer prompt than this at a higher rate. */
+const LONG_PROMPT_TOKENS = 272_000;
+
 interface CodexTurnTokenUsageAccumulator {
   inputTokens: number;
   cachedInputTokens: number;
   cacheCreationTokens: number | undefined;
   outputTokens: number;
   reasoningTokens: number;
+  readonly longPrompts: {
+    inputTokens: number;
+    cachedInputTokens: number;
+    cacheCreationTokens: number;
+    outputTokens: number;
+  };
   observed: boolean;
   hasSubagents: boolean;
 }
@@ -59,6 +68,7 @@ export function getCodexTurnAccumulator(
     cacheCreationTokens: 0,
     outputTokens: 0,
     reasoningTokens: 0,
+    longPrompts: { inputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0 },
     observed: false,
     hasSubagents: false,
   };
@@ -126,6 +136,12 @@ export function accumulateCodexTurnTokenUsage(
   accumulator.cachedInputTokens += delta.cachedInputTokens;
   accumulator.outputTokens += delta.outputTokens;
   accumulator.reasoningTokens += delta.reasoningTokens;
+  if (usage.last.inputTokens > LONG_PROMPT_TOKENS) {
+    accumulator.longPrompts.inputTokens += delta.inputTokens;
+    accumulator.longPrompts.cachedInputTokens += delta.cachedInputTokens;
+    accumulator.longPrompts.cacheCreationTokens += delta.cacheCreationTokens ?? 0;
+    accumulator.longPrompts.outputTokens += delta.outputTokens;
+  }
   if (delta.cacheCreationTokens === undefined) {
     accumulator.cacheCreationTokens = undefined;
   } else if (accumulator.cacheCreationTokens !== undefined) {
@@ -164,6 +180,7 @@ export function completeCodexTurnTokenUsage(
       : {}),
     outputTokens: usage.outputTokens,
     reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
+    longPrompts: { thresholdTokens: LONG_PROMPT_TOKENS, ...usage.longPrompts },
     hasSubagents: usage.hasSubagents,
     ...models,
   };
