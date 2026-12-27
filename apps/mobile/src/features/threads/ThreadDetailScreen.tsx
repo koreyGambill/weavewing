@@ -211,6 +211,7 @@ import type { RunStopPresentation } from "@weave/client-runtime/state/thread-exe
 import {
   isLegacyArchivedFeedEntry,
   jumpTargetEntryId,
+  threadHasUnfinishedRun,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
@@ -332,7 +333,10 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly threadRuns?:
     | ReadonlyArray<
-        Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId" | "startedAt" | "completedAt">
+        Pick<
+          OrchestrationV2Run,
+          "id" | "ordinal" | "threadId" | "status" | "startedAt" | "completedAt"
+        >
       >
     | undefined;
   readonly archiveImportedHistory?: boolean;
@@ -1994,6 +1998,7 @@ function ThreadDetailBody(
                     latestRun={props.activityRun}
                     activeWorkStartedAt={props.activeWorkStartedAt}
                     runlessWorkActive={props.runlessWorkActive ?? false}
+                    hasUnfinishedRun={threadHasUnfinishedRun(props.threadRuns)}
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}

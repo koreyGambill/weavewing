@@ -1165,6 +1165,25 @@ function unsettledRunId(latestRun: ThreadFeedLatestRun | null): RunId | null {
   return threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
 }
 
+/**
+ * Whether a message is held, waiting or being sent, which the feed leaves out until its turn
+ * starts, so an empty feed is not an empty chat.
+ */
+export function threadHasUnfinishedRun(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status">> | undefined,
+): boolean {
+  return (
+    runs?.some(
+      ({ status }) =>
+        status === "queued" ||
+        status === "preparing" ||
+        status === "starting" ||
+        status === "running" ||
+        status === "waiting",
+    ) ?? false
+  );
+}
+
 export function threadFeedRunIsUnsettled(
   run: ThreadFeedLatestRun | null,
 ): run is ThreadFeedLatestRun {

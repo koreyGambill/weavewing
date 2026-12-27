@@ -378,6 +378,8 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
+  /** A message the feed does not show yet is held, waiting or being sent. */
+  readonly hasUnfinishedRun?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -4595,6 +4597,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
+        !props.hasUnfinishedRun &&
         props.contentPresentation.kind === "ready" ? (
           <View
             pointerEvents="none"

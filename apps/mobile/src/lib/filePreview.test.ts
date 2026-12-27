@@ -1441,6 +1441,46 @@ describe("inline file previews", () => {
 });
 
 describe("ThreadFeed previews", () => {
+  it("invites a first message only while no message is held or waiting", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const render = (hasUnfinishedRun: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(ThreadFeed, {
+            environmentId: EnvironmentId.make("env-1"),
+            threadId: ThreadId.make("thread-1"),
+            detailRef: null,
+            threadTitle: "preview",
+            workspaceRoot: "/repo",
+            feed: [],
+            queuedMessages: [],
+            dispatchingMessageId: null,
+            onEditPendingMessage: null,
+            contentPresentation: { kind: "ready" },
+            latestRun: null,
+            activeWorkStartedAt: null,
+            hasUnfinishedRun,
+            listRef: { current: null },
+            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+            contentInsetEndAdjustment: { value: 0 } as Parameters<
+              typeof ThreadFeed
+            >[0]["contentInsetEndAdjustment"],
+            anchorMessageId: null,
+            keyboardOffset: 0,
+          }),
+        ),
+      );
+    try {
+      await render(true);
+      expect(container.textContent).not.toContain("No conversation yet");
+      await render(false);
+      expect(container.textContent).toContain("No conversation yet");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("does not commit an open preview over a different thread", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const environmentId = EnvironmentId.make("environment-1");
