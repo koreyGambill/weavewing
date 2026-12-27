@@ -30,12 +30,12 @@ const STATUS: Record<
     help: "Your draft is saved here, not queued. Add to message puts it in the composer.",
   },
   "in-composer": {
-    label: "In composer",
+    label: "In message",
     variant: "info-outline",
     help: "In your composer. It goes with your next message.",
   },
   "comment-in-composer": {
-    label: "In composer",
+    label: "In message",
     variant: "info-outline",
     help: "Your note is in your composer as a discussion. It goes with your next message; the question stays open.",
   },
