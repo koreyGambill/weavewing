@@ -5,6 +5,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2TurnItem,
   ProjectId,
   RunId,
   ThreadId,
@@ -49,6 +50,8 @@ const collection = ThreadReplies.collectionId(lead, ask);
 const runOf = (threadId: ThreadId) => RunId.make(`run:${threadId}`);
 
 /** Threads whose turns end when the test says so, and what reaches the lead. */
+type Notice = Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>;
+
 const makeWorld = Effect.gen(function* () {
   const ends = new Map<ThreadId, Deferred.Deferred<OrchestrationV2Run>>();
   for (const id of [builder, tester, writer])
@@ -84,6 +87,9 @@ const makeWorld = Effect.gen(function* () {
     refusesDeliveries: 0,
     /** What was written into a thread without a message to it. */
     written: [] as Array<OrchestrationV2DomainEvent>,
+    noticed: yield* Queue.unbounded<Notice>(),
+    /** The lead's runs, where a test needs particular ones. */
+    leadRuns: undefined as ReadonlyArray<object> | undefined,
     askedAt: DateTime.makeUnsafe(0) as DateTime.Utc,
     end: (
       id: ThreadId,
@@ -155,32 +161,39 @@ const threadsFor = (world: World, sql: SqlClient.SqlClient) =>
               updatedAt: DateTime.makeUnsafe(1),
             },
           ],
-          runs: world.held.has(threadId)
-            ? [
-                {
-                  id: "run:before",
-                  ordinal: 1,
-                  status: "interrupted",
-                  completedAt: DateTime.makeUnsafe(0),
-                },
-                {
-                  id: runOf(threadId),
-                  ordinal: 2,
-                  status: "queued",
-                  queueHeld: true,
-                  requestedAt: world.askedAt,
-                  userMessageId: ThreadReplies.collectedMessageId(collection, threadId),
-                },
-              ]
-            : [],
+          runs:
+            threadId === lead && world.leadRuns !== undefined
+              ? world.leadRuns
+              : world.held.has(threadId)
+                ? [
+                    {
+                      id: "run:before",
+                      ordinal: 1,
+                      status: "interrupted",
+                      completedAt: DateTime.makeUnsafe(0),
+                    },
+                    {
+                      id: runOf(threadId),
+                      ordinal: 2,
+                      status: "queued",
+                      queueHeld: true,
+                      requestedAt: world.askedAt,
+                      userMessageId: ThreadReplies.collectedMessageId(collection, threadId),
+                    },
+                  ]
+                : [],
           turnItems:
             world.held.get(threadId) === "stop"
               ? [{ type: "run_interrupt_request", runId: "run:before" }]
-              : world.written.flatMap((event) =>
-                  event.type === "turn-item.updated" && event.threadId === threadId
-                    ? [event.payload]
-                    : [],
-                ),
+              : [
+                  ...new Map(
+                    world.written.flatMap((event) =>
+                      event.type === "turn-item.updated" && event.threadId === threadId
+                        ? [[event.payload.id, event.payload] as const]
+                        : [],
+                    ),
+                  ).values(),
+                ],
           providerTurns: [],
         }),
       )) as never,
@@ -265,7 +278,14 @@ const serve = <A, E>(
               latestSequence: () => Effect.succeed(world.written.length),
               write: ({ events }) =>
                 Effect.sync(() => {
-                  world.written.push(...events);
+                  for (const event of events) {
+                    world.written.push(event);
+                    if (
+                      event.type === "turn-item.updated" &&
+                      event.payload.type === "system_notice"
+                    )
+                      Queue.offerUnsafe(world.noticed, event.payload);
+                  }
                   return [];
                 }),
             }),
@@ -487,77 +507,185 @@ describe("a question to several threads", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("shows the question and whom it went to at once, and adds who was missed", () =>
+  /** What the notice says about each thread. */
+  const states = (notice: Notice) =>
+    notice.askedThreads!.threads.map(({ threadId, state }) => [threadId, state ?? "waiting"]);
+  const question = {
+    threadId: lead,
+    threadIds: [builder, tester],
+    text: "Are you done?",
+    requestId: ask,
+  };
+
+  it.effect("shows the question before it is sent, and completes it on a second try", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      const input = {
-        threadId: lead,
-        threadIds: [builder, tester],
-        text: "Are you done?",
-        requestId: ask,
-      };
       world.refuses = builder;
-      // The lead has a finished run and a waiting one.
-      world.held.set(lead, "restart");
       yield* serve(world, (replies) =>
         Effect.gen(function* () {
-          yield* replies.askThreads(input);
+          const reached = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          world.holds = { threadId: tester, reached, release };
+          yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+          const asking = yield* Effect.forkChild(replies.askThreads(question));
+          yield* Deferred.await(reached);
+          expect(world.sent).toEqual([]);
+          const first = yield* Queue.take(world.noticed);
+          expect(first.threadId).toBe(lead);
+          expect(first.askedThreads).toMatchObject({
+            ask: ThreadReplies.collectionId(lead, `user:${ask}`),
+            text: "Are you done?",
+          });
+          expect(states(first)).toEqual([
+            [builder, "sending"],
+            [tester, "sending"],
+          ]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(asking);
+          const missed = yield* Queue.take(world.noticed);
+          expect(states(missed)).toEqual([
+            [builder, "unsent"],
+            [tester, "waiting"],
+          ]);
+          expect(missed.message).toBe(
+            'Sent to "tester". The replies arrive here. Not sent to "builder".\n\nAre you done?',
+          );
+
           world.refuses = undefined;
-          yield* replies.askThreads({ ...input, threadIds: [builder] });
+          world.holds = undefined;
+          yield* replies.askThreads({ ...question, threadIds: [builder] });
+          yield* Queue.take(world.noticed);
+          const complete = yield* Queue.take(world.noticed);
+          expect(states(complete)).toEqual([
+            [builder, "waiting"],
+            [tester, "waiting"],
+          ]);
           // The notice itself must not start a turn or reach the agent.
           expect(yield* Queue.size(world.delivered)).toBe(0);
-          yield* world.end(tester);
-          yield* world.end(builder);
-          yield* Queue.take(world.delivered);
+          expect(historicalMessage(complete, null)).toBeNull();
+          expect(new Set([first, missed, complete].map(({ id }) => id)).size).toBe(1);
+          expect(new Set(world.written.map(({ id }) => id)).size).toBe(world.written.length);
         }),
       );
-      const [last] = world.written.slice(-1);
-      expect(last).toMatchObject({
-        payload: {
-          askedThreads: {
-            text: "Are you done?",
-            threads: [
-              { threadId: tester, replied: true },
-              { threadId: builder, replied: true },
-            ],
-          },
-        },
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("says when a reply is in and when all were passed on", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.askThreads(question);
+          yield* Queue.take(world.noticed);
+          yield* Queue.take(world.noticed);
+          yield* world.end(builder);
+          expect(states(yield* Queue.take(world.noticed))).toEqual([
+            [builder, "answered"],
+            [tester, "waiting"],
+          ]);
+          expect(yield* Queue.size(world.delivered)).toBe(0);
+          yield* world.end(tester);
+          yield* Queue.take(world.delivered);
+          expect(states(yield* Queue.take(world.noticed))).toEqual([
+            [builder, "replied"],
+            [tester, "replied"],
+          ]);
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("does not call a thread that failed answered", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.askThreads(question);
+          yield* Queue.take(world.noticed);
+          yield* Queue.take(world.noticed);
+          yield* world.end(builder, "failed");
+          expect(states(yield* Queue.take(world.noticed))).toEqual([
+            [builder, "waiting"],
+            [tester, "waiting"],
+          ]);
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("puts the question where the chat shows it after a rewind", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const run = (id: string, ordinal: number, status: string) => ({
+        id,
+        ordinal,
+        status,
+        startedAt: DateTime.makeUnsafe(ordinal),
+        completedAt: DateTime.makeUnsafe(ordinal),
       });
-      expect(historicalMessage((last as { payload: never }).payload, null)).toBeNull();
-      const notices = world.written
-        .slice(0, 2)
-        .flatMap((event) =>
-          event.type === "turn-item.updated" && event.payload.type === "system_notice"
-            ? [event.payload]
-            : [],
-        );
-      expect(notices.map(({ threadId, askedThreads }) => [threadId, askedThreads])).toEqual([
-        [
-          lead,
-          {
-            ask: ThreadReplies.collectionId(lead, `user:${ask}`),
-            text: "Are you done?",
-            threads: [{ threadId: tester, title: "tester" }],
-          },
-        ],
-        [
-          lead,
-          {
-            ask: ThreadReplies.collectionId(lead, `user:${ask}`),
-            text: "Are you done?",
-            threads: [
-              { threadId: tester, title: "tester" },
-              { threadId: builder, title: "builder" },
-            ],
-          },
-        ],
-      ]);
-      expect(new Set(notices.map(({ id }) => id)).size).toBe(1);
-      // Without a run it would stand above the first message.
-      expect(notices.map(({ runId }) => runId)).toEqual(["run:before", "run:before"]);
-      expect(new Set(world.written.map(({ id }) => id)).size).toBe(world.written.length);
-      expect(notices[1]!.message).toBe(
-        'Sent to "tester", "builder". The replies arrive here.\n\nAre you done?',
+      world.leadRuns = [run("run:kept", 1, "completed"), run("run:rewound", 2, "rolled_back")];
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.askThreads(question);
+          expect((yield* Queue.take(world.noticed)).runId).toBe("run:kept");
+          yield* Queue.take(world.noticed);
+
+          // Rewound to the start while the replies are due, then the reply opens a run.
+          world.leadRuns = [
+            run("run:kept", 1, "rolled_back"),
+            run("run:rewound", 2, "rolled_back"),
+            run("run:new", 3, "completed"),
+            {
+              ...run("run:replies", 4, "running"),
+              userMessageId: ThreadReplies.replyMessageId(
+                ThreadReplies.collectedMessageId(
+                  ThreadReplies.collectionId(lead, `user:${ask}`),
+                  builder,
+                ),
+              ),
+            },
+          ];
+          yield* world.end(builder);
+          expect((yield* Queue.take(world.noticed)).runId).toBe("run:new");
+          world.leadRuns = [run("run:new", 3, "rolled_back")];
+          yield* world.end(tester);
+          expect((yield* Queue.take(world.noticed)).runId).toBeNull();
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("corrects a question whose sending a stop of the server cut off", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const world = yield* makeWorld;
+      const reached = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.holds = { threadId: tester, reached, release };
+      // A held send cannot be interrupted, so a failing test would never end.
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* Effect.forkChild(replies.askThreads(question));
+          yield* Deferred.await(reached);
+        }),
+      );
+      const cut = yield* Queue.take(world.noticed);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${cut.id}, ${lead}, 1, 'system_notice', 'completed', '2026-12-26T00:00:00Z',
+          ${JSON.stringify({ askedThreads: cut.askedThreads })})
+      `;
+      world.holds = undefined;
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.start();
+          expect(states(yield* Queue.take(world.noticed))).toEqual([
+            [builder, "waiting"],
+            [tester, "unsent"],
+          ]);
+        }),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

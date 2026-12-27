@@ -245,12 +245,23 @@ export function AskedThreadsRow(props: {
 }) {
   const { text, threads } = props.asked;
   const ctx = use(TimelineRowCtx);
-  const missing = threads.filter(({ replied }) => replied !== true);
+  const missed = threads.filter(({ state }) => state === "unsent");
+  const reached = threads.filter(({ state }) => state !== "unsent");
+  const waiting = reached.filter(({ state }) => state === undefined || state === "sending");
+  const answered = reached.filter(({ state }) => state === "answered");
+  const count = (list: typeof threads) =>
+    `${list.length} ${list.length === 1 ? "thread" : "threads"}`;
   return (
     <SeveralThreadsRow
       {...props}
       itemType="system_notice"
-      summary={`Sent to ${threads.length} ${threads.length === 1 ? "thread" : "threads"}`}
+      summary={
+        threads.some(({ state }) => state === "sending")
+          ? `Sending to ${count(reached)}`
+          : reached.length === 0
+            ? `Not sent to ${count(missed)}`
+            : `Sent to ${count(reached)}`
+      }
       startsOpen={isShortText(text)}
       askedThreads={props.asked.ask}
     >
@@ -270,11 +281,25 @@ export function AskedThreadsRow(props: {
           ) : (
             <span className="min-w-0 truncate text-muted-foreground">{firstLine(text)}</span>
           )}
-          {missing.length > 0 ? (
-            <ThreadLinks label="Replies arrive here. Waiting for" threads={missing} showHindrance />
-          ) : (
-            <ThreadLinks label="Sent to" threads={threads} />
-          )}
+          <div className="flex flex-col gap-1">
+            {waiting.length > 0 ? (
+              <ThreadLinks
+                label="Replies arrive here. Waiting for"
+                threads={waiting}
+                showHindrance
+              />
+            ) : null}
+            {answered.length > 0 ? (
+              <ThreadLinks
+                label="Answered, passed on together with the others:"
+                threads={answered}
+              />
+            ) : null}
+            {reached.length > 0 && waiting.length === 0 && answered.length === 0 ? (
+              <ThreadLinks label="Sent to" threads={reached} />
+            ) : null}
+            {missed.length > 0 ? <ThreadLinks label="Not sent to" threads={missed} /> : null}
+          </div>
         </>
       )}
     </SeveralThreadsRow>

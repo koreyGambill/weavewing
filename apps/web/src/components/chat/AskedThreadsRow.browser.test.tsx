@@ -23,7 +23,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 import { SimpleWorkEntryRow } from "./TimelineWorkEntryRow";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-const row = (replied: ReadonlyArray<string>) => (
+const row = (states: Record<string, string>) => (
   <AppAtomRegistryProvider>
     <TimelineRowCtx
       value={
@@ -52,7 +52,7 @@ const row = (replied: ReadonlyArray<string>) => (
                   threads: ["login", "prices", "gone"].map((id) => ({
                     threadId: ThreadId.make(id),
                     title: "Old notes",
-                    ...(replied.includes(id) ? { replied: true } : {}),
+                    ...(states[id] === undefined ? {} : { state: states[id] }),
                   })),
                 },
               },
@@ -65,21 +65,33 @@ const row = (replied: ReadonlyArray<string>) => (
 );
 
 it("shows what was sent, who still owes a reply and what keeps them from it", async () => {
-  await using screen = await render(row([]));
-  const says = (text: string) =>
+  await using screen = await render(row({ login: "sending", prices: "sending", gone: "sending" }));
+  const says = (summary: string, text: string) =>
     vi.waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Sent to 3 threads" }).element().textContent,
-      ).toMatch(new RegExp(`${text}$`)),
+      expect(screen.getByRole("button", { name: summary }).element().textContent).toMatch(
+        new RegExp(`Are you ready.\\s*${text}$`),
+      ),
     );
+  const everyone =
+    "Fix the login formUpdate the price listPending ApprovalOld notesArchived or deleted";
+  await says("Sending to 3 threads", `Replies arrive here. Waiting for${everyone}`);
+
+  await screen.rerender(row({}));
+  await says("Sent to 3 threads", `Replies arrive here. Waiting for${everyone}`);
+
+  await screen.rerender(row({ login: "answered", gone: "unsent" }));
   await says(
-    "Are you ready.\\s*Replies arrive here. Waiting for" +
-      "Fix the login formUpdate the price listPending ApprovalOld notesArchived or deleted",
+    "Sent to 2 threads",
+    "Replies arrive here. Waiting forUpdate the price listPending Approval" +
+      "Answered, passed on together with the others:Fix the login formNot sent toOld notes",
   );
 
-  await screen.rerender(row(["login", "gone"]));
-  await says("Replies arrive here. Waiting forUpdate the price listPending Approval");
+  await screen.rerender(row({ login: "replied", prices: "replied", gone: "replied" }));
+  await says("Sent to 3 threads", "Sent toFix the login formUpdate the price listOld notes");
 
-  await screen.rerender(row(["login", "prices", "gone"]));
-  await says("Sent toFix the login formUpdate the price listOld notes");
+  await screen.rerender(row({ login: "unsent", prices: "unsent", gone: "unsent" }));
+  await says(
+    "Not sent to 3 threads",
+    "Not sent toFix the login formUpdate the price listOld notes",
+  );
 });

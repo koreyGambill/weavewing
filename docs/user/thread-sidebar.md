@@ -1013,8 +1013,9 @@ that are working or waiting for you. This message holds text only. If you paste 
 dialog says that it was not attached.
 
 The thread shows at once what you sent, to which threads, and who still owes a reply. A thread that
-needs your approval or an answer, failed, was stopped, or is gone says so beside its name. The replies
-arrive there together. After five minutes, Weavewing passes on the ones it has and names the
+needs your approval or an answer, failed, was stopped, or is gone says so beside its name. If a
+thread was missed, you can send again. With the same text it joins the first message; with changed
+text it is a new one. The replies arrive there together. After five minutes, Weavewing passes on the ones it has and names the
 threads it still waits for. A few short replies are open right away. Otherwise you see the first line
 of each, and a click on the row opens them. A message can go to up to 20
 threads on the same computer. The phone app cannot start one, but it shows the message and the

@@ -2424,8 +2424,11 @@ export const OrchestrationV2AskedThreads = Schema.Struct({
     Schema.Struct({
       threadId: ThreadId,
       title: Schema.String,
-      /** Its reply, or why there is none, was passed on. */
-      replied: Schema.optional(Schema.Boolean),
+      /**
+       * Absent while the thread owes its reply. `answered`: the reply is in and waits for the
+       * others. `replied`: the reply, or why there is none, was passed on.
+       */
+      state: Schema.optional(Schema.Literals(["sending", "unsent", "answered", "replied"])),
     }),
   ),
 });

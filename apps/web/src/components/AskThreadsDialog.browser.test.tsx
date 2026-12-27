@@ -12,6 +12,7 @@ const asked = vi.hoisted(() => ({
   inputs: [] as Array<{ threadIds: ReadonlyArray<string>; text: string; requestId: string }>,
   answers: [] as Array<{ sentThreadIds: Array<string>; failedThreadIds: Array<string> }>,
   collector: { title: "Release lead", archivedAt: null } as object | null,
+  hold: undefined as Promise<void> | undefined,
 }));
 
 vi.mock(import("../state/use-atom-command"), async (original) => ({
@@ -19,6 +20,7 @@ vi.mock(import("../state/use-atom-command"), async (original) => ({
   useAtomCommand: (() =>
     async ({ input }: { input: (typeof asked.inputs)[number] }) => {
       asked.inputs.push(input);
+      await asked.hold;
       return AsyncResult.success(asked.answers.shift());
     }) as never,
 }));
@@ -217,4 +219,45 @@ it("says that it was sent only when the asking thread's own row is out of view",
   await send();
   await vi.waitFor(() => expect(add).toHaveBeenCalled());
   expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "success" }));
+});
+
+it("asks whoever was missed anew when the text was changed, and takes no text while sending", async () => {
+  asked.collector = { title: "Release lead", archivedAt: null };
+  asked.answers.push(
+    { sentThreadIds: ["login"], failedThreadIds: ["prices"] },
+    { sentThreadIds: [], failedThreadIds: ["prices"] },
+    { sentThreadIds: ["prices"], failedThreadIds: [] },
+  );
+  const inputs = asked.inputs.length;
+  await using screen = await render(<AskThreadsDialogHost />);
+  await act(() =>
+    openAskThreads({
+      collector: { environmentId, threadId: ThreadId.make("lead") },
+      threads: [thread("login", "Fix the login form"), thread("prices", "Update the price list")],
+      picked: true,
+    }),
+  );
+  const box = screen.getByRole("textbox", { name: "Message" });
+  await box.fill("Are you ready?");
+  let letGo = () => {};
+  asked.hold = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  await screen.getByRole("button", { name: "Send to 2 threads" }).click();
+  await expect.element(box).toHaveAttribute("readonly");
+  asked.hold = undefined;
+  letGo();
+  await expect.element(box).not.toHaveAttribute("readonly");
+
+  await box.fill("Are the prices ready?");
+  await screen.getByRole("button", { name: "Send to 1 thread" }).click();
+  await vi.waitFor(() => expect(asked.inputs).toHaveLength(inputs + 2));
+  await expect.element(box).not.toHaveAttribute("readonly");
+  await screen.getByRole("button", { name: "Send to 1 thread" }).click();
+  await expect.element(screen.getByText("Message several threads")).not.toBeInTheDocument();
+
+  const [first, changed, again] = asked.inputs.slice(inputs);
+  expect(changed!.threadIds).toEqual(["prices"]);
+  expect(changed!.requestId).not.toBe(first!.requestId);
+  expect(again!.requestId).toBe(changed!.requestId);
 });

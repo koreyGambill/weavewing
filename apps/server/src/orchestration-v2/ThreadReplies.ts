@@ -28,6 +28,7 @@ import {
   OrchestrationV2AskThreadsError,
   type OrchestrationV2AskThreadsInput,
   type OrchestrationV2AskThreadsResult,
+  type OrchestrationV2AskedThreads,
 } from "@weave/contracts";
 import { blockQuote, oneLine, quotedText } from "@weave/provider-core/server/quotedText";
 import { subagentResultForRun } from "@weave/provider-core/server/subagentProjection";
@@ -148,6 +149,9 @@ export const collectionId = (collector: ThreadId, key: string) =>
 /** The message that asks `target`. It carries its collection, so every stored request names it. */
 export const collectedMessageId = (collection: string, target: ThreadId) =>
   MessageId.make(`message:thread-ask:${collection}:${encodeURIComponent(target)}`);
+
+const ASK_NOTICE_PREFIX = "thread-ask:";
+const askNoticeId = (collection: string) => TurnItemId.make(`${ASK_NOTICE_PREFIX}${collection}`);
 
 const collectionOf = (messageId: MessageId) =>
   /^message:thread-ask:([^:]+:[^:]+):[^:]+$/.exec(messageId)?.[1];
@@ -474,10 +478,9 @@ const make = Effect.gen(function* () {
     sql<{
       readonly message_id: MessageId;
       readonly target_thread_id: ThreadId;
-      readonly created_at: string;
       readonly delivered_at: string | null;
     }>`
-      SELECT message_id, target_thread_id, created_at, delivered_at FROM thread_reply_requests
+      SELECT message_id, target_thread_id, delivered_at FROM thread_reply_requests
       WHERE sender_thread_id = ${collector} AND remote_request IS NULL ORDER BY rowid
     `.pipe(
       Effect.map((rows) =>
@@ -488,7 +491,6 @@ const make = Effect.gen(function* () {
                   messageId: row.message_id,
                   senderThreadId: collector,
                   targetThreadId: row.target_thread_id,
-                  askedAt: row.created_at,
                   delivered: row.delivered_at !== null,
                 },
               ]
@@ -532,38 +534,92 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Shows in the asking thread what the user sent, to whom, and who has replied. Later tries and
-   * replies update the same notice. The state is stored on it, so it stays true after a restart or
-   * when the user rewinds past the replies.
+   * Shows in the asking thread what the user sent and how each thread stands. It is written before
+   * the first send, and every later step updates the same notice. The states are stored on it, so
+   * they stay true after a restart or when the user rewinds past the replies.
    */
   const showAsked = Effect.fn("ThreadReplies.showAsked")(
     function* (
       collection: string,
       collector: ThreadId,
-      update: { readonly text?: string; readonly replied?: ReadonlySet<string> },
+      update: {
+        /** What is being sent, and to whom. Whoever has no stored request once it is `over` was missed. */
+        readonly send?: {
+          readonly text: string;
+          readonly targets: ReadonlyArray<ThreadId>;
+          readonly over: boolean;
+        };
+        readonly replied?: ReadonlySet<string>;
+      },
     ) {
-      const id = TurnItemId.make(`thread-ask:${collection}`);
+      const id = askNoticeId(collection);
       const { runs, turnItems } = yield* threads.getThreadRecords(
         collector,
         ["runs", "turnItems"],
         { turnItemTypes: ["system_notice"] },
       );
-      const shown = turnItems.find((item) => item.id === id);
-      const text =
-        (shown?.type === "system_notice" ? shown.askedThreads?.text : undefined) ?? update.text;
-      const requests = yield* collectedRequests(collection, collector);
-      if (text === undefined || requests.length === 0) return;
-      const asked = yield* Effect.forEach(requests, ({ targetThreadId: threadId, delivered }) =>
-        threads.getThreadShell(threadId).pipe(
-          Effect.map((shell) => ({
-            threadId,
-            title: shownTitle(shell?.title),
-            ...(delivered || update.replied?.has(threadId) ? { replied: true } : {}),
-          })),
-        ),
+      const item = turnItems.find((candidate) => candidate.id === id);
+      const shown = item?.type === "system_notice" ? item.askedThreads : undefined;
+      const text = shown?.text ?? update.send?.text;
+      if (text === undefined) return;
+      const requests = new Map(
+        (yield* collectedRequests(collection, collector)).map((request) => [
+          request.targetThreadId,
+          request,
+        ]),
       );
-      // An entry without a run is placed before the first message.
-      const runId = shown === undefined ? (latestExecutedRun(runs)?.id ?? null) : shown.runId;
+      const earlier = new Map(shown?.threads.map((entry) => [entry.threadId, entry]));
+      const targets = update.send?.targets ?? [];
+      const stateOf = (
+        threadId: ThreadId,
+      ): OrchestrationV2AskedThreads["threads"][number]["state"] => {
+        const request = requests.get(threadId);
+        const before = earlier.get(threadId)?.state;
+        if (request === undefined) {
+          if (update.send?.over === false && targets.includes(threadId)) return "sending";
+          return before === "sending" && update.send?.over !== true ? "sending" : "unsent";
+        }
+        if (request.delivered || update.replied?.has(threadId)) return "replied";
+        const end = ended.get(request.messageId);
+        const answered = end !== undefined && "run" in end && outcomeOf(end.run) === "completed";
+        return answered || before === "answered" ? "answered" : undefined;
+      };
+      const asked = yield* Effect.forEach(
+        new Set([...earlier.keys(), ...requests.keys(), ...targets]),
+        (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.map((shell) => {
+              const state = stateOf(threadId);
+              return {
+                threadId,
+                title:
+                  shell === null
+                    ? (earlier.get(threadId)?.title ?? shownTitle(""))
+                    : shownTitle(shell.title),
+                ...(state === undefined ? {} : { state }),
+              };
+            }),
+          ),
+      );
+      const titles = (entries: typeof asked) =>
+        entries.map(({ title }) => quotedText(title)).join(", ");
+      const missed = asked.filter(({ state }) => state === "unsent");
+      const reached = asked.filter(({ state }) => state !== "unsent");
+      // The chat hides a rewound run with everything in it. An entry without a run stands before
+      // the first message, which is only right when no run is left to show.
+      const visible = runs.filter((run) => run.status !== "rolled_back");
+      const runId =
+        item !== undefined && (item.runId === null || visible.some((run) => run.id === item.runId))
+          ? item.runId
+          : (latestExecutedRun(
+              // The replies stand below the question.
+              visible.filter(
+                (run) =>
+                  !requests
+                    .values()
+                    .some(({ messageId }) => run.userMessageId === replyMessageId(messageId)),
+              ),
+            )?.id ?? null);
       const now = yield* DateTime.now;
       const sequence = yield* sink.latestSequence({ threadId: collector });
       yield* sink.write({
@@ -587,24 +643,52 @@ const make = Effect.gen(function* () {
               ordinal: 0,
               status: "completed",
               title: "Message to several threads",
-              startedAt: DateTime.makeUnsafe(requests[0]!.askedAt),
+              startedAt: item?.startedAt ?? now,
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
               level: "info",
-              message: `Sent to ${asked.map(({ title }) => quotedText(title)).join(", ")}. The replies arrive here.\n\n${text}`,
+              message: [
+                ...(reached.length === 0
+                  ? []
+                  : [`Sent to ${titles(reached)}. The replies arrive here.`]),
+                ...(missed.length === 0 ? [] : [`Not sent to ${titles(missed)}.`]),
+              ]
+                .join(" ")
+                .concat(`\n\n${text}`),
               askedThreads: { ask: collection, text, threads: asked },
             },
           },
         ],
       });
     },
-    // The messages are out, so a missing notice must not read as a failed send.
+    // A missing notice must not read as a failed send.
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not show a message to several threads in the asking thread", {
         cause,
       }),
     ),
+  );
+
+  /** Corrects the notices a stop of the server left in the middle of sending. */
+  const finishNotices = sql<{ readonly thread_id: string; readonly turn_item_id: string }>`
+    SELECT thread_id, turn_item_id FROM orchestration_v2_projection_turn_items
+    WHERE turn_item_id >= ${ASK_NOTICE_PREFIX} AND turn_item_id < ${`${ASK_NOTICE_PREFIX}~`}
+      AND instr(payload_json, '"state":"sending"') > 0
+  `.pipe(
+    Effect.flatMap((rows) =>
+      Effect.forEach(
+        rows,
+        (row) => {
+          const collection = row.turn_item_id.slice(ASK_NOTICE_PREFIX.length);
+          return showAsked(collection, ThreadId.make(row.thread_id), {
+            send: { text: "", targets: [], over: true },
+          });
+        },
+        { discard: true },
+      ),
+    ),
+    Effect.ignoreCause({ log: true }),
   );
 
   /**
@@ -758,6 +842,10 @@ const make = Effect.gen(function* () {
       while (true) {
         const outcome = yield* passOn(request, whole).pipe(Effect.retry(retry));
         if (outcome === "done") return;
+        if (outcome === "incomplete" && askedByUser(collectionOf(request.messageId)!))
+          yield* collecting.withPermits(1)(
+            showAsked(collectionOf(request.messageId)!, request.senderThreadId, {}),
+          );
         if (outcome === "archived")
           yield* awaitDeleted(request.senderThreadId, "deleted or opened");
         else {
@@ -1087,6 +1175,7 @@ const make = Effect.gen(function* () {
         SELECT message_id, sender_thread_id, target_thread_id, remote_request FROM thread_reply_requests
         WHERE delivered_at IS NULL
       `.pipe(
+        Effect.tap(finishNotices),
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,
@@ -1178,7 +1267,11 @@ const make = Effect.gen(function* () {
         return true;
       });
       const targets = [...new Set(input.threadIds)].filter((id) => id !== input.threadId);
-      const results = yield* Effect.forEach(targets, (threadId) =>
+      const show = (over: boolean) =>
+        collecting.withPermits(1)(
+          showAsked(collection, input.threadId, { send: { text: input.text, targets, over } }),
+        );
+      const sending = Effect.forEach(targets, (threadId) =>
         ask(threadId).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not send a message to one of several threads", {
@@ -1190,12 +1283,15 @@ const make = Effect.gen(function* () {
           // Whole, so what is stored when the caller goes away is what gets followed.
           Effect.uninterruptible,
         ),
-      ).pipe(
+      );
+      // Shown first, so a stop of the server in between leaves no reply without its question.
+      const results = yield* show(false).pipe(
+        Effect.andThen(sending),
         // After the last send, so an early reply still waits for the others.
         Effect.ensuring(
-          collecting
-            .withPermits(1)(showAsked(collection, input.threadId, input))
-            .pipe(Effect.andThen(followCollection({ collection, collector: input.threadId }))),
+          show(true).pipe(
+            Effect.andThen(followCollection({ collection, collector: input.threadId })),
+          ),
         ),
       );
       return {

@@ -121,8 +121,9 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   const [text, setText] = useState("");
   const [attachmentRefused, setAttachmentRefused] = useState(false);
   const [sending, setSending] = useState(false);
-  // One id per dialog, so sending again reaches nobody twice.
-  const [requestId] = useState(randomUUID);
+  // One id per question, so sending it again reaches nobody twice and completes the same notice.
+  // A changed text is a new question to whoever was missed.
+  const [question, setQuestion] = useState({ text: "", requestId: "" });
   const askThreads = useAtomCommand(orchestrationEnvironment.askThreads, { reportFailure: false });
   const permitted = useAtomValue(
     orchestrationEnvironment.askThreads.permissionAtom(collector.environmentId),
@@ -147,13 +148,16 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   };
 
   const send = async () => {
+    const trimmed = text.trim();
+    const requestId = question.text === trimmed ? question.requestId : randomUUID();
+    setQuestion({ text: trimmed, requestId });
     setSending(true);
     const result = await askThreads({
       environmentId: collector.environmentId,
       input: {
         threadId: collector.threadId,
         threadIds: recipients.map((thread) => thread.id),
-        text: text.trim(),
+        text: trimmed,
         requestId,
         creationSource: "web",
       },
@@ -229,6 +233,8 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                   id={`${id}-text`}
                   autoFocus
                   value={text}
+                  // What is typed now would be lost once the dialog closes.
+                  readOnly={sending}
                   aria-describedby={attachmentRefused ? `${id}-refused` : undefined}
                   onPaste={paste}
                   onChange={(event) => {
