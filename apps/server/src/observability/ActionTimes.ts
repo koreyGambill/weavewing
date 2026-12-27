@@ -28,6 +28,9 @@ const ACTIONS: ReadonlyArray<readonly [action: string, spans: RegExp]> = [
   ["Load older messages", /^environment\.orchestration\.threadHistoryPage$/],
   ["Load older threads", /^ws\.rpc\.orchestration\.getOlderSettledThreads$/],
   ["Send a message", /^dispatch:(message\.|run\.|queued-run\.|thread\.launch)/],
+  // The send returns before these, so only they show how long the agent waits to begin.
+  ["Start the agent's turn", /^orchestrationV2\.providerTurnStart\.start$/],
+  ["Start a turn: read the chat to replay", /^readChatReplaySource$/],
   ["Mark a thread as read", /^dispatch:thread\.visit$/],
   ["Change a thread", /^(dispatch:|ws\.rpc\.orchestration\.launchThread$)/],
   ["Arcs and goals", /^ws\.rpc\.(groups|workMap)\./],
