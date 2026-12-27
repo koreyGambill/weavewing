@@ -542,34 +542,35 @@ it.each([
   },
 );
 
-it("snoozes a question until the native picker's chosen time, after confirmation", async () => {
-  setup({ canAct: true, draftText: null });
-  harness.update.mockReset();
-  harness.update.mockResolvedValue(AsyncResult.success(undefined));
-  await using card = await framed();
+it.each(["chat", "Questions sheet"] as const)(
+  "anchors the native picker to the question's full action row in the %s",
+  async (surface) => {
+    setup({ canAct: true, draftText: null });
+    harness.update.mockReset();
+    harness.update.mockResolvedValue(AsyncResult.success(undefined));
+    await using card = await (surface === "chat" ? renderCard() : framed());
 
-  const pick = card.button("Until this time…");
-  expect(pick).toBeDefined();
-  await act(() => pick?.click());
-  expect(
-    card.container
-      .querySelector('[role="dialog"][aria-label="Snooze until"]')
-      ?.getAttribute("data-date-only"),
-  ).toBe("true");
-  await act(() => card.button("Cancel date")?.click());
-  expect(harness.update).not.toHaveBeenCalled();
+    const pick = card.button("Until this time…");
+    expect(pick).toBeDefined();
+    await act(() => pick?.click());
+    const picker = card.container.querySelector('[role="dialog"][aria-label="Snooze until"]');
+    expect(picker?.getAttribute("data-date-only")).toBe("true");
+    expect(picker?.parentElement?.contains(card.button("Dismiss") ?? null)).toBe(true);
+    await act(() => card.button("Cancel date")?.click());
+    expect(harness.update).not.toHaveBeenCalled();
 
-  await act(() => card.button("Until this time…")?.click());
-  await act(async () => card.button("Until this time")?.click());
-  expect(harness.update).toHaveBeenCalledTimes(1);
-  expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
-    input: {
-      id: "Q1",
-      state: "deferred",
-      snooze: { wake: { until: "time", at: "2099-06-12T09:45:00.000Z" } },
-    },
-  });
-});
+    await act(() => card.button("Until this time…")?.click());
+    await act(async () => card.button("Until this time")?.click());
+    expect(harness.update).toHaveBeenCalledTimes(1);
+    expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
+      input: {
+        id: "Q1",
+        state: "deferred",
+        snooze: { wake: { until: "time", at: "2099-06-12T09:45:00.000Z" } },
+      },
+    });
+  },
+);
 
 it("acts on the latest correction while showing answer history on Q1", async () => {
   setup({ canAct: true, draftText: null, options: choices });
