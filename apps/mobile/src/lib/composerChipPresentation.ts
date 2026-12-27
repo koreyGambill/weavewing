@@ -129,24 +129,39 @@ export function contextRecordChipLabel(record: ComposerContextRecord | undefined
   return parts.answer === "" ? parts.question : `${parts.question} · ${parts.answer}`;
 }
 
-/** A sent message with each question's chip on a line of its own, followed by the answer. */
+/** A line that starts a list item, quote, heading or table row, which a line break would end. */
+const MARKDOWN_BLOCK_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|>|#{1,6}\s|\|)/u;
+
+/**
+ * A sent message with each question's chip on a line of its own, followed by the answer. Inside a
+ * list item, quote, heading or table row the chip stays in its line, and code stays as written.
+ */
 export function sentQuestionLines(
   text: string,
   records: ReadonlyArray<ComposerContextRecord> | undefined,
 ): string {
   // Marks where a line of ours begins and ends, so that the user's own line breaks stay.
   const edge = "\uE000";
+  const inCode = (at: number) =>
+    (text.slice(0, at).match(/^ {0,3}(?:```|~~~)/gmu)?.length ?? 0) % 2 === 1;
+  const edges = new RegExp(` *${edge}(?: *${edge})* *`, "gu");
   return replaceComposerContextReferences(text, (ref) => {
     const record = records?.find((entry) => entry.contextId === ref.contextId);
-    const parts = questionChipParts(record, SENT_QUESTION_ROOM);
+    const parts = inCode(ref.start) ? null : questionChipParts(record, SENT_QUESTION_ROOM);
     if (parts === null || record === undefined)
       return `[${ref.label}${record ? "" : " (unavailable)"}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
     const chip = `[${sanitizeComposerContextLabel(parts.question, ref.kind)}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
     const answer = parts.answer.replace(/[\\`*_[\]<>#|~]/gu, "\\$&");
     return `${edge}${chip}${answer === "" ? "" : ` ${answer}`}${edge}`;
   })
-    .replace(new RegExp(` *${edge}(?: *${edge})* *`, "gu"), "\n")
-    .replace(/^\n|\n$/gu, "");
+    .split("\n")
+    .map((line) => {
+      if (!line.includes(edge)) return line;
+      return MARKDOWN_BLOCK_LINE.test(line)
+        ? line.replace(edges, " ").trimEnd()
+        : line.replace(edges, "\n").replace(/^\n|\n$/gu, "");
+    })
+    .join("\n");
 }
 
 export function composerChipSizeSuffix(record?: {

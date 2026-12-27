@@ -186,6 +186,21 @@ describe("a question's chip", () => {
     expect(sentQuestionLines(`${first}`, [])).toContain("(unavailable)");
   });
 
+  it("keeps a sent chip inside its list item or quote, and leaves code alone", () => {
+    const record = threadQuestionAnswerRecord("t1", question(["a"]))!;
+    const chip = formatComposerContextReference(record);
+    const shown = `[Q14 · Who may…](${formatComposerContextHref("artifact-answer", record.contextId)}) Alex`;
+    const lines = (text: string) => sentQuestionLines(text, [record]);
+    expect(lines(`- ${chip}\n  1. First ${chip} then\n> ${chip}`)).toBe(
+      `- ${shown}\n  1. First ${shown} then\n> ${shown}`,
+    );
+    expect(lines(`Before\n${chip}\nAfter`)).toBe(`Before\n${shown}\nAfter`);
+    const code = lines(`\`\`\`\n${chip}\n\`\`\`\n${chip}`).split("\n");
+    expect(code).toHaveLength(4);
+    expect(code[1]).not.toContain("Alex");
+    expect(code[3]).toBe(shown);
+  });
+
   it("tells an answer from a discussion by its glyph", () => {
     const answer = threadQuestionAnswerRecord("t1", question(["a"]))!;
     const discussion = threadQuestionDiscussRecord("t1", question([], "Why?"))!;
