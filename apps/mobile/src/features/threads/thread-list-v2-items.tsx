@@ -16,6 +16,7 @@ import {
 import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentAccentEdge } from "../../components/EnvironmentAccent";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { snoozeFromMenu } from "./snoozeFromMenu";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
@@ -99,7 +100,6 @@ import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regenerati
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   resolveThreadListV2SnoozeGateExpiryMs,
-  resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
@@ -1254,20 +1254,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         setCustomSnoozeOpen(true);
         return;
       }
-      const snoozeSelection = resolveThreadListV2SnoozeMenuSelection({
+      snoozeFromMenu({
         event: nativeEvent.event,
         displayedPresets: snoozePresets,
         now: new Date(),
         presets: props.snoozePresets,
+        onSnooze: handleSnooze,
       });
-      if (snoozeSelection._tag === "selected") {
-        handleSnooze(snoozeSelection.preset.snoozedUntil);
-      } else if (snoozeSelection._tag === "expired") {
-        Dialog.alert(
-          "Could not snooze thread",
-          "That snooze time has passed. Choose another time.",
-        );
-      }
     },
     [
       onNewThreadOnBranch,
