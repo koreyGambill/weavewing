@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { gridColumns, gridDrawingSvg, gridDrawingUrl } from "./visualGrid.ts";
+import {
+  gridColumns,
+  gridDrawingBackground,
+  gridDrawingSvg,
+  gridDrawingUrl,
+} from "./visualGrid.ts";
 
 const svgOf = (url: string | null) => {
   expect(url).not.toBeNull();
@@ -56,6 +61,26 @@ describe("gridDrawingUrl", () => {
 
 it("fits as many 88 px tiles with 8 px gaps as the width allows, at least one", () => {
   expect([0, 88, 183, 184, 700].map(gridColumns)).toEqual([1, 1, 1, 2, 7]);
+});
+
+it("gives black-only drawings a light surface on dark tiles", () => {
+  const template = '<svg viewBox="0 0 24 24" fill="none" stroke="#000">{{mock}}</svg>';
+  const drawing = '<path d="M2 2L22 22"/>';
+  expect(gridDrawingBackground(template, drawing, "dark")).toBe("#f3f4f6");
+  expect(gridDrawingBackground(template, drawing, "light")).toBeUndefined();
+  expect(gridDrawingBackground(undefined, `<svg>${drawing}</svg>`, "dark")).toBe("#f3f4f6");
+});
+
+it("leaves multicolor, theme-aware, and stylesheet-painted drawings on their tile backgrounds", () => {
+  for (const drawing of [
+    '<path fill="black" stroke="#e11d48"/>',
+    '<path fill="black" stroke="\n#e11d48"/>',
+    '<path fill="currentColor"/>',
+    '<path stroke="var(--primary)"/>',
+    "<style>path { fill: blue }</style><path/>",
+  ]) {
+    expect(gridDrawingBackground("<svg>{{mock}}</svg>", drawing, "dark")).toBeUndefined();
+  }
 });
 
 it("gives the same themed markup as SVG that the image URL carries", () => {

@@ -5,7 +5,8 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { getThemeSnapshot, setAppearanceMode } from "../../hooks/useTheme";
+import { act, render } from "../../../test/render";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 const writes = vi.hoisted(() => ({ sent: [] as unknown[] }));
@@ -502,4 +503,47 @@ it("keeps untrusted grid SVG drawings inert and clipped to their tile", async ()
   expect(img!.getBoundingClientRect().height).toBeLessThanOrEqual(40);
   expect(tile.getBoundingClientRect().height).toBeLessThanOrEqual(90);
   expect(Reflect.get(window, key)).toBeUndefined();
+});
+
+it("keeps transparent dark drawings readable in dark mode and leaves colorful drawings alone", async () => {
+  const question: ThreadQuestion = {
+    ...icons,
+    options: [
+      { id: "ink", label: "Black ring", description: "" },
+      { id: "color", label: "Two colors", description: "" },
+    ],
+    visual: {
+      grid: true,
+      template: '<svg viewBox="0 0 24 24">{{mock}}</svg>',
+      options: [
+        {
+          optionId: "ink",
+          drawing: '<circle cx="12" cy="12" r="8" fill="none" stroke="black" stroke-width="2"/>',
+        },
+        {
+          optionId: "color",
+          drawing: '<circle cx="12" cy="12" r="8" fill="#e11d48" stroke="#2563eb"/>',
+        },
+      ],
+    },
+  };
+  using appearance = new DisposableStack();
+  const previous = getThemeSnapshot().appearanceMode;
+  appearance.defer(() => setAppearanceMode(previous));
+  await act(() => setAppearanceMode("light"));
+  await using screen = await render(
+    <ThreadQuestionCard question={question} threadRef={threadRef} />,
+    {
+      router: false,
+    },
+  );
+  const background = (name: string) =>
+    getComputedStyle(screen.getByRole("checkbox", { name }).element().querySelector("img")!)
+      .backgroundColor;
+  expect(background("Black ring")).toBe("rgba(0, 0, 0, 0)");
+  expect(background("Two colors")).toBe("rgba(0, 0, 0, 0)");
+
+  await act(() => setAppearanceMode("dark"));
+  expect(background("Black ring")).toBe("rgb(243, 244, 246)");
+  expect(background("Two colors")).toBe("rgba(0, 0, 0, 0)");
 });
