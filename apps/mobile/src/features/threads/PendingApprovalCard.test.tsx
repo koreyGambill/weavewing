@@ -19,6 +19,7 @@ vi.mock("./chatFormField", () => ({
   useChatFormField: () => ({ field: formField, actions: {} }),
 }));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: ({ children }: Children) => <div>{children}</div>,
   Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
     <button type="button" onClick={onPress}>

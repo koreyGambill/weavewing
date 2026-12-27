@@ -24,6 +24,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { useLargeText } from "../../components/ui/useLargeText";
 import { cn } from "../../lib/cn";
 import type { PendingApproval } from "../../lib/threadActivity";
 import { useChatFormField } from "./chatFormField";
@@ -94,6 +95,7 @@ export function ApprovalStatusChip({
  */
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { approval } = props;
+  const largeText = useLargeText();
   const kind = APPROVAL_KIND_COPY[approval.requestKind];
   const { approve, decline, prominent, menu } = approvalAnswers(approval);
   const warnings = [approve, decline, ...prominent, ...menu].flatMap((option) =>
@@ -127,13 +129,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       accessibilityLabel={props.source ? `${kind.label} from ${props.source}` : kind.label}
       className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
     >
-      <View className="flex-row items-center gap-2">
+      <View className={cn("flex-row items-center gap-2", largeText && "flex-wrap")}>
         <SymbolView
           name={KIND_ICONS[approval.requestKind]}
           size={16}
           tintColorClassName="accent-icon-muted"
         />
-        <Text accessibilityRole="header" className="min-w-0 flex-1 font-weave-bold text-sm">
+        <Text
+          accessibilityRole="header"
+          className={cn("min-w-0 font-weave-bold text-sm", largeText ? "grow basis-4/5" : "flex-1")}
+        >
           <Text className="text-foreground">{kind.label}</Text>
           {props.source ? (
             <Text className="font-sans text-foreground-muted"> · {props.source}</Text>

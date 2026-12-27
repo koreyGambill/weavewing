@@ -216,6 +216,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
+import { ApprovalCardScroll, type ApprovalCardScrollHandle } from "./ApprovalCardScroll";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
@@ -1450,14 +1451,14 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
-  const approvalScrollRef = useRef<Animated.ScrollView>(null);
+  const approvalScrollRef = useRef<ApprovalCardScrollHandle>(null);
   // By request, since a card that goes away sends no blur and the next one starts at its command.
   const approvalQuestionFocused = useRef<RuntimeRequestId | null>(null);
   // The keyboard takes height from the card, whose question is at its end, below a long command.
   const showApprovalQuestion = () => {
     const requestId = props.activePendingApproval?.requestId;
     if (requestId !== undefined && approvalQuestionFocused.current === requestId)
-      approvalScrollRef.current?.scrollToEnd({ animated: false });
+      approvalScrollRef.current?.showAnswers();
   };
   const keyboardShown = useEffectEvent(showApprovalQuestion);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native card once the keyboard is up, because its height shrinks on the UI thread without a layout event
@@ -2371,14 +2372,11 @@ function ThreadDetailBody(
                         exiting={FadeOut.duration(140)}
                       >
                         {props.activePendingApproval ? (
-                          <Animated.ScrollView
+                          <ApprovalCardScroll
                             key={props.activePendingApproval.requestId}
                             ref={approvalScrollRef}
                             style={approvalHeightStyle}
-                            onLayout={showApprovalQuestion}
-                            onContentSizeChange={showApprovalQuestion}
-                            keyboardShouldPersistTaps="handled"
-                            nestedScrollEnabled
+                            onSizeChange={showApprovalQuestion}
                           >
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
@@ -2393,7 +2391,7 @@ function ThreadDetailBody(
                                 handleOwnedInputFocusChange(focused);
                               }}
                             />
-                          </Animated.ScrollView>
+                          </ApprovalCardScroll>
                         ) : null}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard

@@ -17,6 +17,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { useBarOverlap } from "../../../components/ui/useBarInset";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { cn } from "../../../lib/cn";
 import {
   useThreadQuestionsWorkspace,
@@ -65,6 +66,7 @@ export function ThreadQuestionQueue(props: {
   const insets = useSafeAreaInsets();
   // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
   const barOverlap = useBarOverlap();
+  const largeText = useLargeText();
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
   const records = workspace?.questions ?? [];
   const questions = currentThreadQuestions(records);
@@ -180,6 +182,7 @@ export function ThreadQuestionQueue(props: {
   );
 
   if (current !== undefined) {
+    // Large text would leave a pinned footer most of the screen, so there it scrolls with the body.
     const frame = (body: ReactNode, footer: ReactNode | null) => (
       <View className="flex-1">
         {header}
@@ -192,12 +195,18 @@ export function ThreadQuestionQueue(props: {
               contentInsetAdjustmentBehavior="never"
               keyboardShouldPersistTaps="always"
               keyboardDismissMode="interactive"
-              contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
+              contentContainerStyle={{
+                gap: 12,
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                paddingBottom: footer === null || largeText ? Math.max(12, insets.bottom) : 12,
+              }}
             >
               {body}
+              {largeText ? footer : null}
             </ScrollView>
           </QuestionQueueSwipe>
-          {footer === null ? null : (
+          {footer === null || largeText ? null : (
             <View
               className="border-t border-border px-4 pt-3"
               style={{ paddingBottom: Math.max(12, insets.bottom) }}

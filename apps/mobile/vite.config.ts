@@ -91,6 +91,7 @@ const reactTests = [
   "src/features/threads/UsageLimitRecoveryCard.test.tsx",
   "src/features/threads/PendingUserInputCard.test.tsx",
   "src/features/threads/PendingApprovalCard.test.tsx",
+  "src/features/threads/ApprovalCardScroll.test.tsx",
   "src/features/threads/InlineSideChat.test.tsx",
   "src/features/threads/ThreadSideChatsRow.test.tsx",
   "src/features/threads/questions/useFocusedQuestionsRefresh.test.tsx",
