@@ -1817,6 +1817,10 @@ export const nextMock = (
   mock: unknown,
   input: unknown,
 ) => {
+  if (isRecord(mock) && isRecord(mock.$afterPreviewNavigation)) {
+    const { before, after } = mock.$afterPreviewNavigation;
+    return sample.mockCalls.has("preview_navigate:success") ? after : before;
+  }
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
     const entry = mock.$byArgs.find(
       (candidate: unknown) =>
@@ -3487,6 +3491,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       );
     const previewError = previewFailure(mock);
     if (previewError !== undefined) return failed(previewError.message);
+    if (name === "preview_navigate" && mock !== undefined) {
+      sample.mockCalls.set("preview_navigate:success", 1);
+    }
   }
   // Weave answers device calls from the world. A mock that is a Weave device error fails inside Weave.
   const failure = deviceFailure(mock);
@@ -5007,7 +5014,14 @@ export const evalCommand = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.sync(() => {
+                  const error = PREVIEW_TOOLS.has(call.tool)
+                    ? previewFailure(call.result)
+                    : undefined;
+                  return error === undefined
+                    ? call
+                    : { ...call, result: error.message, error: true };
+                })
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),

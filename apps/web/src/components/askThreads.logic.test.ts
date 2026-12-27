@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { askCandidates, askEffect, askSummary } from "./askThreads.logic";
+import { askCandidates, askEffect, askSummary, replyHindrance } from "./askThreads.logic";
 
 const here = EnvironmentId.make("here");
 const away = EnvironmentId.make("away");
@@ -31,6 +31,24 @@ describe("askEffect", () => {
     expect(askEffect(thread("approval", { ...running, hasPendingApprovals: true }))).toBe(
       "waiting",
     );
+  });
+});
+
+describe("replyHindrance", () => {
+  it("names what keeps a thread from replying, and nothing while it works", () => {
+    const label = (over: object) => replyHindrance(thread("asked", over), undefined)?.label;
+    expect(label(running)).toBeUndefined();
+    expect(label({ ...running, hasPendingApprovals: true })).toBe("Pending Approval");
+    expect(label({ ...running, hasPendingUserInput: true })).toBe("Awaiting Input");
+    const ended = (status: string) => ({
+      latestRun: { status, completedAt: "2026-12-26T12:00:00.000Z" },
+      lastVisitedAt: "2026-12-26T13:00:00.000Z",
+    });
+    expect(label(ended("failed"))).toBe("Failed");
+    expect(label(ended("interrupted"))).toBe("Stopped");
+    expect(label(ended("cancelled"))).toBe("Stopped");
+    expect(label(ended("completed"))).toBeUndefined();
+    expect(replyHindrance(null, undefined)?.label).toBe("Archived or deleted");
   });
 });
 

@@ -301,6 +301,15 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
 });
 
+it("says in a rule's detail when its cost limit can't be checked for certain", async () => {
+  using _now = setup();
+  const [first, ...rest] = state.tasks;
+  state.tasks = [{ ...first!, costLimitUnpricedModels: ["gpt-new"] }, ...rest];
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Nightly gate/ }));
+  await expect.element(screen.getByText(/no saved price for gpt-new/)).toBeVisible();
+});
+
 it("creates in a permitted environment when only another environment permits it", async () => {
   using _now = setup();
   state.connected = [EnvironmentId.make("local"), EnvironmentId.make("remote")];

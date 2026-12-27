@@ -13,6 +13,9 @@ import {
   makeCodexTurnTokenUsageState,
 } from "./CodexTurnTokenUsage.ts";
 
+import { turnUsage } from "../scheduledTasks/RunHistory.ts";
+import { parseRateTable, priceUsage } from "../usage/usagePricing.ts";
+
 const breakdown = (input: number, cached: number, output: number) => ({
   totalTokens: input + output,
   inputTokens: input,
@@ -46,7 +49,82 @@ describe("billable native turn usage", () => {
       cachedInputTokens: 15,
       outputTokens: 8,
       reasoningTokens: 0,
+      longPrompts: {
+        thresholdTokens: 272_000,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+      },
     });
+  });
+
+  it("bills the long-prompt rate for single requests above its size, not for a turn's sum", () => {
+    const rates = parseRateTable({
+      "gpt-long": {
+        input_cost_per_token: 2e-6,
+        output_cost_per_token: 1e-5,
+        cache_read_input_token_cost: 2e-7,
+        input_cost_per_token_above_272k_tokens: 4e-6,
+        output_cost_per_token_above_272k_tokens: 1.5e-5,
+        cache_read_input_token_cost_above_272k_tokens: 4e-7,
+      },
+    });
+    const costOf = (requests: ReadonlyArray<ReturnType<typeof breakdown>>) => {
+      const state = makeCodexTurnTokenUsageState();
+      state.activeTurnId = "turn";
+      let total = breakdown(0, 0, 0);
+      for (const request of requests) {
+        total = breakdown(
+          total.inputTokens + request.inputTokens,
+          total.cachedInputTokens + request.cachedInputTokens,
+          total.outputTokens + request.outputTokens,
+        );
+        accumulateCodexTurnTokenUsage(state, "turn", update(total, request));
+      }
+      const usage = completeCodexTurnTokenUsage(state, "turn", true);
+      const { longPrompts: _sizes, ...sumOnly } = usage;
+      const price = (stored: typeof usage) =>
+        priceUsage(rates, turnUsage(stored, "gpt-long", null)!.record!).costUsd;
+      return { cost: price(usage), withoutSizes: price(sumOnly as typeof usage) };
+    };
+    const short = breakdown(100_000, 80_000, 1_000);
+    const long = breakdown(300_000, 200_000, 1_000);
+    const shortCost = 20_000 * 2e-6 + 80_000 * 2e-7 + 1_000 * 1e-5;
+    const longCost = 100_000 * 4e-6 + 200_000 * 4e-7 + 1_000 * 1.5e-5;
+
+    const many = costOf(Array.from({ length: 10 }, () => short));
+    expect(many.cost).toBeCloseTo(10 * shortCost, 9);
+    // An older turn without request sizes keeps the price of its sum.
+    expect(many.withoutSizes).toBeCloseTo(200_000 * 4e-6 + 800_000 * 4e-7 + 10_000 * 1.5e-5, 9);
+    expect(costOf([short, long, short]).cost).toBeCloseTo(2 * shortCost + longCost, 9);
+  });
+
+  it("states no long-prompt cache writes once the turn's own count is unknown", () => {
+    const state = makeCodexTurnTokenUsageState();
+    state.activeTurnId = "turn";
+    const written = { ...breakdown(300_000, 0, 0), cacheWriteInputTokens: 100_000 };
+    accumulateCodexTurnTokenUsage(state, "turn", update(written));
+    // A later update leaves the count out, so the writes are priced as plain input.
+    accumulateCodexTurnTokenUsage(
+      state,
+      "turn",
+      update(breakdown(301_000, 0, 0), breakdown(1_000, 0, 0)),
+    );
+    const usage = completeCodexTurnTokenUsage(state, "turn", true);
+    const rates = parseRateTable({
+      "gpt-long": {
+        input_cost_per_token: 2e-6,
+        output_cost_per_token: 1e-5,
+        cache_creation_input_token_cost: 3e-6,
+        input_cost_per_token_above_272k_tokens: 4e-6,
+        cache_creation_input_token_cost_above_272k_tokens: 5e-6,
+      },
+    });
+    expect(priceUsage(rates, turnUsage(usage, "gpt-long", null)!.record!).costUsd).toBeCloseTo(
+      300_000 * 4e-6 + 1_000 * 2e-6,
+      9,
+    );
   });
 
   it("keeps previous responses when compaction resets Codex cumulative counters", () => {

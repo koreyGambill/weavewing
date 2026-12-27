@@ -43,6 +43,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
+const SERVER_EVALUATION_RECOVERY_GRACE_MS = 1_000;
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -267,9 +268,17 @@ const classifyResponseError = (
       const remoteTimeoutMs = readRemoteTimeoutMs(error.detail);
       const detail = decodeTimeoutDetail(error.detail);
       const remoteReason = readRemoteReason(error.detail);
+      const scriptStopSent =
+        context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID &&
+        context.operation === "evaluate" &&
+        typeof error.detail === "object" &&
+        error.detail !== null &&
+        "scriptStopSent" in error.detail &&
+        error.detail.scriptStopSent === true;
       return new PreviewAutomationTimeoutError({
         ...context,
         ...remoteDiagnostics,
+        ...(scriptStopSent ? { scriptStopSent: true } : {}),
         ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && remoteReason !== undefined
           ? { reason: remoteReason.slice(0, MAX_REASON_CHARS) }
           : {}),
@@ -660,7 +669,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }
       // The browser timer starts on delivery; allow its timeout response before evicting the host.
       const responseTimeoutMs =
-        input.updateCurrentTab === false ? timeoutMs : timeoutMs + HOST_RESPONSE_GRACE_MS;
+        input.updateCurrentTab === false
+          ? timeoutMs
+          : timeoutMs +
+            HOST_RESPONSE_GRACE_MS +
+            (input.operation === "evaluate" &&
+            connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+              ? SERVER_EVALUATION_RECOVERY_GRACE_MS
+              : 0);
       const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(responseTimeoutMs));
       return yield* Option.match(result, {
         // The enclosing operation owns the span for this inline handler.

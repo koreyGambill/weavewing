@@ -2425,6 +2425,25 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+/** A question the user sent to several threads, on the notice in the thread that gets the replies. */
+export const OrchestrationV2AskedThreads = Schema.Struct({
+  /** The `ask` of the `thread_replies` notifications that answer it. */
+  ask: Schema.String,
+  text: Schema.String,
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      /**
+       * Absent while the thread owes its reply. `answered`: the reply is in and waits for the
+       * others. `replied`: the reply, or why there is none, was passed on.
+       */
+      state: Schema.optional(Schema.Literals(["sending", "unsent", "answered", "replied"])),
+    }),
+  ),
+});
+export type OrchestrationV2AskedThreads = typeof OrchestrationV2AskedThreads.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2584,6 +2603,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3642,6 +3662,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

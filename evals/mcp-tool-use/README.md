@@ -49,6 +49,8 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 `context-rewind-turn-after-large-thread-read` records how often Codex rewinds after a large lookup, and it is expected to fail most samples. Codex models rarely call the tool unprompted: Luna called it in 0 of 4 prototype runs with only a tool description, and in 0 of 2 runs of the same ticket task with the shipped description against `codex app-server` 0.171.0. Record the rate when you run it; do not tune the description to force a call.
 
+The Preview timeout pair uses the production error formatter for an earlier failed evaluation. A `$afterPreviewNavigation` mock returns its `before` result until a mocked `preview_navigate` succeeds, then returns its `after` result. The interrupted save recovers on reload. The stuck-save control stays on Saving.
+
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
 ## Device manager cases

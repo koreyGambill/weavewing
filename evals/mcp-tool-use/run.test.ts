@@ -5471,6 +5471,15 @@ it("answers a $byArgs mock with the first entry whose args match the call", () =
   ).toBe("here");
 });
 
+it("keeps a preview mock's original page state until navigation succeeds", () => {
+  const mock = { $afterPreviewNavigation: { before: "Saving…", after: "Saved" } };
+  const sample = { mockCalls: new Map<string, number>() };
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saving…");
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saving…");
+  sample.mockCalls.set("preview_navigate:success", 1);
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saved");
+});
+
 it.each([
   {
     id: "chat-replay-keeps-authorization-past-long-reports",

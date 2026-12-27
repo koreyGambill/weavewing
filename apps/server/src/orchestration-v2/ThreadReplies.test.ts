@@ -34,6 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -206,6 +207,7 @@ const serve = <A, E>(
           Layer.mergeAll(
             threadsFor(world, waited, delivered, sql),
             environment,
+            Layer.mock(EventSink.EventSinkV2)({}),
             world.awaitSteer === undefined
               ? EffectOutbox.layer
               : Layer.mock(EffectOutbox.EffectOutboxV2)({ awaitSettled: () => world.awaitSteer! }),
@@ -1267,6 +1269,7 @@ describe("ThreadReplies", () => {
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:late")),
             }),
             EffectOutbox.layer,
+            Layer.mock(EventSink.EventSinkV2)({}),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
           ),
         ),

@@ -69,6 +69,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
   createLocalDispatchSnapshot,
+  deriveAcknowledgedServerUserMessageIds,
   deriveCommittedServerUserMessageIds,
   composerElementContextCount,
   deriveComposerSendState,
@@ -391,6 +392,29 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       }),
     ).toBe(true);
   });
+});
+
+describe("deriveAcknowledgedServerUserMessageIds", () => {
+  type Projection = NonNullable<Parameters<typeof deriveAcknowledgedServerUserMessageIds>[1]>;
+  const sent = MessageId.make("sent");
+  const acknowledged = (status: string | null, committed: ReadonlyArray<MessageId> = []) =>
+    deriveAcknowledgedServerUserMessageIds(new Set(committed), {
+      messages: [{ id: sent, role: "user", runId: status === null ? null : "run" }],
+      runs: status === null ? [] : [{ id: "run", status }],
+    } as unknown as Projection).has(sent);
+
+  it.each(["preparing", "starting", "running", "waiting"])(
+    "waits for the row of a message whose run is %s",
+    (status) => {
+      expect(acknowledged(status)).toBe(false);
+      expect(acknowledged(status, [sent])).toBe(true);
+    },
+  );
+
+  it.each(["queued", "cancelled", "failed", "completed", null])(
+    "expects no row for a message whose run is %s",
+    (status) => expect(acknowledged(status)).toBe(true),
+  );
 });
 
 describe("deriveCommittedServerUserMessageIds", () => {
@@ -1033,6 +1057,90 @@ describe("waitForRevertedMessage", () => {
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
     });
+  });
+
+  it("puts each restored image and file back at its mark in the text", async () => {
+    const { state, projection } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(new Uint8Array([1, 2, 3])),
+    );
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    useComposerDraftStore.getState().setPrompt(threadRef, "Already here");
+    const attachment = (type: "image" | "file", id: string, name: string) => ({
+      type,
+      id,
+      name,
+      mimeType: type === "image" ? "image/png" : "text/plain",
+      sizeBytes: 3,
+    });
+    const sent = [
+      attachment("image", "stored-after", "after.png"),
+      attachment("image", "stored-loose", "loose.png"),
+      attachment("file", "stored-notes", "notes.txt"),
+      attachment("image", "stored-before", "before.png"),
+    ];
+    const mark = (kind: string, id: string, name: string) =>
+      `${kind === "image" ? "!" : ""}[${name}](weave-context://v1/${kind}/${kind}_${id})`;
+
+    const result = await rewindToMessage({
+      message: {
+        id: messageId,
+        role: "user",
+        runId: projection.messages[0]!.runId,
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: `Compare${mark("image", "sent-before", "before.png")}with ${mark("image", "sent-after", "after.png")} and ${mark("file", "sent-notes", "notes.txt")} today`,
+        attachments: sent,
+        context: {
+          version: 1,
+          records: sent
+            .filter(({ id }) => id !== "stored-loose")
+            .map(({ type, id, ...rest }) => ({
+              ...rest,
+              version: 1 as const,
+              kind: type,
+              contextId: ComposerContextId.make(`${type}_${id.replace("stored", "sent")}`),
+              label: rest.name,
+              attachmentId: id,
+            })),
+        },
+      } as Parameters<typeof rewindToMessage>[0]["message"],
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () => AsyncResult.success({ relativeUrl: "/attachment", expiresAt: 0 }),
+      revertThreadCheckpoint: async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
+    expect(draft.images.map(({ name }) => name)).toEqual(["after.png", "loose.png", "before.png"]);
+    const [after, , before] = draft.images;
+    const prompt = `Already here\n\nCompare${mark("image", before!.id, "before.png")}with ${mark("image", after!.id, "after.png")} and ${mark("file", draft.files[0]!.id, "notes.txt")} today`;
+    expect(result).toEqual({ error: null, prompt });
+    expect(draft.prompt).toBe(prompt);
   });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {

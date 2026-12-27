@@ -1,7 +1,7 @@
 import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
 import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
-import { CollectedRepliesRow } from "./CollectedRepliesRow";
+import { AskedThreadsRow, CollectedRepliesRow } from "./CollectedRepliesRow";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -166,6 +166,15 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  if (item?.type === "system_notice" && item.askedThreads !== undefined)
+    return (
+      <AskedThreadsRow
+        id={props.workEntry.id}
+        asked={item.askedThreads}
+        createdAt={props.workEntry.createdAt}
+        onToggle={props.onToggleEntry}
+      />
+    );
   if (item?.type === "notification" && item.source.kind === "thread_replies")
     return (
       <CollectedRepliesRow
