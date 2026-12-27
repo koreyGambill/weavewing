@@ -1472,7 +1472,7 @@ it.effect.each([
   { by: "agent", sender: "user", edits: false },
   { by: "agent", sender: "agent", edits: true },
   { by: "user", sender: "user", edits: true },
-  { by: "user", sender: "agent", edits: true },
+  { by: "user", sender: "agent", edits: false },
 ] as const)(
   "the $by editing a queued message from $sender: allowed $edits",
   ({ by, sender, edits }) =>
@@ -1519,7 +1519,7 @@ it.effect.each([
           // The agent's tool passes this reason on as its message.
           assert.include(
             (Cause.squash(exit.cause) as { readonly cause?: string }).cause ?? "",
-            "Only the user can edit",
+            by === "user" ? "another agent's" : "Only the user can edit",
           );
         assert.equal((yield* waiting).text, edits ? "rewritten" : "original");
       }).pipe(Effect.provide(layer));
