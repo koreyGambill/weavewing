@@ -19,11 +19,16 @@ interface ThreadFindBarProps {
   readonly onNext: () => void;
   readonly onPrevious: () => void;
   readonly onClose: () => void;
+  readonly label?: string;
+  /** Says what is not searched when nothing matches. */
+  readonly emptyHint?: string;
 }
 
 export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 
 export function ThreadFindBar(props: ThreadFindBarProps) {
+  const { label: name = "Find in thread", emptyHint = "Searches messages, not tool output" } =
+    props;
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
@@ -69,7 +74,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         size="lg"
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
-        aria-label="Find in thread"
+        aria-label={name}
         aria-busy={props.status === "loading" || props.counting === true}
         className="w-full"
       >
@@ -78,8 +83,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           type="search"
           size="sm"
           value={props.query}
-          aria-label="Find in thread"
-          placeholder="Find in thread"
+          aria-label={name}
+          placeholder={name}
           maxLength={200}
           spellCheck={false}
           autoComplete="off"
@@ -129,7 +134,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           role="status"
           className="mt-1 rounded-lg border bg-popover px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
         >
-          Searches messages, not tool output
+          {emptyHint}
         </p>
       ) : null}
     </div>

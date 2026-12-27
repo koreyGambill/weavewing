@@ -396,10 +396,14 @@ describe("source file focus", () => {
     { canWrite: true, maximized: false, closeButton: true },
     { canWrite: false, maximized: false, closeButton: true },
     { canWrite: true, maximized: true, closeButton: true },
+    { canWrite: true, maximized: false, formatted: true },
+    { canWrite: false, maximized: true, formatted: true },
+    { canWrite: true, maximized: true, closeButton: true, formatted: true },
   ])(
-    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
-    async ({ canWrite, maximized, closeButton }) => {
+    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton, formatted=$formatted)",
+    async ({ canWrite, maximized, closeButton, formatted }) => {
       using _settings = setup();
+      localStorage.setItem("weave.renderMarkdown", String(formatted === true));
       state.canWrite = canWrite;
       await getSyntaxHighlighterPromise("markdown");
       const style = document.createElement("style");
@@ -503,14 +507,14 @@ describe("source file focus", () => {
       await userEvent.keyboard(
         isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
       );
-      await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
+      const searchInput = formatted ? 'input[aria-label="Find in file"]' : "input[data-search]";
+      await vi.waitFor(() => expect(deepActiveElement()?.matches(searchInput)).toBe(true));
       const search = deepActiveElement() as HTMLInputElement;
       await userEvent.keyboard("heading");
       expect(search.value).toBe("heading");
       if (closeButton) {
-        await userEvent.click(
-          screen.getByRole("button", { name: canWrite ? "Close" : "Close file find", exact: true }),
-        );
+        const name = formatted ? "Close find" : canWrite ? "Close" : "Close file find";
+        await userEvent.click(screen.getByRole("button", { name, exact: true }));
       } else {
         await userEvent.keyboard("{Escape}");
       }
@@ -584,11 +588,63 @@ describe("source file focus", () => {
     using _settings = setup();
     state.canWrite = false;
     await using screen = await render(markdownPreview(false, "# Find this heading\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
     await userEvent.click(screen.getByRole("button", { name: "Find in file", exact: true }));
     await expect.element(screen.getByText("Find in source", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
     await userEvent.click(screen.getByRole("button", { name: "Close file find" }));
-    await expect.element(screen.getByRole("heading", { name: "Find this heading" })).toBeVisible();
+    await expect
+      .element(screen.getByText("Find in source", { exact: true }))
+      .not.toBeInTheDocument();
+  });
+
+  it("finds text in a formatted Markdown file, marks it and steps through it", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const filler = Array.from({ length: 60 }, (_, line) => `Line ${line}.`).join("\n\n");
+    await using screen = await render(
+      <div style={{ width: 900, height: 400, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(
+          false,
+          `# The awning\n\nThe **aw**ning is \`awning\`.\n\n${filler}\n\n| Sign |\n| --- |\n| Awning |\n`,
+        )}
+      </div>,
+    );
+    const heading = screen.getByRole("heading", { name: "The awning" });
+    await expect.element(heading).toBeVisible();
+    const view = heading.element().closest<HTMLElement>("[data-file-find-scope]")!;
+    view.focus();
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}f{/${mod}}`);
+    const input = screen.getByRole("searchbox", { name: "Find in file" });
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("awning");
+    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    // The formatted view stays, and a match may span bold and plain text.
+    await expect.element(heading).toBeVisible();
+    const marked = (name: string) =>
+      [...(CSS.highlights.get(name) ?? [])].map((range) => (range as Range).toString());
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["awning"]);
+    expect(marked("weave-file-find").toSorted()).toEqual(["Awning", "awning", "awning"]);
+
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect.element(screen.getByText("4/4", { exact: true })).toBeVisible();
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["Awning"]);
+    await expect.element(screen.getByRole("cell", { name: "Awning" })).toBeInViewport();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    await expect.element(heading).toBeInViewport();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(view);
+    expect([...marked("weave-file-find"), ...marked("weave-file-find-active")]).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    await expect.element(heading).not.toBeInTheDocument();
   });
 
   it.each([

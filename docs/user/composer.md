@@ -526,7 +526,9 @@ neighboring files.
 
 With a text file focused on web or desktop, press **Ctrl+F** or **Cmd+F** to find
 text. Editable files also offer Find and Replace with **Ctrl+Alt+F** or
-**Cmd+Option+F**. The file viewer searches the source of rendered text files.
+**Cmd+Option+F**. A formatted Markdown file is searched as you see it. To search
+its Markdown source, choose **Show markdown source** first. For other rendered
+text files, the viewer switches to the source and searches that.
 
 Choose **Open in Vim** from the editor menu to open the file in a new terminal
 tab on its environment. The terminal uses your shell's `vim` command, including
