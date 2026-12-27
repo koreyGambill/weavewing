@@ -599,7 +599,8 @@ exist yet. **Now** says how it stands, with the age of that status, and which th
 it is paused or blocked. Helpers its threads started count too. When a thread is on a computer that is
 offline, it says that the thread's state is unknown. **You** shows only while something waits for you.
 Approvals come first, and **Review** opens the approval itself. Questions follow, newest first, with
-any that stop their thread ahead of the rest. Each shows the answer its agent suggests. Choose **Edit**
+any that stop their thread ahead of the rest. A failed check is named under **Now**, and **Evidence** counts
+the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
 
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,

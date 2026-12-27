@@ -2820,6 +2820,21 @@ it.effect("says first what an arc waits on where its goals are not beside it", (
   }),
 );
 
+it.effect("names a failed check at the top of a goal and counts it on Evidence", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ failing: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+      const goal = page.getByRole("article", { name: "First goal" });
+      const evidence = goal.getByRole("tab", { name: /^Evidence\s*2 failed$/ });
+      await expect.element(evidence).toHaveAttribute("aria-selected", "false");
+      await goal.getByRole("button", { name: /^Check failed: Opens on a phone/ }).click();
+      await expect.element(evidence).toHaveAttribute("aria-selected", "true");
+      await expect.element(goal.getByRole("list", { name: "Checks" })).toBeVisible();
+    });
+  }),
+);
+
 it.effect("says who confirmed a goal and confirms a stale one", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ confirmed: true });
