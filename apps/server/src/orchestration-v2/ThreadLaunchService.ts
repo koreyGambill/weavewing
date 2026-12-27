@@ -716,6 +716,17 @@ const make = Effect.gen(function* () {
             }));
           }
         }
+        if (
+          branch !== null &&
+          isTemporaryWorktreeBranch(branch) &&
+          (yield* git
+            .hasCommit({ cwd: project.workspaceRoot, refName: `refs/heads/${branch}` })
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
+        ) {
+          // A set-up that a crash cut leaves its branch and folder. They stay as they are.
+          const uuid = yield* randomUuidV4;
+          branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
+        }
         if (branch !== null && (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))) {
           const parts = branch.split("/");
           for (let depth = 1; depth < parts.length; depth++) {

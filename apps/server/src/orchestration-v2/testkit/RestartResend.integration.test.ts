@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { workspacePreparationRetryRunIds } from "../../../../../packages/client-runtime/src/state/turnItemPresentation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -720,6 +721,76 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* promote("seen", updatedAt(yield* read));
           assert.equal((yield* read).runs[1]?.steerWhenReadyRunId, active!.id);
         }).pipe(Effect.provide(server()));
+      }),
+    ),
+  );
+
+  live(
+    "offers Retry when a restart cut the workspace setup, and goes out once",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        const prepare = (type: "prepared-run.retry" | "prepared-run.release", id: string) =>
+          Effect.gen(function* () {
+            const run = (yield* read).runs[0]!;
+            return yield* dispatch({
+              type,
+              commandId: CommandId.make(`restart-resend:${id}`),
+              threadId,
+              runId: run.id,
+            });
+          });
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          yield* send("Later", { dispatchMode: { type: "queue_after_active" } });
+        }).pipe(Effect.provide(server()));
+
+        const cut = yield* start();
+        assert.deepEqual(
+          cut.runs.map((run) => [run.userMessageId, run.status, run.queueHeld ?? false]),
+          [
+            [MessageId.make("restart-resend:First"), "failed", false],
+            [MessageId.make("restart-resend:Later"), "queued", true],
+          ],
+        );
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cut.runs, cut.turnItems).has(cut.runs[0]!.id),
+        );
+        assert.deepEqual(yield* sent, []);
+
+        // A second restart cuts the retry as well.
+        yield* prepare("prepared-run.retry", "retry-1").pipe(Effect.provide(server()));
+        const cutAgain = yield* start();
+        assert.equal(cutAgain.runs[0]!.status, "failed");
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cutAgain.runs, cutAgain.turnItems).has(
+            cutAgain.runs[0]!.id,
+          ),
+        );
+        assert.deepEqual(yield* sent, []);
+
+        yield* Effect.gen(function* () {
+          yield* prepare("prepared-run.retry", "retry-2");
+          const refused = yield* Effect.exit(prepare("prepared-run.retry", "retry-3"));
+          assert.equal(refused._tag, "Failure");
+          yield* dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("restart-resend:worktree"),
+            threadId,
+            branch: "weave/0123abcd",
+            worktreePath: "/worktrees/restart-resend",
+          });
+          yield* prepare("prepared-run.release", "release");
+          yield* settle;
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* start();
+        assert.deepEqual(yield* sent, ["First", "Later"]);
       }),
     ),
   );

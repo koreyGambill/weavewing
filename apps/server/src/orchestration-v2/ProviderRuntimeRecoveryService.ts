@@ -7,6 +7,7 @@ import {
 import {
   CommandId,
   isProviderNativeSubagentThread,
+  type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -38,6 +39,7 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
+import { failedPreparationEvents, findRunPreparation } from "./failedPreparation.ts";
 import { holdLostSteers } from "./lostSteers.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -1000,7 +1002,50 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      const preparing = runs.filter((run) => run.status === "preparing");
+      const preparingMessages =
+        preparing.length === 0
+          ? new Map<MessageId, OrchestrationV2ConversationMessage>()
+          : yield* projections
+              .getMessagesById(
+                projection.thread.id,
+                preparing.map((run) => run.userMessageId),
+              )
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({
+                      operation: "read-projections",
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                ),
+              );
       for (const run of runs) {
+        const message = preparingMessages.get(run.userMessageId);
+        const preparation =
+          message !== undefined && isUserPrompt(message)
+            ? findRunPreparation(projection, run)
+            : null;
+        if (preparation !== null) {
+          for (const event of failedPreparationEvents({
+            preparation,
+            turnItems: projection.turnItems,
+            failure: {
+              class: "validation_error",
+              message: `The server ${trigger === "startup" ? "restarted" : "shut down"} while the workspace was being prepared. Your message was not sent.`,
+              code: null,
+              retryable: true,
+            },
+            derive: ids.derive,
+            // EventSink allocates the real position, after the run's existing items.
+            ordinal: 0,
+            now,
+          })) {
+            events.push({ ...event, id: yield* allocateEventId() });
+          }
+          continue;
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",

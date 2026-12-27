@@ -3636,6 +3636,38 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
   );
 });
 
+it.effect("prepares anew beside the branch and folder that a cut setup left behind", () => {
+  const leftBehind = "weave/0123abcd";
+  const harness = makeHarness({
+    hasCommit: ({ refName }) => Effect.succeed(refName === `refs/heads/${leftBehind}`),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:left-behind",
+        thread: "thread:launch:left-behind",
+        message: "First message",
+        workspace: { type: "worktree", baseRef: "main", branch: leftBehind },
+      }),
+    );
+    yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+      Stream.filter(
+        (stored) =>
+          stored.event.type === "run.updated" && stored.event.payload.status === "starting",
+      ),
+      Stream.runHead,
+    );
+    const [created] = harness.createWorktree.mock.calls.map(([input]) => input);
+    assert.equal(created?.path, null);
+    assert.match(created?.newRefName ?? "", /^weave\/[0-9a-f]{8}$/);
+    assert.notEqual(created?.newRefName, leftBehind);
+    assert.equal(harness.removeWorktree.mock.calls.length, 0);
+    assert.equal(harness.deleteLocalBranch.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("cancels tracked setup before provider work is released", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
