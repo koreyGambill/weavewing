@@ -119,6 +119,8 @@ export function threadWaitingAttention(
   return total === 0 ? NOTHING : { request, questions, tasks, answers, total };
 }
 
+const NONE_ANSWERED: ReadonlySet<string> = new Set();
+
 /** What a thread waits for, in its own words, and how much more waits behind it. */
 export interface ThreadWaitingAsk {
   /** Set when the thread has stopped on it. */
@@ -127,11 +129,15 @@ export interface ThreadWaitingAsk {
   readonly more: number;
 }
 
-/** The most urgent thing a thread waits for: its request, or its first open card. */
+/**
+ * The most urgent thing a thread waits for: its request, or its first open card. A card in
+ * `answered`, by key, already has its answer in the user's unsent message, so another goes first.
+ */
 export function threadWaitingAsk(
   thread: Pick<WaitingAttentionSource, "waitingCounts"> &
     ThreadRequestSource & { readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined },
   waitingCardsOn: boolean,
+  answered: ReadonlySet<string> = NONE_ANSWERED,
 ): ThreadWaitingAsk | null {
   const attention = threadWaitingAttention(thread, waitingCardsOn);
   const request = threadRequest(thread);
@@ -141,11 +147,14 @@ export function threadWaitingAsk(
       text: request.text,
       more: request.more + waitingCards(attention),
     };
-  const [first] = waitingCardsOn
+  const cards = waitingCardsOn
     ? collapseWaitingGroups(
         (thread.waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
       )
     : [];
+  const first =
+    cards.find((card) => (card.members ?? [card]).some(({ key }) => !answered.has(key))) ??
+    cards[0];
   if (first === undefined) return null;
   const covered = first.members?.length ?? 1;
   return { request: null, text: first.title, more: Math.max(0, attention.total - covered) };
