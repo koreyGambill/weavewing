@@ -186,6 +186,7 @@ import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-rea
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { sameMap, sameSet, useSteadyCallback, useSteadyValue } from "../../lib/steady";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { splitAssistantMarkdown } from "../../lib/answerPassageMarkdown";
@@ -3300,6 +3301,24 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
   return position === undefined ? undefined : position + state.sizeAtIndex(last);
 }
 
+const sameCompactionLabels = (
+  left: ReturnType<typeof threadFeedCompactionLabels>,
+  right: ReturnType<typeof threadFeedCompactionLabels>,
+) => sameMap(left, right, (a, b) => a.title === b.title && a.compacting === b.compacting);
+
+const sameInlineSideChats = (
+  left: ThreadFeedProps["inlineSideChats"],
+  right: ThreadFeedProps["inlineSideChats"],
+) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    sameMap(
+      left,
+      right,
+      (a, b) => a.length === b.length && a.every((sideChat, index) => sideChat === b[index]),
+    ));
+
 function DisclosureRow(props: {
   itemKey: string;
   index: number;
@@ -3753,6 +3772,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
+  const onPressPreview = useSteadyCallback((source: FilePreviewSource) => {
+    markdownLinkRequest.current?.abort();
+    openPreview(markdownLinkScope, { file: source });
+  });
+  // Stays above its readers: the compiler cannot keep a function that reads a later constant.
+  const markdownStyles = useMarkdownStyles();
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
@@ -3874,7 +3899,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     ) : null;
   };
-  const markdownStyles = useMarkdownStyles();
   const renderReasoning = (text: string) => (
     <AssistantMarkdownContent
       markdown={text}
@@ -3887,38 +3911,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const reviewCommentColors = useReviewCommentColors();
   const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
-  const compactionLabelsByEntryId = useMemo(
-    () => threadFeedCompactionLabels(props.feed),
-    [props.feed],
+  const compactionLabelsByEntryId = useSteadyValue(
+    threadFeedCompactionLabels(props.feed),
+    sameCompactionLabels,
   );
-  // LegendList does not invalidate visible rows when only the renderItem closure changes.
-  // Include turn completion so unchanged message rows reveal their footer and spacing
-  // even when the final message update arrives before the turn settles.
-  const listAppearanceData = {
-    disclosureLayout,
-    reduceMotion,
-    formatMessageTime,
-    worktreeSetup: props.worktreeSetup,
-    setupWorkingStartedAt: props.setupWorkingStartedAt,
-    preparingWorktree: props.preparingWorktree,
-    dispatchingMessageId: props.dispatchingMessageId,
-    unsettledTurnId,
-    copiedRowId,
-    expandedWorkGroups,
-    expandedWorkRows,
-    expandedSideChatIds,
-    inlineSideChats: props.inlineSideChats,
-    workRowSizing,
-    iconSubtleColor,
-    markdownStyles,
-    reviewCommentColors,
-    themeAppearance,
-    userBubbleColor,
-    viewportWidth,
-    contentWidth,
-    skills: props.skills,
-    workflowOpening,
-  };
+  const inlineSideChats = useSteadyValue(props.inlineSideChats, sameInlineSideChats);
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {
       return;
@@ -4072,8 +4069,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     (entry) => (entry.type === "message" ? entry.id : null),
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
-  const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
-  const terminalAssistantMessageIds = (() => {
+  const failedRunIds = useSteadyValue(failedFeedRunIds(props.feed, props.latestRun), sameSet);
+  const latestTerminalAssistantMessageIds = (() => {
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
       if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
@@ -4082,6 +4079,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     return new Set(terminalIdsByTurn.values());
   })();
+  const terminalAssistantMessageIds = useSteadyValue(latestTerminalAssistantMessageIds, sameSet);
   // Open interrupted work for inspection. A later run leaves the disclosure alone.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
   if (previousLatestRun !== props.latestRun) {
@@ -4210,7 +4208,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }, 1200);
   };
 
-  const onToggleWorkGroup = (groupId: string, anchorKey?: string) => {
+  const onToggleWorkGroup = useSteadyCallback((groupId: string, anchorKey?: string) => {
     preserveDisclosurePosition(anchorKey ?? `work-toggle:${groupId}`);
     setInteractionState((current) => ({
       ...current,
@@ -4219,24 +4217,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         [groupId]: !(current.expandedWorkGroups[groupId] ?? false),
       },
     }));
-  };
+  });
 
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const onToggleWorkRow = (rowId: string, anchorKey?: string, groupId?: string) => {
-    preserveDisclosurePosition(anchorKey ?? null);
-    setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
-      return {
-        ...current,
-        expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
-        ...(groupId === undefined
-          ? {}
-          : { expandedWorkGroups: { ...current.expandedWorkGroups, [groupId]: expanded } }),
-      };
-    });
-  };
+  const onToggleWorkRow = useSteadyCallback(
+    (rowId: string, anchorKey?: string, groupId?: string) => {
+      preserveDisclosurePosition(anchorKey ?? null);
+      setInteractionState((current) => {
+        const expanded = !(current.expandedWorkRows[rowId] ?? false);
+        return {
+          ...current,
+          expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
+          ...(groupId === undefined
+            ? {}
+            : { expandedWorkGroups: { ...current.expandedWorkGroups, [groupId]: expanded } }),
+        };
+      });
+    },
+  );
 
-  const onToggleTurnFold = (runId: RunId) => {
+  const onToggleTurnFold = useSteadyCallback((runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
@@ -4247,9 +4247,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       return { ...current, expandedTurnIds: next };
     });
-  };
+  });
 
-  const onToggleSideChat = (sideChatId: ThreadId, anchorKey?: string) => {
+  const onToggleSideChat = useSteadyCallback((sideChatId: ThreadId, anchorKey?: string) => {
     preserveDisclosurePosition(anchorKey ?? null);
     setInteractionState((current) => {
       const next = new Set(current.expandedSideChatIds);
@@ -4260,12 +4260,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       return { ...current, expandedSideChatIds: next };
     });
-  };
-
-  const onPressPreview = (source: FilePreviewSource) => {
-    markdownLinkRequest.current?.abort();
-    openPreview(markdownLinkScope, { file: source });
-  };
+  });
 
   // Without this, every row above the viewport is assumed to be
   // estimatedItemSize tall, and scrolling up through unmeasured content
@@ -4323,6 +4318,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   }, [textSizeKey, contentWidth, hasHtmlRenders, listRef]);
 
+  const onEditPendingMessage = useSteadyCallback((message: QueuedThreadMessage) =>
+    props.onEditPendingMessage?.(message),
+  );
+  const onUseArtifactTemplate = useSteadyCallback((template: CodexArtifactTemplate) =>
+    props.onUseArtifactTemplate?.(template),
+  );
+  const onOpenQuestion = useSteadyCallback((questionId: string) =>
+    props.onOpenQuestion?.(questionId),
+  );
+  const canEditPendingMessage = props.onEditPendingMessage !== null;
+  const canUseArtifactTemplate = props.onUseArtifactTemplate !== undefined;
+  const canOpenQuestion = props.onOpenQuestion !== undefined;
+  // LegendList draws a visible row again only when its item or `extraData` changes, so this
+  // function is both: it changes whenever anything a row reads from here does.
   const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
     <DisclosureRow
       key={info.item.id}
@@ -4369,13 +4378,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
-            onEditPendingMessage: props.onEditPendingMessage,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onOpenQuestion: props.onOpenQuestion,
+            onEditPendingMessage: canEditPendingMessage ? onEditPendingMessage : null,
+            onUseArtifactTemplate: canUseArtifactTemplate ? onUseArtifactTemplate : undefined,
+            onOpenQuestion: canOpenQuestion ? onOpenQuestion : undefined,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,
-            inlineSideChats: props.inlineSideChats,
+            inlineSideChats,
             expandedSideChatIds,
             onToggleSideChat,
             workRowSizing,
@@ -4467,7 +4476,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainVisibleContentPosition
             data={groupedFeed}
-            extraData={{ ...listAppearanceData, foundEntryId }}
+            extraData={renderItem}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
             keyExtractor={(entry) => entry.id}
