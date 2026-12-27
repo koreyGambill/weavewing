@@ -47,10 +47,10 @@ import {
 import { isWorkspaceImagePreviewPath } from "@weave/shared/filePreview";
 import {
   addClaudeLedgerUsage,
-  claudeLedgerBaseline,
   claudeLedgerDelta,
   claudeModelLedger,
   claudeReportedContextWindows,
+  claudeResumedLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
   type ClaudeLedgerUsage,
@@ -5766,6 +5766,8 @@ interface ClaudeLiveQueryContext {
   // The SDK's model ledger at the last result. It starts at zero with a new session, not with a
   // process that resumes one.
   modelLedger: ClaudeModelLedger | undefined;
+  // No result yet has shown whether the resumed session's total came back.
+  resumedLedger: boolean;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
   // was launched in, and a later turn's cwd can differ.
   readonly taskOutputRoot: string | undefined;
@@ -13990,6 +13992,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
             ),
             // Unknown after a server restart: the first result then only sets the baseline.
+            resumedLedger: shouldResume,
             modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId)?.ledger : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
               adapterOptions.environment,
@@ -14044,6 +14047,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message.session_id.length > 0 &&
                     message.session_id !== context.nativeThreadId
                   ) {
+                    if (clearedNativeSessions.get(context.nativeThreadId) !== message.session_id) {
+                      // Claude's running total starts again with /clear.
+                      context.modelLedger = new Map();
+                      context.resumedLedger = false;
+                      keepSessionLedger(message.session_id, context);
+                    }
                     clearedNativeSessions.set(context.nativeThreadId, message.session_id);
                     // A cleared session starts its own system prompt from this process's append.
                     pendingInstructionUpdates.delete(message.session_id);
@@ -14061,16 +14070,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   if (message.type === "result") {
                     const ledger = claudeModelLedger(message.modelUsage);
-                    const baseline = claudeLedgerBaseline(
-                      context.modelLedger,
-                      ledger,
-                      message.usage,
-                    );
+                    const baseline = context.resumedLedger
+                      ? claudeResumedLedgerBaseline(context.modelLedger, ledger, message)
+                      : context.modelLedger;
+                    if (ledger !== undefined) context.resumedLedger = false;
                     const growth = claudeLedgerDelta(baseline, ledger);
                     if (growth !== undefined) resultLedgerUsage.set(message, growth);
                     context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
                     const session = message.session_id || context.nativeThreadId;
-                    if ((sessionLedgers.get(session)?.owner ?? context.closed) === context.closed)
+                    if (sessionLedgers.get(session)?.owner === context.closed)
                       keepSessionLedger(session, context);
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,

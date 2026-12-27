@@ -141,24 +141,25 @@ export function claudeLedgerDelta(
 }
 
 /**
- * What a result's ledger grew from. Some Claude Code versions restore the session's total in a
- * process that resumes it, others start at zero, and then the ledger is the turn's own use exactly.
+ * What the first result of a process that resumed a session grew from. Claude Code goes on from the
+ * total its transcript saved, when it has one. Versions that don't number their results yet start
+ * at zero, and so does a session without a saved total: the ledger then is the turn's own use.
  */
-export function claudeLedgerBaseline(
-  previous: ClaudeModelLedger | undefined,
+export function claudeResumedLedgerBaseline(
+  kept: ClaudeModelLedger | undefined,
   current: ClaudeModelLedger | undefined,
-  usage: unknown,
+  result: { readonly usage?: unknown; readonly result_index?: number | undefined },
 ): ClaudeModelLedger | undefined {
   const fromZero: ClaudeModelLedger = new Map();
   const whole = claudeLedgerDelta(fromZero, current);
-  const turn = (usage ?? {}) as Record<string, unknown>;
+  const turn = (result.usage ?? {}) as Record<string, unknown>;
   const input = BILLED_USAGE_FIELDS.filter((field) => field !== "output_tokens").reduce(
     (sum, field) => sum + (finiteNonNegativeInteger(turn[field]) ?? 0),
     0,
   );
-  return input > 0 && whole?.inputTokens === input && whole.outputTokens === turn.output_tokens
-    ? fromZero
-    : previous;
+  if (input > 0 && whole?.inputTokens === input && whole.outputTokens === turn.output_tokens)
+    return fromZero;
+  return result.result_index === undefined ? undefined : kept;
 }
 
 /**
@@ -170,6 +171,8 @@ export function nextClaudeModelLedger(
   current: ClaudeModelLedger | undefined,
   growth: ClaudeLedgerUsage | undefined,
 ): ClaudeModelLedger | undefined {
+  // A result without any use, such as the one of /clear, leaves a fresh ledger at zero.
+  if (current === undefined && previous?.size === 0) return previous;
   if (growth === undefined && previous !== undefined) return undefined;
   if (previous === undefined || current === undefined) return current;
   let cleared: Map<string, ClaudeLedgerEntry> | undefined;

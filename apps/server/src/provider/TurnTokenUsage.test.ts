@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   claudeLedgerDelta,
   claudeModelLedger,
-  claudeLedgerBaseline,
+  claudeResumedLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
 } from "./ClaudeTurnTokenUsage.ts";
@@ -224,21 +224,29 @@ describe("billable native turn usage", () => {
     expect(claudeModelLedger({})).toBeUndefined();
   });
 
-  it("tells a resumed process that starts at zero from one that restores the total", () => {
+  it("finds what a resumed process counts from", () => {
     const ledger = (input: number, output: number, costUSD: number) =>
       claudeModelLedger({ sonnet: { inputTokens: input, outputTokens: output, costUSD } });
-    const turn = { input_tokens: 5, cache_read_input_tokens: 95, output_tokens: 10 };
-    const before = ledger(90, 8, 2);
-    expect(claudeLedgerBaseline(before, ledger(190, 18, 2.5), turn)).toBe(before);
-    expect(claudeLedgerBaseline(undefined, ledger(190, 18, 2.5), turn)).toBeUndefined();
+    const usage = { input_tokens: 5, cache_read_input_tokens: 95, output_tokens: 10 };
+    const kept = ledger(90, 8, 2);
+    const numbered = { usage, result_index: 0 };
+    expect(claudeResumedLedgerBaseline(kept, ledger(190, 18, 2.5), numbered)).toBe(kept);
+    expect(claudeResumedLedgerBaseline(undefined, ledger(190, 18, 2.5), numbered)).toBeUndefined();
+    // An older version starts at zero, and its helper calls hide that.
+    expect(claudeResumedLedgerBaseline(kept, ledger(600, 60, 6), { usage })).toBeUndefined();
     const own = ledger(100, 10, 0.5);
-    for (const previous of [before, undefined]) {
-      const baseline = claudeLedgerBaseline(previous, own, turn);
+    for (const result of [numbered, { usage }]) {
+      const baseline = claudeResumedLedgerBaseline(kept, own, result);
       const growth = claudeLedgerDelta(baseline, own);
       expect(growth).toEqual({ inputTokens: 100, outputTokens: 10, costUsd: 0.5 });
       // The next turn keeps its cost, although the session's total went down here.
       expect(nextClaudeModelLedger(baseline, own, growth)).toBe(own);
     }
+  });
+
+  it("keeps counting from zero after a result without any use", () => {
+    const zero = new Map();
+    expect(nextClaudeModelLedger(zero, undefined, undefined)).toBe(zero);
   });
 
   it("measures Claude's reported cost as ledger growth, unknown when a model reports none", () => {

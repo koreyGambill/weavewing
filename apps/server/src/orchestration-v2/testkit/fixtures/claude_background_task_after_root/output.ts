@@ -27,6 +27,12 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [CLAUDE_BACKGROUND_TASK_AFTER_ROOT_PROMPT]);
 
+  // The wake's result repeats the process's total, which grew by nothing.
+  assert.deepEqual(
+    projection.providerTurns.map((turn) => turn.turnTokenUsage?.reportedCostUsd),
+    [0.001, undefined],
+  );
+
   const rootRun = projection.runs[0];
   const wakeRun = projection.runs[1];
   assert.isDefined(rootRun);

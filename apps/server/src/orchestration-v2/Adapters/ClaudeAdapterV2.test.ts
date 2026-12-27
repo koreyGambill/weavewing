@@ -4286,6 +4286,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readonly cache_read_input_tokens: number;
     };
     readonly modelUsage?: SDKResultMessage["modelUsage"];
+    readonly resultIndex?: number;
   }) =>
     claudeSdkFrame({
       type: "result",
@@ -4308,6 +4309,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(input.resultIndex === undefined ? {} : { result_index: input.resultIndex }),
       ...(input.errors === undefined ? {} : { errors: input.errors }),
       ...(input.apiErrorStatus === undefined ? {} : { api_error_status: input.apiErrorStatus }),
       ...(input.terminalReason === null
@@ -5757,6 +5759,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               cache_read_input_tokens: 0,
             },
             modelUsage: total,
+            resultIndex: 0,
           }),
         );
         yield* Queue.take(ended);
