@@ -386,6 +386,18 @@ it("says that the agent takes no pictures when every picture is in the text", as
   await expect.element(page.getByText(/^Scribe does not accept pictures/)).toBeVisible();
 });
 
+it("says so too while a queued message with pictures is edited", async () => {
+  await using draft = await mountDraft("images-queued-hint", {
+    providers: [{ ...CODEX_PROVIDER, displayName: "Scribe", supportsImages: false }],
+    loose: [],
+    sends: true,
+    queued: true,
+  });
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  await expect.element(draft.chip("shot.png")).toBeVisible();
+  await expect.element(page.getByText(/^Scribe does not accept pictures/)).toBeVisible();
+});
+
 const preview = () => document.querySelector('[data-slot="tooltip-popup"] img');
 
 it("shows the picture when the keyboard reaches its mark", async () => {
