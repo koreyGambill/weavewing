@@ -643,6 +643,31 @@ it("leaves the answer shortcut to an input method that is composing", async () =
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
 });
 
+it("drops a quick second Ctrl+Enter, which would send what stands in the message box", async () => {
+  using _composer = emptyComposer();
+  await using screen = await render(
+    <>
+      <DraftedCard />
+      <textarea aria-label="Message" />
+    </>,
+    // router: false because the card never navigates.
+    { router: false },
+  );
+  const press = () => userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await userEvent.click(screen.getByRole("textbox", { name: "Note for Q8" }));
+  await press();
+  await vi.waitFor(() => expect(queuedAnswers()).toHaveLength(1));
+  const box = screen.getByRole("textbox", { name: "Message" }).element() as HTMLElement;
+  const arrived = vi.fn();
+  box.addEventListener("keydown", (event) => event.key === "Enter" && arrived());
+  box.focus();
+  await press();
+  expect(arrived).not.toHaveBeenCalled();
+  // A plain Enter there is the user's own Send.
+  await userEvent.keyboard("{Enter}");
+  expect(arrived).toHaveBeenCalledTimes(1);
+});
+
 it("answers through a leader binding for the shortcut", async () => {
   using _composer = emptyComposer();
   appAtomRegistry.set(

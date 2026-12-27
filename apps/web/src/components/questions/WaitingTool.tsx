@@ -369,7 +369,11 @@ export function WaitingTool({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a card that loads late must not take the keyboard from a user who has gone on to type or click elsewhere
   useEffect(() => {
     if (!cardTakesFocus) return;
-    const cancel = () => useWaitingToolStore.setState({ focusCardKey: null });
+    const cancel = (event: Event) => {
+      // The key that asked for the card can still be held.
+      if (event instanceof KeyboardEvent && event.repeat) return;
+      useWaitingToolStore.setState({ focusCardKey: null });
+    };
     document.addEventListener("keydown", cancel, true);
     document.addEventListener("pointerdown", cancel, true);
     return () => {
@@ -1100,10 +1104,10 @@ function WorkspaceRowDetail({
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
-  const frame = (children: ReactNode) => (
+  const frame = (children: ReactNode, loaded = workspace != null) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
       {children}
-      {workspace == null ? null : <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />}
+      {loaded ? <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} /> : null}
     </div>
   );
   const questionSummary =
@@ -1170,6 +1174,8 @@ function WorkspaceRowDetail({
             {questionSummary}
             <p className="text-xs text-muted-foreground">This question has closed.</p>
           </>,
+          // The list can name a new question before its thread's workspace holds it.
+          false,
         );
       return frame(
         <QuestionDetail

@@ -1836,6 +1836,11 @@ it("keeps the waiting list open while Send takes the answer", async () => {
   await vi.waitFor(() => expect(sent()).toHaveLength(1));
   await expect.element(panel).toBeVisible();
 
+  // The panel heard of this very send and has left the question.
+  await expect
+    .element(panel.getByRole("button", { name: /^Q1 Merge checks/ }))
+    .toHaveAttribute("aria-expanded", "false");
+
   // With no answer waiting there any more, a click in the message box closes it as before.
   await userEvent.click(editor);
   await expect.element(panel).not.toBeInTheDocument();

@@ -169,6 +169,12 @@ it("lands on the next thread's first question, and leaves the message box to a u
     await vi.waitFor(() => expect(thread()).not.toBe(before));
     await expect.element(panel.getByText(`Ship ${thread()}?`).first()).toBeVisible();
     await expect.element(panel.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+    // Held, the key goes no further.
+    const reached = thread();
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F8", code: "F8", repeat: true, bubbles: true }),
+    );
+    expect(thread()).toBe(reached);
   }
 
   await userEvent.click(box);
@@ -178,7 +184,7 @@ it("lands on the next thread's first question, and leaves the message box to a u
   await vi.waitFor(() => expect(thread()).not.toBe(before));
   await expect.element(panel.getByText(`Ship ${thread()}?`).first()).toBeVisible();
   await expect.element(panel.getByRole("radio", { name: /^Yes/ })).toBeVisible();
-  expect(panel.element().contains(document.activeElement)).toBe(false);
+  await expect.element(box).toHaveFocus();
 
   // With the other thread answered there is nowhere to step, and this one's question takes over.
   await userEvent.click(panel.getByRole("button", { name: /^Q1 Ship/ }));

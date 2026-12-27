@@ -615,12 +615,14 @@ it("offers Undo where the dismissed question stood, and Undo opens it again to b
 });
 
 it.each([
-  ["takes the keyboard once its question has loaded", false],
-  ["leaves the keyboard alone when the user has gone on meanwhile", true],
-])("a card opened to be answered %s", async (_name, goesOn) => {
+  ["takes the keyboard once its question has loaded", "Loading…", false],
+  ["takes the keyboard once the workspace holds it", "This question has closed.", false],
+  ["leaves the keyboard alone when the user has gone on meanwhile", "Loading…", true],
+])("a card opened to be answered %s", async (_name, until, goesOn) => {
   setup();
-  const loaded = workspaces.get(here.threadId);
-  workspaces.delete(here.threadId);
+  const loaded = workspaces.get(here.threadId) as ThreadWorkspace;
+  if (until === "Loading…") workspaces.delete(here.threadId);
+  else workspaces.set(here.threadId, { ...loaded, questions: [] });
   await using screen = await render(
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
@@ -630,7 +632,11 @@ it.each([
     focusWaitingThread(here, here);
     focusOpenQuestionCard(here);
   });
-  await expect.element(screen.getByText("Loading…")).toBeVisible();
+  await expect.element(screen.getByText(until)).toBeVisible();
+  // The key that led here may still be held.
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "F8", repeat: true, bubbles: true }),
+  );
   if (goesOn) await userEvent.keyboard("x");
   workspaces.set(here.threadId, loaded);
   await act(() => useWaitingToolStore.setState({ openKey: null, focusThreadKey: null }));
