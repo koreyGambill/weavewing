@@ -110,6 +110,10 @@ const claimed = {
 interface Run {
   readonly userMessageId: MessageId;
   readonly status: string;
+  readonly id?: string;
+  readonly ordinal?: number;
+  readonly startedAt?: DateTime.Utc;
+  readonly queueHeld?: boolean;
 }
 
 /**
@@ -119,6 +123,9 @@ interface Run {
 const withService = <A, E>(
   input: {
     readonly runs: ReadonlyArray<Run>;
+    /** The run of the fork that somebody stopped. */
+    readonly stoppedRunId?: string;
+    readonly refusesResume?: boolean;
     readonly recoverFork?: boolean;
     readonly base?: CommentBase;
     readonly git?: object;
@@ -156,6 +163,10 @@ const withService = <A, E>(
         dispatch: (command: CommentCommand) =>
           Effect.suspend(() => {
             dispatched.push(command);
+            if ((command as { readonly type: string }).type === "queue.resume")
+              return input.refusesResume === true
+                ? Effect.fail(new Comments.CommentServiceError({ reason: "Limited." }))
+                : Effect.succeed({ storedEvents: [] });
             const decision = decideCommentCommand({
               command,
               thread: owner,
@@ -200,7 +211,14 @@ const withService = <A, E>(
         getThreadRecords: (threadId: ThreadId) =>
           Effect.succeed(
             threadId === forkId
-              ? { thread: fork, runs: input.runs }
+              ? {
+                  thread: fork,
+                  runs: input.runs,
+                  turnItems:
+                    input.stoppedRunId === undefined
+                      ? []
+                      : [{ type: "run_interrupt_request", runId: input.stoppedRunId }],
+                }
               : {
                   thread: { ...owner, worktreePath: input.worktreePath ?? owner.worktreePath },
                   runs: [],
@@ -313,6 +331,52 @@ it.effect.each([
       assert.isUndefined(check().messageId);
       assert.equal(check().state, settled);
     }),
+  ),
+);
+
+const heldCheck = { userMessageId: claimedTurn, status: "queued", queueHeld: true };
+it.effect("lets a check go on whose turn a restart holds back", () =>
+  withService(
+    { runs: [heldCheck], recoverFork: true },
+    ({ service, check, dispatched, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        assert.deepEqual(
+          dispatched.map(({ type, threadId }) => [type as string, threadId]),
+          [["queue.resume", forkId]],
+        );
+        assert.equal(check().messageId, claimedTurn);
+      }),
+  ),
+);
+
+it.effect.each([
+  { name: "somebody stopped it", stoppedRunId: "run-before" },
+  { name: "it cannot go on", refusesResume: true },
+])("frees the slot of a check a restart holds back when $name", ({ name: _name, ...input }) =>
+  withService(
+    {
+      runs: [
+        {
+          userMessageId: MessageId.make("fork-turn-before"),
+          status: "interrupted",
+          id: "run-before",
+          ordinal: 1,
+          startedAt: DateTime.makeUnsafe(0),
+        },
+        heldCheck,
+      ],
+      recoverFork: true,
+      ...input,
+    },
+    ({ service, check, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        assert.isUndefined(check().messageId);
+        assert.equal(check().state, "failed");
+      }),
   ),
 );
 

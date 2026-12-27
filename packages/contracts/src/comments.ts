@@ -19,6 +19,8 @@ export const CommentId = TrimmedNonEmptyString.check(Schema.isPattern(/^C[1-9]\d
 export type CommentId = typeof CommentId.Type;
 
 export const COMMENT_TEXT_MAX_LENGTH = 4_000;
+/** Starts the id of every message that asks a check to look at a comment's answer. */
+export const COMMENT_CHECK_MESSAGE_PREFIX = "message:comment-check:";
 const COMMENT_ANSWER_MAX_LENGTH = 32_000;
 const COMMENT_NOTE_MAX_LENGTH = 4_000;
 /** A thread holds at most this many comments; the next create is rejected. */
