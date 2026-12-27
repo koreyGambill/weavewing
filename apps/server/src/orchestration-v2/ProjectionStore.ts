@@ -10573,7 +10573,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
               AND NOT EXISTS (${messageHeldByRestart(sql`t.thread_id`)})
-              AND ${runMessageNeverSentSql(sql, "r")} IS NOT 1
+              -- The list judges the run it shows, which a cancelled later message does not replace.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs presented
+                WHERE r.status IN ('failed', 'cancelled')
+                  AND presented.run_id = ${presentedShellRunId(sql`t.thread_id`)}
+                  AND ${runMessageNeverSentSql(sql, "presented")}
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
