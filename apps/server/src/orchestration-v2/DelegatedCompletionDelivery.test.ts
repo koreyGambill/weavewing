@@ -9085,14 +9085,15 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
-  it.effect.each(["open", "stopped"] as const)(
+  it.effect.each(["delivered again", "stopped", "never delivered"] as const)(
     "a child whose wake the restart cut reports what the next wake brings (%s)",
-    (disposition) =>
+    (nextWake) =>
       Effect.gen(function* () {
+        const disposition = nextWake === "stopped" ? "stopped" : "open";
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
-        const key = `restart-cut-wake-${disposition}`;
+        const key = `restart-cut-wake-${nextWake.replaceAll(" ", "-")}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -9245,6 +9246,11 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           );
         }
         if (disposition === "stopped") return;
+        if (nextWake === "never delivered") {
+          yield* orchestrator.recoverDelegatedTask(childThreadId, { wakeOffered: true });
+          assert.equal((yield* taskOf)?.status, "cancelled");
+          return;
+        }
 
         const { runs } = yield* orchestrator.getThreadRecords(childThreadId, ["runs"]);
         const delivery = runs.find((run) => run.id === child.childRunId)?.delegatedCompletion
