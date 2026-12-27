@@ -188,6 +188,8 @@ export interface EnvironmentThreadShell {
   readonly workInFlight?: boolean;
   /** A queued follow-up Stop would hold, which a handoff refuses; absent from older servers. */
   readonly hasQueuedRun?: boolean;
+  /** Why a restart holds a message of the user; absent when none is held so. */
+  readonly heldByRestart?: OrchestrationV2ThreadShell["heldByRestart"];
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
@@ -391,6 +393,7 @@ export function presentThreadShell(
     ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),
     ...(thread.workInFlight === undefined ? {} : { workInFlight: thread.workInFlight }),
     ...(thread.hasQueuedRun === undefined ? {} : { hasQueuedRun: thread.hasQueuedRun }),
+    ...(thread.heldByRestart === undefined ? {} : { heldByRestart: thread.heldByRestart }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}

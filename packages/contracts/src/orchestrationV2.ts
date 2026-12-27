@@ -1164,6 +1164,9 @@ export const OrchestrationV2ApprovedSwitch = Schema.Struct({
 });
 export type OrchestrationV2ApprovedSwitch = typeof OrchestrationV2ApprovedSwitch.Type;
 
+const OrchestrationV2HeldByRestart = Schema.Literals(["not-sent", "maybe-received"]);
+export type OrchestrationV2HeldByRestart = typeof OrchestrationV2HeldByRestart.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1183,6 +1186,11 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /**
+   * Why a restart holds this message: it was never sent, or it was being sent and the agent may have
+   * received it. Absent for any other hold, and meaningless without `queueHeld`.
+   */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1837,6 +1845,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** The provider confirmed the prompt. Absent proves nothing: most adapters record a turn first. */
+  promptAcknowledged: Schema.optional(Schema.Literal(true)),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   contextUsageAtEnd: Schema.optional(
     Schema.Struct({
@@ -3095,6 +3105,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * sent or removed. Absent from older servers.
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
+  /** Why a restart holds the user's next queued message. Absent when none is held so. */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
@@ -4505,6 +4517,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
     /** Set by the server for a promotion from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
   }),
@@ -4518,6 +4532,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4531,6 +4547,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),

@@ -98,6 +98,15 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   }
 }
 
+export class EventSinkThreadChangedError extends Schema.TaggedError<EventSinkThreadChangedError>()(
+  "EventSinkThreadChangedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} changed before command ${this.commandId} committed.`;
+  }
+}
+
 export class EventSinkGoalLookOverError extends Schema.TaggedError<EventSinkGoalLookOverError>()(
   "EventSinkGoalLookOverError",
   { commandId: CommandId, threadId: ThreadId },
@@ -130,6 +139,7 @@ const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
+const isEventSinkThreadChangedError = Schema.is(EventSinkThreadChangedError);
 
 export const EventSinkV2Error = Schema.Union([
   EventSinkWriteError,
@@ -308,6 +318,8 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
     /** Fails with EventSinkRunNotRunningError, writing nothing, unless these runs are still running. */
     readonly requireRunsRunning?: ReadonlyArray<RunId>;
+    /** Fails with EventSinkThreadChangedError, writing nothing, once the thread has a later event. */
+    readonly expectedThreadSequence?: number;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -317,6 +329,7 @@ export interface EventSinkV2Shape {
     },
     | EventSinkV2Error
     | EventSinkRunNotRunningError
+    | EventSinkThreadChangedError
     | EventSinkGoalLookOverError
     | EventSinkProviderSwitchStaleError
     | GroupError
@@ -1083,6 +1096,14 @@ const layerBase: Layer.Layer<
           }
           yield* checkNewThreadIds(createdThreadIds(input.events));
 
+          if (
+            input.expectedThreadSequence !== undefined &&
+            (yield* eventStore.latestSequence({ threadId: input.threadId })) !==
+              input.expectedThreadSequence
+          ) {
+            return yield* new EventSinkThreadChangedError(input);
+          }
+
           for (const runId of input.requireRunsRunning ?? []) {
             const rows = yield* sql<{ readonly status: string }>`
               SELECT status FROM orchestration_v2_projection_runs
@@ -1589,6 +1610,7 @@ const layerBase: Layer.Layer<
             isEventSinkWriteError(cause) ||
             isEventSinkThreadIdConflictError(cause) ||
             isEventSinkRunNotRunningError(cause) ||
+            isEventSinkThreadChangedError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
             isGroupError(cause)
               ? cause

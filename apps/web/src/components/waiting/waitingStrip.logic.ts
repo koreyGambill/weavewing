@@ -208,7 +208,9 @@ export function waitingAttentionLabel(attention: ThreadWaitingAttention): string
       ? null
       : attention.request === "approval"
         ? "1 approval"
-        : "1 answer needed to go on",
+        : attention.request === "held"
+          ? "1 message held by a restart"
+          : "1 answer needed to go on",
     attention.questions > 0 ? plural(attention.questions, "question", "questions") : null,
     attention.answers > 0 ? trackedAnswerCountLabel(attention.answers, "to read") : null,
     attention.tasks > 0 ? plural(attention.tasks, "task", "tasks") : null,

@@ -272,15 +272,37 @@ expectation. Attachments, provider commands, fresh sessions, and restart continu
 separate turns. Native background continuations that collect buffered provider output also run
 separately. Messages sent to an idle thread still start immediately.
 
+If Weavewing restarts right after you sent a message, before the agent got it, the message goes out
+again by itself. That needs **Continue threads after restarts** switched on and nothing else waiting
+in the thread's queue. A message that may have reached the agent is held instead, and so are
+`/compact` and `/logout`.
+
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-Each one is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
+So is a message you sent into a running turn, if the agent may not have read it; the turn goes on
+first, and the message waits for you.
+A message says why a restart holds it, and that the agent may have received it if that is not certain.
+Until you send or remove it, the thread list marks the thread as needing you.
+**Send now** sends that message only. **Take back** returns it to the composer, which must be empty;
+a message with files can only be sent, edited or removed. A message that you held by stopping the
+agent is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
 stopped runs and usage limits, this uses the provider's native continuation without sending a new
 prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
-Sending a new message also resumes the queue, unless it steers a turn that is already
-running. You can edit or remove held messages without starting them.
+Messages that were about to reach the agent together wait as one. You see all of them with their files
+and the names of other senders, and they are sent or removed together. They can't be edited, and you
+can take them back only if they are all yours and have no files.
+
+**Resume** also sends the messages that a restart held before they were sent. One that the agent may
+have received waits for its own **Send now**, and Resume isn't offered for it.
+
+Sending a new message also resumes a queue that you paused by stopping the agent, unless it steers a
+turn that is already running. A message that a restart holds stays held: your new message goes out, and
+the held one waits for its own button, so that the agent never gets it twice unasked. You can edit
+or remove held messages without starting them. If a message was edited on another device since you
+last saw it, sending, removing or taking it back does nothing and says so; check the new text and try
+again. A thread can't be settled while one of your messages still waits in it.
 
 The pencil on a queued message opens it in the composer for editing. The original message
 stays in the queue until you save, and it is highlighted while you edit. The message's

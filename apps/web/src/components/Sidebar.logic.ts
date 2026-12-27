@@ -47,6 +47,7 @@ import { ownThreadActivity, type ThreadActivity } from "@weave/client-runtime/th
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
+import { HELD_BY_RESTART_TEXT } from "@weave/client-runtime/waiting-attention";
 import { THREAD_STATUS_TEXT } from "@weave/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@weave/client-runtime/clock";
@@ -748,7 +749,8 @@ export interface ThreadStatusPill {
     | "Awaiting Input"
     | `Waiting on ${string}`
     | "Plan Ready"
-    | "Needs Decision";
+    | "Needs Decision"
+    | (typeof HELD_BY_RESTART_TEXT)[keyof typeof HELD_BY_RESTART_TEXT];
   /** The full status for the tooltip and accessible label, when the label shortens it. */
   detail?: string;
   /** The mark that shows it. */
@@ -766,6 +768,7 @@ type ThreadStatusInput = Pick<
   | "runtime"
 > & {
   latestRunReactionOnly?: boolean | undefined;
+  heldByRestart?: SidebarThreadSummary["heldByRestart"] | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   lineage?: SidebarThreadSummary["lineage"] | undefined;
@@ -1262,6 +1265,10 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return { label: "Awaiting Input", status: "needs you" };
+  }
+
+  if (thread.heldByRestart !== undefined) {
+    return { label: HELD_BY_RESTART_TEXT[thread.heldByRestart], status: "needs you" };
   }
 
   const activity = input.activity ?? ownThreadActivity(thread);

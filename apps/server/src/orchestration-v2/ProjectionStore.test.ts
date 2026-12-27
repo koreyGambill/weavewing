@@ -117,7 +117,7 @@ const traceSqlStatements = () => {
 /** A handoff status the stored shell and the in-memory shell publish for a thread. */
 const handoffStatus = Effect.fnUntraced(function* (
   threadId: ThreadId,
-  key: "workInFlight" | "hasQueuedRun",
+  key: "workInFlight" | "hasQueuedRun" | "heldByRestart",
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   return [
@@ -1869,6 +1869,34 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       },
     });
     assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
+
+    // Stop held it so far. Only a restart's hold is marked, and sending or removing it ends that.
+    for (const [label, change, expected] of [
+      ["stop", {}, undefined],
+      ["restart", { heldByRestart: "maybe-received" }, "maybe-received"],
+      ["released", { heldByRestart: "maybe-received", queueHeld: false }, undefined],
+      ["removed", { heldByRestart: "maybe-received", status: "cancelled" }, undefined],
+      ["restart-again", { heldByRestart: "not-sent" }, "not-sent"],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`held-queue:${label}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...held, ...change },
+      });
+      assert.deepEqual(
+        yield* handoffStatus(threadId, "heldByRestart"),
+        [expected, expected],
+        label,
+      );
+      // Such a thread needs the user, so nothing settles it by itself.
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined ? 1 : 0,
+        label,
+      );
+    }
 
     // The shell classifies a queued message by a few fields, never by decoding its body.
     const sql = yield* SqlClient.SqlClient;
@@ -8401,25 +8429,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       for (const lookup of stopRequestLookups) {
         assert.include(lookup, "orchestration_v2_projection_turn_items_stop_request_idx");
       }
-      // The active, activity, unfinished-run, queued-run, and pending-secret lookups; walking
+      // The active, activity, unfinished-run, queued-run, held-message, and pending-secret lookups; walking
       // the ordinal index instead reads every run of an idle thread.
       const activeRunLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH r ") && detail.includes("(thread_id=?"),
       );
-      assert.lengthOf(activeRunLookups, 6);
+      assert.lengthOf(activeRunLookups, 7);
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
       // The active-subagent lookup for workInFlight seeks by thread instead of scanning tasks.
-      // The held-queue check reads a queued run's message by its key, not the thread's messages.
+      // The held-queue checks read a queued run's message by its key, not the thread's messages.
       const queuedMessageLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH message ") && detail.includes("(message_id=?)"),
       );
-      assert.lengthOf(queuedMessageLookups, 1);
-      assert.include(
-        queuedMessageLookups[0],
-        "sqlite_autoindex_orchestration_v2_projection_messages_1",
-      );
+      assert.lengthOf(queuedMessageLookups, 2);
+      for (const lookup of queuedMessageLookups) {
+        assert.include(lookup, "sqlite_autoindex_orchestration_v2_projection_messages_1");
+      }
       const subagentLookups = plan.filter((detail) => detail.includes(" subagent "));
       assert.lengthOf(subagentLookups, 1);
       assert.match(
