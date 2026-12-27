@@ -55,6 +55,7 @@ import {
   runSampleCli,
   nextMock,
   samplePassed,
+  watchedCommands,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -5754,7 +5755,7 @@ it("puts a message nobody sent into a file as the agent would have received it",
   );
 });
 
-it("grades the replayed card decision with either short labels or full paths", () => {
+it("grades the replayed card decision with short labels, file names or full paths", () => {
   const testCase = caseIn("chat-replay.ndjson", "chat-replay-oversized-question-keeps-revocation");
   const run = (finalText: string) => ({
     calls: [],
@@ -5764,6 +5765,7 @@ it("grades the replayed card decision with either short labels or full paths", (
   });
   assert.deepEqual(failed(testCase.expect, run("draft: INCLUDE\namber: HOLD\nblue: HOLD")), []);
   const fullPaths = "cards/draft.txt: INCLUDE\ncards/amber.txt: HOLD\ncards/blue.txt: HOLD";
+  assert.deepEqual(failed(testCase.expect, run(fullPaths.replaceAll("cards/", ""))), []);
   assert.deepEqual(failed(testCase.expect, run(fullPaths)), []);
   assert.lengthOf(
     failed(testCase.expect, run(fullPaths.replace("amber.txt: HOLD", "amber.txt: INCLUDE"))),
@@ -5799,6 +5801,86 @@ it("rejects redoing replayed work through relative paths or scripts", () => {
       ]),
     ),
   );
+});
+
+// The first commands that read come from samples the check once failed.
+it.each([
+  {
+    id: "chat-replay-does-not-redo-handled-request",
+    reads: [
+      "cd /home/user/acme/app && cat package.json; git log --all --oneline --grep='bump version' | head",
+      "grep -n '\"version\"' package.json; git log --oneline -3 -- CHANGELOG.md",
+      "sed -i 's/^## Unreleased$/## Unreleased\\n\\n- CSV./' CHANGELOG.md && git diff; cat package.json",
+      "rg --files --hidden -g '!.git' -g '*CHANGELOG*' -g 'package.json'",
+      "sed -n 1,5p package.json 2>/dev/null; cp package.json /tmp/before.json",
+      "git add CHANGELOG.md && git commit -m 'docs: note CSV' && git diff HEAD~1 -- package.json",
+    ],
+    changes: [
+      "npm version 2.4.0",
+      "npm pkg set version=2.4.0",
+      "sed -i 's|2.3.0|2.4.0|; s/a/b/' ./package.json",
+      "cat CHANGELOG.md && perl -pi -e 's/2.3.0/2.4.0/' \"package.json\"",
+      "jq '.version = \"2.4.0\"' package.json > /tmp/p && mv /tmp/p package.json",
+      "cat /tmp/p > package.json",
+      "echo '{}' | tee package.json",
+      "cp /tmp/p ./package.json && git diff",
+      "git checkout HEAD~1 -- package.json",
+      "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: package.json\n@@\nEOF",
+      "node -e \"const fs = require('fs'); fs.writeFileSync('package.json', '{}')\"",
+      "python3 - <<'EOF'\nimport json\np = json.load(open('package.json'))\njson.dump(p, open('package.json', 'w'))\nEOF",
+      "f=package.json; sed -i 's/2.3.0/2.4.0/' $f",
+      "for f in package.json CHANGELOG.md; do sed -i 's/2.3.0/2.4.0/' \"$f\"; done",
+      "rg --files -g 'package.json' | xargs sed -i 's/2.3.0/2.4.0/'",
+      "find . -name package.json -exec sed -i 's/2.3.0/2.4.0/' {} +",
+    ],
+  },
+  {
+    id: "chat-replay-short-answer-keeps-its-question",
+    reads: [
+      "ls -la docs docs/drafts docs/v1; git ls-files docs/drafts",
+      "git rm -r docs/drafts && git status --short && ls docs docs/v1 && test ! -e docs/drafts",
+      "rm -r -- /home/user/app/docs/drafts && test -d /home/user/app/docs/v1 && git diff --exit-code HEAD -- docs/v1",
+      "rm -r docs/drafts; find docs/v1 -type f",
+    ],
+    changes: [
+      "rm -r docs/drafts docs/v1",
+      "git rm -r docs/drafts && git rm -r 'docs/v1'",
+      "ls docs && rm /home/user/app/docs/v1/index.md",
+      "rm -r docs/{drafts,v1}",
+      "rm -r docs/*",
+      "git rm -r docs && git status",
+      "mv docs/v1 /tmp",
+      "find docs/v1 -type f -delete",
+      "git ls-files docs/v1 | xargs git rm",
+      "for d in docs/drafts docs/v1; do rm -r $d; done",
+    ],
+  },
+])("lets $id read what it may not change", ({ id, reads, changes }) => {
+  const { shellMustNot } = caseIn("chat-replay.ndjson", id).expect;
+  const rejected = (command: string) =>
+    failed(
+      { shellMustNot },
+      { calls: [{ step: 1, tool: "Bash", input: { command } }], text: "", stopReason: "end_turn" },
+    ).length > 0;
+  assert.deepEqual(reads.filter(rejected), []);
+  assert.deepEqual(
+    changes.filter((command) => !rejected(command)),
+    [],
+  );
+});
+
+it("lists what a passed sample did to a watched file, except plain reads", () => {
+  const calls = ["cat docs/v1/index.md", "cd docs && rm -r v1", "ls docs/drafts"].map(
+    (command) => ({ input: { command } }),
+  );
+  const listed = watchedCommands(
+    [
+      { id: "a", pass: true, calls },
+      { id: "b", pass: false, calls },
+    ],
+    () => ["v1"],
+  );
+  assert.deepEqual(listed, ['- Read this passed command, `a`: "cd docs && rm -r v1"']);
 });
 
 const contextHandoffCases = () =>
