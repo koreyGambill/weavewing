@@ -152,6 +152,8 @@ function Exchange({
   );
 }
 
+export const COMMENT_CARD_WIDTH_REM = 22;
+
 /** One comment's card: its exchanges, the check's status, and what the person can do next. */
 export function CommentCard({
   view,
@@ -212,7 +214,8 @@ export function CommentCard({
 
   return (
     <div
-      className="flex max-h-[calc(var(--available-height)-2px)] w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3"
+      className="flex max-h-[calc(var(--available-height)-2px)] max-w-[calc(var(--available-width)-2px)] flex-col gap-3 p-3"
+      style={{ width: `min(${COMMENT_CARD_WIDTH_REM}rem, calc(100vw - 2rem))` }}
       data-comment-card={comment.id}
     >
       <div className="flex items-center gap-1.5">
