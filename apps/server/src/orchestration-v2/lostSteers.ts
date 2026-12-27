@@ -25,8 +25,8 @@ export interface HeldSteer {
 }
 
 /**
- * Finds the user's messages that ending turns may not have got, and moves each into a held run of
- * its own: those whose delivery was still open, or that the provider still marks as unread. Each may
+ * Finds the messages that ending turns may not have got, and moves each into a held run of its
+ * own: those whose delivery was still open, or that the provider still marks as unread. Each may
  * have arrived, since a server that is still stopping can deliver it. Returns the ending runs
  * without the messages they lose.
  */
@@ -40,7 +40,8 @@ export function holdLostSteers(input: {
   readonly messages: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>;
   /** Steers that were not settled when the server ended. */
   readonly deliveries: ReadonlyArray<Pick<OrchestrationEffectV2, "request">>;
-  readonly isUserPrompt: (message: OrchestrationV2ConversationMessage) => boolean;
+  /** Whether the message may wait for the user; the app delivers the others again or drops them. */
+  readonly canWait: (message: OrchestrationV2ConversationMessage) => boolean;
   readonly derive: IdAllocatorV2Derive;
   readonly now: DateTime.Utc;
 }): {
@@ -75,7 +76,7 @@ export function holdLostSteers(input: {
         (item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer") ||
         item.declinedRequestId !== undefined ||
         message === undefined ||
-        !input.isUserPrompt(message) ||
+        !input.canWait(message) ||
         isOverrideSteer(message.origin) ||
         (item.messageId !== restartedFor &&
           item.status !== "pending" &&
