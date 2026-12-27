@@ -3272,7 +3272,8 @@ export function ThreadTileWorkspace(props: {
                   });
                 }}
                 onFocusCapture={() => {
-                  if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
+                  // Activating a terminal focuses it, which lands here again before the next render.
+                  if (group && currentLayout().focusedGroupId !== group.id) activate(group, tabId);
                 }}
                 onPointerDownCapture={() => {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
