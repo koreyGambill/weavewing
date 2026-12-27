@@ -12,6 +12,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 type Children = { children?: ReactNode };
+type ScrollProps = {
+  onContentSizeChange: (width: number, height: number) => void;
+  onLayout: (event: { nativeEvent: { layout: { height: number } } }) => void;
+};
 
 const harness = vi.hoisted(() => ({
   workflow: null as unknown,
@@ -20,13 +24,17 @@ const harness = vi.hoisted(() => ({
   alerts: [] as unknown[],
   failure: undefined as string | undefined,
   refused: true,
+  scroll: undefined as ScrollProps | undefined,
   settled: undefined as Promise<void> | undefined,
   saved: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("react-native", () => ({
   View: ({ children }: Children) => <div>{children}</div>,
-  ScrollView: ({ children }: Children) => <div>{children}</div>,
+  ScrollView: (props: Children & ScrollProps) => {
+    harness.scroll = props;
+    return <div data-scroll>{props.children}</div>;
+  },
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (_atom: unknown, select = (value: unknown): unknown => value) =>
@@ -44,6 +52,7 @@ vi.mock("../../components/ui/Button", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, message: string) => harness.alerts.push([title, message]),
+  confirm: (request: { onConfirm: () => void }) => request.onConfirm(),
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: { queueWorkflowAtom: () => "workflow" },
@@ -107,6 +116,7 @@ const render = (threadKey = "held") =>
         threadRef={{ environmentId: EnvironmentId.make("environment:held"), threadId }}
         threadKey={threadKey}
         composerBlockedReason={null}
+        keyboardVisible={false}
       />,
     ),
   );
@@ -234,10 +244,16 @@ it("shows everything that waits together, and says why it cannot be taken back",
   };
   await render();
   expect(container.textContent).toContain("Fix the export\n\nHelper: The import too");
-  expect(container.textContent).toContain("picture.png");
+  // Outside the scrolling text, so a file never waits below the fold.
+  expect(container.querySelector("[data-scroll]")?.textContent).not.toContain("picture.png");
+  expect(container.textContent).toContain("Files: picture.png");
   expect(container.textContent).toContain("One of these messages isn't yours.");
-  expect(button("Take back").disabled).toBe(true);
+  expect(button("Take back")).toBeUndefined();
   expect(button("Send now").disabled).toBe(false);
+  await act(async () => button("Remove").click());
+  expect(harness.calls).toEqual([
+    ["cancel", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
+  ]);
 });
 
 it("keeps what the user types while the draft is still being saved", async () => {
@@ -251,4 +267,16 @@ it("keeps what the user types while the draft is still being saved", async () =>
   await act(async () => saved());
   expect(harness.alerts).toEqual([["Message not taken back", harness.failure]]);
   expect(harness.draft.text).toBe("Fix the export today");
+});
+
+it("says so when the text goes on below what the card shows", async () => {
+  harness.workflow = held("maybe-received");
+  await render();
+  await act(async () => {
+    harness.scroll!.onLayout({ nativeEvent: { layout: { height: 96 } } });
+    harness.scroll!.onContentSizeChange(300, 96);
+  });
+  expect(container.textContent).not.toContain("There is more");
+  await act(async () => harness.scroll!.onContentSizeChange(300, 180));
+  expect(container.textContent).toContain("There is more. Scroll the text to read all of it.");
 });

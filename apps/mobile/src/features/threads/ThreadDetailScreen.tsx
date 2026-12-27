@@ -2251,6 +2251,7 @@ function ThreadDetailBody(
                     {restartHoldThreadRef === null ? null : (
                       <RestartHoldNotice
                         threadRef={restartHoldThreadRef}
+                        keyboardVisible={isKeyboardVisible}
                         threadKey={selectedThreadKey}
                         composerBlockedReason={
                           activeUserInputRequestId !== null

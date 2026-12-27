@@ -67,6 +67,7 @@ export function RestartHoldNotice(props: {
   readonly threadKey: string;
   /** Set while something else holds the composer, such as an open question. */
   readonly composerBlockedReason: string | null;
+  readonly keyboardVisible: boolean;
 }) {
   const { environmentId, threadId } = props.threadRef;
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(props.threadRef));
@@ -74,6 +75,8 @@ export function RestartHoldNotice(props: {
   const send = useAtomCommand(threadEnvironment.resumeThreadQueue, "send held message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "take back held message");
   const [busy, setBusy] = useState(false);
+  const [textHeight, setTextHeight] = useState(0);
+  const [shownHeight, setShownHeight] = useState(0);
   const held = heldMessage(workflow);
   if (workflow == null || held === undefined) return null;
   const { run, text, attachments, context, message } = held;
@@ -82,6 +85,8 @@ export function RestartHoldNotice(props: {
     props.composerBlockedReason ??
       (hasContent(draft) ? "Send or clear your draft first to take this message back." : null),
   );
+  // Nothing the user does with the composer makes such a message fit, so Remove takes the place.
+  const neverFits = takeBackBlockedReason(held) !== null;
   const { displayText } = resolveThreadQueueRowControls({
     busy,
     canPromoteToSteer: false,
@@ -94,6 +99,8 @@ export function RestartHoldNotice(props: {
     const failure = queuedMessageFailure(result);
     if (failure !== null) Dialog.alert(failureTitle, failure);
   };
+  const remove = () =>
+    cancel(buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }));
   // The draft is stored first, so closing the app in between cannot lose the message.
   const takeBack = async () => {
     const placed = stripAttachmentOnlyBootstrapPrompt(text);
@@ -102,9 +109,7 @@ export function RestartHoldNotice(props: {
       attachments: [],
       ...(context ? { context } : {}),
     });
-    const result = await cancel(
-      buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }),
-    );
+    const result = await remove();
     // Only what was put there goes away again. In doubt the text stays, twice rather than never.
     const now = getComposerDraftSnapshot(props.threadKey);
     if (refusedByServer(result) && now.text === placed && now.attachments.length === 0)
@@ -117,14 +122,26 @@ export function RestartHoldNotice(props: {
         <AppText textRole="footnote" className="text-warning-foreground">
           {restartHoldText(run)}
         </AppText>
-        <ScrollView nestedScrollEnabled className="max-h-24 grow-0">
-          {displayText ? <AppText className="text-foreground">{displayText}</AppText> : null}
-          {attachments.length > 0 ? (
-            <AppText textRole="footnote" className="text-foreground-muted">
-              {attachments.map((attachment) => attachment.name).join(", ")}
-            </AppText>
-          ) : null}
-        </ScrollView>
+        {displayText ? (
+          <ScrollView
+            nestedScrollEnabled
+            className={props.keyboardVisible ? "max-h-24 grow-0" : "max-h-64 grow-0"}
+            onContentSizeChange={(_width, height) => setTextHeight(height)}
+            onLayout={({ nativeEvent }) => setShownHeight(nativeEvent.layout.height)}
+          >
+            <AppText className="text-foreground">{displayText}</AppText>
+          </ScrollView>
+        ) : null}
+        {displayText && textHeight > shownHeight + 1 ? (
+          <AppText textRole="footnote" className="text-foreground-muted">
+            There is more. Scroll the text to read all of it.
+          </AppText>
+        ) : null}
+        {attachments.length > 0 ? (
+          <AppText textRole="footnote" className="text-foreground-muted">
+            {`Files: ${attachments.map((attachment) => attachment.name).join(", ")}`}
+          </AppText>
+        ) : null}
         <View className="flex-row flex-wrap gap-2 pt-1">
           {workflow.canSendNow ? (
             <Button
@@ -146,13 +163,30 @@ export function RestartHoldNotice(props: {
               }
             />
           ) : null}
-          <Button
-            label="Take back"
-            size="compact"
-            disabled={busy || blocked !== null}
-            accessibilityHint={blocked ?? "Moves this message back to the composer"}
-            onPress={() => void act("Message not taken back", takeBack)}
-          />
+          {neverFits ? (
+            <Button
+              label="Remove"
+              size="compact"
+              disabled={busy}
+              onPress={() =>
+                Dialog.confirm({
+                  title: "Remove without sending?",
+                  message: "Everything shown here is removed. This cannot be undone.",
+                  confirmText: "Remove",
+                  destructive: true,
+                  onConfirm: () => void act("Message not removed", remove),
+                })
+              }
+            />
+          ) : (
+            <Button
+              label="Take back"
+              size="compact"
+              disabled={busy || blocked !== null}
+              accessibilityHint={blocked ?? "Moves this message back to the composer"}
+              onPress={() => void act("Message not taken back", takeBack)}
+            />
+          )}
         </View>
         {blocked === null ? null : (
           <AppText textRole="footnote" className="text-foreground-muted">
