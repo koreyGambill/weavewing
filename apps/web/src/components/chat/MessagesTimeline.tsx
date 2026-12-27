@@ -114,7 +114,6 @@ import {
   resolveTimelineMinimapHitStripWidth,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
-  timelineWaitingReferences,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
   timelineRowHoldsApproval,
@@ -215,7 +214,12 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
-import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import {
+  useStableHandoffRuns,
+  useIncrementalTimelineRows,
+  useStableRows,
+  useWaitingReferences,
+} from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 import { openQuestionCard, openWaitingTile } from "../questions/openThreadQuestions";
 
@@ -1079,6 +1083,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         mathEnabled,
       )
     : visibleRows;
+  const waitingReferences = useWaitingReferences(rows);
   // A list read before its questions loaded is a different list, so their first placement on
   // opening a thread is not taken for a move.
   useRecordRelocatedRows(
@@ -1736,7 +1741,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
-    waitingReferences: timelineWaitingReferences(rows),
+    waitingReferences,
   };
   const compactionAwaitingRow =
     isCompacting &&

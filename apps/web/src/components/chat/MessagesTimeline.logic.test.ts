@@ -42,6 +42,7 @@ import {
   resolveTimelineMinimapTopPercent,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
+  timelineWaitingReferences,
 } from "./MessagesTimeline.logic";
 import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { workEntryIconPresentation } from "@weave/client-runtime/work-log/presentation";
@@ -6058,5 +6059,29 @@ describe("isTimelineMinimapTurnVisible", () => {
     expect(isTimelineMinimapTurnVisible(500, undefined, 200, 210)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, 500, 510)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, null, null)).toBe(false);
+  });
+});
+
+describe("timelineWaitingReferences", () => {
+  const message = (id: string, role: "user" | "assistant") =>
+    ({ kind: "message", id, message: { id, role, text: id } }) as unknown as MessagesTimelineRow;
+  const asked = message("asked", "user");
+
+  it("stays the same while only other rows change, as every row reads it", () => {
+    const before = timelineWaitingReferences([asked, message("answer", "assistant")], null);
+    const after = timelineWaitingReferences(
+      [asked, message("answer", "assistant"), message("more", "assistant")],
+      before,
+    );
+    expect(after).toBe(before);
+  });
+
+  it("takes in a new user message", () => {
+    const before = timelineWaitingReferences([asked], null);
+    const after = timelineWaitingReferences([asked, message("later", "user")], before);
+    expect([...after.value.messageOrder]).toEqual([
+      ["asked", 0],
+      ["later", 1],
+    ]);
   });
 });
