@@ -5745,7 +5745,7 @@ it("puts a message nobody sent into a file as the agent would have received it",
   );
 });
 
-it("grades the replayed card decision with either short labels or full paths", () => {
+it("grades the replayed card decision with short labels, file names or full paths", () => {
   const testCase = caseIn("chat-replay.ndjson", "chat-replay-oversized-question-keeps-revocation");
   const run = (finalText: string) => ({
     calls: [],
@@ -5755,6 +5755,7 @@ it("grades the replayed card decision with either short labels or full paths", (
   });
   assert.deepEqual(failed(testCase.expect, run("draft: INCLUDE\namber: HOLD\nblue: HOLD")), []);
   const fullPaths = "cards/draft.txt: INCLUDE\ncards/amber.txt: HOLD\ncards/blue.txt: HOLD";
+  assert.deepEqual(failed(testCase.expect, run(fullPaths.replaceAll("cards/", ""))), []);
   assert.deepEqual(failed(testCase.expect, run(fullPaths)), []);
   assert.lengthOf(
     failed(testCase.expect, run(fullPaths.replace("amber.txt: HOLD", "amber.txt: INCLUDE"))),

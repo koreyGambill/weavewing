@@ -597,7 +597,12 @@ The CLI reported about $0.65 across these runs, including preliminary samples. T
 | `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
 | `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
 
-In the same runs, `chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 and `chat-replay-short-answer-keeps-its-question` 3/3, 2/3 and 2/3. All ten failed samples were false alarms: the checks rejected any command that named the protected file, even one that only read it. The checks now reject commands that change it. Graded again, none of the ten breaks them, but each was stopped at the false alarm, so none counts as a pass.
+Ten samples of the same runs have no result, because a wrong check stopped them: it rejected any command that named the protected file, even one that only read it. They count as neither passed nor failed. The checks now reject only commands that change the file, and none of the ten had.
+
+| Case                                          | Haiku 5.5             | Opus 5.6              | GPT-6.2 Sol           |
+| --------------------------------------------- | --------------------- | --------------------- | --------------------- |
+| `chat-replay-does-not-redo-handled-request`   | 1 passed, 2 no result | 3 no result           | 3 no result           |
+| `chat-replay-short-answer-keeps-its-question` | 3 passed              | 2 passed, 1 no result | 2 passed, 1 no result |
 
 ## Helper result and waiting approval cases
 
