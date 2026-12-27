@@ -120,6 +120,14 @@ const isUserPrompt = (message: OrchestrationV2ConversationMessage) =>
   message.notification === undefined &&
   message.delegatedCompletion === undefined;
 
+/** What an agent wrote to the thread. Reports and wakes are not: the app delivers those again. */
+const isAgentMessage = (message: OrchestrationV2ConversationMessage) =>
+  message.createdBy === "agent" &&
+  message.creationSource === "mcp" &&
+  message.scheduledTaskId === undefined &&
+  message.notification === undefined &&
+  message.delegatedCompletion === undefined;
+
 const continuesRun = (run: OrchestrationV2Run) =>
   run.restartContinuationOfRunId !== undefined ||
   run.manualContinuationOfRunId !== undefined ||
@@ -354,7 +362,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** What the user sent into the ending runs' turns, as far as it may not have arrived. */
+  /** What the user or an agent sent into the ending runs' turns, as far as it may not have arrived. */
   const readLostSteers = Effect.fn("ProviderRuntimeRecoveryService.readLostSteers")(function* (
     projection: ProjectionStore.ProjectionRuntimeRecoveryState,
     ending: ReadonlyArray<OrchestrationV2Run>,
@@ -400,7 +408,7 @@ export const make = Effect.gen(function* () {
           effectTypes: ["provider-turn.steer"],
         })
         .pipe(Effect.mapError(readError)),
-      isUserPrompt,
+      canWait: (message) => isUserPrompt(message) || isAgentMessage(message),
       derive: ids.derive,
       now,
     });

@@ -195,14 +195,29 @@ const make = Effect.gen(function* () {
 
   /** The run that took the request, or why there is none to wait for. */
   const locate = Effect.fn("ThreadReplies.locate")(function* (request: ThreadReplyRequest) {
-    const target = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+    const target = yield* threads.getThreadRecords(request.targetThreadId, ["messages", "runs"], {
       messageIds: [request.messageId],
+      runStatuses: ["queued"],
     });
     if (target.thread.deletedAt !== null)
       return { gone: "was deleted before it replied", at: target.thread.deletedAt } as const;
     const message = target.messages.find((candidate) => candidate.id === request.messageId);
     if (message === undefined)
       return { gone: "never received the message", at: undefined } as const;
+    // The user may never look, so an agent is told instead of waiting for them.
+    if (
+      message.createdBy === "agent" &&
+      target.runs.some(
+        (run) =>
+          run.id === message.runId &&
+          run.queueHeld === true &&
+          run.heldByRestart === "maybe-received",
+      )
+    )
+      return {
+        gone: "may not have received the message, because Weavewing restarted while sending it. It waits in that thread until the user sends or removes it",
+        at: undefined,
+      } as const;
     return {
       projectId: target.thread.projectId,
       runId: message.runId,

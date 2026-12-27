@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
-import { resumeReleases } from "@weave/shared/queuedRunOrder";
+import { joinsMessages, resumeReleases } from "@weave/shared/queuedRunOrder";
 
 import * as Schema from "effect/Schema";
 
@@ -87,11 +87,26 @@ export function takeBackBlockedReason(
 ): string | null {
   const joined = queued.messages.length > 1;
   if (queued.messages.some((message) => nonUserMessageOrigin(message) !== null))
-    return "One of these messages isn't yours. You can send or remove them, but not take them back.";
+    return joined
+      ? "One of these messages isn't yours. You can send or remove them, but not take them back."
+      : "This message isn't yours. You can send or remove it, but not take it back.";
   if (queued.attachments.length === 0) return composerBlockedReason;
   return joined
     ? "Messages with files can be sent or removed, but not taken back."
     : "A message with files can be sent, edited or removed, but not taken back.";
+}
+
+/** Why a waiting message cannot be edited: another agent's words would still read as its own. */
+export function editBlockedByQueue({
+  run,
+  message,
+}: Pick<QueuedThreadRun, "run"> & {
+  readonly message?: QueuedThreadRun["message"] | undefined;
+}): string | null {
+  if (joinsMessages(run)) return "Messages that wait together can't be edited";
+  return message?.createdBy === "agent" && message.scheduledTaskId === undefined
+    ? "This message isn't yours, so it can't be edited"
+    : null;
 }
 
 /** Everything one waiting entry holds, as one text. Another sender's words carry the name. */

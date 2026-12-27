@@ -20,7 +20,13 @@ export function queuedWakeSenderLabel(origin: TurnOrigin | undefined): string | 
 /** The user's messages that a restart holds, which wait for the user. */
 export const messagesHeldForUser = (workflow: ThreadQueueWorkflowState | null) =>
   (workflow?.queuedRuns ?? []).filter(
-    ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
+    ({ run, message }) =>
+      message !== undefined &&
+      message.scheduledTaskId === undefined &&
+      restartHoldText(run) !== null &&
+      (message.createdBy === "user" ||
+        run.heldByRestart === "maybe-received" ||
+        workflow?.activeRun === null),
   );
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = "Remove queued message";

@@ -1900,6 +1900,50 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       );
     }
 
+    // An agent's message that was not sent goes out by itself after a turn; any other waits as well.
+    for (const [label, reason, working, scheduled, expected] of [
+      ["agent-maybe", "maybe-received", true, false, "maybe-received"],
+      ["agent-idle", "not-sent", false, false, "not-sent"],
+      ["agent-working", "not-sent", true, false, undefined],
+      ["automation", "not-sent", false, true, undefined],
+    ] as const) {
+      const { messages } = yield* store.getThreadProjection(threadId);
+      const event = { threadId, occurredAt: now };
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:message`),
+        type: "message.updated",
+        payload: {
+          ...messages.find((message) => message.id === held.userMessageId)!,
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("task:held-queue") } : {}),
+        },
+      });
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:held`),
+        type: "run.updated",
+        payload: { ...held, heldByRestart: reason },
+      });
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:turn`),
+        type: "run.updated",
+        payload: { ...wake, status: working ? "running" : "completed" },
+      });
+      assert.deepEqual(
+        yield* handoffStatus(threadId, "heldByRestart"),
+        [expected, expected],
+        label,
+      );
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined && !working ? 1 : 0,
+        label,
+      );
+    }
+
     // The shell classifies a queued message by a few fields, never by decoding its body.
     const sql = yield* SqlClient.SqlClient;
     yield* sql`

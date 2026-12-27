@@ -328,6 +328,7 @@ const steerThenCrash = <E = never>(
     SqlClient.SqlClient | Orchestrator.OrchestratorV2 | EventSink.EventSinkV2
   >,
   more: Effect.Effect<unknown, Error, Orchestrator.OrchestratorV2> = Effect.void,
+  cut = "Also the import",
 ) =>
   Effect.gen(function* () {
     const holdFirstTurn = yield* Deferred.make<void>();
@@ -369,11 +370,11 @@ const steerThenCrash = <E = never>(
           SET status = ${delivery === "started" ? "running" : "pending"},
             attempt_count = ${delivery === "started" ? 1 : 0}, completed_at = NULL
           WHERE effect_type = 'provider-turn.steer'
-            AND json_extract(payload_json, '$.messageId') = 'restart-resend:Also the import'`;
+            AND json_extract(payload_json, '$.messageId') = ${`restart-resend:${cut}`}`;
       }
       if (delivery === "unread") {
         const item = (yield* read).turnItems.find(
-          (row) => row.type === "user_message" && row.text === "Also the import",
+          (row) => row.type === "user_message" && row.text === cut,
         )!;
         yield* (yield* EventSink.EventSinkV2).write({
           events: [
@@ -1802,6 +1803,90 @@ describe("a message that a restart kept from the turn it was sent into", () => {
       ),
     );
   }
+
+  for (const delivery of ["never picked up", "started", "unread", "read"] as const) {
+    const lost = delivery !== "read";
+    live(
+      `${lost ? "waits for the user" : "is not held"} when an agent wrote it and its delivery was ${delivery}`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          yield* steerThenCrash(server, delivery, undefined, Effect.void, "From a helper");
+          const { runs } = yield* start();
+          assert.deepEqual(
+            runs
+              .filter((run) => run.status === "queued")
+              .map((run) => [String(run.userMessageId), run.heldByRestart]),
+            lost ? [["restart-resend:From a helper", "maybe-received"]] : [],
+          );
+          assert.deepEqual(inputs(runs[0]), [
+            "First",
+            ...(lost ? [] : ["From a helper"]),
+            "Also the import",
+            "From a helper again",
+          ]);
+          assert.notInclude((yield* sent).slice(1).join(), "From a helper");
+        }),
+      ),
+    );
+  }
+
+  live(
+    "from an agent goes out once, and only on its own Send now",
+    scoped(
+      Effect.gen(function* () {
+        const { server, recover, start, sent } = yield* setUp;
+        yield* steerThenCrash(server, "started", undefined, Effect.void, "From a helper");
+        yield* recover("shutdown").pipe(Effect.provide(server()));
+        yield* start();
+        const waiting = (yield* start()).runs.filter((run) => run.status === "queued");
+        assert.lengthOf(waiting, 1);
+        const received = sent.pipe(
+          Effect.map((prompts) => prompts.filter((text) => text.includes("From a helper"))),
+        );
+        yield* Effect.gen(function* () {
+          const edit = (byUser: boolean) =>
+            dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make(`restart-resend:edit-agent:${byUser}`),
+              threadId,
+              runId: waiting[0]!.id,
+              text: byUser ? "The user's words" : "From a helper, corrected",
+              byUser,
+            }).pipe(Effect.exit);
+          assert.equal((yield* edit(true))._tag, "Failure");
+          assert.equal((yield* edit(false))._tag, "Success");
+          yield* send("Another report", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            origin: agentOrigin,
+          });
+          yield* settle;
+          yield* dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("restart-resend:resume-agent"),
+            threadId,
+          });
+          yield* settle;
+          assert.deepEqual(yield* received, []);
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-agent"),
+            threadId,
+            runId: waiting[0]!.id,
+          });
+          yield* settle;
+        }).pipe(Effect.provide(server({ worker: true })));
+        const done = yield* start();
+        assert.lengthOf(yield* received, 1);
+        assert.equal(done.runs.find((run) => run.id === waiting[0]!.id)?.status, "completed");
+        assert.lengthOf(
+          done.messages.filter((message) => message.text === "From a helper, corrected"),
+          1,
+        );
+      }),
+    ),
+  );
 
   live(
     "stays one held message through more restarts and an agent's message, then goes out once",
