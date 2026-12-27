@@ -1297,11 +1297,11 @@ describe("a user's message that a restart kept from the agent", () => {
     server: Effect.Success<typeof setUp>["server"],
     message: Parameters<typeof send>,
   ) {
-    const heldTurn = yield* Deferred.make<void>();
+    const holdFirstTurn = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
       yield* create;
       yield* send("First");
-      yield* Deferred.await(heldTurn);
+      yield* Deferred.await(holdFirstTurn);
       yield* (yield* EventSink.EventSinkV2).stream({ afterSequence: 0 }).pipe(
         Stream.filter(
           ({ event }) =>
@@ -1315,7 +1315,7 @@ describe("a user's message that a restart kept from the agent", () => {
         ...message[1],
       });
       yield* settled("provider-turn.steer");
-    }).pipe(Effect.provide(server({ worker: true, heldTurn })));
+    }).pipe(Effect.provide(server({ worker: true, holdFirstTurn })));
     // The process is gone: put back what only a crash leaves behind.
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -1554,6 +1554,51 @@ describe("a message that a restart kept from the turn it was sent into", () => {
         assert.deepEqual(
           done.runs.map((run) => run.ordinal),
           [...new Set(done.runs.map((run) => run.ordinal))].sort((a, b) => a - b),
+        );
+      }),
+    ),
+  );
+
+  live(
+    "stays with the first prompt when nobody confirmed that one either",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* steerThenCrash(
+          server,
+          "never picked up",
+          SqlClient.SqlClient.use((sql) =>
+            Effect.gen(function* () {
+              yield* sql`UPDATE orchestration_v2_projection_provider_turns
+                SET payload_json = json_remove(payload_json, '$.promptAcknowledged')`;
+              yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+                WHERE type = 'dynamic_tool'`;
+            }),
+          ),
+        );
+        const { runs } = yield* start();
+        assert.lengthOf(runs, 1);
+        assert.deepInclude(runs[0], { status: "queued", heldByRestart: "maybe-received" });
+        assert.deepEqual(inputs(runs[0]), [
+          "First",
+          "From a helper",
+          "Also the import",
+          "From a helper again",
+        ]);
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-joined"),
+            threadId,
+            runId: runs[0]!.id,
+          });
+          yield* settle;
+        }).pipe(Effect.provide(server({ worker: true })));
+        const prompts = yield* sent;
+        assert.lengthOf(prompts, 2);
+        assert.match(
+          prompts[1]!,
+          /First[^]*From a helper[^]*Also the import[^]*From a helper again/,
         );
       }),
     ),
