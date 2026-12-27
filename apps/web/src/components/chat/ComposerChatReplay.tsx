@@ -44,7 +44,9 @@ function replayNotes(preview: ThreadChatReplayPreview | null): ReadonlyArray<str
     ...(preview.inheritedMessages > 0
       ? ["Chat from the thread this one was forked from is never replayed."]
       : []),
-    ...(preview.truncated ? ["Estimates count only the newest 300 messages."] : []),
+    ...(preview.truncated
+      ? ["Estimates count the newest 300 messages and your own newest 20."]
+      : []),
   ];
 }
 

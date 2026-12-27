@@ -896,3 +896,27 @@ it.effect("keeps the question of a short answer when a scheduled run came betwee
     assert.notInclude(turns.at(-1)!, "Private scheduled reply");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+// With 20 of the user's messages among the newest rows nothing is added, and none is left out.
+it.effect.each([
+  { recent: 30, addsOlder: false },
+  { recent: 10, addsOlder: true },
+])("keeps all $recent recent messages of the user (adds older: $addsOlder)", (testCase) =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        { kind: "agents", rows: 320 },
+        { kind: "typed", text: "Recent words.", rows: testCase.recent },
+        { kind: "compact" },
+        send("Continue."),
+      ],
+      `recent-${testCase.recent}`,
+      { userFirst: true },
+    );
+    const replay = turns[1]!;
+    assert.lengthOf(replay.match(/Recent words\./g) ?? [], testCase.recent);
+    assert.equal(replay.includes("turn-1 Move Tickets"), testCase.addsOlder);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
