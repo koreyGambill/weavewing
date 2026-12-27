@@ -3114,8 +3114,9 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
   /**
-   * Why the user's own message waits for them: a restart holds it in the queue, or the workspace
-   * for its run could not be prepared, which reads as not sent. Absent when none waits so.
+   * Why a message waits for the user to send it: a restart holds the user's own or an agent's in the
+   * queue, or the workspace for the run of the user's own could not be prepared, which reads as not
+   * sent. Absent when none waits so.
    */
   heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,

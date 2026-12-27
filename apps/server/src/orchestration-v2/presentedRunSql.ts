@@ -84,8 +84,17 @@ export const messageHeldByRestart = (sql: SqlClient.SqlClient, threadId: Stateme
   WHERE r.thread_id = ${threadId} AND r.status = 'queued'
     AND json_extract(r.payload_json, '$.queueHeld') IS 1
     AND json_extract(r.payload_json, '$.heldByRestart') IS NOT NULL
-    AND json_extract(message.payload_json, '$.createdBy') IS 'user'
     AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+    AND (
+      json_extract(message.payload_json, '$.createdBy') IS 'user'
+      OR json_extract(r.payload_json, '$.heldByRestart') IS 'maybe-received'
+      OR NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs active
+        WHERE active.thread_id = r.thread_id
+          AND (active.status IN ('preparing', 'starting', 'running', 'waiting')
+            OR json_extract(active.payload_json, '$.checkpointPending') IS 1)
+      )
+    )
   ORDER BY coalesce(json_extract(r.payload_json, '$.queuePosition'), r.ordinal)
   LIMIT 1
 `;
