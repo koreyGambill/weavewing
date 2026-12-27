@@ -3223,6 +3223,17 @@ function ThreadFeedPlaceholder(props: {
   );
 }
 
+// Being a hook lets the compiler cache the rows, as with useThreadFeedPresentation, so a render
+// that changes none of them hands the list the same array.
+function useGroupedThreadFeed(
+  presentedFeed: ReturnType<typeof useThreadFeedPresentation>,
+  workflowOpeningMessageId: string | undefined,
+  setupAnchorIndex: number | undefined,
+) {
+  const [groupFeed] = useState(createThreadFeedGrouping);
+  return groupFeed(presentedFeed, { workflowOpeningMessageId, setupAnchorIndex });
+}
+
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
 // hooks can't drag this derivation into an uncached scope.
 function useThreadFeedPresentation(
@@ -3963,14 +3974,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const setupAnchorIndex = presentedFeed.findIndex(
     (entry) => entry.type === "message" && entry.message.role === "user",
   );
-  const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
-    workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex:
-      props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
-        ? setupAnchorIndex
-        : undefined,
-  });
+  const groupedFeed = useGroupedThreadFeed(
+    presentedFeed,
+    workflowOpening?.messageId,
+    props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
+      ? setupAnchorIndex
+      : undefined,
+  );
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
   // Opening at the end starts over with every new row, so an answer already streaming in would

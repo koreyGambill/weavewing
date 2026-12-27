@@ -242,6 +242,17 @@ export function useThreadDraftForThread(input: {
   };
 }
 
+// A hook's return value is frozen to the compiler, so the later hooks can't drag the feed and
+// everything else built from these messages into an uncached scope.
+function useQueuedThreadMessages(threadKey: string | null) {
+  const queuedMessagesByThreadKey = useThreadOutboxMessages();
+  return threadKey === null
+    ? []
+    : (queuedMessagesByThreadKey[threadKey] ?? []).filter(
+        (message) => message.creation === undefined,
+      );
+}
+
 export function useThreadComposerState(input: {
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -260,7 +271,6 @@ export function useThreadComposerState(input: {
   const selectedThreadProjection = useSelectedThreadProjection();
   const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
-  const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageId = useAtomValue(dispatchingQueuedMessageIdAtom);
   const threadComposerErrors = useAtomValue(threadComposerErrorsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
@@ -289,6 +299,7 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const selectedThreadQueuedMessages = useQueuedThreadMessages(selectedThreadKey);
   const onFreshSession = () => {
     if (selectedThreadKey === null) return;
     clearProviderSwitch(selectedThreadKey, cancelProviderSwitch);
@@ -333,11 +344,6 @@ export function useThreadComposerState(input: {
       }),
     };
   };
-  const selectedThreadQueuedMessages = selectedThreadKey
-    ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []).filter(
-        (message) => message.creation === undefined,
-      )
-    : [];
   const feedbackSubmissions = selectedThreadKey
     ? (feedbackSubmissionsByThreadKey[selectedThreadKey] ?? [])
     : [];

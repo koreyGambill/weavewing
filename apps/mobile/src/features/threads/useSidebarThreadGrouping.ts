@@ -14,6 +14,7 @@ import { useMemo } from "react";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedProjectKey } from "../../lib/scopedEntities";
+import { useSteadyValue } from "../../lib/steady";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -22,6 +23,9 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { HomeListFilterMenuEnvironment } from "../home/home-list-filter-menu";
+
+const sameGroupNames = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((name, index) => name === right[index]);
 
 export function useSidebarThreadGrouping(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -44,15 +48,15 @@ export function useSidebarThreadGrouping(input: {
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const canOperate = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const setGroup = useAtomCommand(threadEnvironment.setSidebarGroup);
-  const groupNames = useMemo(
-    () =>
-      [
-        ...new Set([
-          ...(localGroups ?? []),
-          ...threads.flatMap((thread) => (thread.sidebarGroup ? [thread.sidebarGroup] : [])),
-        ]),
-      ].sort((left, right) => left.localeCompare(right)),
-    [localGroups, threads],
+  // Every row takes this list, and `threads` changes with each update of a running thread.
+  const groupNames = useSteadyValue(
+    [
+      ...new Set([
+        ...(localGroups ?? []),
+        ...threads.flatMap((thread) => (thread.sidebarGroup ? [thread.sidebarGroup] : [])),
+      ]),
+    ].sort((left, right) => left.localeCompare(right)),
+    sameGroupNames,
   );
   const grouping = useMemo(() => {
     const byProject = new Map(
