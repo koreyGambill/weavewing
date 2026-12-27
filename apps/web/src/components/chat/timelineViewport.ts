@@ -86,7 +86,7 @@ const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,vide
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
-// A thread in a hidden pane never shows. Past this it hears everything again.
+// A thread without rows or in a hidden pane never shows. Past this it hears everything again.
 const FIRST_VIEW_MAX_FRAMES = 120;
 
 /**
@@ -144,17 +144,22 @@ export function attachTimelineViewport(
     if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
     inputCountsFrom = Number.POSITIVE_INFINITY;
     let frames = 0;
-    let shown = false;
-    const look = (now: number) => {
+    const look = () => {
       viewFrame = undefined;
       frames += 1;
-      if (shown || frames > FIRST_VIEW_MAX_FRAMES) {
-        inputCountsFrom = now;
+      const row = scrollNode.querySelector("[data-timeline-row-id]");
+      if (!row?.checkVisibility({ opacityProperty: true }) && frames < FIRST_VIEW_MAX_FRAMES) {
+        viewFrame = requestAnimationFrame(look);
         return;
       }
-      const row = scrollNode.querySelector("[data-timeline-row-id]");
-      shown = row === null || row.checkVisibility({ opacityProperty: true });
-      viewFrame = requestAnimationFrame(look);
+      // A message from a frame arrives right after its paint; the next frame can be long in coming.
+      const { port1, port2 } = new MessageChannel();
+      port1.addEventListener("message", () => {
+        port1.close();
+        if (thread === awaitedThread) inputCountsFrom = performance.now();
+      });
+      port1.start();
+      port2.postMessage(null);
     };
     viewFrame = requestAnimationFrame(look);
   };
@@ -173,10 +178,10 @@ export function attachTimelineViewport(
     touchY = singleTouchY(event);
   };
   const handleTouchMove = (event: TouchEvent) => {
-    if (event.timeStamp < inputCountsFrom) return;
-    emit({ source: "touch" });
     const previous = touchY;
     touchY = singleTouchY(event);
+    if (event.timeStamp < inputCountsFrom) return;
+    emit({ source: "touch" });
     if (previous === undefined || touchY === undefined) return;
     const delta = previous - touchY;
     if (isTimelineScrollTarget(event.target, scrollNode, delta)) {

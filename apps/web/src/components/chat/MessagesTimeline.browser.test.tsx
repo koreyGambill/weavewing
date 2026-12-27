@@ -460,6 +460,17 @@ function outOfPlace(painted: ReadonlyArray<PaintedRows>) {
   });
 }
 
+/** Calls `onShow` in the commit that shows another thread, before anything of it is painted. */
+function OnShow({ thread, onShow }: { thread: string; onShow: () => void }) {
+  const shown = useRef(thread);
+  useLayoutEffect(() => {
+    if (shown.current === thread) return;
+    shown.current = thread;
+    onShow();
+  }, [thread, onShow]);
+  return null;
+}
+
 async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
@@ -1231,7 +1242,10 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
     await painted.next(4);
     const viewport = props.listRef.current!.getScrollableNode()!;
-    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+    viewport.scrollTop += 400;
+    await painted.next(4);
+    const [chosen, chosenTop] = [...painted.frames.at(-1)!.tops][1]!;
 
     const older = Array.from({ length: 15 }, (_, index) =>
       message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
@@ -1240,13 +1254,43 @@ describe("MessagesTimeline messages", () => {
       timeline({
         threadKey,
         items: [...older, ...entries],
-        history: { hasMoreHistory: false, historyCursor: null },
+        history: { historyCursor: "second" },
       }),
     );
     await act(() => page.finish());
     await painted.next(12);
-    const left = [...painted.frames.at(-1)!.tops.keys()];
-    expect(left).not.toContain("entry-previous-5");
+    const { tops } = painted.frames.at(-1)!;
+    expect(tops.has("entry-previous-5")).toBe(false);
+    expect(Math.abs(tops.get(chosen)! - chosenTop)).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps the saved place when a press comes before a thread that still loads was seen", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-pressed-while-loading`;
+    const place = { rowId: "entry-previous-5", offsetWithinRow: 24, scrollOffset: 0 };
+    rememberTimelinePosition(threadKey, { ...place, atEnd: false }, false);
+    onLoadEarlier.mockReturnValue(pendingHistoryLoad().promise);
+    const withPress = (thread: string, items = entries) => (
+      <>
+        {timeline({ threadKey: thread, items })}
+        <OnShow
+          thread={thread}
+          onShow={() =>
+            props.listRef
+              .current!.getScrollableNode()!
+              .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+          }
+        />
+      </>
+    );
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(withPress(props.routeThreadKey));
+    await screen.rerender(withPress(threadKey));
+    await painted.next(4);
+    // A new message changes the size, and with it the app looks again at where the thread stands.
+    await screen.rerender(withPress(threadKey, [...entries, message("New", {}, "history-new")]));
+    await painted.next(8);
+    expect(readTimelinePosition(threadKey)).toMatchObject(place);
   });
 
   it("keeps history requests separate from animated row reveals", async () => {
@@ -1830,17 +1874,6 @@ describe("MessagesTimeline messages", () => {
       expect(row.bottom).toBeLessThan(view.bottom);
     });
   });
-
-  /** Calls `onShow` in the commit that shows another thread, before anything of it is painted. */
-  function OnShow({ thread, onShow }: { thread: string; onShow: () => void }) {
-    const shown = useRef(thread);
-    useLayoutEffect(() => {
-      if (shown.current === thread) return;
-      shown.current = thread;
-      onShow();
-    }, [thread, onShow]);
-    return null;
-  }
 
   /** Switches from a short thread to one the reader left in its middle, 10 pixels into a row. */
   async function switchToThreadLeftInItsMiddle(

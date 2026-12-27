@@ -192,6 +192,25 @@ describe("attachTimelineViewport", () => {
       await thread.sendUntilHeard();
     });
 
+    it("is heard right after the first paint, however long the next frame takes", async () => {
+      await using thread = await renderThread("shown");
+      thread.viewport.awaitFirstView("first");
+      await new Promise<void>((resolve) => {
+        // Runs in the first frame that shows the thread, after the viewport's own look at it.
+        // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the moment between a paint and the next frame is what this tests
+        requestAnimationFrame(() => {
+          const afterPaint = new MessageChannel();
+          afterPaint.port1.onmessage = () => {
+            thread.send();
+            afterPaint.port1.close();
+            resolve();
+          };
+          afterPaint.port2.postMessage(null);
+        });
+      });
+      expect(thread.heard).toHaveBeenCalledWith(gesture);
+    });
+
     it.each([
       { state: "is empty or failed to load", row: "none" },
       { state: "never shows, as in a hidden pane", row: "hidden" },
@@ -212,6 +231,36 @@ describe("attachTimelineViewport", () => {
       expect(beside.heard).toHaveBeenCalledWith(gesture);
       expect(main.heard).not.toHaveBeenCalled();
     });
+  });
+
+  it("reads a finger's direction from its last place, also from before the first view", async () => {
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
+        <div data-testid="row" data-timeline-row-id="row" style={{ height: 1200 }} />
+      </div>,
+      { router: false },
+    );
+    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const row = screen.getByTestId("row").element() as HTMLElement;
+    timeline.scrollTop = 500;
+    const onUserScrollUp = vi.fn();
+    const viewport = attachTimelineViewport(timeline, undefined, onUserScrollUp);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+    const finger = (type: "touchstart" | "touchmove", clientY: number) =>
+      row.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          touches: [new Touch({ identifier: 1, target: row, clientY })],
+        }),
+      );
+    viewport.awaitFirstView("first");
+    finger("touchstart", 100);
+    finger("touchmove", 60);
+    expect(onUserScrollUp).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(viewport.hasBeenSeen()).toBe(true));
+    // Down by ten pixels, which scrolls the thread up.
+    finger("touchmove", 70);
+    expect(onUserScrollUp).toHaveBeenCalledTimes(1);
   });
 
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {

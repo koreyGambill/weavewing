@@ -1301,8 +1301,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
         scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
     });
   });
+  // A thread whose search for the place ended before the reader saw it. Until they move in it,
+  // where it stands is no place they chose.
+  const unchosenPlaceRef = useRef<string | null>(null);
+  const abandonPosition = useStableCallback((identity: string) => {
+    if (viewportRef.current?.hasBeenSeen() === false) unchosenPlaceRef.current = identity;
+    setPositionedThreadKey(identity);
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the scroll node, which every thread here shares, that it shows another one
   useLayoutEffect(() => {
+    unchosenPlaceRef.current = null;
     viewportRef.current?.awaitFirstView(listIdentityKey);
   }, [listIdentityKey]);
   const loadingRememberedRow = useRememberedRowHistory({
@@ -1314,12 +1322,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rows,
     history: inFlow ? undefined : historyControls,
     viewportRef,
-    onAbandoned: setPositionedThreadKey,
+    onAbandoned: abandonPosition,
   });
-  // Where an interrupted restore stopped, which is no place the reader chose.
-  const unseenPlaceRef = useRef<{ readonly identity: string; readonly scrollTop: number } | null>(
-    null,
-  );
   const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
@@ -1340,11 +1344,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
       onPositioned: setPositionedThreadKey,
-      onLeftUnseen: (identity, scrollTop) => {
-        unseenPlaceRef.current = { identity, scrollTop };
-      },
+      onAbandoned: abandonPosition,
     });
   }, [
+    abandonPosition,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
@@ -1533,13 +1536,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
     let remembered = true;
-    const unseen = unseenPlaceRef.current;
-    if (unseen?.identity === listIdentityKey) {
-      if (listRef.current?.getScrollableNode()?.scrollTop === unseen.scrollTop) {
-        return { isAtEnd, remembered };
-      }
-      unseenPlaceRef.current = null;
-    }
+    if (unchosenPlaceRef.current === listIdentityKey) return { isAtEnd, remembered };
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);
@@ -1904,6 +1901,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null;
     viewportRef.current = viewport;
     viewport?.awaitFirstView(listIdentityKey);
+    // Subscribed first, so a movement that ends a search is not taken for one after it.
+    viewport?.subscribe(() => {
+      unchosenPlaceRef.current = null;
+    });
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
     const stopDisclosureNavigation = viewport?.subscribe(() => {
