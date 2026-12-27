@@ -217,6 +217,19 @@ export function WaitingTool({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the side panel's heading sits outside this tree and takes the keyboard as the panel opens; there, this tool's keys would be typed into the message box
+  useEffect(() => {
+    const root = rootRef.current;
+    const sideArea = root?.closest<HTMLElement>("[data-side-area]");
+    if (!root || !sideArea) return;
+    const take = () => {
+      if (document.activeElement?.matches("h2[data-side-area-picker]"))
+        root.focus({ preventScroll: true });
+    };
+    if (sideArea.contains(document.activeElement)) take();
+    sideArea.addEventListener("focusin", take);
+    return () => sideArea.removeEventListener("focusin", take);
+  }, []);
   // Until every environment's settings load, waiting cards may be on, so every tab stays.
   const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
