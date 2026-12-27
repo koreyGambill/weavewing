@@ -12,7 +12,7 @@ import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
   operation: Schema.Literals(["create-worker", "get-render-options", "set-render-options"]),
-  themeName: Schema.Literals(["pierre-dark", "weave-light", "both"]),
+  themeName: Schema.Literals([DIFF_THEME_NAMES.dark, DIFF_THEME_NAMES.light, "both"]),
   cause: Schema.Defect(),
 }) {
   override get message(): string {

@@ -8,7 +8,9 @@ import { getThemeSnapshot, setAppearanceMode, useRenderedAppearance } from "../h
 import { DIFF_THEME_NAMES, resolveDiffThemeName } from "../lib/diffRendering";
 import { getStandardThemeColors } from "../themePalette";
 import { act, render } from "../../test/render";
+import ChatMarkdown from "./ChatMarkdown";
 import { DiffWorkerPoolProvider } from "./DiffWorkerPoolProvider";
+import ReadOnlySourcePreview from "./files/ReadOnlySourcePreview";
 
 function diff(name: string) {
   return {
@@ -88,12 +90,22 @@ it("keeps a plain diff light and leaves the mixed worker unchanged when another 
   restore.defer(() => updates.mockRestore());
   restore.defer(resolveUpgrade);
 
-  const views = (themedViews: readonly (typeof plain)[]) => (
+  const views = (themedViews: readonly (typeof plain)[], previews = false) => (
     <>
       <DiffView file={plain} />
       {themedViews.map((file) => (
         <DiffView key={file.name} file={file} dark />
       ))}
+      {previews && (
+        <>
+          <section data-file-preview className="flex h-32 flex-col">
+            <ReadOnlySourcePreview name="preview.ts" text="const value = 2;\n" />
+          </section>
+          <section data-chat-code>
+            <ChatMarkdown cwd={undefined} text={"~~~ts\nconst value = 2;\n~~~"} />
+          </section>
+        </>
+      )}
     </>
   );
   await using screen = await render(views([]), { router: false });
@@ -133,5 +145,42 @@ it("keeps a plain diff light and leaves the mixed worker unchanged when another 
   await screen.rerender(views([themed, second, later]));
   await prime([later]);
   await vi.waitFor(() => expect(keyword(later)).toBeDefined());
+  expect(updates).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(views([themed, second, later], true));
+  const fileHost = () => screen.container.querySelector("[data-file-preview] diffs-container");
+  const fileKeyword = () =>
+    [...(fileHost()?.shadowRoot?.querySelectorAll("[data-line] span[style]") ?? [])].find(
+      (token) => token.textContent === "const",
+    );
+  const chatKeyword = () =>
+    screen.container.querySelector("[data-chat-code] .chat-markdown-shiki .line span");
+  await vi.waitFor(() => {
+    expect(fileKeyword()).toBeDefined();
+    expect(chatKeyword()).not.toBeNull();
+  });
+  const plainDiff = host(plain)!;
+  const colors = () =>
+    [keyword(plain), fileKeyword(), chatKeyword()].map((node) =>
+      node ? getComputedStyle(node).color : undefined,
+    );
+  const light = colors();
+  await act(() => setAppearanceMode("dark"));
+  await vi.waitFor(() => {
+    expect(getComputedStyle(plainDiff).colorScheme).toBe("dark");
+    expect(getComputedStyle(fileHost()!).colorScheme).toBe("dark");
+    for (const [index, color] of colors().entries()) {
+      expect(color).toBeDefined();
+      expect(color).not.toBe(light[index]);
+    }
+  });
+  await act(() => setAppearanceMode("light"));
+  await vi.waitFor(() => {
+    expect(getComputedStyle(plainDiff).colorScheme).toBe("light");
+    expect(getComputedStyle(fileHost()!).colorScheme).toBe("light");
+    expect(colors()).toEqual(light);
+    expect(getComputedStyle(host(themed)!).colorScheme).toBe("dark");
+  });
+  expect(host(plain)).toBe(plainDiff);
   expect(updates).toHaveBeenCalledTimes(1);
 });
