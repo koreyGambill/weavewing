@@ -163,13 +163,15 @@ import {
 } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { prepareQuestionSend, type QuestionSendPrepared } from "../questions/prepareQuestionSend";
-import { markAnswersSent, markAnswersUnsent } from "../questions/sentAnswers";
+import { noticeAnswersNotSent } from "../questions/answersNotSentNotice";
+import { markAnswersSent, markAnswersUnsent, questionsInMessage } from "../questions/sentAnswers";
 import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   goalContextsOutsideEnvironment,
   threadContextsOutsideEnvironment,
+  replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 import {
   draftSendState,
@@ -427,6 +429,8 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
+  const goToThread = (ref: ScopedThreadRef) =>
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   const clientSettingsHydrated = useClientSettingsHydrated();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
@@ -2046,6 +2050,23 @@ export function useComposerSend(input: ComposerSendInput) {
 
     if (failure !== null || stoppedBeforeDispatch) {
       markAnswersUnsent(sendThreadRef, messageIdForSend);
+      const answersNotSent = questionsInMessage(sendThreadRef, {
+        artifactAnswers: composerArtifactAnswersSnapshot,
+        waitingItems: composerWaitingItemsSnapshot,
+      });
+      if (!stoppedBeforeDispatch && failure !== null) {
+        const error = squashAtomCommandFailure(failure);
+        noticeAnswersNotSent(
+          sendThreadRef,
+          answersNotSent,
+          isAtomCommandInterrupted(failure)
+            ? "The connection ended before the server confirmed the message."
+            : error instanceof Error
+              ? error.message
+              : "The server refused the message.",
+          () => goToThread(sendThreadRef),
+        );
+      }
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
           draftId,
@@ -2071,35 +2092,39 @@ export function useComposerSend(input: ComposerSendInput) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
         const failedText = sendSnapshot.draftText;
         const hasText = failedText.trim().length > 0;
-        // An image-only message has nothing to copy, but its failure still needs a notice.
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: stoppedBeforeDispatch
-              ? "Message cancelled"
-              : failure !== null && isAtomCommandInterrupted(failure)
-                ? "Message may not have been sent"
-                : "Message not sent",
-            description: hasText
-              ? "Your new draft was kept. Copy the failed message to send it again."
-              : "Your new draft was kept.",
-            // The toast holds the only trace of the failed message, so it stays until dismissed.
-            timeout: 0,
-            data: { hideCopyButton: true },
-            ...(hasText
-              ? {
-                  actionProps: {
-                    children: "Copy message",
-                    onClick: () => {
-                      void writeTextToClipboard(failedText, "failed message").catch(
-                        () => undefined,
-                      );
+        const ownText = replaceComposerContextReferences(failedText, () => "").trim();
+        const onlyAnswers = answersNotSent.size > 0 && ownText === "" && !stoppedBeforeDispatch;
+        // An image-only message has nothing to copy, but its failure still needs a notice. A
+        // message of answers alone has one, and its answers are kept on their questions.
+        if (!onlyAnswers)
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: stoppedBeforeDispatch
+                ? "Message cancelled"
+                : failure !== null && isAtomCommandInterrupted(failure)
+                  ? "Message may not have been sent"
+                  : "Message not sent",
+              description: hasText
+                ? "Your new draft was kept. Copy the failed message to send it again."
+                : "Your new draft was kept.",
+              // The toast holds the only trace of the failed message, so it stays until dismissed.
+              timeout: 0,
+              data: { hideCopyButton: true },
+              ...(hasText
+                ? {
+                    actionProps: {
+                      children: "Copy message",
+                      onClick: () => {
+                        void writeTextToClipboard(failedText, "failed message").catch(
+                          () => undefined,
+                        );
+                      },
                     },
-                  },
-                }
-              : {}),
-          }),
-        );
+                  }
+                : {}),
+            }),
+          );
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -2230,7 +2255,16 @@ export function useComposerSend(input: ComposerSendInput) {
     }).finally(() => {
       sendInFlightRef.current = false;
     });
-    if (prepared === null) return;
+    if (prepared === null) {
+      if (currentRouteThreadKeyRef.current !== startedOn)
+        noticeAnswersNotSent(
+          questionThreadRef,
+          questionsInMessage(questionThreadRef, { artifactAnswers: answers, waitingItems }),
+          "You left the thread before the message went out.",
+          () => goToThread(questionThreadRef),
+        );
+      return;
+    }
     return routeSendLatest(event, dispatchMode, submissionIntent, directAnnotation, prepared);
   };
   const onSendLater = (runAt: string) =>

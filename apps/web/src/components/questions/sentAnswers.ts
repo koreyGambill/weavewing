@@ -74,19 +74,26 @@ export function onAnswersSent(listener: AnswersSentListener): () => void {
   };
 }
 
-/** Records which drafts a message takes along from its composer; it leaves the others behind. */
-export function markAnswersSent(
+/** The questions a composer's message answers or discusses. */
+export const questionsInMessage = (
   threadRef: ScopedThreadRef,
-  messageId: MessageId,
   composer: {
     readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
     readonly waitingItems: ReadonlyArray<WaitingItemContextRecord>;
   },
-) {
-  const sent = new Set([
+): ReadonlySet<string> =>
+  new Set([
     ...threadQuestionsInComposer(composer.artifactAnswers, threadRef.threadId).keys(),
     ...composer.waitingItems.flatMap((item) => (item.itemKind === "question" ? [item.key] : [])),
   ]);
+
+/** Records which drafts a message takes along from its composer; it leaves the others behind. */
+export function markAnswersSent(
+  threadRef: ScopedThreadRef,
+  messageId: MessageId,
+  composer: Parameters<typeof questionsInMessage>[1],
+) {
+  const sent = questionsInMessage(threadRef, composer);
   update(threadRef, ({ drafts, onTheWay }) => {
     const taken = [...drafts].filter(([id]) => sent.has(id));
     const next = new Map([

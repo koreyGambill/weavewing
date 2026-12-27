@@ -66,6 +66,7 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
+import { ALL_THREADS_SCOPE, setPanelThreadScope } from "../panelThreadScope";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -1337,6 +1338,7 @@ async function answerChipScene(
   name: string,
   state: ThreadQuestion["state"] = "open",
   staged: "answer" | "discuss" = "answer",
+  elsewhere: ReadonlyArray<FakeThread> = [],
 ) {
   const thread = {
     ...threadWithHistory(name, 1),
@@ -1394,10 +1396,21 @@ async function answerChipScene(
     saving: Promise.resolve(),
     // While set, every draft save is refused as the server refuses one it cannot store.
     refuse: false,
+    // While set, a sent message waits for `rejectPendingCommand` or its acknowledgement.
+    holdMessage: false,
   };
-  const environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const environment = installFakeEnvironment([thread, ...elsewhere], {
+    acceptCommands: true,
+    holdCommand: (command) => scene.holdMessage && command.type === "message.dispatch",
+  });
   setFakeServerSettings({ waitingCardsEnabled: true });
-  const read = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(scene.workspace));
+  const read = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed(
+      input.threadId === thread.id
+        ? scene.workspace
+        : { ...scene.workspace, threadId: input.threadId, questions: [] },
+    ),
+  );
   const save = answerRpc(
     WS_METHODS.threadQuestionDraft,
     (input: { readonly answers: Record<string, { chosenOptionIds: string[]; notes: string }> }) =>
@@ -1815,6 +1828,97 @@ it("picking an option on a card the composer discusses turns its chip into the a
   expect(await sentQuestionRecords()).toEqual([
     expect.objectContaining({ kind: "artifact-answer", questionId: "Q1" }),
   ]);
+});
+
+it("says in any thread that an answer was refused, and leads back to it", async () => {
+  using answering = await answerChipScene("thread-answer-refused", "open", "answer", [
+    threadWithHistory("thread-somewhere-else", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-somewhere-else` }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => rejectPendingCommand("The disk is full."));
+
+  await act(() => setPanelThreadScope("questions", ALL_THREADS_SCOPE));
+  const notice = page.getByRole("dialog").filter({ hasText: "Your answer to Q1 was not sent" });
+  await expect
+    .element(notice.getByText(/^Thread thread-answer-refused: .*disk is full/))
+    .toBeVisible();
+  await userEvent.click(notice.getByRole("button", { name: "Show answer" }));
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(chip).toBeVisible();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(panel.getByRole("button", { name: /^Q1 Merge checks/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(panel.getByRole("button", { name: "Show threads: All threads" }))
+    .toBeVisible();
+  await expect.element(notice).not.toBeInTheDocument();
+});
+
+it("says once that an answer sent alone was refused, while a new draft stands in its place", async () => {
+  using answering = await answerChipScene("thread-answer-refused-late");
+  const { scene, router, chip } = answering;
+  const composer = useComposerDraftStore.getState();
+  const prompt = composer.getComposerDraft(scene.threadRef)!.prompt;
+  composer.setPrompt(scene.threadRef, prompt.replace("Here is my answer ", ""));
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  // The sent message shows the chip in the chat, so this asks the message box itself.
+  const staged = () =>
+    useComposerDraftStore.getState().getComposerDraft(scene.threadRef)?.artifactAnswers ?? [];
+  await vi.waitFor(() => expect(staged()).toEqual([]));
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("My next thought");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => rejectPendingCommand("The disk is full."));
+  await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
+  expect(page.getByText("Message not sent").query()).toBeNull();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("My next thought");
+});
+
+it("says that an answer stayed when its thread was left before it could go out", async () => {
+  using answering = await answerChipScene("thread-answer-left", "open", "answer", [
+    threadWithHistory("thread-gone-to", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  let save = () => {};
+  scene.saving = new Promise((resolve) => {
+    save = resolve;
+  });
+  await userEvent.click(
+    page.getByRole("region", { name: /^Q1: Which checks/ }).getByText("Unit tests"),
+  );
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-gone-to` }));
+  await act(() => save());
+  await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
 });
 
 it("keeps the waiting list open while Send takes the answer", async () => {
