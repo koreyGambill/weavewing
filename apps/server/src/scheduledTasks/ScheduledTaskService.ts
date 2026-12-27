@@ -1445,9 +1445,12 @@ export const layer = Layer.effect(
           : Effect.succeed(null);
       const cost: RunHistory.RunCost = {
         tokens: used.tokens,
-        costUsd: yield* price(used.records),
+        costUsd: yield* price(used.records.filter((turn) => turn.reportedCostUsd !== null)),
         otherTokens: used.otherTokens,
-        otherCostUsdEstimate: yield* price(used.otherRecords),
+        otherCostUsdEstimate: yield* price([
+          ...used.records.filter((turn) => turn.reportedCostUsd === null),
+          ...used.otherRecords,
+        ]),
       };
       return cost;
     });

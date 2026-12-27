@@ -93,7 +93,7 @@ export const THREAD_MODE_LABELS = {
   triggering_thread: "The thread that triggered it",
 } as const;
 
-/** The run's whole price: the main agent's, plus the estimate for subagents and compaction. */
+/** The run's whole price: what the provider reported, plus what is estimated from tokens. */
 export function runCostLabel(
   run: Pick<ScheduledTaskRun, "costUsd" | "otherCostUsdEstimate">,
 ): string | null {

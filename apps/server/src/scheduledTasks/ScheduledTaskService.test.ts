@@ -685,7 +685,7 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
       (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
       VALUES ('attempt:1', ${threadId}, 'run:usage', 1, 'node:root', 'claude', 'pt:1', 'completed', '{}'),
              ('attempt:2', ${threadId}, 'run:later', 1, 'node:root', 'claude', 'pt:1', 'completed', '{}')`;
-    const usage = (input: number, output: number) =>
+    const usage = (input: number, output: number, reportedCostUsd?: number) =>
       JSON.stringify({
         model: "claude-haiku-4-5",
         turnTokenUsage: {
@@ -695,12 +695,15 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
           inputTokens: input,
           cachedInputTokens: 400,
           outputTokens: output,
-          otherUsage: { inputTokens: 300, outputTokens: 100 },
+          ...(reportedCostUsd === undefined
+            ? { otherUsage: { inputTokens: 300, outputTokens: 100 } }
+            : { reportedCostUsd }),
         },
       });
     yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
       (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
-      VALUES ('turn:1', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 1, 'completed', ${usage(1000, 200)}),
+      VALUES ('turn:0', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 0, 'completed', ${usage(1000, 500, 0.4)}),
+             ('turn:1', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 1, 'completed', ${usage(1000, 200)}),
              ('turn:2', ${threadId}, 'pt:1', 'node:root', 'attempt:2', 2, 'completed', ${usage(9000, 9000)})`;
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -780,10 +783,11 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
         status: "quiet",
         trigger: { type: "agent", summary: "Run by an agent" },
         threadId,
-        tokens: 1000 + 200,
-        costUsd: 0.2,
+        tokens: 1000 + 500 + 1000 + 200,
+        // Only the first turn has a price from its provider; the second one is estimated.
+        costUsd: 0.5,
         otherTokens: 300 + 100,
-        otherCostUsdEstimate: 0.1,
+        otherCostUsdEstimate: 0.2 + 0.1,
         error: null,
       });
       assert.isNotNull(runs[0]?.endedAt);

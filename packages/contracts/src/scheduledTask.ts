@@ -785,12 +785,13 @@ export const ScheduledTaskRun = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   /** The run's prompt message inside that thread. */
   messageId: Schema.NullOr(MessageId),
-  /** The main agent's tokens and list price, from the provider's per-turn ledger. */
+  /** The main agent's tokens, and the price of its turns whose provider reported one. */
   tokens: Schema.optional(NonNegativeInt),
   costUsd: Schema.optional(Schema.Number.check(Schema.isFinite())),
   /**
-   * Native subagents' and compaction's tokens, and an estimated price: the ledger gives no cache
-   * split or model for them, so the main agent's cache share and the run's subagent model apply.
+   * Native subagents' and compaction's tokens, and every estimated price: theirs, and that of main
+   * turns priced from their tokens. The ledger gives no cache split or model for subagents, so the
+   * main agent's cache share and the run's subagent model apply.
    */
   otherTokens: Schema.optional(NonNegativeInt),
   otherCostUsdEstimate: Schema.optional(Schema.Number.check(Schema.isFinite())),
