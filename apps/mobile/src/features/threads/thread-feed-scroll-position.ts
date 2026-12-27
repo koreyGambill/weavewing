@@ -12,6 +12,18 @@ export function resolveThreadWorkGroupInitialScroll(
   return index >= 0 && position ? { index, viewOffset: -position.offsetWithinRow } : undefined;
 }
 
+/** Whether the chat moves to a message just sent, wherever it was scrolled to. */
+export function threadFeedFollowsSubmission(input: {
+  /** Sending closed the keyboard, which lands the chat at its end. */
+  readonly closedKeyboard: boolean;
+  readonly anchored: boolean;
+  readonly hasUserMessage: boolean;
+  /** It waits in the queue instead of the chat, so there is nothing to move to. */
+  readonly joinsQueue: boolean;
+}): boolean {
+  return input.closedKeyboard || input.anchored || (input.hasUserMessage && !input.joinsQueue);
+}
+
 export function resolveThreadFeedSubmissionAnchor<AnchorId>(input: {
   readonly currentAnchorMessageId: AnchorId | null;
   readonly submittedMessageId: AnchorId;

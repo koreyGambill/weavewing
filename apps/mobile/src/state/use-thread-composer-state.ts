@@ -748,7 +748,8 @@ export function useThreadComposerState(input: {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded" | "queue">,
-    onWillEnqueue?: () => void,
+    /** `joinsQueue` says the message will wait behind the running turn, not show in the chat. */
+    onWillEnqueue?: (send: { readonly joinsQueue: boolean }) => void,
   ) => {
     if (
       selectedThreadShell &&
@@ -1154,7 +1155,10 @@ export function useThreadComposerState(input: {
       // A send that stays on the thread's provider supersedes any switch waiting for review.
       clearProviderSwitch(threadKey, cancelProviderSwitch);
     }
-    onWillEnqueue?.();
+    onWillEnqueue?.({
+      joinsQueue:
+        followUpDispatchMode === "queue" || (activeThreadBusy && followUpDispatchMode === null),
+    });
     clearRenderedThreadComposerError(threadKey, renderedComposerError);
     setAnswerSubmission({
       threadKey,

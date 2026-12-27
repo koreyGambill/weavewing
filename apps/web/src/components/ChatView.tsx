@@ -118,6 +118,7 @@ import {
   deriveThreadActivityRun,
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
+  finishedRunTimes,
   limitRecoveryOwnsSnooze,
 } from "@weave/client-runtime/state/thread-execution";
 import {
@@ -4140,6 +4141,7 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
+                  runTimes={serverProjection ? finishedRunTimes(serverProjection.runs) : undefined}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                   announcedRunReactionOnly={
                     activeThreadShell?.latestRunReactionOnly === true &&

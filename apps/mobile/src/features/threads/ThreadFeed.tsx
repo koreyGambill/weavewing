@@ -58,6 +58,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
 } from "@weave/client-runtime/user-message";
+import type { FinishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
 import {
   composerAnsweredQuestionIds,
@@ -370,6 +371,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly runTimes?: FinishedRunTimes | undefined;
   readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly contentPresentation: ThreadContentPresentation;
@@ -3271,6 +3273,7 @@ function useThreadFeedPresentation(
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         questionCardIds,
+        ...(props.runTimes === undefined ? {} : { runTimes: props.runTimes }),
         inlineAnswerPassages: true,
         ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
       },
