@@ -49,6 +49,7 @@ const reactTests = [
   "src/features/threads/ComposerLocationControl.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
   "src/features/threads/ThreadFindBar.test.tsx",
+  "src/lib/steady.test.tsx",
   "src/features/layout/workspace/useNativeSearchRestore.test.tsx",
   "src/features/threads/tasks/ThreadTaskCard.test.tsx",
   "src/features/threads/useThreadHistoryPrefetch.test.tsx",
