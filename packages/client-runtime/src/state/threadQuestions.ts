@@ -459,33 +459,46 @@ export function threadQuestionChipLabel(
   ref = questionRecordDisplayRef(record),
   room = CHIP_ROOM,
 ): { readonly text: string; readonly note: boolean } | null {
+  const parts = threadQuestionChipParts(record, answer, ref, room);
+  if (parts === null) return null;
+  const { question, answer: said, note } = parts;
+  return { text: said === null ? question : `${question} · ${said}`, note };
+}
+
+/** The label's two halves, for a place that has room to show the answer beside the chip. */
+export function threadQuestionChipParts(
+  record: ArtifactAnswerContextRecord,
+  answer: ComposerQuestionAnswer | null,
+  ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
+): {
+  readonly question: string;
+  readonly answer: string | null;
+  readonly note: boolean;
+} | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${ref} · ${chipText(record.question, room.question)}`;
-  const hasNote = (notes: string) => notes.trim() !== "";
-  if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
+  const question = `${ref} · ${chipText(record.question, room.question)}`;
+  const parts = (said: string | null, notes = "") => ({
+    question,
+    answer: said,
+    note: notes.trim() !== "",
+  });
+  if (isQuestionComment(record)) return parts("discuss", record.note);
   if (answer === null || answer.status === "unknown") {
     if (record.choice.trim() !== "")
-      return {
-        text: `${head} · ${chipText(record.choice, room.answer)}`,
-        note: hasNote(record.note),
-      };
-    return hasNote(record.note)
-      ? { text: `${head} · note only`, note: false }
-      : { text: head, note: false };
+      return parts(chipText(record.choice, room.answer), record.note);
+    return parts(record.note.trim() !== "" ? "note only" : null);
   }
-  if (answer.status === "closed") return { text: `${head} · no longer waiting`, note: false };
-  const { question } = answer;
+  if (answer.status === "closed") return parts("no longer waiting");
+  const asked = answer.question;
   const [chosen, notes] =
     answer.status === "sent"
-      ? [sentAnswerChosenOptionIds(question, record), record.note]
-      : [question.answer?.chosenOptionIds ?? [], question.answer?.notes ?? ""];
-  const picks = question.options.filter((option) => chosen.includes(option.id));
+      ? [sentAnswerChosenOptionIds(asked, record), record.note]
+      : [asked.answer?.chosenOptionIds ?? [], asked.answer?.notes ?? ""];
+  const picks = asked.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
-    return {
-      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "), room.answer)}`,
-      note: hasNote(notes),
-    };
-  return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
+    return parts(chipText(picks.map((option) => option.label).join(", "), room.answer), notes);
+  return parts(notes.trim() !== "" ? "note only" : "no answer yet");
 }
 
 /** The questions of `threadId` the composer answers, whose drafts Send saves first. */

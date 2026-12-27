@@ -1,8 +1,14 @@
 import {
   isThreadQuestionRecord,
-  threadQuestionChipLabel,
+  type QuestionChipRoom,
+  threadQuestionChipParts,
 } from "@weave/client-runtime/state/thread-questions";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
+import {
+  formatComposerContextHref,
+  replaceComposerContextReferences,
+  sanitizeComposerContextLabel,
+} from "@weave/shared/composerContextReferences";
 import { imageMimeType } from "@weave/shared/image";
 import { videoMimeType } from "@weave/shared/video";
 import { THREAD_QUESTION_COMMENTS_ARTIFACT_ID, type ComposerContextRecord } from "@weave/contracts";
@@ -102,15 +108,45 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
   icon: "circle-dashed",
 };
 
-/** A phone line holds less than the web's chip, and the answer matters more than the question. */
-const QUESTION_CHIP_ROOM = { question: 16, answer: 24 };
+/** A line of the message box holds less than the web's chip, and the answer matters most. */
+const COMPOSER_QUESTION_ROOM = { question: 10, answer: 24 };
+/** In a sent message the answer is text beside the chip, which goes on in the next line. */
+const SENT_QUESTION_ROOM = { question: 12, answer: Number.POSITIVE_INFINITY };
+
+function questionChipParts(record: ComposerContextRecord | undefined, room: QuestionChipRoom) {
+  if (record?.kind !== "artifact-answer" || !("questionId" in record)) return null;
+  if (!isThreadQuestionRecord(record)) return null;
+  const parts = threadQuestionChipParts(record, null, undefined, room);
+  if (parts === null) return null;
+  const answer = [parts.answer, parts.note ? "note" : null].filter((part) => part !== null);
+  return { question: parts.question, answer: answer.join(" · ") };
+}
 
 /** What a chip says for its record, where that is more than its stored label: a question's answer. */
 export function contextRecordChipLabel(record: ComposerContextRecord | undefined): string | null {
-  if (record?.kind !== "artifact-answer" || !("questionId" in record)) return null;
-  if (!isThreadQuestionRecord(record)) return null;
-  const label = threadQuestionChipLabel(record, null, undefined, QUESTION_CHIP_ROOM);
-  return label === null ? null : `${label.text}${label.note ? " · note" : ""}`;
+  const parts = questionChipParts(record, COMPOSER_QUESTION_ROOM);
+  if (parts === null) return null;
+  return parts.answer === "" ? parts.question : `${parts.question} · ${parts.answer}`;
+}
+
+/** A sent message with each question's chip on a line of its own, followed by the answer. */
+export function sentQuestionLines(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): string {
+  // Marks where a line of ours begins and ends, so that the user's own line breaks stay.
+  const edge = "\uE000";
+  return replaceComposerContextReferences(text, (ref) => {
+    const record = records?.find((entry) => entry.contextId === ref.contextId);
+    const parts = questionChipParts(record, SENT_QUESTION_ROOM);
+    if (parts === null || record === undefined)
+      return `[${ref.label}${record ? "" : " (unavailable)"}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
+    const chip = `[${sanitizeComposerContextLabel(parts.question, ref.kind)}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
+    const answer = parts.answer.replace(/[\\`*_[\]<>#|~]/gu, "\\$&");
+    return `${edge}${chip}${answer === "" ? "" : ` ${answer}`}${edge}`;
+  })
+    .replace(new RegExp(` *${edge}(?: *${edge})* *`, "gu"), "\n")
+    .replace(/^\n|\n$/gu, "");
 }
 
 export function composerChipSizeSuffix(record?: {

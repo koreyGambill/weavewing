@@ -62,7 +62,6 @@ import type { FinishedRunTimes } from "@weave/client-runtime/state/thread-execut
 import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
 import {
   composerAnsweredQuestionIds,
-  isThreadQuestionRecord,
   submittedCorrectionRef,
   threadQuestionAnswerLabel,
 } from "@weave/client-runtime/state/thread-questions";
@@ -95,9 +94,8 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
   formatComposerContextReference,
-  sanitizeComposerContextLabel,
 } from "@weave/shared/composerContextReferences";
-import { contextRecordChipLabel } from "../../lib/composerChipPresentation";
+import { sentQuestionLines } from "../../lib/composerChipPresentation";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { useThreadShownTiming } from "../../lib/phoneTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
@@ -3052,14 +3050,7 @@ function UserMessageContent(props: UserMessageContentProps) {
         }
       : props.context;
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, context?.records);
-  const text = replaceComposerContextReferences(liveText, (ref) => {
-    const record = context?.records.find((entry) => entry.contextId === ref.contextId);
-    const label =
-      record?.kind === "artifact-answer" && "questionId" in record && isThreadQuestionRecord(record)
-        ? sanitizeComposerContextLabel(contextRecordChipLabel(record) ?? record.label, ref.kind)
-        : ref.label;
-    return `[${label}${record ? "" : " (unavailable)"}](weave-context://v1/${ref.kind}/${ref.contextId})`;
-  });
+  const text = sentQuestionLines(liveText, context?.records);
   const onLinkPress = (href: string) => {
     const reference = parseComposerContextHref(href);
     if (!reference) return props.linkHandlers.onLinkPress?.(href);

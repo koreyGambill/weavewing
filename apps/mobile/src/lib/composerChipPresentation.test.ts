@@ -5,11 +5,16 @@ import {
   threadQuestionDiscussRecord,
 } from "@weave/client-runtime/state/thread-questions";
 import type { ThreadQuestion } from "@weave/contracts";
+import {
+  formatComposerContextHref,
+  formatComposerContextReference,
+} from "@weave/shared/composerContextReferences";
 
 import {
   contextChipAccent,
   contextChipPresentation,
   contextRecordChipLabel,
+  sentQuestionLines,
 } from "./composerChipPresentation";
 import {
   flattenThemeColor,
@@ -153,12 +158,32 @@ describe("a question's chip", () => {
     contextRecordChipLabel(threadQuestionAnswerRecord("t1", question(chosenOptionIds, notes))!);
 
   it("says what the user answered, and shortens the question before the answer", () => {
-    expect(label(["a"])).toBe("Q14 · Who may reset a… · Alex");
-    expect(label(["b"], "Not on Mondays")).toBe(
-      "Q14 · Who may reset a… · Sam, while on call at… · note",
-    );
-    expect(label([], "Ask Kim")).toBe("Q14 · Who may reset a… · note only");
+    expect(label(["a"])).toBe("Q14 · Who may… · Alex");
+    expect(label(["b"], "Not on Mondays")).toBe("Q14 · Who may… · Sam, while on call at… · note");
+    expect(label([], "Ask Kim")).toBe("Q14 · Who may… · note only");
     expect(contextRecordChipLabel(undefined)).toBeNull();
+  });
+
+  it("puts each sent answer in full on its own line beside its chip", () => {
+    const records = [
+      threadQuestionAnswerRecord("t1", question(["b"], "Not on Mondays"))!,
+      { ...threadQuestionAnswerRecord("t1", question(["a"]))!, contextId: "other" as never },
+    ];
+    const [first, second] = records.map((record) => formatComposerContextReference(record));
+    const href = (index: number) =>
+      formatComposerContextHref("artifact-answer", records[index]!.contextId);
+    const chip = "[Q14 · Who may…]";
+    expect(sentQuestionLines(`Here you go: ${first} ${second} Thanks\n\nAlex`, records)).toBe(
+      [
+        "Here you go:",
+        `${chip}(${href(0)}) Sam, while on call at the weekend · note`,
+        `${chip}(${href(1)}) Alex`,
+        "Thanks",
+        "",
+        "Alex",
+      ].join("\n"),
+    );
+    expect(sentQuestionLines(`${first}`, [])).toContain("(unavailable)");
   });
 
   it("tells an answer from a discussion by its glyph", () => {
