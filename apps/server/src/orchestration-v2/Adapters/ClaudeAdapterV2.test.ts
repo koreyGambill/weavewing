@@ -5797,6 +5797,31 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(resumed?.reportedCostUsd, 0.5);
       assert.deepEqual(resumed?.otherUsage, { inputTokens: 0, outputTokens: 0 });
 
+      // The first process answers late. The session's total stays the newer one.
+      yield* Queue.offer(
+        harness.processQueues[0]!,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000909",
+          result: "Late.",
+          modelUsage: session(110, 11, 5.1),
+        }),
+      );
+      const again = yield* harness.adapter.openSession({
+        threadId: harness.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-again"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      yield* again.events.pipe(
+        Stream.runForEach((event) => {
+          events.push(event);
+          return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      const third = yield* turn(harness, again, events, ended, 5, session(300, 30, 5.75));
+      assert.equal(third?.reportedCostUsd, 0.25);
+
       // A restarted server doesn't know the total, so the turn keeps only its own tokens.
       const restarted = yield* makeWakeHarnessWithOptions();
       const unknown = yield* turn(

@@ -47,6 +47,7 @@ import {
 import { isWorkspaceImagePreviewPath } from "@weave/shared/filePreview";
 import {
   addClaudeLedgerUsage,
+  claudeLedgerBaseline,
   claudeLedgerDelta,
   claudeModelLedger,
   claudeReportedContextWindows,
@@ -6233,7 +6234,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const reportedContextWindows = new Map<string, number>();
   // What each native session had used at its last result, newest last. A process that resumes the
   // session counts on from there, and idle release forgets everything kept per open session.
-  const sessionLedgers = new Map<string, ClaudeModelLedger>();
+  // Only the process that opened a session last keeps its total; one it replaced knows less.
+  const sessionLedgers = new Map<
+    string,
+    {
+      readonly owner: ClaudeLiveQueryContext["closed"];
+      readonly ledger: ClaudeModelLedger | undefined;
+    }
+  >();
+  const keepSessionLedger = (nativeThreadId: string, process: ClaudeLiveQueryContext) => {
+    sessionLedgers.delete(nativeThreadId);
+    sessionLedgers.set(nativeThreadId, { owner: process.closed, ledger: process.modelLedger });
+    const [oldest] = sessionLedgers.keys();
+    if (sessionLedgers.size > CLAUDE_SESSION_LEDGERS_KEPT && oldest !== undefined)
+      sessionLedgers.delete(oldest);
+  };
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     reportedContextWindows.get(
@@ -13975,7 +13990,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
             ),
             // Unknown after a server restart: the first result then only sets the baseline.
-            modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId) : new Map(),
+            modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId)?.ledger : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
               adapterOptions.environment,
               path,
@@ -13988,6 +14003,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             openedForAttempt: turnInput.attemptId,
             openingNotice: null,
           };
+          keepSessionLedger(nativeThreadId, context);
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
             if (replaced !== null) {
@@ -14045,21 +14061,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   if (message.type === "result") {
                     const ledger = claudeModelLedger(message.modelUsage);
-                    const growth = claudeLedgerDelta(context.modelLedger, ledger);
-                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                    context.modelLedger = nextClaudeModelLedger(
+                    const baseline = claudeLedgerBaseline(
                       context.modelLedger,
                       ledger,
-                      growth,
+                      message.usage,
                     );
-                    const ledgerSession = message.session_id || context.nativeThreadId;
-                    sessionLedgers.delete(ledgerSession);
-                    if (context.modelLedger !== undefined) {
-                      sessionLedgers.set(ledgerSession, context.modelLedger);
-                      const [oldest] = sessionLedgers.keys();
-                      if (sessionLedgers.size > CLAUDE_SESSION_LEDGERS_KEPT && oldest !== undefined)
-                        sessionLedgers.delete(oldest);
-                    }
+                    const growth = claudeLedgerDelta(baseline, ledger);
+                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                    context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
+                    const session = message.session_id || context.nativeThreadId;
+                    if ((sessionLedgers.get(session)?.owner ?? context.closed) === context.closed)
+                      keepSessionLedger(session, context);
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {

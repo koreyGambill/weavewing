@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   claudeLedgerDelta,
   claudeModelLedger,
+  claudeLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
 } from "./ClaudeTurnTokenUsage.ts";
@@ -221,6 +222,23 @@ describe("billable native turn usage", () => {
     expect(claudeLedgerDelta(ledger(25), ledger(10))).toBeUndefined();
     expect(claudeLedgerDelta(undefined, ledger(10))).toBeUndefined();
     expect(claudeModelLedger({})).toBeUndefined();
+  });
+
+  it("tells a resumed process that starts at zero from one that restores the total", () => {
+    const ledger = (input: number, output: number, costUSD: number) =>
+      claudeModelLedger({ sonnet: { inputTokens: input, outputTokens: output, costUSD } });
+    const turn = { input_tokens: 5, cache_read_input_tokens: 95, output_tokens: 10 };
+    const before = ledger(90, 8, 2);
+    expect(claudeLedgerBaseline(before, ledger(190, 18, 2.5), turn)).toBe(before);
+    expect(claudeLedgerBaseline(undefined, ledger(190, 18, 2.5), turn)).toBeUndefined();
+    const own = ledger(100, 10, 0.5);
+    for (const previous of [before, undefined]) {
+      const baseline = claudeLedgerBaseline(previous, own, turn);
+      const growth = claudeLedgerDelta(baseline, own);
+      expect(growth).toEqual({ inputTokens: 100, outputTokens: 10, costUsd: 0.5 });
+      // The next turn keeps its cost, although the session's total went down here.
+      expect(nextClaudeModelLedger(baseline, own, growth)).toBe(own);
+    }
   });
 
   it("measures Claude's reported cost as ledger growth, unknown when a model reports none", () => {

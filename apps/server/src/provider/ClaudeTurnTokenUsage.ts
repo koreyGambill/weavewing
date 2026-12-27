@@ -141,6 +141,27 @@ export function claudeLedgerDelta(
 }
 
 /**
+ * What a result's ledger grew from. Some Claude Code versions restore the session's total in a
+ * process that resumes it, others start at zero, and then the ledger is the turn's own use exactly.
+ */
+export function claudeLedgerBaseline(
+  previous: ClaudeModelLedger | undefined,
+  current: ClaudeModelLedger | undefined,
+  usage: unknown,
+): ClaudeModelLedger | undefined {
+  const fromZero: ClaudeModelLedger = new Map();
+  const whole = claudeLedgerDelta(fromZero, current);
+  const turn = (usage ?? {}) as Record<string, unknown>;
+  const input = BILLED_USAGE_FIELDS.filter((field) => field !== "output_tokens").reduce(
+    (sum, field) => sum + (finiteNonNegativeInteger(turn[field]) ?? 0),
+    0,
+  );
+  return input > 0 && whole?.inputTokens === input && whole.outputTokens === turn.output_tokens
+    ? fromZero
+    : previous;
+}
+
+/**
  * Next process ledger baseline. A token ledger that went backwards cannot anchor the next turn;
  * a model whose cost went backwards while tokens did not loses only its cost anchor.
  */
@@ -270,7 +291,9 @@ export function normalizeClaudeTurnTokenUsage(
       : undefined;
   const commonUsage = {
     ...observedFields,
-    ...(otherUsage === undefined ? {} : { otherUsage }),
+    ...(otherUsage === undefined
+      ? {}
+      : { otherUsage, ...(otherUsage.inputTokens > 0 ? { otherUsageIsOwn: true as const } : {}) }),
     usageScope: "main_agent",
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
     ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),

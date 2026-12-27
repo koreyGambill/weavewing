@@ -190,6 +190,18 @@ it.each<[string, ReadonlyArray<TurnTokenUsage>, ReadonlyArray<readonly [number |
   assert.deepEqual(costs(turns), expected),
 );
 
+it("never changes a turn that was stored with its own use", () => {
+  const compaction: TurnTokenUsage = {
+    ...resumed(NEXT, FIRST, [3_000_000, 900, 4]),
+    otherUsageIsOwn: true,
+  };
+  assert.deepEqual(ownTurnUsage([usage(FIRST), compaction, usage(NEXT)]), [
+    usage(FIRST),
+    compaction,
+    usage(NEXT),
+  ]);
+});
+
 it("leaves turns without a session total as they are", () => {
   const turns = [usage(FIRST), usage(NEXT), usage(FIRST)];
   assert.deepEqual(ownTurnUsage(turns), turns);

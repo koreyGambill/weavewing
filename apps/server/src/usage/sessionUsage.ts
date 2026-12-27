@@ -37,6 +37,7 @@ const near = (value: number, total: number, share: number) =>
 export function ownTurnUsage(turns: ReadonlyArray<TurnTokenUsage>): ReadonlyArray<TurnTokenUsage> {
   let total: SessionTotal | null = { input: 0, output: 0, costUsd: 0 };
   return turns.map((usage) => {
+    if (usage.otherUsageIsOwn) return usage;
     const { otherUsage: other, reportedCostUsd: cost, ...own } = usage;
     const input = usage.inputTokens ?? 0;
     const output = usage.outputTokens ?? 0;
@@ -117,7 +118,9 @@ export const readOwnTurnUsage = Effect.fn("SessionUsage.readOwnTurnUsage")(funct
   const first: Record<string, number> = {};
   for (const [id, held] of sessions) {
     held.sort((a, b) => a.ordinal - b.ordinal);
-    if (held.some(({ usage }) => (usage.otherUsage?.inputTokens ?? 0) > 0))
+    if (
+      held.some(({ usage }) => !usage.otherUsageIsOwn && (usage.otherUsage?.inputTokens ?? 0) > 0)
+    )
       first[id] = held[0]!.ordinal;
   }
   const sql = yield* SqlClient.SqlClient;
