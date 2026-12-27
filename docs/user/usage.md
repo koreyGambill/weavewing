@@ -74,6 +74,10 @@ because the reported cost then covers the whole session so far. That turn leaves
 built-in subagents used. Models without a known price show as **Unpriced**; Antigravity
 turns record no model, so they always do. Mobile does not show this figure yet.
 
+An automation's run limit can stop a run a little below or above the sum shown here. The limit
+also counts turns that a restart cut off, which this figure leaves out, and it acts only once a
+request has passed it.
+
 ## Set custom model prices
 
 On web or desktop, open the environment dropdown on **Usage**, then choose **Model prices** to add,

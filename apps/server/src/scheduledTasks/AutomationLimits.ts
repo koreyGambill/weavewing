@@ -87,22 +87,26 @@ export const startedByTask = (taskId: string, threadId: string) =>
   threadId.startsWith(`${AUTOMATION_THREAD_PREFIX}${taskId}:`);
 
 interface Candidate {
-  readonly scope: Omit<AutomationScope, "runId">;
-  /** The task started the thread, so every turn there is limited, a person's included. */
-  readonly owned: boolean;
+  readonly threadId: ThreadId;
+  /** The tasks that can run there; which one a run is under depends on who started it. */
+  readonly tasks: ReadonlyArray<{
+    readonly scope: Omit<AutomationScope, "runId">;
+    /** The task started the thread, so every turn there is limited, a person's included. */
+    readonly owned: boolean;
+  }>;
   /** The delegated thread, directly under the automation's thread, that the lookup came through. */
   readonly via: ThreadId | null;
 }
 
 /**
- * Walks delegated-task lineage (not forks) up from `threadId` to the nearest thread a task with a
- * grant started, or is bound to.
+ * Walks delegated-task lineage (not forks) up from `threadId`: the threads, nearest first, that
+ * tasks with a grant started, are bound to, or ran in because it triggered them.
  */
-const candidateForThread = Effect.fn("AutomationLimits.candidateForThread")(function* (
+const candidatesForThread = Effect.fn("AutomationLimits.candidatesForThread")(function* (
   threadId: ThreadId,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{
+  const rows = yield* sql<{
     thread_id: string;
     project_id: string;
     task_id: string;
@@ -124,24 +128,32 @@ const candidateForThread = Effect.fn("AutomationLimits.candidateForThread")(func
     FROM chain JOIN scheduled_tasks s ON s.grant_json IS NOT NULL AND (
       s.thread_id = chain.thread_id
       OR substr(chain.thread_id, 1, length(${AUTOMATION_THREAD_PREFIX} || s.task_id || ':'))
-        = ${AUTOMATION_THREAD_PREFIX} || s.task_id || ':')
-    ORDER BY chain.depth LIMIT 1`.pipe(NodeSqliteClient.readOnly);
-  if (row === undefined) return null;
-  const grant = decodeGrant(row.grant_json);
-  const model = decodeModel(row.model_selection_json);
-  if (Option.isNone(grant) || Option.isNone(model)) return null;
-  const candidate: Candidate = {
-    scope: {
-      taskId: ScheduledTaskId.make(row.task_id),
-      threadId: ThreadId.make(row.thread_id),
-      projectId: ProjectId.make(row.project_id),
-      grant: grant.value,
-      modelSelection: model.value as AutomationScope["modelSelection"],
-    },
-    owned: startedByTask(row.task_id, row.thread_id),
-    via: row.via === null ? null : ThreadId.make(row.via),
-  };
-  return candidate;
+        = ${AUTOMATION_THREAD_PREFIX} || s.task_id || ':'
+      OR s.task_id IN (SELECT run.task_id FROM scheduled_task_runs run
+        WHERE run.thread_id = chain.thread_id))
+    ORDER BY chain.depth, s.task_id`.pipe(NodeSqliteClient.readOnly);
+  const candidates = [...Map.groupBy(rows, (row) => row.thread_id)].map(
+    ([thread, found]): Candidate => ({
+      threadId: ThreadId.make(thread),
+      tasks: found.flatMap((row) => {
+        const grant = decodeGrant(row.grant_json);
+        const model = decodeModel(row.model_selection_json);
+        if (Option.isNone(grant) || Option.isNone(model)) return [];
+        return {
+          scope: {
+            taskId: ScheduledTaskId.make(row.task_id),
+            threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
+            grant: grant.value,
+            modelSelection: model.value as AutomationScope["modelSelection"],
+          },
+          owned: startedByTask(row.task_id, row.thread_id),
+        };
+      }),
+      via: found[0]!.via === null ? null : ThreadId.make(found[0]!.via),
+    }),
+  );
+  return candidates;
 });
 
 /**
@@ -198,24 +210,30 @@ const spawningRun = Effect.fn("AutomationLimits.spawningRun")(function* (
   return row === undefined ? null : { runId: RunId.make(row.run_id), taskId: row.task_id };
 });
 
-/** In a thread a person started, only the bound task's own runs, and their delegated work, are. */
+/**
+ * A run is under the task that started it. Any other run in a thread a task started is under that
+ * task; in a thread a person started it has no limits.
+ */
 const scopeOf = Effect.fn("AutomationLimits.scopeOf")(function* (
-  candidate: Candidate | null,
+  candidates: ReadonlyArray<Candidate>,
   attemptId: RunAttemptId | null = null,
 ) {
-  if (candidate === null) return null;
-  const spawned =
-    candidate.via === null ? null : yield* spawningRun(candidate.scope.threadId, candidate.via);
-  const run = spawned ?? (yield* ownerRun(candidate.scope.threadId, attemptId));
-  if (!candidate.owned && run?.taskId !== candidate.scope.taskId) return null;
-  const scope: AutomationScope = { ...candidate.scope, runId: run?.runId ?? null };
-  return scope;
+  for (const { threadId, tasks, via } of candidates) {
+    const spawned = via === null ? null : yield* spawningRun(threadId, via);
+    const run = spawned ?? (yield* ownerRun(threadId, via === null ? attemptId : null));
+    const task =
+      tasks.find(({ scope }) => scope.taskId === run?.taskId) ?? tasks.find(({ owned }) => owned);
+    if (task === undefined) continue;
+    const scope: AutomationScope = { ...task.scope, runId: run?.runId ?? null };
+    return scope;
+  }
+  return null;
 });
 
 export const automationForThread = Effect.fn("AutomationLimits.automationForThread")(function* (
   threadId: ThreadId,
 ) {
-  return yield* scopeOf(yield* candidateForThread(threadId));
+  return yield* scopeOf(yield* candidatesForThread(threadId));
 });
 
 /**
@@ -275,6 +293,8 @@ type ProviderTurnEvent = Extract<
 >;
 
 interface RequestUsage {
+  /** Set from the start of a Claude request, so its later updates carry the same one. */
+  readonly startedBy: string | undefined;
   readonly input: number;
   readonly cached: number;
   readonly output: number;
@@ -316,9 +336,23 @@ const ledgerSpend = (usage: TurnTokenUsage, model: string) => {
   };
 };
 
+/**
+ * Whether a report updates the turn's last request. Codex reports each request once, though at
+ * times twice with equal figures; the others report again as the output grows.
+ */
+const updatesRequest = (last: RequestUsage, next: RequestUsage, driver: string | undefined) => {
+  if (last.input !== next.input) return false;
+  if (last.startedBy !== undefined && next.startedBy !== undefined)
+    return last.startedBy === next.startedBy;
+  return driver !== "codex" || (last.cached === next.cached && last.output === next.output);
+};
+
 const nextTurnSpend = (
   previous: TurnSpend | undefined,
-  turn: Pick<ProviderTurnEvent["payload"], "model" | "tokenUsage" | "turnTokenUsage">,
+  turn: Pick<
+    ProviderTurnEvent["payload"],
+    "model" | "nativeTurnRef" | "tokenUsage" | "turnTokenUsage"
+  >,
   fallbackModel: string,
 ): TurnSpend => {
   const model = turn.model ?? previous?.model ?? fallbackModel;
@@ -337,13 +371,13 @@ const nextTurnSpend = (
     input: snapshot.inputTokens,
     cached: snapshot.cachedInputTokens ?? 0,
     output: snapshot.outputTokens ?? 0,
+    startedBy: snapshot.promptCacheExpiresAt,
   };
-  // A request reports again as its output grows; a new input size is a new request.
   const last = requests.at(-1);
   return {
     model,
     requests:
-      last !== undefined && last.input === request.input
+      last !== undefined && updatesRequest(last, request, turn.nativeTurnRef?.driver)
         ? [...requests.slice(0, -1), request]
         : [...requests, request],
     final: null,
@@ -352,7 +386,9 @@ const nextTurnSpend = (
 
 const decodeStoredTurn = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    OrchestrationV2ProviderTurn.mapFields(Struct.pick(["model", "tokenUsage", "turnTokenUsage"])),
+    OrchestrationV2ProviderTurn.mapFields(
+      Struct.pick(["model", "nativeTurnRef", "tokenUsage", "turnTokenUsage"]),
+    ),
   ),
 );
 
@@ -495,7 +531,7 @@ export const layer = Layer.effect(
     const usage = yield* Effect.serviceOption(UsageService.UsageService);
     const withSql = Effect.provideService(SqlClient.SqlClient, sql);
     const candidates = yield* Ref.make<
-      ReadonlyMap<ThreadId, { readonly at: number; readonly candidate: Candidate | null }>
+      ReadonlyMap<ThreadId, { readonly at: number; readonly found: ReadonlyArray<Candidate> }>
     >(new Map());
     const subagentCounts = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const spends = yield* Ref.make<ReadonlyMap<RunId, ReadonlyMap<string, TurnSpend>>>(new Map());
@@ -507,18 +543,18 @@ export const layer = Layer.effect(
       function* (threadId: ThreadId, attemptId: RunAttemptId | null) {
         const now = yield* Clock.currentTimeMillis;
         const cached = (yield* Ref.get(candidates)).get(threadId);
-        const candidate =
+        const found =
           cached !== undefined && now - cached.at < SCOPE_CACHE_MS
-            ? cached.candidate
-            : yield* candidateForThread(threadId).pipe(
+            ? cached.found
+            : yield* candidatesForThread(threadId).pipe(
                 withSql,
-                Effect.tap((found) =>
+                Effect.tap((read) =>
                   Ref.update(candidates, (map) =>
-                    remember(map, threadId, { at: now, candidate: found }),
+                    remember(map, threadId, { at: now, found: read }),
                   ),
                 ),
               );
-        return yield* scopeOf(candidate, attemptId).pipe(withSql);
+        return yield* scopeOf(found, attemptId).pipe(withSql);
       },
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not read an automation's limits", { cause }).pipe(Effect.as(null)),

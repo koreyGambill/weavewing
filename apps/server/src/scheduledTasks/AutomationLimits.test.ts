@@ -683,7 +683,7 @@ it.effect.each([
           event_type: "provider-turn.updated",
           occurred_at: now,
           actor_kind: "system",
-          payload_json: JSON.stringify({ id, ...request(inputTokens) }),
+          payload_json: JSON.stringify({ id, nativeTurnRef: null, ...request(inputTokens) }),
           metadata_json: "{}",
           application_event_version: 2,
         })} RETURNING sequence`;
@@ -893,5 +893,100 @@ it.effect("counts an update that arrives late toward the run it came from", () =
     }).pipe(
       Effect.provide(AutomationLimits.layer.pipe(Layer.provide(Layer.merge(threads, usage)))),
     );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("puts each run under the automation that started it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertTask(sql, "task:another", "thread:bound", { budget: { maxTokens: 10 } });
+    yield* insertTask(sql, "task:triggered", null, { budget: { maxTokens: 20 } });
+    // It runs in whichever thread triggered it, here a helper of the first automation.
+    yield* sql`INSERT INTO scheduled_task_runs ${sql.insert({
+      id: "run:triggered",
+      task_id: "task:triggered",
+      started_at: now,
+      status: "running",
+      trigger_json: '{"type":"event","summary":"On turn end"}',
+      thread_id: "thread:child",
+    })}`;
+    const under = (id: string) =>
+      AutomationLimits.automationForThread(ThreadId.make(id)).pipe(
+        Effect.map((scope) => [String(scope?.taskId), String(scope?.runId)]),
+      );
+    assert.deepEqual(yield* under("thread:bound"), ["task:bound", "orun:bound"]);
+    assert.deepEqual(yield* under("thread:child"), ["task:bound", "orun:bound"]);
+    const start = (id: string, threadId: string, scheduledTaskId: string) =>
+      insertRun(sql, { id, threadId, ordinal: 2, message: { scheduledTaskId } });
+    yield* start("orun:triggered", "thread:child", "task:triggered");
+    assert.deepEqual(yield* under("thread:child"), ["task:triggered", "orun:triggered"]);
+    yield* start("orun:another", "thread:bound", "task:another");
+    assert.deepEqual(yield* under("thread:bound"), ["task:another", "orun:another"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("counts equal requests apart while a turn runs, and repeated reports once", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scheduled_tasks SET grant_json = '{"budget":{"maxTokens":500000}}'
+      WHERE task_id IN ('task:bound', 'task:owned')`;
+    yield* insertRun(sql, {
+      id: "orun:owned-earlier",
+      threadId: ownedEarlier,
+      message: { createdBy: "user" },
+    });
+    const events = yield* Queue.unbounded<never>();
+    const interrupts = yield* Queue.unbounded<string>();
+    const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      latestDomainEventSequence: Effect.succeed(0),
+      streamDomainEventsFrom: () => Stream.fromQueue(events),
+      interruptThread: (input) =>
+        Queue.offer(interrupts, input.threadId).pipe(Effect.as({ type: "no_active_run" } as const)),
+    });
+    let sequence = 0;
+    const report = (threadId: string, driver: string, outputTokens: number, start?: string) =>
+      Queue.offer(events, {
+        sequence: ++sequence,
+        event: {
+          type: "provider-turn.updated",
+          threadId,
+          payload: {
+            id: `turn:${threadId}`,
+            runAttemptId: null,
+            nativeTurnRef: { driver, nativeId: "native", strength: "strong" },
+            status: "running",
+            tokenUsage: {
+              usedTokens: 200_000,
+              inputTokens: 200_000,
+              outputTokens,
+              updatedAt: now,
+              ...(start === undefined ? {} : { promptCacheExpiresAt: start }),
+            },
+          },
+        },
+      } as never);
+    yield* Effect.gen(function* () {
+      yield* AutomationLimits.AutomationLimits;
+      // One Codex request reported three times, and one Claude request that grows.
+      for (const _ of [1, 2, 3]) yield* report("thread:bound", "codex", 1_000);
+      for (const output of [1, 2, 3]) yield* report(owned, "claudeAgent", output, "first");
+      yield* report(owned, "claudeAgent", 3, "second");
+      yield* report(owned, "claudeAgent", 3, "third");
+      assert.equal(yield* Queue.take(interrupts), owned);
+      yield* report("thread:bound", "codex", 1_001);
+      yield* report("thread:bound", "codex", 1_002);
+      // Another automation's stop comes next, so a missing one fails here at once.
+      yield* Queue.offer(events, {
+        sequence: ++sequence,
+        event: {
+          type: "subagent.updated",
+          threadId: ownedEarlier,
+          payload: { origin: "provider_native" },
+        },
+      } as never);
+      assert.include(["thread:bound", "thread:child"], yield* Queue.take(interrupts));
+    }).pipe(Effect.provide(AutomationLimits.layer.pipe(Layer.provide(threads))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
