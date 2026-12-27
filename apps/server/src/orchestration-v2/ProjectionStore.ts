@@ -3472,8 +3472,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 existing === undefined ? [] : [existing],
                 event.payload,
               )[0]!;
-              const earlierRequests =
-                existing === undefined ? undefined : earlierRequestsAfter(existing, event.payload);
+              const earlierRequests = earlierRequestsAfter(existing, event.payload);
               const payloadJson = yield* encodeStoredProviderTurn({
                 ...providerTurn,
                 ...(earlierRequests === undefined ? {} : { earlierRequests }),

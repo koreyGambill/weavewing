@@ -1859,11 +1859,14 @@ it.effect.each(["codex", "claudeAgent"] as const)(
       yield* turn.report(300_000, 200_000, provider === "codex" ? 1_000 : 1, "first");
       yield* turn.report(300_000, 200_000, 1_000, "first");
       yield* turn.report(100_000, 90_000, 2_000, "second");
-      // A compaction states only the context's size, and the next request happens to be equal.
+      // A compaction states only the context's size; the request before it still counts once.
       yield* turn.update({
         tokenUsage: { usedTokens: 20_000, updatedAt: DateTime.formatIso(now) },
       });
-      yield* turn.report(100_000, 90_000, 2_000, "third");
+      yield* turn.report(100_000, 90_000, 2_000, "second");
+      // Claude corrects the input of the request it is on; for Codex this is another request.
+      if (provider === "claudeAgent") yield* turn.report(90_000, 90_000, 1_999, "third");
+      yield* turn.report(100_000, 90_000, 1_999, "third");
 
       assert.include(yield* stored(turn.providerTurnId), "earlierRequests");
       assert.notInclude(JSON.stringify(yield* sent), "earlierRequests");
@@ -1878,7 +1881,7 @@ it.effect.each(["codex", "claudeAgent"] as const)(
         hasSubagents: false,
         inputTokens: 500_000,
         cachedInputTokens: 380_000,
-        outputTokens: 5_000,
+        outputTokens: 4_999,
         models: ["model-selected"],
         ...(provider === "codex"
           ? {
@@ -1912,17 +1915,17 @@ it.effect.each(["codex", "claudeAgent"] as const)(
           ),
       });
       const [cost] = (yield* readThreadCost(threadId).pipe(Effect.provide(usage))).instances;
-      assert.deepEqual([cost?.tokens, cost?.costUsd], [505_000, 0.505]);
+      assert.deepEqual([cost?.tokens, cost?.costUsd], [504_999, 0.504999]);
       const day = UsageDay.make(DateTime.formatIso(now).slice(0, 10));
       const { days } = yield* readAppSpend({ sinceDay: day, untilDay: day, timeZone: "UTC" }).pipe(
         Effect.provide(usage),
       );
       assert.deepEqual(
         days.map(({ tokens, costUsd }) => [tokens, costUsd]),
-        [[505_000, 0.505]],
+        [[504_999, 0.504999]],
       );
       const { tokens } = yield* RunHistory.runUsage(threadId, turn.runId);
-      assert.equal(tokens, 505_000);
+      assert.equal(tokens, 504_999);
 
       // An automation's limit counts the same, and the run that goes on only its own request.
       yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
@@ -1952,7 +1955,7 @@ it.effect.each(["codex", "claudeAgent"] as const)(
         updated_at: DateTime.formatIso(now),
         last_run_status: "running",
         run_count: 0,
-        grant_json: '{"budget":{"maxTokens":505000}}',
+        grant_json: '{"budget":{"maxTokens":504999}}',
       })}`;
       const next = yield* startRun(2, { restartContinuationOfRunId: turn.runId });
       yield* next.report(10_000, 0, 1, "after the restart");
@@ -1977,7 +1980,7 @@ it.effect.each(["codex", "claudeAgent"] as const)(
           ),
         ),
       );
-      assert.include(stopped, "515,001 counted");
+      assert.include(stopped, "515,000 counted");
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
@@ -2004,5 +2007,80 @@ it.effect("a turn that ends by itself keeps exactly its own totals and no sum", 
     assert.notInclude(yield* stored(turn.providerTurnId), "earlierRequests");
     const [ended] = (yield* projections.getThreadProjection(threadId)).providerTurns;
     assert.deepEqual(ended?.turnTokenUsage, turnTokenUsage);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a turn whose first requests an older server stored gets no totals", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const { threadId, startRun, stored } = yield* startReportingTurn("codex");
+    const turn = yield* startRun(1);
+    yield* turn.report(100_000, 0, 10, "first");
+    yield* sql`UPDATE orchestration_v2_projection_provider_turns
+      SET payload_json = json_remove(payload_json, '$.earlierRequests')`;
+    yield* turn.report(110_000, 0, 10, "second");
+    assert.notInclude(yield* stored(turn.providerTurnId), "earlierRequests");
+    yield* recovery.reconcile("startup");
+    const [cancelled] = (yield* projections.getThreadProjection(threadId)).providerTurns;
+    assert.equal(cancelled?.status, "cancelled");
+    assert.isUndefined(cancelled?.turnTokenUsage);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a native subagent's turn without a run gets its totals, at the model it ran on", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const { threadId, startRun } = yield* startReportingTurn("codex");
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make("node:cut-off:child");
+    const runless = yield* startRun(1, { status: "completed", completedAt: now });
+    yield* projections.apply({
+      id: EventId.make("event:cut-off:child-root"),
+      type: "node.updated",
+      threadId,
+      nodeId,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "root_turn",
+        status: "running",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: runless.providerTurnId,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const child = { nodeId, runAttemptId: null, model: "model-rerouted" } as const;
+    yield* runless.update(child);
+    for (const inputTokens of [10_000, 20_000])
+      yield* runless.update({
+        ...child,
+        tokenUsage: {
+          usedTokens: inputTokens,
+          inputTokens,
+          outputTokens: 5,
+          updatedAt: DateTime.formatIso(now),
+        },
+      });
+    yield* recovery.reconcile("startup");
+    const [cancelled] = (yield* projections.getThreadProjection(threadId)).providerTurns;
+    assert.equal(cancelled?.status, "cancelled");
+    assert.deepInclude(cancelled?.turnTokenUsage, {
+      usageStatus: "partial",
+      inputTokens: 30_000,
+      outputTokens: 10,
+      models: ["model-rerouted"],
+    });
   }).pipe(Effect.provide(layerRecoveryTest)),
 );

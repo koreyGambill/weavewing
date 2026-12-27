@@ -4726,6 +4726,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "reported-model-thread";
       const nativeTurnId = "reported-model-turn";
+      const usageBreakdown = {
+        totalTokens: 11,
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        outputTokens: 1,
+        reasoningOutputTokens: 0,
+      };
       const transcript = makeCodexReplayTranscript({
         scenario: "codex-reported-model",
         entries: [
@@ -4741,6 +4748,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 fromModel: "gpt-6-astra",
                 toModel: "gpt-5.6-sol",
                 reason: "highRiskCyberActivity",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "usage",
+            frame: {
+              method: "thread/tokenUsage/updated",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                tokenUsage: {
+                  total: usageBreakdown,
+                  last: usageBreakdown,
+                  modelContextWindow: 200_000,
+                },
               },
             },
           },
@@ -4776,6 +4799,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (completed?.type !== "provider_turn.updated") return;
       assert.deepEqual(completed.providerTurn.turnTokenUsage?.models, ["gpt-5.6-sol"]);
       assert.equal(completed.providerTurn.model, "gpt-5.6-sol");
+      // Its running reports name it too, for a turn that a restart cuts off.
+      const running = harness.events.find(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
+      );
+      assert.equal(
+        running?.type === "provider_turn.updated" ? running.providerTurn.model : undefined,
+        "gpt-5.6-sol",
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
