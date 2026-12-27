@@ -670,6 +670,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         };
         const opened = new Map<string, number>();
         const lookups: Array<string> = [];
+        const askedAgain: Array<string> = [];
+        // Where the remote points, and where the last read of the project's settings says it does.
+        const repository = { actual: "project", known: "project" };
         const looked = yield* Queue.unbounded<string>();
         const saved: Array<readonly [string, number | undefined]> = [];
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
@@ -698,14 +701,15 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             getShell: () => Effect.succeedSome(project),
           }),
           Layer.mock(GitManager.GitManager)({
-            branchPullRequest: ({ branch }) =>
+            branchPullRequest: ({ branch }, options) =>
               Effect.sync(() => {
+                if (options?.askAgain) askedAgain.push(branch);
                 const number = opened.get(branch);
                 return number === undefined
                   ? null
                   : {
                       number,
-                      url: `https://github.com/acme/project/pull/${number}`,
+                      url: `https://github.com/acme/${repository.actual}/pull/${number}`,
                       title: branch,
                       baseRef: "main",
                       headRef: branch,
@@ -713,7 +717,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                       updatedAt: "2026-09-20T00:00:00.000Z",
                       closedAt: null,
                       mergedAt: null,
-                      repositoryKey: "github.com/acme/project",
+                      repositoryKey: `github.com/acme/${repository.actual}`,
                     };
               }),
           }),
@@ -721,17 +725,20 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             notifyLinkedThreadsChanged: Effect.void,
           }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-            resolve: () =>
-              Effect.succeed({
-                canonicalKey: "github.com/acme/project",
-                locator: {
-                  source: "git-remote" as const,
-                  remoteName: "origin",
-                  remoteUrl: "git@github.com:acme/project.git",
-                },
-                provider: SourceControlProviderKind.make("github"),
-                owner: "acme",
-                name: "project",
+            resolve: (_cwd, options) =>
+              Effect.sync(() => {
+                if (options?.refresh === true) repository.known = repository.actual;
+                return {
+                  canonicalKey: `github.com/acme/${repository.known}`,
+                  locator: {
+                    source: "git-remote" as const,
+                    remoteName: "origin",
+                    remoteUrl: `git@github.com:acme/${repository.known}.git`,
+                  },
+                  provider: SourceControlProviderKind.make("github"),
+                  owner: "acme",
+                  name: repository.known,
+                };
               }),
           }),
           Layer.mock(BackgroundPolicy.BackgroundPolicy)({
@@ -780,19 +787,37 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* save(own, "run-2", "interrupted");
           expect(yield* settle).toEqual([own.id]);
 
-          opened.set("helper-work", 2);
+          // The host lists a helper's pull request late, and no sweep would find it.
           yield* save(helper, "helper-run", "completed");
-          expect((yield* settle)[0]).toBe(helper.id);
+          expect(yield* settle).toEqual([helper.id]);
+          opened.set("helper-work", 2);
+          yield* TestClock.adjust("59 seconds");
+          yield* service.drain;
+          expect([saved, askedAgain]).toEqual([[], []]);
+          yield* TestClock.adjust("1 second");
+          yield* settle;
           expect(saved.splice(0)).toEqual([[helper.id, 2]]);
+          expect(askedAgain).toEqual(["helper-work"]);
 
           // A helper in its parent's folder finds the pull request for both.
           opened.set("own-work", 3);
           yield* save(sharing, "sharing-run", "completed");
           yield* settle;
-          expect(saved).toEqual([
+          expect(saved.splice(0)).toEqual([
             [sharing.id, 3],
             [own.id, 3],
           ]);
+          // The first look found it, so there is no second one.
+          yield* TestClock.adjust("10 minutes");
+          yield* settle;
+          expect(askedAgain).toHaveLength(1);
+
+          // The remote moved in a file that the project's settings only include.
+          repository.actual = "moved";
+          opened.set("own-work", 4);
+          yield* save(own, "run-3", "completed");
+          yield* settle;
+          expect(saved).toEqual([[own.id, 4]]);
         }).pipe(Effect.provide(dependencies));
       }),
   );

@@ -2031,6 +2031,26 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // Raise this only for a read the lookup cannot do without: each start stops the server.
       expect(started, started.join("\n")).toHaveLength(6);
 
+      // A second look asks the host with what the first one read, and only if that one asked.
+      const askAgain = (branch: string) =>
+        manager
+          .branchPullRequest({ cwd: repoDir, branch }, { askAgain: true })
+          .pipe(Effect.andThen(Effect.sync(() => gitCommands.splice(0))));
+      expect(seen.splice(0)).toHaveLength(1);
+      const again = yield* askAgain("feature/counted");
+      expect(again, again.join("\n")).toHaveLength(2);
+      expect(seen).toHaveLength(1);
+      listings.length = 0;
+      yield* runGit(repoDir, ["branch", "--no-track", "feature/local-only"]);
+      yield* manager.branchPullRequest(
+        { cwd: repoDir, branch: "feature/local-only" },
+        { refresh: true },
+      );
+      gitCommands.length = 0;
+      listings.length = 0;
+      expect(yield* askAgain("feature/local-only")).toEqual([]);
+      expect([listings, seen]).toEqual([[], ["https://github.com/acme/first.git"]]);
+
       yield* show("https://github.com/acme/second.git");
       yield* lookup;
       expect(listings).toEqual(["https://github.com/acme/second.git"]);

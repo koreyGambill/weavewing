@@ -9,9 +9,11 @@ import {
 } from "@weave/contracts";
 import { makeDrainableWorker } from "@weave/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -85,11 +87,11 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
 )(function* (
   project: OrchestrationProjectShell,
   repositoryIdentities: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
-  options?: { readonly refresh?: boolean },
+  options: { readonly refresh: boolean | "if-config-changed" },
 ) {
   // Post-turn discovery looks past the 15-minute identity caches because agents may add remotes.
   const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ? "if-config-changed" : false,
+    refresh: options.refresh,
   });
   return {
     project: { ...project, repositoryIdentity },
@@ -107,11 +109,15 @@ export function projectWorkspaceMatchesSnapshot(
 }
 
 const BACKFILL_ATTEMPTS = 5;
+/** GitHub can list a pull request some seconds after it was opened. */
+const ASK_AGAIN_DELAY = Duration.minutes(1);
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
   readonly refresh: boolean;
   readonly backfill?: boolean;
+  /** The second look at a helper's branch, a while after the first found nothing. */
+  readonly askAgain?: boolean;
 }
 
 export const make = Effect.gen(function* () {
@@ -126,6 +132,12 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const askAgainAt = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly atMs: number;
+  }>();
+  /** When the last lookup of each helper found none; an earlier entry in the queue is then void. */
+  const askingAgain = new Map<ThreadId, number>();
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -217,9 +229,10 @@ export const make = Effect.gen(function* () {
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
-          const { project: resolvedProject, repository } =
+          if (request.askAgain && group.every((thread) => thread.branchPullRequest != null)) return;
+          let { project: resolvedProject, repository } =
             yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
-              refresh: request.refresh,
+              refresh: request.refresh ? "if-config-changed" : false,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
           // A worktree folder can outlive its .git, and git there fails with not_a_repository.
@@ -237,9 +250,34 @@ export const make = Effect.gen(function* () {
               ? null
               : yield* git.branchPullRequest(
                   { cwd, branch: first.branch },
-                  { refresh: request.refresh, confirmTerminal: false },
+                  request.askAgain
+                    ? { askAgain: true, confirmTerminal: false }
+                    : { refresh: request.refresh, confirmTerminal: false },
                 );
+          // The sweep leaves helpers out, so nothing else would find what the host lists late.
+          if (
+            detected === null &&
+            first.branch !== null &&
+            request.threadId !== null &&
+            request.refresh &&
+            !request.askAgain &&
+            first.lineage.relationshipToParent === "subagent"
+          ) {
+            askingAgain.set(request.threadId, nowMs);
+            yield* Queue.offer(askAgainAt, { threadId: request.threadId, atMs: nowMs });
+          }
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
+          // A remote can change in a file that the project's settings only include.
+          if (
+            detected !== null &&
+            request.refresh &&
+            !pullRequestMatchesProject(detected, resolvedProject)
+          ) {
+            ({ project: resolvedProject, repository } =
+              yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+                refresh: true,
+              }));
+          }
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);
           }
@@ -417,7 +455,9 @@ export const make = Effect.gen(function* () {
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
-      if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
+      if (request.threadId !== null && !request.askAgain) {
+        queuedThreadRequests.delete(request.threadId);
+      }
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
@@ -493,6 +533,22 @@ export const make = Effect.gen(function* () {
     "ThreadPullRequestServiceV2.start",
   )(function* () {
     yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, processEvent));
+    // Every wait is as long as the others, so the first one asked for is also the first due.
+    yield* forkParked(
+      Queue.take(askAgainAt).pipe(
+        Effect.tap(({ atMs }) =>
+          Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
+            Effect.sleep(Math.max(0, atMs + Duration.toMillis(ASK_AGAIN_DELAY) - nowMs)),
+          ),
+        ),
+        Effect.flatMap(({ threadId, atMs }) => {
+          if (askingAgain.get(threadId) !== atMs) return Effect.void;
+          askingAgain.delete(threadId);
+          return worker.enqueue({ threadId, refresh: true, askAgain: true });
+        }),
+        Effect.forever,
+      ),
+    );
     yield* forkParked(
       Queue.take(linkedThreadReorders).pipe(
         Effect.andThen(pullRequests.notifyLinkedThreadsChanged),
