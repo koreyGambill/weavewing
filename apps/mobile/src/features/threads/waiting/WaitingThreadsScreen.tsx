@@ -8,15 +8,17 @@ import { useWaitingRowsBySnooze, WaitingThreadsList } from "./WaitingThreadsShee
 
 /**
  * The waiting threads as a page. A thread slides in on top of it, and Back or an answer leads to
- * the same place in the list again. Once nothing waits any more after one, the page leaves too.
+ * the same place in the list again. Once the last of what waited is answered, the page leaves too.
  */
 export function WaitingThreadsScreen() {
   const navigation = useNavigation();
   const openThreadAt = useOpenThreadAt();
   const focused = useIsFocused();
   const { awake } = useWaitingRowsBySnooze();
-  const [opened, setOpened] = useState(false);
-  const finished = opened && focused && !awake.some((row) => row.attention.total > 0);
+  const waits = awake.some((row) => row.attention.total > 0);
+  // Whether something waited when the user left for a thread; else its end is no reason to leave.
+  const [answering, setAnswering] = useState(false);
+  const finished = answering && focused && !waits;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the server empties the list, and the page then has nothing left to show
   useEffect(() => {
     if (finished) navigation.goBack();
@@ -26,7 +28,9 @@ export function WaitingThreadsScreen() {
       <AppBar title="Waiting on you" onBack={() => navigation.goBack()} />
       <WaitingThreadsList
         onOpenThread={(thread, ask) => {
-          setOpened(true);
+          // A second quick tap would lay another thread over the first.
+          if (!navigation.isFocused()) return;
+          setAnswering(waits);
           openThreadAt(thread, ask);
         }}
       />

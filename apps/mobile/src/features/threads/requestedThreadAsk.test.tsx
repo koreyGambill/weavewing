@@ -41,6 +41,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useDismissThenOpenThread, useOpenThreadAt } from "./useDismissThenOpenThread";
 import {
   clearRequestedThreadAsk,
+  leavesOnceAnswered,
   requestedApproval,
   requestThreadAsk,
   useRequestedThreadAsk,
@@ -111,6 +112,17 @@ it.each([true, false])("returns from questions only to the screen below (%s)", (
     act(() => clearRequestedThreadAsk());
     act(() => root.unmount());
   }
+});
+
+it("leaves an answered thread beside the list only for the page of waiting threads", () => {
+  const over = (...names: string[]) => ({
+    index: names.length - 1,
+    routes: names.map((name) => ({ name })),
+  });
+  expect(leavesOnceAnswered(over("Home", "Thread"), "screen", false)).toBe(true);
+  expect(leavesOnceAnswered(over("Home", "Thread"), "screen", true)).toBe(false);
+  expect(leavesOnceAnswered(over("Home", "WaitingThreads", "Thread"), "screen", true)).toBe(true);
+  expect(leavesOnceAnswered(over("Home", "WaitingThreads", "Thread"), null, true)).toBe(false);
 });
 
 it("shows the approval that was chosen, waits for it to load, and says when it is gone", () => {

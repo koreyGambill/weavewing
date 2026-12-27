@@ -66,7 +66,11 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => harness.focused,
-  useNavigation: () => ({ navigate: harness.navigate, goBack: harness.goBack }),
+  useNavigation: () => ({
+    navigate: harness.navigate,
+    goBack: harness.goBack,
+    isFocused: () => harness.focused,
+  }),
 }));
 vi.mock("../../layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: harness.split } }),
@@ -239,6 +243,39 @@ describe("a thread with open questions", () => {
       expect(harness.goBack).toHaveBeenCalledOnce();
     } finally {
       await act(async () => root.unmount());
+    }
+  });
+
+  it("opens one chat for two quick taps", async () => {
+    harness.rows = [asking("b", there), asking("c", elsewhere)];
+    harness.openThreadAt.mockImplementation(() => {
+      harness.focused = false;
+    });
+    const { container, unmount } = await render(<WaitingThreadsScreen />);
+    try {
+      await act(async () => {
+        rowButton(container, "Asks b")?.click();
+        rowButton(container, "Asks c")?.click();
+      });
+      expect(harness.openThreadAt).toHaveBeenCalledExactlyOnceWith(there, questionsAsk);
+    } finally {
+      harness.openThreadAt.mockReset();
+      await unmount();
+    }
+  });
+
+  it("stays when the user comes back from a chat that waited for nothing", async () => {
+    harness.rows = [
+      { ...asking("b", there, 0), flagged: 1 },
+      { ...asking("c", elsewhere, 0), flagged: 1 },
+    ];
+    const { container, unmount } = await render(<WaitingThreadsScreen />);
+    try {
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThreadAt).toHaveBeenCalledOnce();
+      expect(harness.goBack).not.toHaveBeenCalled();
+    } finally {
+      await unmount();
     }
   });
 

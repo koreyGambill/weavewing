@@ -75,6 +75,19 @@ export function useRequestReturn(thread: ScopedThreadRef | null) {
   };
 }
 
+/**
+ * Whether an answered thread leaves for the screen it was opened from. Beside the thread list it
+ * stays, unless the page of waiting threads lies below it, as after the window grew.
+ */
+export function leavesOnceAnswered(
+  state: { readonly index: number; readonly routes: ReadonlyArray<{ readonly name: string }> },
+  returnTo: "screen" | null,
+  usesSplitView: boolean,
+): boolean {
+  if (returnTo === null) return false;
+  return !usesSplitView || state.routes[state.index - 1]?.name === "WaitingThreads";
+}
+
 /** The ask this thread's screen was asked to open, until it is cleared. */
 export function useRequestedThreadAsk(threadKey: string | null): ThreadAskTarget | null {
   const requested = useAtomValue(requestedAtom);
