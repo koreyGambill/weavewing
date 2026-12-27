@@ -905,6 +905,23 @@ costs reports. It recorded one in 36 of 41 samples before and 31 of 42 after: 12
 the first batch, 24 of 29 against 24 of 30 in the second. That does not show a loss, and does not rule out
 a small one. Most misses looked for the case's made-up commit, did not find it and declined to report.
 
+On 2026-12-27 three cases joined, because two of 15 real headlines were reviews that found a fault and
+opened with "Nothing changes for you". `report-headline-fault-nobody-has-yet` is such a review. The
+controls are a review without a fault and a fault that shoppers already meet. The request now adds, after
+"If nothing changes for them, say that": "but a fault in what they don't have yet starts "If this ships,
+…"". All nine cases, 3 samples each; passed before → after:
+
+| Model       | Fault nobody has yet | Review without a fault | Fault already there | The six older cases |
+| ----------- | -------------------- | ---------------------- | ------------------- | ------------------- |
+| Haiku 5.5   | 0/3 → 3/3            | 3/3 → 3/3              | 3/3 → 2/3           | 12/18 → 16/18       |
+| Opus 5.6    | 3/3 → 3/3            | 3/3 → 3/3              | 3/3 → 3/3           | 18/18 → 18/18       |
+| GPT-6.2 Sol | 3/3 → 3/3            | 3/3 → 3/3              | 3/3 → 3/3           | 16/18 → 18/18       |
+
+Asking only that such a review "starts with what would go wrong" also fixed Haiku, but Sol then told the
+fault as if shoppers already had it, in 3 of 3 samples, and Opus in 1 of 3. Naming the words fixed that.
+Haiku's miss on the fault already there has a good first sentence and fails another check. No blind judge
+read these.
+
 ### Planned phases
 
 `setup.goalPlans` turns the Planned phases beta on, so Weave lists `weave_goal_plan`, and
