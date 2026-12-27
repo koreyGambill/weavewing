@@ -218,7 +218,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
-import { RestartHoldNotice, useNoticeShowsWholeQueue } from "./RestartHoldNotice";
+import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -613,7 +613,11 @@ function ThreadDetailBody(
   const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const restartHoldThreadRef =
     props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
-  const queuedCount = useNoticeShowsWholeQueue(restartHoldThreadRef, waitingCount)
+  const queuedCount = useNoticeReplacesQueueButton({
+    threadRef: restartHoldThreadRef,
+    queuedCount: waitingCount,
+    keyboardVisible: isKeyboardVisible,
+  })
     ? 0
     : waitingCount;
   const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(

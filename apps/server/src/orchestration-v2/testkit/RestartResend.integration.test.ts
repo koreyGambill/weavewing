@@ -17,6 +17,7 @@ import {
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,7 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
+import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
@@ -80,7 +82,14 @@ const setUp = Effect.gen(function* () {
   const database = SqlitePersistence.layerFromPath(`${stateDir}/state.sqlite`).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const server = (options: { readonly settings?: Settings; readonly worker?: boolean } = {}) => {
+  const server = (
+    options: {
+      readonly settings?: Settings;
+      readonly worker?: boolean;
+      /** Keeps the first turn open; done once it is. */
+      readonly heldTurn?: Deferred.Deferred<void>;
+    } = {},
+  ) => {
     const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
     const runtime = Layer.merge(
       ProviderReplayHarness.layerWithRegistry(
@@ -100,6 +109,15 @@ const setUp = Effect.gen(function* () {
             modelSelection: CLAUDE_MODEL_SELECTION,
             responseByRunOrdinal: {},
             capturedTurns: prompts,
+            ...(options.heldTurn === undefined
+              ? {}
+              : {
+                  holdFirstTurn: options.heldTurn,
+                  heldRunningToolCall: {
+                    id: TurnItemId.make("restart-resend:tool"),
+                    toolName: "x",
+                  },
+                }),
           }),
         ]),
         {
@@ -451,6 +469,160 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* settle;
           assert.deepEqual(yield* sent, ["Second", "First"]);
         }).pipe(Effect.provide(server({ worker: true })));
+      }),
+    ),
+  );
+
+  live(
+    "never steers a held message into the turn that Send now starts for another",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start } = yield* setUp;
+        const turnOpen = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          const targetRunId = (yield* read).runs[0]!.id;
+          // Too early to steer, so both wait for the first turn to open.
+          yield* send("Second", { dispatchMode: { type: "steer_active", targetRunId } });
+          yield* send("Third", { dispatchMode: { type: "steer_active", targetRunId } });
+        }).pipe(Effect.provide(server()));
+        const [first, second, third] = (yield* start()).runs;
+        assert.equal(second!.heldByRestart, "not-sent");
+        assert.equal(second!.steerWhenReadyRunId, first!.id);
+        yield* Effect.gen(function* () {
+          const events = yield* EventSink.EventSinkV2;
+          // Steers go in order, so once the released third one is in, the second had its turn.
+          const { heldByRestart: _, ...released } = third!;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make("restart-resend:release-third"),
+                type: "run.updated",
+                threadId,
+                runId: third!.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...released, queueHeld: false },
+              },
+            ],
+          });
+          const afterSequence = yield* events.latestSequence();
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-first"),
+            threadId,
+            runId: first!.id,
+          });
+          yield* events.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.id === third!.id &&
+                event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+          );
+          assert.deepEqual(
+            (yield* read).runs.find((run) => run.id === second!.id),
+            second,
+          );
+        }).pipe(Effect.provide(server({ worker: true, heldTurn: turnOpen })));
+      }),
+    ),
+  );
+
+  live(
+    "is neither removed nor sent by a device that has not seen its latest edit",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Old text");
+          yield* storeRunning({});
+        }).pipe(Effect.provide(server()));
+        const held = yield* start();
+        const runId = held.runs[0]!.id;
+        const seen = { threadId, runId, expectedMessageUpdatedAt: held.messages[0]!.updatedAt };
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("restart-resend:edit"),
+            threadId,
+            runId,
+            text: "New text",
+            byUser: true,
+          });
+          const edited = yield* read;
+          for (const type of ["queued-run.cancel", "queued-run.start"] as const) {
+            const refused = yield* dispatch({
+              type,
+              commandId: CommandId.make(`restart-resend:stale:${type}`),
+              ...seen,
+            }).pipe(
+              Effect.match({
+                onFailure: userFacingDispatchErrorMessage,
+                onSuccess: () => "accepted",
+              }),
+            );
+            assert.equal(
+              refused,
+              "This message was edited in the meantime. Check the new text, then try again.",
+            );
+          }
+          assert.deepEqual(yield* read, edited);
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-seen"),
+            ...seen,
+            expectedMessageUpdatedAt: edited.messages[0]!.updatedAt,
+          });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["New text"]);
+        }).pipe(Effect.provide(server({ worker: true })));
+      }),
+    ),
+  );
+
+  live(
+    "is not steered into a running turn by a device that has not seen its latest edit",
+    scoped(
+      Effect.gen(function* () {
+        const { server } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* send("Old text", { dispatchMode: { type: "queue_after_active" } });
+          const before = yield* read;
+          const [active, queued] = before.runs;
+          yield* dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("restart-resend:edit-queued"),
+            threadId,
+            runId: queued!.id,
+            text: "New text",
+            byUser: true,
+          });
+          const promote = (press: string, expectedMessageUpdatedAt: DateTime.Utc) =>
+            dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(`restart-resend:promote:${press}`),
+              threadId,
+              queuedRunId: queued!.id,
+              targetRunId: active!.id,
+              byUser: true,
+              expectedMessageUpdatedAt,
+            });
+          const updatedAt = (projection: typeof before) =>
+            projection.messages.find((message) => message.id === queued!.userMessageId)!.updatedAt;
+          assert.equal(
+            (yield* promote("stale", updatedAt(before)).pipe(Effect.exit))._tag,
+            "Failure",
+          );
+          assert.isUndefined((yield* read).runs[1]?.steerWhenReadyRunId);
+          yield* promote("seen", updatedAt(yield* read));
+          assert.equal((yield* read).runs[1]?.steerWhenReadyRunId, active!.id);
+        }).pipe(Effect.provide(server()));
       }),
     ),
   );

@@ -7,6 +7,11 @@ import { copySorted } from "@weave/shared/Array";
 import { resumeReleases } from "@weave/shared/queuedRunOrder";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./runtime.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
 
 type Projection = ThreadStructure;
@@ -70,6 +75,13 @@ export function takeBackBlockedReason(input: {
   return input.attachments.length > 0
     ? "A message with files can be sent, edited or removed, but not taken back."
     : input.composerBlockedReason;
+}
+
+/** What to tell the user when the server refused to send or remove a waiting message; else null. */
+export function queuedMessageFailure(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : "Try again.";
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {

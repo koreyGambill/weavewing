@@ -1,4 +1,7 @@
 import { EnvironmentId, ThreadId } from "@weave/contracts";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -8,7 +11,9 @@ type Children = { children?: ReactNode };
 const harness = vi.hoisted(() => ({
   workflow: null as unknown,
   draft: { text: "", attachments: [] as unknown[] },
-  calls: [] as unknown[],
+  calls: [] as Array<ReadonlyArray<unknown>>,
+  alerts: [] as unknown[],
+  failure: undefined as string | undefined,
   settled: undefined as Promise<void> | undefined,
 }));
 
@@ -27,6 +32,9 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: (title: string, message: string) => harness.alerts.push([title, message]),
+}));
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: { queueWorkflowAtom: () => "workflow" },
   threadEnvironment: { resumeThreadQueue: "send", cancelQueuedRun: "cancel" },
@@ -35,7 +43,9 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: string) => async (input: { input: unknown }) => {
     harness.calls.push([command, input.input]);
     await harness.settled;
-    return { _tag: "Success" };
+    return harness.failure === undefined
+      ? { _tag: "Success" }
+      : AsyncResult.failure(Cause.fail(new Error(harness.failure)));
   },
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
@@ -46,12 +56,13 @@ vi.mock("../../state/use-composer-drafts", () => ({
   },
 }));
 
-import { RestartHoldNotice, useNoticeShowsWholeQueue } from "./RestartHoldNotice";
+import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
 
 const threadId = ThreadId.make("thread:held");
 let container: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 
+const updatedAt = DateTime.makeUnsafe("2026-10-27T12:05:00.000Z");
 const held = (heldByRestart: string | undefined, attachments: unknown[] = []) => ({
   canSendNow: true,
   queuedRuns: [
@@ -59,7 +70,7 @@ const held = (heldByRestart: string | undefined, attachments: unknown[] = []) =>
       run: { id: "run:held", queueHeld: true, heldByRestart },
       text: "Fix the export",
       attachments,
-      message: { createdBy: "user" },
+      message: { createdBy: "user", updatedAt },
     },
   ],
 });
@@ -80,6 +91,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   harness.draft = { text: "", attachments: [] };
   harness.calls = [];
+  harness.alerts = [];
+  harness.failure = undefined;
   harness.settled = undefined;
   container = document.createElement("div");
   root = createRoot(container);
@@ -98,8 +111,8 @@ it("says why the message is held, and sends or takes it back", async () => {
   await act(async () => button("Send now").click());
   await act(async () => button("Take back").click());
   expect(harness.calls).toEqual([
-    ["send", { threadId, runId: "run:held" }],
-    ["cancel", { threadId, runId: "run:held" }],
+    ["send", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
+    ["cancel", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
     ["merge", "held", { text: "Fix the export", attachments: [] }],
   ]);
 });
@@ -129,21 +142,35 @@ it("keeps the message held while the composer holds a draft, and says so", async
 });
 
 it.each([
-  ["the held message is the only one waiting", held("not-sent"), 1, "no button"],
-  ["others wait too", held("not-sent"), 2, "button"],
-  ["only the queue can edit or remove it", held("not-sent", [{ type: "file" }]), 1, "button"],
-  ["Stop holds the message, so no notice shows it", held(undefined), 1, "button"],
-])("tells the queue button what to do when %s", async (_name, workflow, queuedCount, expected) => {
+  ["the keyboard leaves no room beside the only waiting message", held("not-sent"), 1, true, false],
+  ["the keyboard is closed", held("not-sent"), 1, false, true],
+  ["others wait too", held("not-sent"), 2, true, true],
+  ["Stop holds the message, so no notice shows it", held(undefined), 1, true, true],
+])("decides on the queue button when %s", async (_name, workflow, queuedCount, open, shown) => {
   harness.workflow = workflow;
   function Probe() {
-    const covered = useNoticeShowsWholeQueue(
-      { environmentId: EnvironmentId.make("environment:held"), threadId },
+    const replaced = useNoticeReplacesQueueButton({
+      threadRef: { environmentId: EnvironmentId.make("environment:held"), threadId },
       queuedCount,
-    );
-    return covered ? "no button" : "button";
+      keyboardVisible: open,
+    });
+    return replaced ? "notice only" : "button too";
   }
   await act(async () => root.render(<Probe />));
-  expect(container.textContent).toBe(expected);
+  expect(container.textContent).toBe(shown ? "button too" : "notice only");
+});
+
+it("leaves the composer alone and says why when the message was edited elsewhere", async () => {
+  harness.workflow = held("not-sent");
+  harness.failure = "This message was edited in the meantime.";
+  await render();
+  await act(async () => button("Take back").click());
+  await act(async () => button("Send now").click());
+  expect(harness.calls.map(([command]) => command)).toEqual(["cancel", "send"]);
+  expect(harness.alerts).toEqual([
+    ["Message not taken back", harness.failure],
+    ["Message not sent", harness.failure],
+  ]);
 });
 
 it("stays away for a message that Stop holds", async () => {
