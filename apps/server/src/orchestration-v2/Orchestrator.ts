@@ -10032,8 +10032,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (run) =>
               run.status === "queued" &&
               run.queueHeld === true &&
-              // Only the user may let out what a restart holds; an agent or a schedule may not.
-              (sentByUserFromClient || run.heldByRestart === undefined),
+              // What a restart holds may have arrived already, so it waits for its own button.
+              run.heldByRestart === undefined,
           )
         : [];
     const releasedAt = yield* DateTime.now;
@@ -10243,7 +10243,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
       const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
+        (candidate) =>
+          candidate.status === "queued" &&
+          candidate.queueHeld === true &&
+          // Such a hold is about its own message, so later ones pass it.
+          candidate.heldByRestart === undefined,
       );
       // Buffered wakes need a Weave run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.

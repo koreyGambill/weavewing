@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
+import * as EffectOutbox from "../EffectOutbox.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -48,6 +49,26 @@ const attachment = {
   sizeBytes: 1,
 };
 type Settings = NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>;
+
+const settled = Effect.fnUntraced(function* (
+  type: EffectOutbox.OrchestrationEffectRequestV2["type"],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const open = yield* sql<{ readonly effect_id: string }>`
+    SELECT effect_id FROM orchestration_v2_effect_outbox
+    WHERE effect_type = ${type} AND status IN ('pending', 'running')`;
+  for (const { effect_id } of open) yield* outbox.awaitSettled(effect_id);
+});
+
+/** The thread also looks idle until a continuation starts and while a checkpoint is handled. */
+const settle = Effect.gen(function* () {
+  yield* settled("provider-runtime.continue");
+  yield* settled("provider-thread.rollback");
+  yield* waitForIdle(threadId);
+  yield* settled("checkpoint.capture");
+  yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+});
 
 /** Servers that run one after another on one database file and share a record of provider prompts. */
 const setUp = Effect.gen(function* () {
@@ -99,13 +120,16 @@ const setUp = Effect.gen(function* () {
       recovery.reconcile(trigger),
     );
   /** Starts a server after the last one ended, and waits until nothing moves by itself. */
-  const start = (settings?: Settings) =>
-    Effect.gen(function* () {
-      yield* recover("startup");
-      yield* waitForIdle(threadId);
-      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      return yield* read;
-    }).pipe(Effect.provide(server({ worker: true, ...(settings ? { settings } : {}) })));
+  const start = (settings?: Settings) => {
+    const options = settings === undefined ? {} : { settings };
+    // As at a real start, recovery ends before the worker takes anything.
+    return recover("startup").pipe(
+      Effect.provide(server(options)),
+      Effect.andThen(
+        settle.pipe(Effect.andThen(read), Effect.provide(server({ worker: true, ...options }))),
+      ),
+    );
+  };
   return {
     server,
     recover,
@@ -372,8 +396,7 @@ describe("a user's message that a restart kept from the agent", () => {
             });
           yield* press(1);
           assert.equal((yield* press(2).pipe(Effect.exit))._tag, "Failure");
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
         }).pipe(Effect.provide(server({ worker: true })));
         assert.deepEqual(yield* sent, ["First"]);
         assert.deepInclude((yield* start()).runs[1], {
@@ -606,10 +629,6 @@ describe("a user's message that a restart kept from the agent", () => {
     scoped(
       Effect.gen(function* () {
         const { server, start, sent } = yield* setUp;
-        const settle = Effect.gen(function* () {
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-        });
         yield* create.pipe(
           Effect.andThen(send("First")),
           Effect.andThen(settle),
@@ -654,7 +673,7 @@ describe("a user's message that a restart kept from the agent", () => {
             scopeId: before.scopeId,
             restoreFiles: false,
           });
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
           const rewound = yield* read;
           assert.isNull(rewound.thread.rollbackFailure ?? null);
           assert.deepEqual(
@@ -685,8 +704,7 @@ describe("a user's message that a restart kept from the agent", () => {
         yield* Effect.gen(function* () {
           yield* create;
           yield* send("First");
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
           // A stopping server interrupts the turn, after which ordinary sends release the queue.
           const last = (yield* read).runs[0]!;
           yield* (yield* EventSink.EventSinkV2).write({
@@ -712,6 +730,50 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* waitForIdle(threadId);
         }).pipe(Effect.provide(server({ worker: true })));
         assert.deepEqual(yield* sent, ["First", "Report"]);
+      }),
+    ),
+  );
+
+  live(
+    "stays held when the user writes another message, and goes out once on its own button",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({});
+        }).pipe(Effect.provide(server()));
+        const waiting = (yield* start()).runs[0]!;
+        yield* Effect.gen(function* () {
+          yield* send("Second");
+          // One sent while that turn runs follows it, also past the held message.
+          yield* send("Third", { dispatchMode: { type: "queue_after_active" } });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["Second", "Third"]);
+          const { runs } = yield* read;
+          assert.deepInclude(
+            runs.find((run) => run.id === waiting.id),
+            { status: "queued", queueHeld: true, heldByRestart: "maybe-received" },
+          );
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-old"),
+            threadId,
+            runId: waiting.id,
+          });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["Second", "Third", "First"]);
+          const { visibleTurnItems } = yield* read;
+          assert.deepEqual(
+            visibleTurnItems.flatMap(({ item }) =>
+              item.type === "user_message" ? [item.text] : [],
+            ),
+            ["Second", "Third", "First"],
+          );
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* start();
+        assert.lengthOf(yield* sent, 3);
       }),
     ),
   );
