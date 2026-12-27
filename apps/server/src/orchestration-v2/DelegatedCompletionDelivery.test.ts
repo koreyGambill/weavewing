@@ -9090,6 +9090,8 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     "stopped",
     "never delivered",
     "without a provider thread",
+    "original task, never delivered",
+    "original task, without a provider thread",
   ] as const)(
     "a child whose wake the restart cut reports what the next wake brings (%s)",
     (nextWake) =>
@@ -9098,7 +9100,9 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
-        const key = `restart-cut-wake-${nextWake.replaceAll(" ", "-")}`;
+        const isOriginal = nextWake.startsWith("original");
+        const noProviderThread = nextWake.endsWith("without a provider thread");
+        const key = `restart-cut-wake-${nextWake.replaceAll(/\W+/g, "-")}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -9128,6 +9132,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const wakeId = MessageId.make(`message:${key}-wake`);
         const wakeRunId = RunId.make(`run:${key}-child:2`);
         const followUpId = NodeId.make(`node:${key}-follow-up`);
+        const taskId = isOriginal ? child.taskId : followUpId;
         const { subagents, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
           "subagents",
           "providerThreads",
@@ -9140,7 +9145,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const original = subagents.find((row) => row.id === child.taskId)!;
         const inTask = (event: ReturnType<typeof runEvent>) => ({
           ...event,
-          payload: { ...event.payload, delegatedTaskId: followUpId },
+          payload: isOriginal ? event.payload : { ...event.payload, delegatedTaskId: followUpId },
         });
         const message = {
           threadId: childThreadId,
@@ -9168,7 +9173,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         yield* eventSink.write({
           commandId: reconcileCommandId(`${key}-wake`),
           events: [
-            ...(nextWake === "without a provider thread"
+            ...(noProviderThread
               ? []
               : [
                   {
@@ -9183,32 +9188,36 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
                 ]),
             { ...firstRun, id: EventId.make(`event:${key}-first-run`) },
             // The first task has reported; the wake belongs to the message sent after it.
-            {
-              id: EventId.make(`event:${key}-original`),
-              type: "subagent.updated",
-              threadId,
-              nodeId: original.id,
-              occurredAt: now,
-              payload: {
-                ...original,
-                status: "completed",
-                result: "The review is running.",
-                completedAt: now,
-                completionDelivery: { state: "delivered", observedByRunId: null },
-              },
-            },
-            {
-              id: EventId.make(`event:${key}-follow-up`),
-              type: "subagent.updated",
-              threadId,
-              nodeId: followUpId,
-              occurredAt: now,
-              payload: {
-                ...original,
-                id: followUpId,
-                completionDelivery: { state: "pending", observedByRunId: null },
-              },
-            },
+            ...(isOriginal
+              ? []
+              : [
+                  {
+                    id: EventId.make(`event:${key}-original`),
+                    type: "subagent.updated" as const,
+                    threadId,
+                    nodeId: original.id,
+                    occurredAt: now,
+                    payload: {
+                      ...original,
+                      status: "completed" as const,
+                      result: "The review is running.",
+                      completedAt: now,
+                      completionDelivery: { state: "delivered" as const, observedByRunId: null },
+                    },
+                  },
+                  {
+                    id: EventId.make(`event:${key}-follow-up`),
+                    type: "subagent.updated" as const,
+                    threadId,
+                    nodeId: followUpId,
+                    occurredAt: now,
+                    payload: {
+                      ...original,
+                      id: followUpId,
+                      completionDelivery: { state: "pending" as const, observedByRunId: null },
+                    },
+                  },
+                ]),
             {
               id: EventId.make(`event:${key}-review`),
               type: "subagent.updated",
@@ -9261,20 +9270,18 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
 
         const taskOf = orchestrator
           .getThreadRecords(threadId, ["subagents"])
-          .pipe(Effect.map((rows) => rows.subagents.find((row) => row.id === followUpId)));
-        const waits = nextWake === "delivered again" || nextWake === "never delivered";
+          .pipe(Effect.map((rows) => rows.subagents.find((row) => row.id === taskId)));
+        const waits = nextWake !== "stopped" && !noProviderThread;
         // The first pass settles before it reserves the next wake, the second one after.
         for (let pass = 0; pass < 2; pass += 1) {
           yield* orchestrator.recoverDelegatedTasks;
           const task = yield* taskOf;
-          const pending = yield* orchestrator.delegatedTaskResultPending(childThreadId, followUpId);
-          assert.deepEqual(
-            [task?.status, pending],
-            waits ? ["running", true] : ["cancelled", false],
-          );
+          const pending = yield* orchestrator.delegatedTaskResultPending(childThreadId, taskId);
+          assert.equal(task?.status, waits ? "running" : "cancelled");
+          if (!isOriginal) assert.equal(pending, waits);
         }
         if (!waits) return;
-        if (nextWake === "never delivered") {
+        if (nextWake.endsWith("never delivered")) {
           yield* orchestrator.recoverDelegatedTask(childThreadId, { wakeOffered: true });
           assert.equal((yield* taskOf)?.status, "cancelled");
           return;
@@ -9339,7 +9346,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           Stream.filter(
             ({ event }) =>
               event.type === "subagent.updated" &&
-              event.payload.id === followUpId &&
+              event.payload.id === taskId &&
               event.payload.result !== null,
           ),
           Stream.take(1),

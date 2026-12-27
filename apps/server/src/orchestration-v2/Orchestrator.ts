@@ -265,6 +265,7 @@ import {
   unawaitedJobsNote,
   withExecutedModelNote,
   delegatedTaskProgress,
+  subagentHoldsCompletion,
   subagentThreadTitle,
 } from "@weave/provider-core/server/subagentProjection";
 import {
@@ -18534,6 +18535,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const progress = delegatedTaskProgress(childControls);
+    // A wake the restart cut leaves reports that hold the task until the next wake. One that was
+    // tried in vain, or has no provider thread to go to, must not hold it for ever.
+    const wakeFailed =
+      progress.state === "waiting_for_children" &&
+      progress.resultRun?.status === "cancelled" &&
+      !childControls.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) &&
+      (options?.wakeOffered === true ||
+        !childControls.subagents.some(
+          (task) =>
+            subagentHoldsCompletion(task) &&
+            childControls.runs.some(
+              (run) =>
+                run.id === task.runId &&
+                childControls.providerThreads.some(({ id }) => id === run.providerThreadId),
+            ),
+        ));
     // Each task of this child names it, so the parent's other tasks stay unread.
     const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
       subagentChildThreadIds: [childThreadId],
@@ -18559,7 +18576,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
-          (cancelled ? progress.state === "working" : progress.state !== "result_available")) ||
+          (cancelled
+            ? progress.state === "working"
+            : progress.state !== "result_available" && !wakeFailed)) ||
         (task.result !== null &&
           contextTransfers.some(
             (transfer) =>
