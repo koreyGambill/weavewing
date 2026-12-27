@@ -5990,6 +5990,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const javascriptTrimWhitespace =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
+    /** The condition of migration 157's index. Changing either one alone makes this query fail. */
+    const STARTS_WITH_SLASH = sql.literal(`role = 'user' AND CASE WHEN json_valid(payload_json)
+      THEN substr(ltrim(json_extract(payload_json, '$.text'), char(${Array.from(
+        javascriptTrimWhitespace,
+        (character) => character.charCodeAt(0),
+      )
+        .toSorted((left, right) => left - right)
+        .join(", ")})), 1, 1) = '/'
+      ELSE 0 END`);
+
     // A fork inherits its source's history before it has messages of its own, unless its portable
     // handoff names none of that history that can still be read.
     const inheritsForkConversation = Effect.fn("ProjectionStore.inheritsForkConversation")(
@@ -6103,12 +6113,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...(unsentSource?.inputMessageIds ?? []),
             ];
             const messages = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_messages
-              WHERE thread_id = ${threadId} AND (
-                message_id IN ${sql.in(messageIds)}
-                OR (role = 'user' AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) = '/compact')
-                -- Earlier /goal turns defer context too; parseGoalCommand narrows this prefix match.
-                OR (role = 'user' AND trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) GLOB '/goal*')
+              SELECT payload_json FROM orchestration_v2_projection_messages WHERE rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_messages
+                WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_messages
+                  INDEXED BY orchestration_v2_projection_messages_slash_idx
+                WHERE thread_id = ${threadId} AND ${STARTS_WITH_SLASH}
+                  AND (lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) = '/compact'
+                    -- Earlier /goal turns defer context too; parseGoalCommand narrows this prefix match.
+                    OR trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) GLOB '/goal*')
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
             const conversation = yield* sql<{ present: number }>`
