@@ -176,9 +176,15 @@ a 95th percentile about 160.
 - A file holds the names in `apps/server/src/observability/ActionTimes.ts`, counts per length of time, the
   app's version and commit, and the average load of the computer. It holds nothing else from a span, and
   no export reads it.
-- The times come from spans that are recorded anyway. Only "Click to painted" includes the browser, and
-  cancelled or failed requests are left out. With `WEAVE_TRACE_MIN_LEVEL` above `Info` there is nothing to
-  count.
+- The times come from spans that are recorded anyway. Most cover the server alone, and cancelled or failed
+  requests are left out. With `WEAVE_TRACE_MIN_LEVEL` above `Info` the server's own spans are not
+  recorded, so only the page's are counted.
+- "Only slow ones" are the [slow inputs and long frames](#slow-inputs-and-long-frames) of the page. Quick
+  ones are never reported, so the script shows their number and does not compare their times. A zero can
+  also mean that the older version did not count them yet.
+- The page reports to the server it was loaded from, and the file is on that server's computer. A desktop
+  app reports to its own local server, also while it shows a thread of another one, so look in the desktop
+  app's own `action-times/`. With the local server turned off, and on the hosted site, nothing is reported.
 - The server writes every 10 minutes and when it stops, so a crash loses at most the last 10 minutes.
   Days are in UTC. Files older than 90 days are removed, and a day keeps the last 10 versions.
 
