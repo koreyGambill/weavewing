@@ -37,8 +37,8 @@ describe("settleListScroll", () => {
 });
 
 describe("startTimelinePositionRestore", () => {
-  /** A list that guessed the remembered row at 3000 and holds every later request back. */
-  function restoreInHoldingList() {
+  /** A list that guessed the remembered row at 3000 and holds requests back, the first if asked. */
+  function restoreInHoldingList({ holdsFirstJump = false } = {}) {
     vi.useFakeTimers();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
       setTimeout(() => callback(0), 16),
@@ -71,6 +71,18 @@ describe("startTimelinePositionRestore", () => {
       held = undefined;
       request?.land();
     };
+    const request = (offset: number, holds: boolean) =>
+      new Promise<void>((resolve) => {
+        held?.drop();
+        held = {
+          land: () => {
+            element.scrollTop = offset;
+            resolve();
+          },
+          drop: resolve,
+        };
+        if (!holds) release();
+      });
     const list = {
       getScrollableNode: () => element,
       getState: () => ({
@@ -80,22 +92,11 @@ describe("startTimelinePositionRestore", () => {
           getBoundingClientRect: () => ({ top: fake.rowTop - element.scrollTop }),
         }),
       }),
-      scrollToIndex: async () => {
-        element.scrollTop = 3_000;
+      scrollToIndex: () => request(3_000, holdsFirstJump),
+      scrollToOffset: ({ offset }: { offset: number }) => {
+        fake.requests.push(offset);
+        return request(offset, fake.holding);
       },
-      scrollToOffset: ({ offset }: { offset: number }) =>
-        new Promise<void>((resolve) => {
-          fake.requests.push(offset);
-          held?.drop();
-          held = {
-            land: () => {
-              element.scrollTop = offset;
-              resolve();
-            },
-            drop: resolve,
-          };
-          if (!fake.holding) release();
-        }),
       cancelScroll: () => {
         held?.drop();
         held = undefined;
@@ -167,17 +168,19 @@ describe("startTimelinePositionRestore", () => {
     expect(restore.fake.requests).toEqual([5_000, 6_000]);
   });
 
-  it.each(["the reader moves", "another thread shows"])(
-    "drops a correction the list held back once %s",
-    async (reason) => {
-      using restore = restoreInHoldingList();
-      restore.measure(5_000);
-      if (reason === "the reader moves") restore.navigate();
-      else restore.cleanUp();
-      restore.element.scrollTop = 1_200;
-      restore.release();
-      await vi.advanceTimersByTimeAsync(200);
-      expect(restore.element.scrollTop).toBe(1_200);
-    },
-  );
+  it.each([
+    { what: "its first jump", when: "the reader moves" },
+    { what: "its first jump", when: "another thread shows" },
+    { what: "a correction", when: "the reader moves" },
+    { what: "a correction", when: "another thread shows" },
+  ])("drops $what the list held back once $when", async ({ what, when }) => {
+    using restore = restoreInHoldingList({ holdsFirstJump: what === "its first jump" });
+    if (what === "a correction") restore.measure(5_000);
+    if (when === "the reader moves") restore.navigate();
+    else restore.cleanUp();
+    restore.element.scrollTop = 1_200;
+    restore.release();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(restore.element.scrollTop).toBe(1_200);
+  });
 });

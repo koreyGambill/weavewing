@@ -51,7 +51,7 @@ const LANDINGS_MAX = 10;
  * shown, and the list builds no rows for a place it only passes through.
  */
 function landBeforePaint(
-  list: Pick<LegendListRef, "scrollToOffset" | "cancelScroll">,
+  list: Pick<LegendListRef, "scrollToOffset">,
   element: HTMLElement,
   target: (element: HTMLElement) => number | undefined,
 ): { readonly latest: () => Promise<void> | undefined; readonly stop: () => void } {
@@ -87,8 +87,6 @@ function landBeforePaint(
     stop: () => {
       landings = LANDINGS_MAX;
       unobserve?.();
-      if (queuedOffset !== undefined) list.cancelScroll();
-      queuedOffset = undefined;
     },
   };
 }
@@ -167,9 +165,7 @@ export function startTimelinePositionRestore({
   };
   const unsubscribe = viewport.subscribe(() => {
     if (cancelled) return;
-    stop();
-    // A new request could be held back too, and land after the reader has moved on.
-    list.cancelScroll();
+    abandon();
     onPositioned(listIdentityKey);
   });
   const finish = () => {
@@ -191,6 +187,13 @@ export function startTimelinePositionRestore({
         ? undefined
         : list.scrollToEnd({ animated: false });
   const settlesAtEnd = position?.atEnd !== false && scrolling !== undefined;
+  // The list can hold a request back, and would carry it out after the reader has moved on or
+  // another thread shows. Without a request of this restore, the list's own opening scroll goes on.
+  function abandon() {
+    if (cancelled) return;
+    stop();
+    if (scrolling !== undefined) list.cancelScroll();
+  }
   void Promise.resolve(scrolling).then(async () => {
     if (cancelled) return;
     if (settlesAtEnd) {
@@ -207,5 +210,5 @@ export function startTimelinePositionRestore({
     }
     if (!cancelled) finish();
   });
-  return stop;
+  return abandon;
 }
