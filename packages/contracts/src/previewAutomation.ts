@@ -808,9 +808,13 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
     ...PreviewAutomationOptionalRemoteDiagnosticFields,
     pendingStages: Schema.optional(PreviewAutomationTimeoutDetail.fields.pendingStages),
     reason: Schema.optional(Schema.String),
+    scriptStopSent: Schema.optional(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
+    if (this.scriptStopSent === true) {
+      return `The script was stopped after ${this.timeoutMs / 1_000} seconds. The page's own code may have stopped too, so what it shows may be wrong; reload before judging the page.`;
+    }
     const summary = `Preview automation ${this.operation} timed out after ${this.timeoutMs}ms.`;
     const stages = this.pendingStages?.length
       ? ` Waiting for: ${this.pendingStages.join(", ")}.`
