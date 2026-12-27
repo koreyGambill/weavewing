@@ -89,8 +89,8 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
 
   /**
    * Takes an idle session of the owner, or reserves a slot and starts one; at the pool's size,
-   * the least recently used idle session of another owner makes room. With `unlessPresent`, an
-   * owner that already has any slot gets null instead, which keeps concurrent warm-ups to one.
+   * the least recently used idle session of another owner makes room, one at a time per owner. With
+   * `unlessPresent`, an owner that already has any slot gets null instead, which keeps concurrent warm-ups to one.
    */
   const acquire = Effect.fn("CommentAnswerPool.acquire")(function* (
     ownerThreadId: ThreadId,
@@ -113,6 +113,9 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
             idle.busy = true;
             return { kind: "use", slot: idle };
           }
+          // One replacement is on its way to this owner, and its session serves this request too.
+          if (promised || (all.length >= size && own.some((slot) => slot.session === null)))
+            return { kind: "wait" };
           if (all.length >= size) {
             const evict = all
               .filter((slot) => slot.session !== null && !slot.busy)

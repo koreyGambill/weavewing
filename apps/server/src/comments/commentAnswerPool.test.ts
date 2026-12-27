@@ -173,6 +173,45 @@ it.effect("replaces one session for a new owner, however many ask for it at once
   }),
 );
 
+it.effect.each(["the old session ends", "the new session starts"] as const)(
+  "lets an answer wait for a warm-up's replacement while %s",
+  (moment) =>
+    Effect.gen(function* () {
+      const retireGate = yield* Deferred.make<void>();
+      const startGate = yield* Deferred.make<void>();
+      const starting = yield* Deferred.make<void>();
+      const retired: Array<string> = [];
+      const pool = yield* makeCommentAnswerPool({
+        size: Effect.succeed(2),
+        waitTimeout: "30 seconds",
+        create: (ownerThreadId) =>
+          ownerThreadId === owner(3)
+            ? Deferred.succeed(starting, undefined).pipe(
+                Effect.andThen(Deferred.await(startGate)),
+                Effect.as(ownerThreadId),
+              )
+            : Effect.succeed(ownerThreadId),
+        retire: (session) =>
+          Effect.sync(() => retired.push(session)).pipe(Effect.andThen(Deferred.await(retireGate))),
+      });
+      for (const n of [1, 2])
+        yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+      const warmUp = yield* Effect.forkChild(pool.acquire(owner(3), { unlessPresent: true }));
+      yield* Effect.yieldNow;
+      if (moment === "the new session starts") {
+        yield* Deferred.succeed(retireGate, undefined);
+        yield* Deferred.await(starting);
+      }
+      const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(retireGate, undefined);
+      yield* Deferred.succeed(startGate, undefined);
+      yield* pool.release((yield* Fiber.join(warmUp))!, { retire: false });
+      assert.equal((yield* Fiber.join(answer))?.ownerThreadId, owner(3));
+      assert.deepEqual(retired, [owner(1)]);
+    }),
+);
+
 it.effect("gives the place back when the replacing request goes away or cannot start", () =>
   Effect.gen(function* () {
     const retiring = yield* Deferred.make<void>();

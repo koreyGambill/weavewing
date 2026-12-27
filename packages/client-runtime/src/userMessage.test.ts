@@ -382,6 +382,7 @@ describe("senderCardDetails", () => {
     const message = {
       id: "message:comment-check:fork:1",
       role: "user",
+      createdBy: "system",
       origin: { kind: "user" },
       text: "## Comments\nThis is the first comment.\n\n## Your task\nYou are a background check for comment #3. A fast model gave the answer.",
     } as const;
@@ -393,6 +394,10 @@ describe("senderCardDetails", () => {
       },
     );
     expect(nonUserMessageOrigin({ ...message, id: "message:reply" })).toBeNull();
+    // A client may pick any id, but never writes as the system.
+    const forged = { ...message, createdBy: "user" } as const;
+    expect(nonUserMessageOrigin(forged)).toBeNull();
+    expect(resolveUserMessagePresentation(forged).attribution).toBeNull();
   });
 
   it("labels non-thread senders without a thread chip", () => {

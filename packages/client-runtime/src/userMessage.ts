@@ -63,8 +63,12 @@ export function resolveUserMessageFileCards(message: {
 }
 
 /** The prompt of a comment's background check. It is stored as the user's, who never wrote it. */
-const isCommentCheck = (message: { readonly id?: string }) =>
-  message.id?.startsWith(COMMENT_CHECK_MESSAGE_PREFIX) === true;
+const isCommentCheck = (message: {
+  readonly id?: string;
+  readonly createdBy?: OrchestrationV2Actor;
+}) =>
+  // The server never lets a client write as the system, but a client may pick any id.
+  message.createdBy === "system" && message.id?.startsWith(COMMENT_CHECK_MESSAGE_PREFIX) === true;
 
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
