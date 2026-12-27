@@ -11,7 +11,7 @@ import { ownTurnUsage, readOwnTurnUsage } from "./sessionUsage.ts";
 import { readThreadCost } from "./threadCost.ts";
 import * as UsageService from "./UsageService.ts";
 
-type Turn = readonly [input: number, output: number, costUsd: number, more?: object];
+type Turn = readonly [input: number, output: number, costUsd: number, more?: object | undefined];
 
 const usage = (
   [inputTokens, outputTokens, reportedCostUsd, more]: Turn,
