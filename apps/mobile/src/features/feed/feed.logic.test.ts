@@ -1,4 +1,4 @@
-import { Channel, type ChannelPost } from "@weave/contracts";
+import { Channel, EnvironmentId, type ChannelPost } from "@weave/contracts";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
@@ -7,6 +7,7 @@ import {
   feedFilterOptions,
   isMissingChannelSubscription,
   postMatchesFeedFilter,
+  rememberFeedAttention,
 } from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
@@ -138,5 +139,31 @@ describe("feedFilterOptions", () => {
       "unacknowledged",
       "flagged",
     ]);
+  });
+});
+
+describe("remembered Feed counts", () => {
+  const environmentId = EnvironmentId.make("acme");
+  const attention = { urgent: 1, important: 0, unread: 2 };
+  const known = rememberFeedAttention(new Map(), [{ environmentId, attention }]);
+
+  it("keeps an offline or loading computer's counts until it sends new ones", () => {
+    const offline = rememberFeedAttention(known, [{ environmentId, attention: null }]);
+    expect(offline).toBe(known);
+    const cleared = { urgent: 0, important: 0, unread: 0 };
+    expect(rememberFeedAttention(offline, [{ environmentId, attention: cleared }])).toEqual(
+      new Map([[environmentId, cleared]]),
+    );
+  });
+
+  it("forgets a computer that is gone and invents nothing for one never read", () => {
+    expect(rememberFeedAttention(known, []).size).toBe(0);
+    expect(rememberFeedAttention(new Map(), [{ environmentId, attention: null }]).size).toBe(0);
+  });
+
+  it("returns the same map while the counts are equal", () => {
+    expect(rememberFeedAttention(known, [{ environmentId, attention: { ...attention } }])).toBe(
+      known,
+    );
   });
 });
