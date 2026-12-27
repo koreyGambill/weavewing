@@ -42,15 +42,19 @@ it("shows only unread counts for unmuted ordinary channels", () => {
 });
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
-  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0 }, false)).toBe("Feed");
-  expect(feedBellLabel({ urgent: 0, important: 2, unread: 1 }, false)).toBe(
+  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false)).toBe(
+    "Feed",
+  );
+  expect(feedBellLabel({ urgent: 0, important: 2, unread: 1, legacyUnread: 0 }, false)).toBe(
     "Feed, 2 important to acknowledge, 1 unread",
   );
 });
 
 it("says a failing stream could not load instead of implying nothing is waiting", () => {
-  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0 }, true)).toBe("Feed, could not load");
-  expect(feedBellLabel({ urgent: 1, important: 0, unread: 0 }, true)).toBe(
+  expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, true)).toBe(
+    "Feed, could not load",
+  );
+  expect(feedBellLabel({ urgent: 1, important: 0, unread: 0, legacyUnread: 0 }, true)).toBe(
     "Feed, 1 urgent to acknowledge",
   );
 });
@@ -58,7 +62,7 @@ it("says a failing stream could not load instead of implying nothing is waiting"
 const offlineFeed = (urgent: number, important: number, unread: number) => ({
   environmentId: EnvironmentId.make("acme"),
   label: "acme",
-  lastKnown: { urgent, important, unread },
+  lastKnown: { urgent, important, unread, legacyUnread: 0 },
 });
 
 it("says that an offline computer's counts are the last known ones", () => {
@@ -67,7 +71,9 @@ it("says that an offline computer's counts are the last known ones", () => {
     "Feed, 1 urgent to acknowledge, last known counts from acme, offline now",
   );
   expect(
-    feedBellLabel({ urgent: 0, important: 0, unread: 0 }, false, [{ ...one, lastKnown: null }]),
+    feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false, [
+      { ...one, lastKnown: null },
+    ]),
   ).toBe("Feed, can't reach acme");
 });
 

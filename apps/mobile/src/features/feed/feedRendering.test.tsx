@@ -732,7 +732,7 @@ it("names an unreachable computer instead of asking to connect one", () => {
         {
           environmentId: EnvironmentId.make("acme"),
           label: "acme",
-          lastKnown: { urgent: 1, important: 0, unread: 0 },
+          lastKnown: { urgent: 1, important: 0, unread: 0, legacyUnread: 0 },
         },
       ]}
       onClose={() => {}}

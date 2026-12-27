@@ -22,7 +22,12 @@ export function feedAttention(channels: Iterable<Channel>) {
   return { urgent, important, unread };
 }
 
-export type FeedAttention = ReturnType<typeof feedAttention>;
+/** What a computer's Feed asks for; an older server has only `legacyUnread`. */
+export type FeedAttention = ReturnType<typeof feedAttention> & { readonly legacyUnread: number };
+
+/** The button's number: what must be acknowledged or else what is unread, and older servers' alerts. */
+export const feedCount = ({ urgent, important, unread, legacyUnread }: FeedAttention) =>
+  (urgent + important || unread) + legacyUnread;
 
 /** An enabled computer the app cannot reach, with what its Feed last asked for if that is known. */
 export interface OfflineFeed {
@@ -49,19 +54,25 @@ export function rememberFeedAttention(
   }
   const unchanged =
     next.size === previous.size &&
-    [...next].every(([environmentId, { urgent, important, unread }]) => {
+    [...next].every(([environmentId, { urgent, important, unread, legacyUnread }]) => {
       const known = previous.get(environmentId);
-      return known?.urgent === urgent && known.important === important && known.unread === unread;
+      return (
+        known?.urgent === urgent &&
+        known.important === important &&
+        known.unread === unread &&
+        known.legacyUnread === legacyUnread
+      );
     });
   return unchanged ? previous : next;
 }
 
 export function sumFeedAttention(counts: Iterable<FeedAttention>): FeedAttention {
-  const total = { urgent: 0, important: 0, unread: 0 };
-  for (const { urgent, important, unread } of counts) {
+  const total = { urgent: 0, important: 0, unread: 0, legacyUnread: 0 };
+  for (const { urgent, important, unread, legacyUnread } of counts) {
     total.urgent += urgent;
     total.important += important;
     total.unread += unread;
+    total.legacyUnread += legacyUnread;
   }
   return total;
 }

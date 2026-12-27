@@ -10,6 +10,7 @@ import { inboxBadgeText, inboxSignal, type InboxThreadTarget } from "./inbox.log
 import { FeedSheet } from "../feed/FeedSheet";
 import {
   feedAttention,
+  feedCount,
   rememberFeedAttention,
   sumFeedAttention,
   type FeedAttention,
@@ -18,19 +19,20 @@ import { feedBellLabel } from "../feed/feedLabels";
 import { InboxSheet } from "./InboxSheet";
 import { useInboxEnvironments } from "./useInboxEnvironments";
 
-const feedCount = ({ urgent, important, unread }: FeedAttention) => urgent + important || unread;
-
 /** What one connected computer's Feed asks for, or null until it has loaded. */
 function environmentAttention(
   environment: ReturnType<typeof useInboxEnvironments>[number],
 ): FeedAttention | null {
   if (environment.legacy) {
     const { unread, loading } = inboxSignal([environment]);
-    return loading ? null : { urgent: 0, important: 0, unread };
+    return loading ? null : { urgent: 0, important: 0, unread: 0, legacyUnread: unread };
   }
   return AsyncResult.isInitial(environment.channels)
     ? null
-    : feedAttention(AsyncResult.getOrElse(environment.channels, () => []));
+    : {
+        ...feedAttention(AsyncResult.getOrElse(environment.channels, () => [])),
+        legacyUnread: 0,
+      };
 }
 
 /**
@@ -100,7 +102,7 @@ export function useInboxHeader() {
           onLegacy={() => setScreen("legacy")}
         />
       ) : screen === "legacy" ? (
-        <InboxSheet environments={legacy} onClose={close} />
+        <InboxSheet environments={legacy} offline={offline} onClose={close} />
       ) : null,
   };
 }

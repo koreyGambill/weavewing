@@ -4,10 +4,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
 import {
   feedAttention,
+  feedCount,
   feedFilterOptions,
   isMissingChannelSubscription,
   postMatchesFeedFilter,
   rememberFeedAttention,
+  sumFeedAttention,
 } from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
@@ -142,15 +144,22 @@ describe("feedFilterOptions", () => {
   });
 });
 
+it("adds an older server's unread alerts to what is urgent elsewhere", () => {
+  const newer = { urgent: 1, important: 0, unread: 7, legacyUnread: 0 };
+  const older = { urgent: 0, important: 0, unread: 0, legacyUnread: 4 };
+  expect(feedCount(sumFeedAttention([newer, older]))).toBe(5);
+  expect(feedCount(sumFeedAttention([{ ...newer, urgent: 0 }, older]))).toBe(11);
+});
+
 describe("remembered Feed counts", () => {
   const environmentId = EnvironmentId.make("acme");
-  const attention = { urgent: 1, important: 0, unread: 2 };
+  const attention = { urgent: 1, important: 0, unread: 2, legacyUnread: 0 };
   const known = rememberFeedAttention(new Map(), [{ environmentId, attention }]);
 
   it("keeps an offline or loading computer's counts until it sends new ones", () => {
     const offline = rememberFeedAttention(known, [{ environmentId, attention: null }]);
     expect(offline).toBe(known);
-    const cleared = { urgent: 0, important: 0, unread: 0 };
+    const cleared = { urgent: 0, important: 0, unread: 0, legacyUnread: 0 };
     expect(rememberFeedAttention(offline, [{ environmentId, attention: cleared }])).toEqual(
       new Map([[environmentId, cleared]]),
     );

@@ -15,6 +15,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { useNowMinuteMs } from "../../lib/clock";
+import type { OfflineFeed } from "../feed/feed.logic";
+import { offlineFeedText } from "../feed/feedLabels";
 import { serverEnvironment } from "../../state/server";
 import {
   INBOX_TABS,
@@ -38,6 +40,7 @@ import { InboxItemRow } from "./InboxItemRow";
  */
 export function InboxSheet(props: {
   readonly environments: ReadonlyArray<InboxEnvironment>;
+  readonly offline: ReadonlyArray<OfflineFeed>;
   /** Runs once the sheet is gone, with the thread to open when an item asked for one. */
   readonly onClose: (thread: InboxThreadTarget | null) => void;
 }) {
@@ -149,6 +152,14 @@ export function InboxSheet(props: {
             Could not load notifications.
           </Text>
         ) : null}
+        {props.offline.map((feed) => (
+          <Text
+            key={feed.environmentId}
+            className="px-1 font-sans text-sm text-foreground-secondary"
+          >
+            {offlineFeedText(feed)}
+          </Text>
+        ))}
         {view.shown.length > 0 ? (
           <View className="gap-1">
             {view.shown.map((item) => {

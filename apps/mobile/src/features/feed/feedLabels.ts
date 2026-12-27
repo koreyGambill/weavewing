@@ -1,6 +1,6 @@
 import type { Channel, ChannelPost } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
-import type { FeedAttention, OfflineFeed } from "./feed.logic";
+import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
 
 export function feedChannelCount(channel: Channel) {
   if (channel.kind === "alerts" || channel.settings.mustAcknowledge) {
@@ -12,14 +12,15 @@ export function feedChannelCount(channel: Channel) {
 }
 
 export function feedBellLabel(
-  { urgent, important, unread }: FeedAttention,
+  { urgent, important, unread, legacyUnread }: FeedAttention,
   failed: boolean,
   offline: ReadonlyArray<OfflineFeed> = [],
 ) {
   const parts = ["Feed"];
   if (urgent) parts.push(`${urgent} urgent to acknowledge`);
   if (important) parts.push(`${important} important to acknowledge`);
-  if (unread) parts.push(`${unread} unread`);
+  const totalUnread = unread + legacyUnread;
+  if (totalUnread) parts.push(`${totalUnread} unread`);
   // A failing stream's zero proves nothing, so the label says so.
   if (parts.length === 1 && failed) parts.push("could not load");
   const lastKnown = offline.filter((feed) => hasAttention(feed.lastKnown));
@@ -29,8 +30,7 @@ export function feedBellLabel(
   return parts.join(", ");
 }
 
-const hasAttention = (count: FeedAttention | null) =>
-  count !== null && count.urgent + count.important + count.unread > 0;
+const hasAttention = (count: FeedAttention | null) => count !== null && feedCount(count) > 0;
 
 const labels = (feeds: ReadonlyArray<OfflineFeed>) => feeds.map(({ label }) => label).join(", ");
 
@@ -38,11 +38,11 @@ const labels = (feeds: ReadonlyArray<OfflineFeed>) => feeds.map(({ label }) => l
 export function offlineFeedText({ label, lastKnown }: OfflineFeed) {
   const unreachable = `Can't reach ${label}.`;
   if (lastKnown === null) return unreachable;
-  const { urgent, important, unread } = lastKnown;
+  const { urgent, important, unread, legacyUnread } = lastKnown;
   const counted = (count: number, kind: string) =>
     count > 0 ? [`${count} ${kind}${count === 1 ? "" : "s"}`] : [];
   const pressing = [...counted(urgent, "urgent alert"), ...counted(important, "important post")];
-  const waiting = pressing.length > 0 ? pressing : counted(unread, "unread post");
+  const waiting = pressing.length > 0 ? pressing : counted(unread + legacyUnread, "unread post");
   if (waiting.length === 0)
     return `${unreachable} Nothing was waiting when the connection was lost.`;
   const verb = waiting.length === 1 && waiting[0]!.startsWith("1 ") ? "was" : "were";
