@@ -354,6 +354,8 @@ it("keeps an image attached while its mark is dragged elsewhere", async () => {
   const text = root.querySelector("p")!;
   send("dragstart", text, { x: chip.x - 8, y: chip.y + chip.height / 2 });
   send("drop", last, { x: box.right - 1, y: box.y + box.height / 2 });
+  // Without it the editor library takes a later drop for one from this editor.
+  send("dragend", text, { x: box.right - 1, y: box.y + box.height / 2 });
   await expect
     .poll(() => root.textContent, SLOW)
     .toMatch(/^ and too wide .*hereToo narrow narrow\.png/);
@@ -422,6 +424,58 @@ it("keeps a picture when the user types on after looking at it", async () => {
   await expect.element(draft.chip("narrow.png")).toBeVisible();
   expect(draft.names()).toEqual(["loose.png", "narrow.png", "wide.png"]);
 });
+
+const addPicture = {
+  pasting: (root: Element, clipboardData: DataTransfer) =>
+    root.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    ),
+  dropping: (root: Element, dataTransfer: DataTransfer) =>
+    root.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true })),
+  "the paperclip": (root: Element, { files }: DataTransfer) => {
+    const input = root.closest("form")!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    input.files = files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  },
+};
+
+it.each([
+  { way: "pasting", queued: false },
+  { way: "dropping", queued: false },
+  { way: "the paperclip", queued: false },
+  { way: "pasting", queued: true },
+] as const)(
+  "types on behind a picture added by $way (queued message: $queued)",
+  async ({ way, queued }) => {
+    await using draft = await mountDraft(`images-caret-${way.replace(" ", "-")}-${queued}`, {
+      sends: true,
+      queued,
+      loose: [],
+    });
+    if (queued) {
+      await page.getByRole("button", { name: "Edit queued message" }).click();
+      await expect.element(draft.chip("shot.png")).toBeVisible();
+    } else {
+      await act(async () =>
+        useComposerDraftStore.getState().setPrompt(draft.target, "Fix this please"),
+      );
+      await expect.element(draft.editor).toHaveTextContent("Fix this please");
+    }
+    await userEvent.click(draft.editor, { position: { x: 4, y: 4 } });
+    await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight>3/}");
+    // Opening a queued message mounts another editor.
+    const root = draft.editor.element();
+    const transfer = new DataTransfer();
+    transfer.items.add(image("added", 7).file);
+    await act(async () => void addPicture[way](root, transfer));
+    await expect.element(draft.chip("added.png")).toBeVisible();
+    await expect.element(draft.editor).toHaveFocus();
+    await userEvent.keyboard("Q");
+    await expect
+      .poll(() => root.textContent, SLOW)
+      .toMatch(queued ? /^Fix added\.png.* Qshot\.png/ : /^Fix added\.png.* Qthis please$/);
+  },
+);
 
 it("opens a picture with a tap on a phone, and leaves room to hit the X", async () => {
   const before = [window.innerWidth, window.innerHeight] as const;
