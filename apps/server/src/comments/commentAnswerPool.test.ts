@@ -212,6 +212,51 @@ it.effect.each(["the old session ends", "the new session starts"] as const)(
     }),
 );
 
+it.effect("lets an answer wait for a warm-up's first run, but not for ever", () =>
+  Effect.gen(function* () {
+    const retired: Array<string> = [];
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) => Effect.succeed(ownerThreadId),
+      retire: (session) => Effect.sync(() => void retired.push(session)),
+    });
+    for (const n of [1, 2])
+      yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+    // The warm-up has its session and still runs its first turn in it.
+    const warmUp = (yield* pool.acquire(owner(3), { unlessPresent: true }))!;
+    const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+    yield* TestClock.adjust("10 seconds");
+    assert.deepEqual(retired, [owner(1)]);
+    yield* pool.release(warmUp, { retire: false });
+    assert.equal(yield* Fiber.join(answer), warmUp);
+    assert.deepEqual(retired, [owner(1)]);
+
+    // An answer still running is no warm-up, so a second one gets its own session.
+    assert.notEqual(yield* pool.acquire(owner(3)), warmUp);
+    assert.deepEqual(retired, [owner(1), owner(2)]);
+  }),
+);
+
+it.effect("replaces another session when a warm-up takes too long for the answer", () =>
+  Effect.gen(function* () {
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) => Effect.succeed(ownerThreadId),
+      retire: () => Effect.void,
+    });
+    for (const n of [1, 2])
+      yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+    const warmUp = yield* pool.acquire(owner(3), { unlessPresent: true });
+    const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+    yield* TestClock.adjust("31 seconds");
+    const slot = yield* Fiber.join(answer);
+    assert.equal(slot?.ownerThreadId, owner(3));
+    assert.notEqual(slot, warmUp);
+  }),
+);
+
 it.effect("gives the place back when the replacing request goes away or cannot start", () =>
   Effect.gen(function* () {
     const retiring = yield* Deferred.make<void>();

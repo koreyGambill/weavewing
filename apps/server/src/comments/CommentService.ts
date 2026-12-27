@@ -662,6 +662,7 @@ const make = Effect.gen(function* () {
     comment: Comment,
     messageId: MessageId,
     outcome: "no-verdict" | "failed" | "waiting" | "resumed",
+    options: { readonly afterRestart?: true } = {},
   ) {
     yield* dispatchQuiet({
       type: "comment.check.settle",
@@ -672,6 +673,7 @@ const make = Effect.gen(function* () {
       commentId: comment.id,
       messageId,
       outcome,
+      ...options,
     });
   });
 
@@ -932,8 +934,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     if (comment === null) return;
     const claim = comment.check.messageId;
-    if (claim !== undefined && run.userMessageId === claim)
-      yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
+    if (claim === undefined || run.userMessageId !== claim) return;
+    yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
     yield* startChecks({ threadId: comment.threadId });
   });
 
@@ -978,23 +980,22 @@ const make = Effect.gen(function* () {
       const { runs } = yield* threads
         .getThreadRecords(forkThreadId, ["runs"])
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      // A claimed turn with no run, or whose run already ended, frees its slot; a live one settles when it ends.
+      // A claimed turn that ended, was never sent or is held frees its slot; a live one settles
+      // when it ends. A restart starts no check by itself, so nothing is spent unasked.
       const claimedRun = runs.find((run) => run.userMessageId === claim);
-      if (claimedRun === undefined) yield* settle(comment, claim, "failed");
-      else if (isTerminalRunStatus(claimedRun.status))
-        yield* settle(comment, claim, claimedRun.status === "completed" ? "no-verdict" : "failed");
-      else if (claimedRun.status === "queued" && claimedRun.queueHeld === true) {
-        // A restart holds queued turns until another turn of their thread completes, and a check's
-        // thread may have no other. Only the check's own turn goes, never what the user queued.
+      const held = claimedRun?.status === "queued" && claimedRun.queueHeld === true;
+      if (claimedRun !== undefined && !held && !isTerminalRunStatus(claimedRun.status)) continue;
+      yield* settle(comment, claim, claimedRun?.status === "completed" ? "no-verdict" : "failed", {
+        afterRestart: true,
+      });
+      // Settled first, so the run's own end finds no check. What the user queued stays held.
+      if (held)
         yield* dispatchQuiet({
           type: "queued-run.cancel",
           commandId: CommandId.make(yield* newId(`server:comment-cancel:${forkThreadId}`)),
           threadId: forkThreadId,
           runId: claimedRun.id,
         });
-        yield* settle(comment, claim, "failed");
-      } else continue;
-      yield* startChecks({ threadId: comment.threadId });
     }
   }).pipe(
     Effect.catchCause((cause) =>

@@ -28,6 +28,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -150,16 +152,21 @@ const withService = <A, E>(
       ...(input.base === undefined ? {} : { bases: [input.base] }),
     };
     const dispatched: Array<CommentCommand> = [];
+    const events = yield* PubSub.unbounded<object>();
     const recovery = yield* Deferred.make<Fiber.Fiber<unknown>>();
     const running = input.runs.find((run) => run.status === "running");
     const deps = Layer.mergeAll(
       Layer.succeed(OrchestratorV2, {
-        streamDomainEvents: Stream.never,
+        streamDomainEvents: Stream.fromPubSub(events),
         dispatch: (command: CommentCommand) =>
           Effect.suspend(() => {
             dispatched.push(command);
             if ((command as { readonly type: string }).type === "queued-run.cancel")
-              return Effect.succeed({ storedEvents: [] });
+              return PubSub.publish(events, {
+                type: "run.updated",
+                threadId: forkId,
+                payload: { status: "cancelled", userMessageId: claimedTurn },
+              }).pipe(Effect.as({ storedEvents: [] }));
             const decision = decideCommentCommand({
               command,
               thread: owner,
@@ -170,7 +177,9 @@ const withService = <A, E>(
             if (isCommentDecisionError(decision))
               return Effect.fail(new Comments.CommentServiceError({ reason: decision.reason }));
             state = {
-              comments: decision.comments.length === 0 ? state.comments : decision.comments,
+              comments: state.comments.map(
+                (comment) => decision.comments.find(({ id }) => id === comment.id) ?? comment,
+              ),
               entries: [...state.entries, ...decision.entries],
               bases:
                 decision.bases === undefined || decision.bases.length === 0
@@ -320,9 +329,23 @@ it.effect.each([
   ),
 );
 
-it.effect("frees the slot of a check a restart holds back, and leaves the user's messages", () =>
+it.effect("starts nothing after a restart held a check back, and leaves the user's messages", () =>
   withService(
     {
+      // A follow-up waits for the held check, and another comment's check for its slot.
+      state: {
+        comments: [
+          { ...claimed, check: { ...claimed.check, next: { ordinal: 1, requested: true } } },
+          {
+            ...claimed,
+            id: CommentId.make("C2"),
+            check: { state: "queued", forkThreadId: null, ordinal: 0, updatedAt: now },
+          },
+        ],
+        entries: [question],
+      },
+      settings: { commentChecks: "always" },
+      todayCount: 0,
       runs: [
         { id: "run-check", userMessageId: claimedTurn, status: "queued", queueHeld: true },
         {
@@ -338,13 +361,19 @@ it.effect("frees the slot of a check a restart holds back, and leaves the user's
       Effect.gen(function* () {
         yield* service.start();
         yield* Fiber.join(yield* Deferred.await(recovery));
+        // The cancelled run's own event comes back to the service.
+        yield* TestClock.adjust("1 second");
         assert.isUndefined(check().messageId);
+        assert.isUndefined(check().next);
         assert.equal(check().state, "failed");
         assert.deepEqual(
-          (dispatched as ReadonlyArray<{ readonly type: string; readonly runId?: string }>)
-            .filter(({ type }) => type.startsWith("queue"))
-            .map(({ type, runId }) => [type, runId]),
-          [["queued-run.cancel", "run-check"]],
+          (dispatched as ReadonlyArray<{ readonly type: string; readonly runId?: string }>).map(
+            ({ type, runId }) => [type, runId],
+          ),
+          [
+            ["comment.check.settle", undefined],
+            ["queued-run.cancel", "run-check"],
+          ],
         );
       }),
   ),
