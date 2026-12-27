@@ -47,11 +47,11 @@ function useWaitingRowsBySnooze() {
 
 type OpenWaitingThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
 
-/** A thread with open questions opens on them, unless it has stopped on a card in its chat. */
-const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined =>
-  attention.questions > 0 && attention.request === null
-    ? { kind: "questions", returnTo: "screen" }
-    : undefined;
+/** A thread opens on the card in its chat it has stopped on, or else on its open questions. */
+const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined => {
+  if (attention.request !== null) return { kind: "request", returnTo: "screen" };
+  return attention.questions > 0 ? { kind: "questions", returnTo: "screen" } : undefined;
+};
 
 /**
  * The thread list's entry to what waits on the user, hidden while nothing does and nothing is
@@ -73,7 +73,7 @@ export function WaitingEverywhereEntry() {
     if (waits) setOpen(true);
   }, [requested, waits]);
   const only = awake.length === 1 && snoozed.length === 0 ? awake[0] : undefined;
-  const onlyAsk = only && waitingRowAsk(only);
+  const onlyAsk = only && !only.stopped ? waitingRowAsk(only) : undefined;
   const entry = waitingEverywhere({
     allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
     threads: awake.filter((row) => row.attention.total > 0).length,
@@ -134,7 +134,7 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
         onOpenThread={(thread, ask) =>
           navigation.openThread(
             thread,
-            ask?.kind === "questions" ? { ...ask, returnTo: "waiting-list" } : ask,
+            ask !== undefined && "returnTo" in ask ? { ...ask, returnTo: "waiting-list" } : ask,
           )
         }
       />
@@ -277,7 +277,9 @@ function WaitingThreadItem(props: {
       accessibilityRole="button"
       accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${spoken}`}
       accessibilityHint={
-        waitingRowAsk(row) === undefined ? "Opens the thread" : "Opens the thread's questions"
+        waitingRowAsk(row)?.kind === "questions"
+          ? "Opens the thread's questions"
+          : "Opens the thread"
       }
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"

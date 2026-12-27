@@ -28,7 +28,9 @@ import { useDismissThenOpenThread, useOpenThreadAt } from "./useDismissThenOpenT
 import {
   clearRequestedThreadAsk,
   requestedApproval,
+  requestThreadAsk,
   useRequestedThreadAsk,
+  useRequestReturn,
   type ThreadAskTarget,
 } from "./requestedThreadAsk";
 import { RegistryContext } from "@effect/atom-react";
@@ -118,4 +120,30 @@ it("shows the approval that was chosen, waits for it to load, and says when it i
   expect(choose({ approvals: only })).toEqual({ approval: approvals[0], gone: true });
   expect(choose({ requested: null })).toEqual({ approval: approvals[0], gone: false });
   expect(choose({ requested: { kind: "question", id: "q-1" } }).approval).toBe(approvals[0]);
+});
+
+it("gives the way back from an answered request once, and forgets it when the thread is left", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let wayBack: ReturnType<typeof useRequestReturn> | undefined;
+  function Thread() {
+    wayBack = useRequestReturn("env-1:asker");
+    return null;
+  }
+  const visit = () => {
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Thread />));
+    return () => act(() => root.unmount());
+  };
+  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  let leave = visit();
+  expect(wayBack!()).toBe("waiting-list");
+  expect(wayBack!()).toBeNull();
+  leave();
+
+  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  leave = visit();
+  leave();
+  leave = visit();
+  expect(wayBack!()).toBeNull();
+  leave();
 });

@@ -14,10 +14,7 @@ export function useOpenThreadAt() {
   return (target: ScopedThreadRef, ask: ThreadAskTarget | undefined) => {
     const onTop = openLinkedThread(target);
     if (ask !== undefined)
-      requestThreadAsk(
-        target,
-        ask.kind === "questions" && !onTop ? { ...ask, returnTo: null } : ask,
-      );
+      requestThreadAsk(target, "returnTo" in ask && !onTop ? { ...ask, returnTo: null } : ask);
   };
 }
 

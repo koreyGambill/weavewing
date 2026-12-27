@@ -147,7 +147,10 @@ describe("a thread with open questions", () => {
       await act(async () => rowButton(container, "Asks a")?.click());
       expect(harness.openThread).toHaveBeenLastCalledWith(here, questionsAsk);
       await act(async () => rowButton(container, "Asks b")?.click());
-      expect(harness.openThread).toHaveBeenLastCalledWith(there, undefined);
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
     } finally {
       await unmount();
     }
