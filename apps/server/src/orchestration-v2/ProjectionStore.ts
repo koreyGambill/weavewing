@@ -9668,11 +9668,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : sql`AND (item.ordinal, item.turn_item_id) < (
                     SELECT ordinal, turn_item_id FROM orchestration_v2_projection_turn_items
                     WHERE turn_item_id = ${before})`;
-            // Each type has an index of its own, so neither walks the thread's other rows.
-            const newest = (type: string, matches: Statement.Fragment) => sql`
+            // Left to choose, SQLite walks the whole thread for the few requests to avoid sorting them.
+            const newest = (type: string, index: string, matches: Statement.Fragment) => sql`
               SELECT * FROM (
                 SELECT item.rowid AS id, item.ordinal, item.turn_item_id
                 FROM orchestration_v2_projection_turn_items AS item
+                  INDEXED BY ${sql.literal(`orchestration_v2_projection_turn_items_${index}`)}
                 WHERE item.thread_id = ${threadId} AND item.type = ${sql.literal(`'${type}'`)}
                   AND ${matches} AND ${notExcluded(exclude)} ${older}
                 ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT ${limit})`;
@@ -9681,8 +9682,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               runs,
               false,
               sql`AND item.rowid IN (
-                SELECT id FROM (${newest("user_message", mayBeFromUser)}
-                  UNION ALL ${newest("approval_request", declinedRequest)})
+                SELECT id FROM (${newest("user_message", "user_message_idx", mayBeFromUser)}
+                  UNION ALL ${newest("approval_request", "thread_type_idx", declinedRequest)})
                 ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${limit})`,
               undefined,
               true,
