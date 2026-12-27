@@ -287,6 +287,8 @@ export const AcpRegistryProbeResult = Schema.Struct({
   modelOptionIds: Schema.optionalKey(
     Schema.Array(AcpRegistryProbeText).check(Schema.isMaxLength(16)),
   ),
+  /** Whether the agent takes pictures in a prompt; absent in results from before this was read. */
+  acceptsImages: Schema.optionalKey(Schema.Boolean),
   sessionManagement: Schema.Struct({
     canList: Schema.Boolean,
     canLoad: Schema.Boolean,

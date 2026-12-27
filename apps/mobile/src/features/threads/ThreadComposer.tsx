@@ -12,7 +12,10 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
-import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  picturesNotAcceptedMessage,
+} from "@weave/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@weave/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
@@ -622,6 +625,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) ?? null
     );
   })();
+  const picturesNotAccepted = stripAttachments.some((attachment) => attachment.type === "image")
+    ? picturesNotAcceptedMessage([
+        props.serverConfig?.providers.find(
+          (provider) => provider.instanceId === currentModelSelection.instanceId,
+        ) ?? null,
+      ])
+    : null;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -911,6 +921,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     })
             }
           />
+          {picturesNotAccepted !== null ? (
+            <Text accessibilityRole="alert" className="pt-1.5 text-xs text-warning-foreground">
+              {picturesNotAccepted}
+            </Text>
+          ) : null}
         </Animated.View>
       ) : null}
     </>

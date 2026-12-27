@@ -61,6 +61,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@weave/contracts";
 import type { EnvironmentConnectionPresentation } from "@weave/client-runtime/connection";
+import { picturesNotAcceptedMessage } from "@weave/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@weave/client-runtime/composer-model-mentions";
@@ -1064,6 +1065,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const picturesNotAccepted =
+    composerImages.length === 0
+      ? null
+      : picturesNotAcceptedMessage(
+          multipleModelSelections === null
+            ? [selectedProviderStatus]
+            : multipleModelSelections.map(
+                ({ instanceId }) =>
+                  providerStatuses.find((provider) => provider.instanceId === instanceId) ?? null,
+              ),
+        );
   const trackAnswerAvailable =
     props.waitingCardsEnabled === true &&
     (multipleModelSelections === null
@@ -3689,6 +3701,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   // Built outside the form's JSX so typing, which rebuilds that JSX, leaves them cached.
+  const picturesNote =
+    picturesNotAccepted === null ? null : (
+      <p role="status" className="pb-1 text-xs text-warning-foreground">
+        {picturesNotAccepted}
+      </p>
+    );
   const composerAttachmentMediaRow =
     !isComposerCollapsedMobile &&
     (uncommittedSnapShotIds.length > 0 ||
@@ -3953,6 +3971,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </CollapsedComposerStopAction>
               </div>
             ) : null}
+            {showCollapsedMobilePromptRow && picturesNote ? (
+              <div className="px-3">{picturesNote}</div>
+            ) : null}
 
             <div
               ref={(node) => {
@@ -4033,6 +4054,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
 
               {composerAttachmentMediaRow}
+
+              {picturesNote}
 
               {composerAttachmentFileList}
 
