@@ -1949,16 +1949,17 @@ it("opening a thread or returning to the window on a touch tablet does not focus
   expect(document.activeElement).not.toBe(composer.element());
 });
 
-it("End reaches the last message past rows that were never measured", async () => {
-  await using viewport = new AsyncDisposableStack();
-  const initialSize = { width: window.innerWidth, height: window.innerHeight };
-  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
-  await page.viewport(1280, 800);
-  const paragraphs = [2, 30, 5, 60, 12, 3, 45];
-  // Stopping short depends on which rows are measured on the way, so one thread can hide it.
-  const threads = Array.from({ length: 4 }, (_, n) => {
+// Stopping short depends on which rows are measured on the way, so one thread can hide it.
+it.each([0, 1, 2, 3])(
+  "End reaches the last message past rows that were never measured (thread %i)",
+  async (n) => {
+    await using viewport = new AsyncDisposableStack();
+    const initialSize = { width: window.innerWidth, height: window.innerHeight };
+    viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+    await page.viewport(1280, 800);
+    const paragraphs = [2, 30, 5, 60, 12, 3, 45];
     const history = threadWithHistory(`end-key-${n}`, 40);
-    return {
+    const thread = {
       ...history,
       items: history.items.map((item, index) =>
         item.type === "assistant_message"
@@ -1966,31 +1967,28 @@ it("End reaches the last message past rows that were never measured", async () =
           : item,
       ),
     };
-  });
-  using _environment = installFakeEnvironment(threads, { httpShell: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(
-    <div style={{ height: 800 }}>
-      <style>{appCss}</style>
-      <AppRoot router={router} />
-    </div>,
-    { router: false },
-  );
-  const scroller = () => document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-  const fromEnd = () => scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop;
+    using _environment = installFakeEnvironment([thread], { httpShell: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(
+      <div style={{ height: 800 }}>
+        <style>{appCss}</style>
+        <AppRoot router={router} />
+      </div>,
+      { router: false },
+    );
+    const scroller = () => document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const fromEnd = () => scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop;
 
-  for (const [index, { id }] of threads.entries()) {
-    if (index !== 0) await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${id}` }));
-    const first = page.getByText(`${id}: question 0`, { exact: true });
-    const last = page.getByText(`${id}: question 39`, { exact: true });
+    const first = page.getByText(`${thread.id}: question 0`, { exact: true });
+    const last = page.getByText(`${thread.id}: question 39`, { exact: true });
     await expect.element(last).toBeVisible();
     // The list keeps its rows transparent and undoes scrolls until it has opened at the end.
     await vi.waitFor(() => {
@@ -2010,8 +2008,8 @@ it("End reaches the last message past rows that were never measured", async () =
       expect(last.query()).not.toBeNull();
       expect(fromEnd()).toBeLessThan(2);
     });
-  }
-});
+  },
+);
 
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
