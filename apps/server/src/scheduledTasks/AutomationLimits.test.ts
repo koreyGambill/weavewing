@@ -1009,11 +1009,28 @@ it.effect("keeps a run under its automation when a person's message restarts its
     yield* seed;
     const sql = yield* SqlClient.SqlClient;
     /** What a restart by a message sent into the running turn leaves of the run. */
-    const restartTurn = Effect.fnUntraced(function* (runId: string, threadId: string) {
+    const restartTurn = Effect.fnUntraced(function* (
+      runId: string,
+      threadId: string,
+      inputIntent: "steer" | "promoted_queued_to_steer" = "steer",
+    ) {
       const message = `message:${runId}:into`;
+      // A message that waited keeps the time it was written, before the run began.
+      const createdAt =
+        inputIntent === "steer" ? "2026-11-14T00:05:00.000Z" : "2026-11-13T00:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+        turn_item_id: `item:${message}`,
+        thread_id: threadId,
+        run_id: runId,
+        ordinal: 100,
+        type: "user_message",
+        status: "completed",
+        updated_at: now,
+        payload_json: JSON.stringify({ type: "user_message", messageId: message, inputIntent }),
+      })}`;
       yield* insertMessage(sql, message, threadId, { createdBy: "user" });
       yield* sql`UPDATE orchestration_v2_projection_messages
-        SET run_id = ${runId}, created_at = '2026-11-14T00:05:00.000Z' WHERE message_id = ${message}`;
+        SET run_id = ${runId}, created_at = ${createdAt} WHERE message_id = ${message}`;
       yield* sql`UPDATE orchestration_v2_projection_messages SET run_id = ${runId}
         WHERE message_id = ${`message:${runId}`}`;
       yield* sql`UPDATE orchestration_v2_projection_runs
@@ -1039,8 +1056,16 @@ it.effect("keeps a run under its automation when a person's message restarts its
       );
     const followUp = { createdBy: "agent", senderThreadId: "thread:bound" };
 
-    // In a person's thread the run keeps its limit, and so does its delegated thread.
-    yield* restartTurn("orun:bound", "thread:bound");
+    // In a person's thread the run keeps its limit, and so does its delegated thread, also when
+    // the message had waited there since before the run, or a report joined the turn.
+    yield* restartTurn("orun:bound", "thread:bound", "promoted_queued_to_steer");
+    yield* insertMessage(sql, "message:report", "thread:bound", {
+      createdBy: "agent",
+      delegatedCompletion: {},
+    });
+    yield* sql`UPDATE orchestration_v2_projection_messages
+      SET run_id = 'orun:bound', created_at = '2026-11-13T00:00:00.000Z'
+      WHERE message_id = 'message:report'`;
     assert.deepEqual(yield* under("thread:bound"), ["task:bound", "orun:bound"]);
     assert.deepEqual(yield* under("thread:child"), ["task:bound", "orun:bound"]);
     // So does a turn the agent sent itself.
