@@ -1493,14 +1493,14 @@ export default function FilePreviewPanel({
     null,
   );
   if (formattedFind !== null && formattedFind.path !== previewPath) setFormattedFind(null);
-  const canFindFile =
+  const showsFileText =
     previewPath !== null &&
     attachment === undefined &&
     file.data !== null &&
-    !file.data.truncated &&
     !isMedia &&
     !isDocument &&
     !isPdf;
+  const canFindFile = showsFileText && !file.data?.truncated;
   const sourceForFind = canFindFile && fileFindPath === previewPath;
   const renderMarkdown = isMarkdown && renderMarkdownPreferred && revealHandled && !sourceForFind;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled && !sourceForFind;
@@ -1832,10 +1832,10 @@ export default function FilePreviewPanel({
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       ref={fileFindScopeRef}
       data-file-find-scope=""
-      tabIndex={canFindFile ? -1 : undefined}
-      data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
-      data-file-content-focus={canFindFile && !mayOpenEditor ? "" : undefined}
-      data-file-path={canFindFile && !mayOpenEditor ? (relativePath ?? undefined) : undefined}
+      tabIndex={showsFileText ? -1 : undefined}
+      data-workspace-focus-default={showsFileText && !mayOpenEditor ? "" : undefined}
+      data-file-content-focus={showsFileText && !mayOpenEditor ? "" : undefined}
+      data-file-path={showsFileText && !mayOpenEditor ? (relativePath ?? undefined) : undefined}
       onClick={(event) => {
         // The editor's find Close button focuses the editor; rest where Escape leaves it instead.
         // Read-only find stays open on that button and keeps focus on its scrollable view.

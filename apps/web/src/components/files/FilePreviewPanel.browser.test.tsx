@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -105,12 +105,17 @@ vi.mock(import("./FileBreadcrumbs"), () => ({
   FileBreadcrumbs: ({ relativePath }) => <div data-testid="folder-breadcrumb">{relativePath}</div>,
 }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ cwd }) => (
+  default: ({ cwd, onOpenFile }) => (
     <div role="tree" aria-label={cwd}>
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
-      <button type="button" role="treeitem" data-item-path="server.ts">
+      <button
+        type="button"
+        role="treeitem"
+        data-item-path="server.ts"
+        onClick={() => onOpenFile("server.ts")}
+      >
         server.ts
       </button>
     </div>
@@ -199,6 +204,7 @@ function filePreview(
   relativePath: string | null,
   workspaceMutationId: string | null = null,
   filesRoot?: string,
+  onOpenFile: (relativePath: string) => void = vi.fn(),
 ) {
   return (
     <FilePreviewPanel
@@ -215,7 +221,7 @@ function filePreview(
       revealLine={null}
       revealEndLine={null}
       revealRequestId={0}
-      onOpenFile={vi.fn()}
+      onOpenFile={onOpenFile}
       onNavigateFolder={vi.fn()}
       onOpenFilesTab={vi.fn()}
       folderTrail={undefined}
@@ -609,7 +615,7 @@ describe("source file focus", () => {
       <div style={{ width: 900, height: 400, display: "flex", flexDirection: "column" }}>
         {markdownPreview(
           false,
-          `# The awning\n\nThe **aw**ning is \`awning\`.\n\n${filler}\n\n| Sign |\n| --- |\n| Awning |\n`,
+          `# The awning\n\nThe **aw**ning is \`awning\`.\n\nA striped   cloth.\n\n${filler}\n\n| Sign |\n| --- |\n| Awning |\n`,
         )}
       </div>,
     );
@@ -638,6 +644,18 @@ describe("source file focus", () => {
     await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
     await expect.element(heading).toBeInViewport();
 
+    // Stepping leaves every other mark alone.
+    const added = vi.spyOn(CSS.highlights.get("weave-file-find")!, "add");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("2/4", { exact: true })).toBeVisible();
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["awning"]);
+    expect(marked("weave-file-find")).toHaveLength(3);
+    expect(added).toHaveBeenCalledOnce();
+
+    // The page shows a run of spaces as one.
+    await userEvent.fill(input, "striped cloth");
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["striped   cloth"]);
+
     await userEvent.keyboard("{Escape}");
     await expect.element(input).not.toBeInTheDocument();
     expect(document.activeElement).toBe(view);
@@ -661,19 +679,35 @@ describe("source file focus", () => {
       document.head.append(style);
       using _style = { [Symbol.dispose]: () => style.remove() };
       await getSyntaxHighlighterPromise("typescript");
-      state.file = {
-        relativePath: "server.ts",
-        contents: "const server = 1;\n",
-        byteLength: 18,
-        truncated: false,
+      const read = (relativePath: string) => {
+        state.file = {
+          relativePath,
+          contents: "const server = 1;\n",
+          byteLength: 18,
+          truncated: false,
+        };
       };
+      read("other.ts");
+      // A file opens in a tab of its own, and the tab it was opened from stays hidden behind it.
+      function Tabs() {
+        const [paths, setPaths] = useState(["other.ts"]);
+        const open = (path: string) => {
+          read(path);
+          setPaths((current) => (current.includes(path) ? current : [...current, path]));
+        };
+        return paths.map((path) => (
+          <div key={path} hidden={path !== paths.at(-1)} data-right-panel-surface-content>
+            {filePreview(path, null, undefined, open)}
+          </div>
+        ));
+      }
       await using screen = await render(
         <>
           <div hidden>
             <div data-file-content-focus data-file-path="server.ts" tabIndex={-1} />
           </div>
           <div {...area} style={{ width: 900 }}>
-            <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
+            <Tabs />
           </div>
         </>,
       );
@@ -696,11 +730,44 @@ describe("source file focus", () => {
       await userEvent.click(fileRow);
       await vi.waitFor(editorHasFocus);
 
+      // The new tab has an explorer too, whose row belongs to the file already open.
       (fileRow.element() as HTMLElement).focus();
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(editorHasFocus);
     },
   );
+
+  it("keeps the focus in a file that turns out too long to edit", async () => {
+    using _settings = setup();
+    localStorage.setItem("weave.fileExplorerOpen", "true");
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const tile = () => (
+      <div data-tile-content="" tabIndex={-1} style={{ width: 900 }}>
+        {filePreview("server.ts")}
+      </div>
+    );
+    await using screen = await render(tile());
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+    await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("File contents"),
+    );
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const server = 1;\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    await screen.rerender(tile());
+    const view = screen.container.querySelector<HTMLElement>("[data-file-find-scope]")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(view));
+
+    await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(view));
+  });
 });
 
 describe("source file scroll", () => {
