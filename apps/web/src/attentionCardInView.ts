@@ -1,5 +1,8 @@
-/** How long a chat may take to draw the cards and scroll to them before the notice comes anyway. */
-const CARD_WAIT_MS = 1_500;
+/**
+ * How long a chat may take to draw the cards and scroll to them before the notice comes anyway. The
+ * thread list hears of a request first; in the running app its card followed after up to 2.6 seconds.
+ */
+const CARD_WAIT_MS = 3_000;
 const LOOK_AGAIN_MS = 50;
 
 /** What the user has to act on, as its card names itself in `data-attention-card`. */

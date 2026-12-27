@@ -723,11 +723,12 @@ it.each(needs)("shows no $title notice while its card is seen in a tile", async 
   focused = true;
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
+  using _timers = fakeTimers();
   state.shells.set("one", shell(need.change));
   // The chat draws the card a moment after the thread asks.
   shown.tile.innerHTML = need.card;
-  const looked = vi.spyOn(document, "elementFromPoint");
-  await vi.waitFor(() => expect(looked).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).not.toHaveBeenCalled();
   // Something else then needs the user, and only that is announced.
   shown.tile.innerHTML = "";
   state.shells.set(
@@ -739,7 +740,7 @@ it.each(needs)("shows no $title notice while its card is seen in a tile", async 
       pendingRequestId: "2",
     }),
   );
-  await vi.waitFor(() => expect(state.toast).toHaveBeenCalled(), { timeout: 5_000 });
+  await vi.advanceTimersByTimeAsync(5_000);
   expect(state.toast).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ title: "Approval needed" }),
   );
@@ -766,13 +767,11 @@ it.each(
   focused = true;
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
+  using _timers = fakeTimers();
   state.shells.set("one", shell(need.change));
-  await vi.waitFor(
-    () =>
-      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ title: need.title }),
-      ),
-    { timeout: 5_000 },
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: need.title }),
   );
 });
 
@@ -823,13 +822,11 @@ it("does not take the card of an older request for this one", async () => {
   );
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
+  using _timers = fakeTimers();
   state.shells.set("one", shell({ hasPendingUserInput: true }));
-  await vi.waitFor(
-    () =>
-      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ title: "Input needed" }),
-      ),
-    { timeout: 5_000 },
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "Input needed" }),
   );
 });
 
@@ -846,18 +843,16 @@ it.each([
   );
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
+  using _timers = fakeTimers();
   state.shells.set(
     "one",
     shell({ ...askedQuestion, waiting: [askedQuestion.waiting[0]!, second] }),
   );
   state.shells.set("one", shell({ ...askedQuestion, waiting }));
   expect(shown.tile.isConnected).toBe(true);
-  await vi.waitFor(
-    () =>
-      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ description: "Test thread: And the size?" }),
-      ),
-    { timeout: 5_000 },
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ description: "Test thread: And the size?" }),
   );
 });
 
