@@ -523,6 +523,9 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
   const alert = post(7, {
     channelId: alerts.id,
     title: "Disk almost full",
+    body: "Nine of ten gigabytes are used.",
+    link: "https://example.com/disk",
+    linkLabel: "Open the report",
     alert: {
       importance: "important",
       threadId: null,
@@ -550,6 +553,15 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     ].map((node) => node.textContent?.trim());
   expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
   expect(amber("Disk cleaned")).toEqual([]);
+  // The buttons follow the whole message, so it reads in one piece.
+  const text = mounted.feed
+    .getByRole("article", { name: "Disk almost full" })
+    .element().textContent;
+  const places = ["Nine of ten", "Open the report", "Acknowledge"].map((part) =>
+    text.lastIndexOf(part),
+  );
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  expect(places[0]).toBeGreaterThan(0);
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await mounted.feed
     .getByRole("article", { name: "Disk almost full" })

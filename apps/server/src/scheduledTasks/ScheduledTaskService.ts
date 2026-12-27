@@ -3210,11 +3210,13 @@ export const layer = Layer.effect(
       // A replayed set_wake can move a wake's time, so the floor holds for any new schedule.
       if (task.wake === true && !scheduleUnchanged && task.schedule.type === "once") {
         const leadMs = Date.parse(task.schedule.runAt) - DateTime.toEpochMillis(yield* localNow);
-        if (leadMs < MIN_WAKE_DELAY_MS) {
+        // The floor keeps an agent from waking itself in a loop. A person's message only has to be
+        // ahead: "in 1 minute" is already a little less when it arrives here.
+        if (leadMs < (task.message === undefined ? MIN_WAKE_DELAY_MS : 0)) {
           return yield* taskError(
             task.message === undefined
               ? "A wake must be at least a minute away. For anything sooner, do it now."
-              : "Pick a time at least a minute away, or send the message now.",
+              : "That time has passed. Pick a later one, or send the message now.",
             { taskId: id },
           );
         }

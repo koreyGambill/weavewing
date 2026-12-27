@@ -406,6 +406,43 @@ it("shows each row's turn age in wide and narrow tools", async () => {
   turnAges.ages = new Map();
 });
 
+it("gives a waiting row's text two lines in a narrow panel, with its badge below", async () => {
+  setup();
+  const request = "Which of the two pictures goes with the post about the new checkout?";
+  requestRows.set([
+    {
+      key: "env-1:thread-b:request",
+      thread: elsewhere,
+      threadKey: "env-1:thread-b",
+      threadTitle: "Webhook backoff",
+      projectId: "project-1" as ProjectId,
+      snoozedUntil: null,
+      request: { kind: "input", text: request, more: 0 },
+    },
+  ]);
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const Host = ({ width }: { width: number }) => (
+    <div style={{ width, height: 600 }}>{registryTool(here)}</div>
+  );
+  await using screen = await render(<Host width={300} />, { router: "/env-1/thread-a" });
+  const line = screen.getByRole("button", { name: /^Which of the two/ });
+  await expect.element(line).toBeVisible();
+  const text = line.getByText(request).element();
+  const badges = () =>
+    line
+      .getByText("Blocks thread")
+      .elements()
+      .filter((badge) => badge.checkVisibility())
+      .map((badge) => badge.getBoundingClientRect().top);
+  expect(text.scrollHeight).toBeLessThanOrEqual(text.clientHeight);
+  expect(badges()).toHaveLength(1);
+  expect(badges()[0]).toBeGreaterThanOrEqual(text.getBoundingClientRect().bottom);
+  await screen.rerender(<Host width={640} />);
+  await vi.waitFor(() => expect(badges()[0]).toBeLessThan(text.getBoundingClientRect().bottom));
+  expect(badges()).toHaveLength(1);
+});
+
 it("keeps its tabs in a label-width card down to the narrowest side area, then a selector", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
