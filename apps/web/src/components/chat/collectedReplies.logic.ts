@@ -9,10 +9,12 @@ const OPEN_REPLIES = 3;
 const SHORT_CHARS = 400;
 const SHORT_LINES = 6;
 
+export const isShortText = (text: string) =>
+  text.length <= SHORT_CHARS && text.split("\n").length <= SHORT_LINES;
+
 /** Few and short replies are readable at a glance, so their row starts open. */
 export const startsOpen = ({ replies }: Pick<CollectedReplies, "replies">) =>
-  replies.length <= OPEN_REPLIES &&
-  replies.every(({ text }) => text.length <= SHORT_CHARS && text.split("\n").length <= SHORT_LINES);
+  replies.length <= OPEN_REPLIES && replies.every(({ text }) => isShortText(text));
 
 /** The first line that says something: a heading such as "Answer" only when nothing follows it. */
 export function firstLine(text: string): string {
