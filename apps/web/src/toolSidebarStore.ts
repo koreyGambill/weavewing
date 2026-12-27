@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
-import { CURRENT_THREAD_SCOPE, isScopedPanel, setPanelThreadScope } from "./panelThreadScope";
+import { isScopedPanel, openingScope, setPanelThreadScope } from "./panelThreadScope";
 import {
   INITIAL_SIDE_AREA,
   SIDE_AREA_WIDE_MEDIA_QUERY,
@@ -112,15 +112,15 @@ export const useToolSidebarStore = create<SideAreaStore>()(
           active === document.body ||
           active.closest("[data-side-area]") !== null;
         set(next);
-        // Opening a panel with a thread scope shows the thread it is attached to; an opener that
-        // names another thread or an item sets its own scope after this.
+        // Opening a panel with a thread scope shows the thread it is attached to, unless the panel
+        // chooses otherwise; an opener that names a thread or an item sets its own scope after this.
         if (
           next.open &&
           (!wasOpen || next.view !== wasView || action.type === "show") &&
           isScopedPanel(next.view) &&
           !(action.type === "show" && action.keepScope)
         )
-          setPanelThreadScope(next.view, CURRENT_THREAD_SCOPE);
+          setPanelThreadScope(next.view, openingScope(next.view, readContext().selected));
         if (wasOpen && !next.open) {
           const target = returnFocus;
           returnFocus = null;

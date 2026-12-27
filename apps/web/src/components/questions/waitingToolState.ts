@@ -10,18 +10,25 @@ import { Atom } from "effect/reactivity";
 import { create } from "zustand";
 
 import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
   openerThreadScope,
+  provideOpeningScope,
   setPanelThreadScope,
   type PanelThreadScope,
 } from "../../panelThreadScope";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { composerHoldsQuestionResponse } from "./questionComposer";
 import {
+  filterWaitingLists,
   hasWaitingItems,
   sameWaitingLists,
   splitSnoozedThreads,
+  WAITING_TABS,
+  waitingTabCount,
   waitingToolLists,
   type WaitingRowTab,
   type WaitingTab,
@@ -155,6 +162,20 @@ export function focusWaitingThread(
       target.tab === "questions" && row?.questionId === undefined ? scopedThreadKey(thread) : null,
   });
 }
+
+/** Whether anything waits on the user in `lists`, whichever tab shows it. */
+const somethingWaits = (lists: WaitingToolLists) =>
+  WAITING_TABS.some((tab) => waitingTabCount(lists, tab) > 0);
+
+// A thread with nothing waiting would open an empty list beside a badge that counts the others.
+provideOpeningScope("questions", (attached) => {
+  if (attached === null) return CURRENT_THREAD_SCOPE;
+  const lists = appAtomRegistry.get(waitingToolListsAtom);
+  if (somethingWaits(filterWaitingLists(lists, scopedThreadKey(attached))))
+    return CURRENT_THREAD_SCOPE;
+  const { awake } = splitSnoozedThreads(lists, new Date().toISOString());
+  return somethingWaits(awake) ? ALL_THREADS_SCOPE : CURRENT_THREAD_SCOPE;
+});
 
 /** Changes which threads the tool lists, from its filter, and closes the open row with it. */
 export function chooseWaitingScope(scope: PanelThreadScope) {
