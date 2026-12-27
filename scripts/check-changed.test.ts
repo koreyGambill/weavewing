@@ -693,6 +693,26 @@ it("fails and names a chosen test file that Vitest passes over", () => {
   expect(result.stdout).toContain("Vitest never ran:\n  packages/example/left-out.test.ts\n");
 });
 
+it("does not take a longer path that ends the same for a chosen file", () => {
+  using project = launcherFixture({
+    "vite.config.ts":
+      'export default { test: { globals: true, exclude: ["packages/example/a.test.ts"] } };\n',
+    "nested/packages/example/a.test.ts": 'test("runs", () => {});\n',
+  });
+  project.write("packages/example/a.test.ts", 'test("never runs", () => {});\n');
+  const result = project.run("", { FIXTURE_VITEST: vitest });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("Vitest never ran:\n  packages/example/a.test.ts\n");
+});
+
+it("runs the checks again for the landing gate, whatever an earlier run left", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  expect(project.run().status).toBe(0);
+  expect(project.run("lint").stdout).toContain("Nothing changed since the last passing run.");
+  expect(project.run("lint", { CHECK_CHANGED_CACHE: "off" }).status).toBe(1);
+});
+
 it("rejects a failing migration consumer when only a migration changes", () => {
   const migration = "apps/server/src/persistence/Migrations/001_fixture.ts";
   const scriptTest = "apps/server/scripts/migrate-dev-db.test.ts";

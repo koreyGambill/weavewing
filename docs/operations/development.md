@@ -314,7 +314,8 @@ file reported is only a clue to what stalled, because Vitest reports files as th
 several workers or projects can run at once. A test that stopped reporting may hang, which a
 longer timeout only delays. When the files are exactly those of the last passing run, it prints that
 run's summary instead of running again. Any change to a file, the install, or a generated file runs
-the checks again.
+the checks again. The landing gate always runs the checks
+itself (`CHECK_CHANGED_CACHE=off`) and keeps its own record of passes.
 
 While you iterate, run single checks:
 

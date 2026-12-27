@@ -105,9 +105,11 @@ export const unfinishedTestFiles = (progress: string) => {
 };
 
 // Vitest passes over a file that no project includes, and exits 0 if any other file ran.
-export const testFilesNotRun = (chosen: ReadonlyArray<string>, progress: string) => {
+export const testFilesNotRun = (root: string, chosen: ReadonlyArray<string>, progress: string) => {
+  // As Vitest writes paths, on Windows too.
+  const base = root.replaceAll("\\", "/").replace(/\/$/, "");
   const ended = progressLines(progress).filter((line) => line.startsWith("end "));
-  return chosen.filter((file) => !ended.some((line) => line.includes(`/${file} [`)));
+  return chosen.filter((file) => !ended.some((line) => line.startsWith(`end ${base}/${file} [`)));
 };
 
 // Ends with the reason once no test file has finished for `stallSeconds`, or at `maxSeconds`.
@@ -505,7 +507,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const cached = yield* fs
     .readFileString(cachePath)
     .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === key) {
+  // The landing gate turns this off: it keeps passes of its own, under a key that covers more.
+  const cache = yield* Config.option(Config.String("CHECK_CHANGED_CACHE"));
+  if (Option.getOrUndefined(cache) !== "off" && Option.isSome(cached) && cached.value.key === key) {
     yield* Console.log("Nothing changed since the last passing run.\n");
     for (const line of cached.value.summary) yield* Console.log(line);
     return true;
@@ -794,7 +798,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               ).pipe(
                 Effect.flatMap((result) =>
                   Effect.map(readProgress, (progress) => {
-                    const missing = testFilesNotRun(vitestTests, progress);
+                    const missing = testFilesNotRun(root, vitestTests, progress);
                     if (!result.ok || missing.length === 0) return result;
                     const list = missing.map((file) => `\n  ${file}`).join("");
                     return { ok: false, output: `${result.output}\nVitest never ran:${list}` };
