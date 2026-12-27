@@ -2693,6 +2693,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return !runtimeRequests.some(waitsForUser);
   });
 
+  /**
+   * A cancelled wake gives its reports back, and the next wake continues its task. A next wake that
+   * is already in the thread speaks for itself.
+   */
+  const wakeComesAgain = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.status !== "cancelled") return false;
+    const wakes = (yield* projectionStore.getRunInputMessages(run.threadId, run.id)).flatMap(
+      ({ id, delegatedCompletion }) =>
+        delegatedCompletion === undefined ? [] : [{ id, ...delegatedCompletion }],
+    );
+    if (wakes.length === 0) return false;
+    const { thread, runs } = yield* projectionStore.getThreadRecords(run.threadId, ["runs"], {
+      runIds: wakes.map(({ parentRunId }) => parentRunId),
+    });
+    if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+    const owed = runs.flatMap(({ delegatedCompletion }) =>
+      delegatedCompletion?.disposition === "open" && delegatedCompletion.delivery != null
+        ? [delegatedCompletion.delivery.messageId]
+        : [],
+    );
+    if (owed.some((messageId) => wakes.some(({ id }) => id === messageId))) return true;
+    if (owed.length === 0) return false;
+    const { messages } = yield* projectionStore.getThreadRecords(run.threadId, ["messages"], {
+      messageIds: owed,
+    });
+    return messages.length < owed.length;
+  });
+
   const completionDeliveryRun = (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
     delivery: OrchestrationV2DelegatedCompletionDelivery | null | undefined,
@@ -18174,7 +18202,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       if (
         options.task.cancelledRunId === undefined &&
-        (yield* turnHoldsReport(childThreadId, options.childRuns, childRun))
+        ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
+          (yield* wakeComesAgain(childRun)))
       )
         return;
       if (
@@ -20896,7 +20925,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
           delegatedTaskAwaitsWork(runs, child) ||
-          (yield* turnHoldsReport(childThreadId, child.runs, run))
+          (yield* turnHoldsReport(childThreadId, child.runs, run)) ||
+          (yield* wakeComesAgain(run))
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);
@@ -20904,7 +20934,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
+      return (
+        (yield* wakeComesAgain(progress.resultRun)) ||
+        (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun))
+      );
     },
     (effect, childThreadId, _taskId?) =>
       effect.pipe(
