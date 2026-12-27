@@ -9,6 +9,7 @@ import {
 } from "@weave/client-runtime/state/library";
 import { EnvironmentId, type LibraryKind, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
+import { indexedLinkTitle } from "@weave/shared/messageLinks";
 import {
   ChevronLeftIcon,
   FileIcon,
@@ -35,7 +36,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { useRevealFlagSource } from "../flags/threadFlags-web-state";
-import { PictureViewer } from "../initiative/GoalPictureGallery";
+import { pictureResource, PictureViewer } from "../initiative/GoalPictureGallery";
 import { ArtifactsPanel } from "../reviews/ThreadWorkspacePanel";
 import { SideToolEmpty, SideToolTabs } from "../SideToolFrame";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -75,6 +76,13 @@ const KIND: Record<LibraryKind, { readonly label: string; readonly Icon: LucideI
 };
 
 const threadOf = (entry: ScopedLibraryEntry) => scopeThreadRef(entry.environmentId, entry.threadId);
+
+const pictureOf = (entry: ScopedLibraryEntry) => ({
+  name: entry.title,
+  thread: threadOf(entry),
+  ...(entry.target === undefined ? {} : { path: entry.target }),
+  ...(entry.attachmentId === undefined ? {} : { attachmentId: entry.attachmentId }),
+});
 
 /** Which saved computers can be searched now, and why the others are missing. */
 function useLibraryComputers() {
@@ -258,7 +266,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
         ) : null}
         {looking ? (
           <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
-            Still looking through older things…
+            Still going through your messages and documents, so some things may be missing.
           </p>
         ) : null}
         {settled && late > 0 ? (
@@ -349,13 +357,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
       </Tabs.Panel>
       {viewed?.kind === "picture" ? (
         <PictureViewer
-          files={[
-            {
-              name: viewed.entry.title,
-              path: viewed.entry.target!,
-              thread: threadOf(viewed.entry),
-            },
-          ]}
+          files={[pictureOf(viewed.entry)]}
           index={0}
           environmentId={viewed.entry.environmentId}
           onClose={() => setViewed(null)}
@@ -403,11 +405,7 @@ function MoreResults({ onMore }: { readonly onMore: () => void }) {
 }
 
 function PictureThumbnail({ entry }: { readonly entry: ScopedLibraryEntry }) {
-  const url = useAssetUrlState(entry.environmentId, {
-    _tag: "media-file",
-    threadId: entry.threadId,
-    path: entry.target!,
-  });
+  const url = useAssetUrlState(entry.environmentId, pictureResource(pictureOf(entry)));
   const [broken, setBroken] = useState(false);
   return url._tag === "Success" && !broken ? (
     <img
@@ -530,6 +528,8 @@ function LibraryRow({
     }
   };
   const elapsed = formatElapsedDurationLabel(entry.at, minuteTickMs(nowMinute));
+  const bareAddress =
+    entry.kind === "link" && entry.title === indexedLinkTitle("web", entry.target!);
   return (
     <li className="group/row relative flex h-13 min-w-0 items-center gap-2.5 rounded-md px-2 [contain-intrinsic-size:auto_52px] [content-visibility:auto] hover:bg-muted/50">
       <Thumbnail entry={entry} />
@@ -537,11 +537,17 @@ function LibraryRow({
         {entry.kind === "link" ? (
           <div className="min-w-0 truncate text-sm leading-5">
             {linkOpensInWorkspace(entry.target!) ? (
-              <PullRequestToolLink href={entry.target!} threadRef={threadRef}>
+              <PullRequestToolLink
+                href={entry.target!}
+                threadRef={threadRef}
+                monospace={bareAddress}
+              >
                 {entry.title}
               </PullRequestToolLink>
             ) : (
-              <ExternalToolLink href={entry.target!}>{entry.title}</ExternalToolLink>
+              <ExternalToolLink href={entry.target!} monospace={bareAddress}>
+                {entry.title}
+              </ExternalToolLink>
             )}
           </div>
         ) : (

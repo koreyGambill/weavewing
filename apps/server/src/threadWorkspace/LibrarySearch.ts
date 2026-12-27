@@ -9,7 +9,11 @@ import {
 } from "@weave/contracts";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
-import { fileBasename } from "@weave/shared/path";
+import {
+  indexedLinkTitle,
+  isPictureLinkPath,
+  PICTURE_LINK_EXTENSIONS,
+} from "@weave/shared/messageLinks";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -50,10 +54,6 @@ const WORKSPACE_FILE = /^[a-f0-9]{64}\.json$/;
 const PAGE_FILE = /-html\.html$/;
 
 const WEB_KINDS = ["github", "linear", "slack", "notion", "web"];
-const PICTURE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
-
-const isPicturePath = (target: string) =>
-  PICTURE_EXTENSIONS.some((extension) => target.toLowerCase().endsWith(`.${extension}`));
 
 export class LibrarySearch extends Context.Service<
   LibrarySearch,
@@ -141,6 +141,7 @@ interface Mention {
   readonly key: string;
   readonly kind: string;
   readonly target: string;
+  readonly label: string | null;
   readonly line: number | null;
   readonly endLine: number | null;
   readonly at: string;
@@ -156,23 +157,24 @@ interface ThreadRow {
   readonly hidden: number;
 }
 
-/** A file goes by its folder too, since names such as index.ts repeat; a link leaves its protocol out. */
-const mentionTitle = ({ kind, target }: Mention) =>
-  kind !== "file"
-    ? target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
-    : isPicturePath(target)
-      ? fileBasename(target)
-      : target.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
-
 const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
   key: mention.key,
-  kind: mention.kind !== "file" ? "link" : isPicturePath(mention.target) ? "picture" : "file",
-  title: mentionTitle(mention),
+  kind:
+    mention.kind === LinkIndex.ATTACHED_PICTURE_KIND
+      ? "picture"
+      : mention.kind !== "file"
+        ? "link"
+        : isPictureLinkPath(mention.target)
+          ? "picture"
+          : "file",
+  title: mention.label ?? indexedLinkTitle(mention.kind, mention.target),
   at: mention.at,
   threadId: ThreadId.make(mention.threadId),
   threadTitle: thread.title,
   messageId: MessageId.make(mention.messageId),
-  target: mention.target,
+  ...(mention.kind === LinkIndex.ATTACHED_PICTURE_KIND
+    ? { attachmentId: mention.target }
+    : { target: mention.target }),
   ...(mention.line === null
     ? {}
     : {
@@ -441,18 +443,21 @@ const make = Effect.gen(function* () {
     after: Cursor | null,
   ) {
     const isPicture = sql.or(
-      PICTURE_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
+      PICTURE_LINK_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
     );
     const wanted = [
       ...(kinds.has("link") ? [sql.in("kind", WEB_KINDS)] : []),
-      ...(kinds.has("picture") ? [sql`(kind = 'file' AND ${isPicture})`] : []),
+      ...(kinds.has("picture")
+        ? [sql`(kind = ${LinkIndex.ATTACHED_PICTURE_KIND} OR (kind = 'file' AND ${isPicture}))`]
+        : []),
       ...(kinds.has("file") ? [sql`(kind = 'file' AND NOT ${isPicture})`] : []),
     ];
     if (wanted.length === 0) return { found: [], end: null, backfilling: false };
     const size = yield* MentionsPerRequest;
     const next = sql`
       SELECT * FROM link_mentions
-      ${after === null ? sql`` : sql`WHERE (occurred_at, mention_id) < (${after.at}, ${after.id})`}
+      WHERE EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = ${LinkIndex.EXTRACTOR_VERSION})
+      ${after === null ? sql`` : sql`AND (occurred_at, mention_id) < (${after.at}, ${after.id})`}
       ORDER BY occurred_at DESC, mention_id DESC
     `;
     const [rows, [last], backfilling] = yield* sql
@@ -463,11 +468,16 @@ const make = Effect.gen(function* () {
             matching AS MATERIALIZED (
               SELECT * FROM looked_at
               WHERE ${sql.or(wanted)}
-                ${query === "" ? sql`` : sql`AND lower(target) LIKE ${likePattern(query)} ESCAPE '\\'`}
+                ${
+                  query === ""
+                    ? sql``
+                    : sql`AND (lower(target) LIKE ${likePattern(query)} ESCAPE '\\'
+                  OR lower(label) LIKE ${likePattern(query)} ESCAPE '\\')`
+                }
               ORDER BY occurred_at DESC, mention_id DESC
               LIMIT ${MATCH_ROWS}
             )
-            SELECT mention_id AS id, link_key AS key, kind, target, line, end_line AS "endLine",
+            SELECT mention_id AS id, link_key AS key, kind, target, label, line, end_line AS "endLine",
               occurred_at AS at, thread_id AS "threadId", message_id AS "messageId",
               ${unreachableRunMessageCondition(sql, "matching")} AS gone
             FROM matching

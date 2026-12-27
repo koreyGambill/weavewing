@@ -198,6 +198,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -219,6 +220,7 @@ import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
+import { LeftOutAnswersNotice } from "./questions/LeftOutAnswersNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -314,6 +316,8 @@ export interface ThreadDetailScreenProps {
   /** Opens the Questions sheet's queue at a question shown in the chat. */
   readonly onOpenQuestion?: (questionId: string) => void;
   readonly onQuestionsSheetClose?: () => void;
+  /** Closes the Questions sheet to show something in the chat behind it. */
+  readonly onQuestionsSheetShowChat?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
@@ -355,6 +359,8 @@ export interface ThreadDetailScreenProps {
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
+  readonly omittedAnswerCount?: number;
+  readonly onAddOmittedAnswers?: () => Promise<void>;
   readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   /** Replaces the prompt when a send would wait for the run to switch providers. */
@@ -2199,6 +2205,7 @@ function ThreadDetailBody(
                           : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
+                        onShowChat={() => props.onQuestionsSheetShowChat?.()}
                       />
                     )}
                     {props.draftMode || !previousPrompt.listOpen ? null : (
@@ -2256,6 +2263,17 @@ function ThreadDetailBody(
                     )}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
+                    ) : null}
+                    {props.canOperateThread &&
+                    props.queuedRunEdit === null &&
+                    props.onAddOmittedAnswers &&
+                    props.omittedAnswerCount !== undefined &&
+                    props.omittedAnswerCount > 0 ? (
+                      <LeftOutAnswersNotice
+                        key={selectedThreadKey}
+                        count={props.omittedAnswerCount}
+                        onAdd={props.onAddOmittedAnswers}
+                      />
                     ) : null}
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
@@ -2555,6 +2573,16 @@ function ThreadDetailBody(
           </ComposerPopoverHost>
         </KeyboardStickyView>
       ) : null}
+      {props.draftMode || !showContent ? null : (
+        <ThreadFindBar
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          feed={props.selectedThreadFeed}
+          skills={selectedProviderSkills}
+          listRef={listRef}
+          top={barInset}
+        />
+      )}
     </View>
   );
 }

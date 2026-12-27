@@ -882,14 +882,8 @@ function observedMillis(
   return Number.isFinite(at) ? at : now;
 }
 
-/**
- * Pooled accounts are spent one after another, so the pool runs out when their combined headroom
- * does at their combined rate, measured from each reading. The first reset that gives quota back
- * adds headroom, so a run-out past it lasts; past a reset whose refill is unknown there is no
- * telling. There is nothing to project without a rate for every account that has headroom,
- * without a reset clock for a spent one, from a reading older than its reset, or when the
- * projected time has already passed and the reading can no longer say.
- */
+// Project only from current readings with known rates for unspent accounts and reset times for
+// spent accounts. A known refill outlasts the projection; an unknown refill ends it.
 function projectRunOut(members: ReadonlyArray<RunOutMember>, now: number): LimitRunOut | null {
   if (members.length === 0) return null;
   const resets = members.map((m) => resetMillis(m.window));

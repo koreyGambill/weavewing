@@ -2154,6 +2154,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence, goalPlans }) =>
           changes === true ? groups.subscribeChanges(afterSequence, goalPlans) : groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
+        [WS_METHODS.groupsSearch]: (input) => groups.search(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),

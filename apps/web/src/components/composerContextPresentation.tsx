@@ -3,6 +3,7 @@ import { isSvgAttachment } from "@weave/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  type ComposerContextRecord,
   type EnvironmentContextRecord,
   type ArtifactAnswerContextRecord,
   type WaitingItemContextRecord,
@@ -63,6 +64,12 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 
+/** An image the message being edited was already sent with, which has no local file. */
+export type SentImageRecord = Extract<
+  ComposerContextRecord,
+  { kind: "image"; attachmentId: string }
+>;
+
 export type ComposerDraftContextRecord =
   | { kind: "terminal"; record: TerminalContextDraft }
   | { kind: "review-comment"; record: ReviewCommentContext }
@@ -71,7 +78,14 @@ export type ComposerDraftContextRecord =
       record: PreviewAnnotationPayload;
       screenshot?: ComposerImageAttachment | undefined;
     }
-  | { kind: "image"; record: ComposerImageAttachment; upload?: AttachmentUploadState | undefined }
+  | {
+      kind: "image";
+      record: ComposerImageAttachment;
+      upload?: AttachmentUploadState | undefined;
+      /** The browser could not keep it with the draft. */
+      unsaved?: boolean | undefined;
+    }
+  | { kind: "sent-image"; record: SentImageRecord; url: string | null }
   | { kind: "file"; record: ComposerFileAttachment; upload?: AttachmentUploadState | undefined }
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord }
@@ -90,6 +104,7 @@ export type ComposerDraftContextRecords = ReadonlyMap<string, ComposerDraftConte
 export const EMPTY_COMPOSER_CONTEXT_RECORDS: ComposerDraftContextRecords = new Map();
 
 export function uploadedContextRecordFromDraft(entry: ComposerDraftContextRecord) {
+  if (entry.kind === "sent-image") return entry.record;
   if (entry.kind !== "image" && entry.kind !== "file") return null;
   return uploadedAttachmentContextRecord(entry.record, entry.upload);
 }
@@ -109,15 +124,24 @@ export function composerContextRecordsFromDraft(input: {
   goals?: ReadonlyArray<GoalContextRecord>;
   artifactAnswers?: ReadonlyArray<ArtifactAnswerContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
+  unsavedImageIds?: ReadonlyArray<string> | undefined;
+  sentImages?: ReadonlyArray<{
+    readonly mark: SentImageRecord | null;
+    readonly url: string | null;
+  }>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
 }): ComposerDraftContextRecords {
   const records = new Map<string, ComposerDraftContextRecord>();
+  for (const { mark, url } of input.sentImages ?? []) {
+    if (mark) records.set(mark.contextId, { kind: "sent-image", record: mark, url });
+  }
   for (const record of input.images ?? []) {
     records.set(imageContextReference(record).contextId, {
       kind: "image",
       record,
       upload: input.uploadsByImageId?.[record.id],
+      unsaved: input.unsavedImageIds?.includes(record.id),
     });
   }
   for (const record of input.files ?? []) {
@@ -208,7 +232,7 @@ function useUploadStatusSuffix(
 }
 
 function attachmentTooltip(
-  attachment: ComposerImageAttachment | ComposerFileAttachment,
+  attachment: Pick<ComposerFileAttachment, "name" | "sizeBytes">,
   upload: AttachmentUploadState | undefined,
 ): string {
   const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes)];
@@ -217,11 +241,15 @@ function attachmentTooltip(
 }
 
 function ImageContextChip(props: {
-  record: ComposerImageAttachment;
-  upload: AttachmentUploadState | undefined;
+  record: Pick<ComposerImageAttachment, "id" | "name" | "sizeBytes"> & {
+    readonly previewUrl: string | undefined;
+  };
+  upload?: AttachmentUploadState | undefined;
+  unsaved?: boolean | undefined;
 }) {
   const actions = use(ComposerContextActionsContext);
-  const suffix = useUploadStatusSuffix(props.record.id, props.upload);
+  const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
+  const suffix = uploadSuffix ?? (props.unsaved ? "not saved" : null);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -236,7 +264,17 @@ function ImageContextChip(props: {
         }
       />
       <TooltipPopup side="top" className="whitespace-pre-wrap">
+        {props.record.previewUrl ? (
+          <img
+            src={props.record.previewUrl}
+            alt=""
+            className="mb-1.5 max-h-64 max-w-full rounded-sm object-contain"
+          />
+        ) : null}
         {attachmentTooltip(props.record, props.upload)}
+        {props.unsaved
+          ? "\n\nDraft attachment could not be saved locally and may be lost on navigation."
+          : null}
       </TooltipPopup>
     </Tooltip>
   );
@@ -576,10 +614,19 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     },
     {
       kind: "image",
-      canRender: (entry) => entry.kind === "image",
+      canRender: (entry) => entry.kind === "image" || entry.kind === "sent-image",
       render: (entry, context) =>
         entry.kind === "image" ? (
-          <ImageContextChip record={entry.record} upload={entry.upload} />
+          <ImageContextChip record={entry.record} upload={entry.upload} unsaved={entry.unsaved} />
+        ) : entry.kind === "sent-image" ? (
+          <ImageContextChip
+            record={{
+              id: entry.record.attachmentId,
+              name: entry.record.name,
+              sizeBytes: entry.record.sizeBytes,
+              previewUrl: entry.url ?? undefined,
+            }}
+          />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

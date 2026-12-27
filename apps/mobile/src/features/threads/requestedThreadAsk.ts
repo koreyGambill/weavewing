@@ -5,11 +5,15 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 
-/** One question, task or approval a thread's screen is asked to open. */
-export interface ThreadAskTarget {
-  readonly kind: "question" | "task" | "approval";
-  readonly id: string;
-}
+/** What a thread's screen is asked to open. */
+export type ThreadAskTarget =
+  | { readonly kind: "question" | "task" | "approval"; readonly id: string }
+  /**
+   * The first open question. `returnTo` is where the user is answering from, when the thread was
+   * opened on top of it: closing the questions leaves the thread again, for the screen below or for
+   * the list of waiting threads that was open on it.
+   */
+  | { readonly kind: "questions"; readonly returnTo: "screen" | "waiting-list" | null };
 
 const requestedAtom = Atom.make<{
   readonly threadKey: string;
@@ -26,6 +30,13 @@ export function requestThreadAsk(thread: ScopedThreadRef, ask: ThreadAskTarget) 
 
 export function clearRequestedThreadAsk() {
   appAtomRegistry.set(requestedAtom, null);
+}
+
+/** Asks the thread list to show its waiting threads again, once it is back in front. */
+export const waitingListRequestedAtom = Atom.make(false).pipe(Atom.keepAlive);
+
+export function requestWaitingList(requested: boolean) {
+  appAtomRegistry.set(waitingListRequestedAtom, requested);
 }
 
 /** The ask this thread's screen was asked to open, until it is cleared. */

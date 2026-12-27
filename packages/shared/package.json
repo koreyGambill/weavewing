@@ -303,6 +303,10 @@
       "types": "./src/symlink.ts",
       "import": "./src/symlink.ts"
     },
+    "./searchExcerpt": {
+      "types": "./src/searchExcerpt.ts",
+      "import": "./src/searchExcerpt.ts"
+    },
     "./path": {
       "types": "./src/path.ts",
       "import": "./src/path.ts"
@@ -674,6 +678,10 @@
     "./feedListenerPrompt": {
       "types": "./src/feedListenerPrompt.ts",
       "import": "./src/feedListenerPrompt.ts"
+    },
+    "./feedListenerNotice": {
+      "types": "./src/feedListenerNotice.ts",
+      "import": "./src/feedListenerNotice.ts"
     },
     "./feedSender": {
       "types": "./src/feedSender.ts",

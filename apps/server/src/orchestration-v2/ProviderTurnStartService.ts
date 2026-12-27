@@ -1890,8 +1890,6 @@ export const layer: Layer.Layer<
           projection.thread.projectId,
           resolvedPolicy.success.cwd,
         ));
-      if (Option.isSome(discovery))
-        yield* discovery.value.refresh(input.threadId).pipe(Effect.forkIn(scope));
       const sandbox = resolvedPolicy.success.sandboxPolicy;
       const sandboxKind =
         typeof sandbox === "object" && sandbox !== null ? Reflect.get(sandbox, "type") : undefined;
@@ -5256,6 +5254,11 @@ export const layer: Layer.Layer<
                     ),
                 ),
               );
+              // The turn uses the saved links, so finding new ones must not delay its prompt.
+              if (Option.isSome(discovery))
+                yield* discovery.value
+                  .refresh(input.threadId)
+                  .pipe(Effect.forkIn(scope, { startImmediately: true }));
             }
           }).pipe(
             Effect.catchCauseIf(

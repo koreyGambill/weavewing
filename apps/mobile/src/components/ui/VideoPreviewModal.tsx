@@ -68,10 +68,10 @@ function NativeVideoPreview(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
     const controller = new AbortController();
-    let token: ReturnType<typeof acquireAudioSession> | null = null;
+    const playback = { token: null as ReturnType<typeof acquireAudioSession> | null, ready: false };
     const release = () => {
-      if (token) void releaseAudioSession(token).catch(() => {});
-      token = null;
+      if (playback.token) void releaseAudioSession(playback.token).catch(() => {});
+      playback.token = null;
     };
     const acquire = () => {
       const next = acquireAudioSession("playback", () => {
@@ -82,16 +82,15 @@ function NativeVideoPreview(props: {
         void NativeControls.dismissVideo(identifier).catch(() => {});
         return null;
       }
-      token = next;
+      playback.token = next;
       return next;
     };
     const subscription = NativeControls.addListener("videoPlaybackChange", (event) => {
       if (event.identifier !== identifier || controller.signal.aborted) return;
       if (event.isPlaying) {
-        if (!token) acquire();
+        if (!playback.token) acquire();
       } else release();
     });
-    let ready = false;
     fullscreenVideoOpened();
     void (async () => {
       const file =
@@ -111,7 +110,7 @@ function NativeVideoPreview(props: {
         if (!controller.signal.aborted) onRequestClose();
         return;
       }
-      ready = true;
+      playback.ready = true;
       const presented = await settlePromise(() =>
         NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
       );
@@ -124,10 +123,10 @@ function NativeVideoPreview(props: {
       release();
       if (controller.signal.aborted) return;
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
-      if (ready) reauthorize();
+      if (playback.ready) reauthorize();
       Dialog.alert(
         "Could not open video",
-        ready
+        playback.ready
           ? "This video couldn't be loaded or played. Check the connection, or touch and hold the video to save or share the original."
           : error instanceof Error
             ? error.message

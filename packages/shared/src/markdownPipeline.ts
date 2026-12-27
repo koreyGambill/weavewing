@@ -574,6 +574,7 @@ interface LinkSourceNode {
   readonly type: string;
   readonly url?: string;
   readonly value?: string;
+  readonly alt?: string;
   readonly identifier?: string;
   readonly children?: ReadonlyArray<LinkSourceNode>;
 }
@@ -585,7 +586,11 @@ interface LinkSourceNode {
 export function chatMarkdownLinkSources(
   markdown: string,
   options: { readonly userMessage?: boolean } = {},
-): { hrefs: Array<string>; inlineCode: Array<string> } {
+): {
+  hrefs: Array<string>;
+  inlineCode: Array<string>;
+  references: Array<{ readonly href: string; readonly label: string; readonly image: boolean }>;
+} {
   const processor = options.userMessage ? userLinkSourceProcessor : assistantLinkSourceProcessor;
   const tree = processor.runSync(processor.parse(markdown)) as LinkSourceNode;
   const definitions = new Map<string, string>();
@@ -598,14 +603,21 @@ export function chatMarkdownLinkSources(
   collectDefinitions(tree);
   const hrefs: Array<string> = [];
   const inlineCode: Array<string> = [];
+  const references: Array<{ href: string; label: string; image: boolean }> = [];
+  const labelOf = (node: LinkSourceNode): string =>
+    node.alt ?? node.value ?? node.children?.map(labelOf).join("") ?? "";
   const visit = (node: LinkSourceNode, insideLink: boolean) => {
+    const image = node.type === "image" || node.type === "imageReference";
     const url =
-      node.type === "link"
+      node.type === "link" || node.type === "image"
         ? node.url
-        : node.type === "linkReference" && node.identifier
+        : (node.type === "linkReference" || node.type === "imageReference") && node.identifier
           ? definitions.get(node.identifier)
           : undefined;
-    if (url) hrefs.push(url);
+    if (url) {
+      if (!image) hrefs.push(url);
+      references.push({ href: url, label: labelOf(node), image });
+    }
     if (node.type === "inlineCode" && !insideLink && node.value?.trim()) {
       inlineCode.push(node.value.trim());
     }
@@ -613,7 +625,7 @@ export function chatMarkdownLinkSources(
     node.children?.forEach((child) => visit(child, childInsideLink));
   };
   visit(tree, false);
-  return { hrefs, inlineCode };
+  return { hrefs, inlineCode, references };
 }
 
 const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);

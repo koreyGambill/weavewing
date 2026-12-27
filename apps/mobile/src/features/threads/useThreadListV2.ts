@@ -1,9 +1,11 @@
 import type { OlderSettledScope } from "@weave/client-runtime/state/threads";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@weave/contracts";
 import { useMemo } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import { waitingCardsEnvironmentIdsAtom } from "../../state/waiting-scopes";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
   buildThreadListV2Items,
@@ -197,9 +199,11 @@ export function useThreadListV2(input: {
     input.environmentId,
     input.labelFilter,
   ]);
+  const waitingCardsEnvironmentIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({
+        waitingCardsEnvironmentIds,
         items: layout.items,
         pendingTasks,
         grouping: input.searchQuery.trim().length === 0 ? input.grouping : undefined,
@@ -217,6 +221,7 @@ export function useThreadListV2(input: {
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       }),
     [
+      waitingCardsEnvironmentIds,
       layout,
       pendingTasks,
       input.grouping,

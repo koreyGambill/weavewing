@@ -16,7 +16,12 @@ import {
   waitingThreadRowsAtom,
 } from "../../../state/waiting-scopes";
 import { nextSnoozeWakeAfter } from "../threadListV2";
-import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import {
+  requestWaitingList,
+  waitingListRequestedAtom,
+  type ThreadAskTarget,
+} from "../requestedThreadAsk";
+import { useDismissThenOpenThread, useOpenThreadAt } from "../useDismissThenOpenThread";
 import {
   flaggedPhrase,
   splitSnoozedWaitingRows,
@@ -40,16 +45,35 @@ function useWaitingRowsBySnooze() {
   return splitSnoozedWaitingRows(rows, new Date(nowMs).toISOString());
 }
 
+type OpenWaitingThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
+
+/** A thread with open questions opens on them, unless it has stopped on a card in its chat. */
+const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined =>
+  attention.questions > 0 && attention.request === null
+    ? { kind: "questions", returnTo: "screen" }
+    : undefined;
+
 /**
- * The thread list's entry to what waits on the user in every thread, hidden while nothing does
- * and nothing is flagged. Snoozed threads and flags never count; while only they hold something,
- * the entry shows no number, and a quiet flag for flags. It opens a sheet listing those threads;
- * a row opens its thread.
+ * The thread list's entry to what waits on the user, hidden while nothing does and nothing is
+ * flagged. Snoozed threads and flags never count. It lists the threads, or opens the questions of
+ * the only waiting one; the list shows again after questions opened from it, while others wait.
  */
 export function WaitingEverywhereEntry() {
   const { awake, snoozed } = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const [open, setOpen] = useState(false);
+  const openThreadAt = useOpenThreadAt();
+  const requested = useAtomValue(waitingListRequestedAtom);
+  const waits = awake.some((row) => row.attention.total > 0);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a closing thread asks for the list, and this entry, not mounted while a thread covers it, answers once it is back
+  useEffect(() => {
+    if (!requested) return;
+    requestWaitingList(false);
+    // oxlint-disable-next-line react/set-state-in-effect -- shows the list the user was answering from
+    if (waits) setOpen(true);
+  }, [requested, waits]);
+  const only = awake.length === 1 && snoozed.length === 0 ? awake[0] : undefined;
+  const onlyAsk = only && waitingRowAsk(only);
   const entry = waitingEverywhere({
     allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
     threads: awake.filter((row) => row.attention.total > 0).length,
@@ -63,8 +87,13 @@ export function WaitingEverywhereEntry() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Waiting on you: ${entry.label}`}
-          accessibilityHint="Lists every thread with something waiting on you"
-          onPress={() => setOpen(true)}
+          accessibilityHint={
+            onlyAsk ? "Opens the questions" : "Lists every thread with something waiting on you"
+          }
+          onPress={() => {
+            if (only && onlyAsk) openThreadAt(only.ref, onlyAsk);
+            else setOpen(true);
+          }}
           className="mx-4 mb-2 min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 active:bg-subtle"
         >
           <SymbolView
@@ -101,15 +130,20 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
   const navigation = useDismissThenOpenThread(props.onClose);
   return (
     <Sheet title="Waiting on you" open={navigation.open} onClose={navigation.onSheetClose}>
-      <WaitingThreadsList onOpenThread={navigation.openThread} />
+      <WaitingThreadsList
+        onOpenThread={(thread, ask) =>
+          navigation.openThread(
+            thread,
+            ask?.kind === "questions" ? { ...ask, returnTo: "waiting-list" } : ask,
+          )
+        }
+      />
     </Sheet>
   );
 }
 
 /** Every thread with something waiting on the user, the ones that have stopped first. */
-export function WaitingThreadsList(props: {
-  readonly onOpenThread: (thread: ScopedThreadRef) => void;
-}) {
+export function WaitingThreadsList(props: { readonly onOpenThread: OpenWaitingThread }) {
   const insets = useSafeAreaInsets();
   const { awake } = useWaitingRowsBySnooze();
   return (
@@ -139,7 +173,7 @@ export function WaitingThreadsList(props: {
  * shows while no row remains.
  */
 export function WaitingThreadRows(props: {
-  readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  readonly onOpenThread: OpenWaitingThread;
   readonly exclude?: ScopedThreadRef;
   readonly heading?: string;
 }) {
@@ -174,7 +208,7 @@ export function WaitingThreadRows(props: {
           key={row.key}
           row={row}
           machine={machines?.get(row.ref.environmentId) ?? null}
-          onPress={() => props.onOpenThread(row.ref)}
+          onPress={() => props.onOpenThread(row.ref, waitingRowAsk(row))}
         />
       ))}
       {showSnoozed && snoozed.length > 0 ? (
@@ -186,7 +220,7 @@ export function WaitingThreadRows(props: {
               row={row}
               machine={machines?.get(row.ref.environmentId) ?? null}
               snoozed
-              onPress={() => props.onOpenThread(row.ref)}
+              onPress={() => props.onOpenThread(row.ref, waitingRowAsk(row))}
             />
           ))}
         </>
@@ -232,7 +266,9 @@ function WaitingThreadItem(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${spoken}`}
-      accessibilityHint="Opens the thread"
+      accessibilityHint={
+        waitingRowAsk(row) === undefined ? "Opens the thread" : "Opens the thread's questions"
+      }
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
     >

@@ -11,6 +11,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { AtomCommand } from "./runtime.ts";
 import {
   formatAttachmentSize,
+  picturesNotAcceptedMessage,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "./attachments.ts";
@@ -142,5 +143,19 @@ describe("formatAttachmentSize", () => {
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes)).toBe(label);
+  });
+});
+
+describe("picturesNotAcceptedMessage", () => {
+  it("names the first chosen agent that said it takes no pictures", () => {
+    const takes = { displayName: "Painter", supportsImages: true };
+    const silent = { displayName: "Unknown" };
+    expect(picturesNotAcceptedMessage([takes, silent, null])).toBeNull();
+    expect(
+      picturesNotAcceptedMessage([takes, { displayName: "Scribe", supportsImages: false }]),
+    ).toBe("Scribe does not accept pictures. Remove them, or switch to another agent.");
+    expect(picturesNotAcceptedMessage([{ supportsImages: false }])).toBe(
+      "This agent does not accept pictures. Remove them, or switch to another agent.",
+    );
   });
 });

@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   GroupId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -396,6 +397,31 @@ it("says who took a post, and lets a paused listener go on", async () => {
   );
 });
 
+it("says why messages wait for a thread without a folder and opens it", async () => {
+  const desk = { ...threadWithHistory("front-desk", 1), title: "Front desk" };
+  const mounted = await mountFeed(
+    [{ ...feed, listenerWithoutFolder: "front-desk" }],
+    [],
+    threadWithHistory("feed-host", 1),
+    [desk],
+  );
+  await using _app = mounted.stack;
+  await expect
+    .element(mounted.feed.getByText(/Front desk can’t start, because its folder could not be/))
+    .toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Open thread" }).click();
+  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
+  await vi.waitFor(() =>
+    expect(
+      JSON.stringify(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+      ),
+    ).toContain("front-desk"),
+  );
+  await mounted.emitChannels([feed]);
+  await expect.element(page.getByText(/Messages wait\./)).not.toBeInTheDocument();
+});
+
 it("keeps outside messages from waking a listener until the owner allows it", async () => {
   const saved: ScheduledTaskUpsertInput[] = [];
   const listener: ScheduledTask = {
@@ -497,6 +523,9 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
   const alert = post(7, {
     channelId: alerts.id,
     title: "Disk almost full",
+    body: "Nine of ten gigabytes are used.",
+    link: "https://example.com/disk",
+    linkLabel: "Open the report",
     alert: {
       importance: "important",
       threadId: null,
@@ -524,6 +553,15 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     ].map((node) => node.textContent?.trim());
   expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
   expect(amber("Disk cleaned")).toEqual([]);
+  // The buttons follow the whole message, so it reads in one piece.
+  const text = mounted.feed
+    .getByRole("article", { name: "Disk almost full" })
+    .element().textContent;
+  const places = ["Nine of ten", "Open the report", "Acknowledge"].map((part) =>
+    text.lastIndexOf(part),
+  );
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  expect(places[0]).toBeGreaterThan(0);
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await mounted.feed
     .getByRole("article", { name: "Disk almost full" })
@@ -539,6 +577,42 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     );
     expect(actions).toEqual(["acknowledge", "snooze"]);
   });
+});
+
+it("says which message a due reminder means and opens it there", async () => {
+  const saved = { ...threadWithHistory("saved-thread", 1), title: "Price check" };
+  const messageId = MessageId.make("saved-message");
+  const reminder = (id: number, excerpt?: string) =>
+    post(id, {
+      title: "Reminder: saved message",
+      author: { kind: "system", id: `bookmark:${id}` },
+      reminder: { messageId, ...(excerpt === undefined ? {} : { excerpt }) },
+      alert: {
+        importance: "important",
+        threadId: saved.id,
+        dismissedAt: null,
+        snoozedUntil: null,
+        repeatCount: 0,
+      },
+    });
+  const mounted = await mountFeed(
+    [{ ...feed, kind: "alerts", slug: "alerts", name: "Alerts" }],
+    [reminder(1), reminder(2, "Two products were rounded wrongly.")],
+    undefined,
+    [saved],
+  );
+  await using _app = mounted.stack;
+  // One raised before reminders carried the message's start still names its thread.
+  await expect
+    .element(page.getByRole("button", { name: "Open message in Price check", exact: true }))
+    .toBeVisible();
+  await userEvent.click(
+    page.getByRole("button", {
+      name: "Open message in Price check: Two products were rounded wrongly.",
+    }),
+  );
+  await expect.poll(() => mounted.router.state.location.pathname).toContain(saved.id);
+  expect(mounted.router.state.location.hash).not.toBe("");
 });
 
 it("keeps the channel switcher compact and exposes creation and display in a narrow Feed", async () => {

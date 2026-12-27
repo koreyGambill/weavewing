@@ -162,10 +162,11 @@ const make = Effect.gen(function* () {
       readonly bookmarkId: string;
       readonly threadId: string;
       readonly messageId: string;
+      readonly excerpt: string;
       readonly remindAt: string;
       readonly projectId: string;
     }>`SELECT f.bookmark_id AS "bookmarkId", f.thread_id AS "threadId", f.message_id AS "messageId",
-        f.remind_at AS "remindAt", t.project_id AS "projectId"
+        f.excerpt, f.remind_at AS "remindAt", t.project_id AS "projectId"
       FROM message_bookmarks f
       JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
       WHERE ${live} AND julianday(f.remind_at) <= julianday(${now})
@@ -181,6 +182,7 @@ const make = Effect.gen(function* () {
             kind: "bookmark",
             bookmarkId: reminder.bookmarkId,
             messageId: MessageId.make(reminder.messageId),
+            ...(reminder.excerpt === "" ? {} : { excerpt: reminder.excerpt }),
           },
           threadId: ThreadId.make(reminder.threadId),
           projectId: ProjectId.make(reminder.projectId),

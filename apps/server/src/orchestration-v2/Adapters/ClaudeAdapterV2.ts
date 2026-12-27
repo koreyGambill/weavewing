@@ -50,6 +50,7 @@ import {
   claudeLedgerDelta,
   claudeModelLedger,
   claudeReportedContextWindows,
+  claudeResumedLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
   type ClaudeLedgerUsage,
@@ -5764,8 +5765,11 @@ interface ClaudeLiveQueryContext {
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
-  // The SDK's per-process model ledger at the last result; a new process starts at zero.
+  // The SDK's model ledger at the last result. It starts at zero with a new session, not with a
+  // process that resumes one.
   modelLedger: ClaudeModelLedger | undefined;
+  // No result yet has shown whether the resumed session's total came back.
+  resumedLedger: boolean;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
   // was launched in, and a later turn's cwd can differ.
   readonly taskOutputRoot: string | undefined;
@@ -6208,6 +6212,8 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+const CLAUDE_SESSION_LEDGERS_KEPT = 1_000;
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -6230,6 +6236,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   let modelCatalog = yield* loadModelCatalog;
   // Results report the window Claude Code compacts against; outside the catalog it is the only source.
   const reportedContextWindows = new Map<string, number>();
+  // What each native session had used at its last result, newest last. A process that resumes the
+  // session counts on from there, and idle release forgets everything kept per open session.
+  // Only the process that opened a session last keeps its total; one it replaced knows less.
+  const sessionLedgers = new Map<
+    string,
+    {
+      readonly owner: ClaudeLiveQueryContext["closed"];
+      readonly ledger: ClaudeModelLedger | undefined;
+    }
+  >();
+  const keepSessionLedger = (nativeThreadId: string, process: ClaudeLiveQueryContext) => {
+    sessionLedgers.delete(nativeThreadId);
+    sessionLedgers.set(nativeThreadId, { owner: process.closed, ledger: process.modelLedger });
+    const [oldest] = sessionLedgers.keys();
+    if (sessionLedgers.size > CLAUDE_SESSION_LEDGERS_KEPT && oldest !== undefined)
+      sessionLedgers.delete(oldest);
+  };
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     reportedContextWindows.get(
@@ -13985,7 +14008,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (subagent) => subagent.task.status === "running",
               ),
             ),
-            modelLedger: new Map(),
+            // Unknown after a server restart: the first result then only sets the baseline.
+            resumedLedger: shouldResume,
+            modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId)?.ledger : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
               adapterOptions.environment,
               path,
@@ -13998,6 +14023,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             openedForAttempt: turnInput.attemptId,
             openingNotice: null,
           };
+          keepSessionLedger(nativeThreadId, context);
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
             if (replaced !== null) {
@@ -14038,6 +14064,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message.session_id.length > 0 &&
                     message.session_id !== context.nativeThreadId
                   ) {
+                    if (clearedNativeSessions.get(context.nativeThreadId) !== message.session_id) {
+                      // Claude's running total starts again with /clear.
+                      context.modelLedger = new Map();
+                      context.resumedLedger = false;
+                      keepSessionLedger(message.session_id, context);
+                    }
                     clearedNativeSessions.set(context.nativeThreadId, message.session_id);
                     // A cleared session starts its own system prompt from this process's append.
                     pendingInstructionUpdates.delete(message.session_id);
@@ -14055,13 +14087,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   if (message.type === "result") {
                     const ledger = claudeModelLedger(message.modelUsage);
-                    const growth = claudeLedgerDelta(context.modelLedger, ledger);
-                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                    context.modelLedger = nextClaudeModelLedger(
-                      context.modelLedger,
-                      ledger,
-                      growth,
-                    );
+                    const session =
+                      clearedNativeSessions.get(context.nativeThreadId) ?? context.nativeThreadId;
+                    if (message.session_id && message.session_id !== session) {
+                      // A late result of the session before /clear counts in another total.
+                    } else if (
+                      ledger === undefined &&
+                      (context.resumedLedger || context.modelLedger?.size === 0)
+                    ) {
+                      // An error or abort before any count. The next result's total includes it.
+                      resultLedgerUsage.set(message, {
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        costUsd: 0,
+                      });
+                    } else {
+                      const baseline = context.resumedLedger
+                        ? claudeResumedLedgerBaseline(context.modelLedger, ledger, message)
+                        : context.modelLedger;
+                      context.resumedLedger = false;
+                      const growth = claudeLedgerDelta(baseline, ledger);
+                      if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                      context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
+                      if (sessionLedgers.get(session)?.owner === context.closed)
+                        keepSessionLedger(session, context);
+                    }
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {

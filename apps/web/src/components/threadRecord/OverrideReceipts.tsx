@@ -227,14 +227,12 @@ function OverrideReceiptRow({
         ) : (
           <span className="text-muted-foreground">This connection can’t change overrides.</span>
         )}
-      </div>
-      {onAcknowledge ? (
-        <div>
+        {onAcknowledge ? (
           <Button size="xs" variant="outline" disabled={acknowledging} onClick={onAcknowledge}>
             Acknowledge
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </li>
   );
 }
@@ -344,7 +342,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
             </Button>
           </SideToolEmpty>
         ) : null}
-        <ul className="max-h-64 divide-y overflow-y-auto">
+        <ul className="max-h-64 divide-y overflow-y-auto px-2.5">
           {receipts.map((receipt) => (
             <OverrideReceiptRow
               key={receipt.key}

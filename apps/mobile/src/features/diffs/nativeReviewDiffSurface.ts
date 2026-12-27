@@ -217,20 +217,19 @@ function useNativeReviewDiffPayload(
       return;
     }
 
-    let cancelled = false;
-    let frame: number | null = null;
-    let attempts = 0;
+    const controller = new AbortController();
+    const retry = { frame: null as number | null, attempts: 0 };
 
     const dispatch = () => {
-      if (cancelled) {
+      if (controller.signal.aborted) {
         return;
       }
 
       const view = nativeRef.current;
       if (!view?.[method]) {
-        if (attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES) {
-          attempts += 1;
-          frame = requestAnimationFrame(dispatch);
+        if (retry.attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES) {
+          retry.attempts += 1;
+          retry.frame = requestAnimationFrame(dispatch);
         } else {
           console.error(`[native-review-diff] ${method} unavailable`);
           onFailure?.();
@@ -240,14 +239,14 @@ function useNativeReviewDiffPayload(
 
       void Promise.resolve()
         .then((): Promise<void | boolean> | undefined => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           // Fabric can apply the contentResetKey prop after this call, so rows carry the key.
           return method === "setRowsJson"
             ? view.setRowsJson(payload, resetKey ?? "")
             : view[method](payload);
         })
         .then((accepted) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           // This promise resolves after native decode, reset validation, and merge.
           if (method === "setTokensPatchJson" && accepted !== true) {
             throw new Error("Native token patch was not accepted");
@@ -255,13 +254,13 @@ function useNativeReviewDiffPayload(
           onDelivered?.(payload);
         })
         .catch((error: unknown) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           if (
-            attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES &&
+            retry.attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES &&
             isPendingNativeViewRegistration(error)
           ) {
-            attempts += 1;
-            frame = requestAnimationFrame(dispatch);
+            retry.attempts += 1;
+            retry.frame = requestAnimationFrame(dispatch);
             return;
           }
           console.error(`[native-review-diff] ${method} failed`, error);
@@ -270,12 +269,12 @@ function useNativeReviewDiffPayload(
     };
 
     // Expo registers native tags after Fabric attaches refs; dispatch next frame.
-    frame = requestAnimationFrame(dispatch);
+    retry.frame = requestAnimationFrame(dispatch);
 
     return () => {
-      cancelled = true;
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
+      controller.abort();
+      if (retry.frame !== null) {
+        cancelAnimationFrame(retry.frame);
       }
     };
   }, [method, nativeRef, payload, resetKey, onFailure, onDelivered]);

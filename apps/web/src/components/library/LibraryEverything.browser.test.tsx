@@ -186,6 +186,10 @@ it.each([false, true])(
     const newer = results.getByRole("button", { name: "Plan 0", exact: true });
     await expect.element(older).toBeVisible();
     if (focused) await act(() => (older.element() as HTMLElement).focus());
+    const looking = panel.getByText(
+      "Still going through your messages and documents, so some things may be missing.",
+    );
+    await expect.element(looking).toBeVisible();
     await vi.waitFor(() => expect(asked).toBe(2));
     await act(() => finish());
     if (focused) {
@@ -195,9 +199,7 @@ it.each([false, true])(
     }
     await expect.element(newer).toBeVisible();
     await expect.element(panel.getByText("more result", { exact: false })).not.toBeInTheDocument();
-    await expect
-      .element(panel.getByText("Still looking through older things…"))
-      .not.toBeInTheDocument();
+    await expect.element(looking).not.toBeInTheDocument();
     expect(asked).toBe(2);
   },
 );

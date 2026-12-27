@@ -18,6 +18,7 @@ import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   queuedRunEditDraftId,
   useComposerDraftStore,
   useComposerThreadDraft,
@@ -524,6 +525,75 @@ describe("useQueuedRunEdit", () => {
           runId: RUN,
           text: "changed",
           edit: expect.objectContaining({ messageId, attachments }),
+        }),
+      }),
+    );
+  });
+
+  it("remembers across a reload which queued images the user deleted", async () => {
+    const { hook } = setup();
+    const messageId = MessageId.make("message-1");
+    const sent = (name: string) => ({
+      type: "image" as const,
+      id: ChatAttachmentId.make(name),
+      name: `${name}.png`,
+      mimeType: "image/png",
+      sizeBytes: 10,
+    });
+    const attachments = [sent("shot"), sent("gone"), sent("kept")];
+    const contextId = ComposerContextId.make("image_shot");
+    const { type: _type, id: attachmentId, ...shot } = attachments[0]!;
+    const text = `Check ![shot.png](weave-context://v1/image/${contextId}) please`;
+    const messages = [
+      {
+        id: messageId,
+        text,
+        attachments,
+        context: {
+          version: 1,
+          records: [
+            { version: 1, kind: "image", contextId, label: "shot.png", attachmentId, ...shot },
+          ],
+        },
+      },
+    ];
+    // A stored edit is looked for once per page load and thread, so the page after the reload
+    // reads the same storage under another thread's name.
+    const before = { environmentId: ENV, threadId: ThreadId.make("deleted-before-reload") };
+    const after = { environmentId: ENV, threadId: ThreadId.make("deleted-after-reload") };
+    setRuns(before, "queued");
+    setRuns(after, "queued");
+    {
+      await using _screen = await render(view(before, "queued", hook, messages));
+      await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments }));
+      const target = requireHook(hook).draftTarget;
+      await act(() => {
+        useComposerDraftStore.getState().setPrompt(target, "Check please");
+        requireHook(hook).noteImageMarks([contextId], []);
+        requireHook(hook).removeEditingAttachment("gone");
+        // Emptying the text on the way forgets nothing.
+        useComposerDraftStore.getState().setPrompt(target, "");
+        useComposerDraftStore.getState().setPrompt(target, "Check please");
+      });
+    }
+    window.dispatchEvent(new Event("beforeunload"));
+    const stored = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!;
+    expect(stored).toContain("Check please");
+    localStorage.setItem(
+      COMPOSER_DRAFT_STORAGE_KEY,
+      stored.replaceAll(before.threadId, after.threadId),
+    );
+    await useComposerDraftStore.persist.rehydrate();
+
+    await using _screen = await render(view(after, "queued", hook, messages));
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await act(() => requireHook(hook).saveEdit(savedContent("Check please"), () => {}));
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          text: "Check please",
+          edit: expect.objectContaining({ attachments: [sent("kept")] }),
         }),
       }),
     );

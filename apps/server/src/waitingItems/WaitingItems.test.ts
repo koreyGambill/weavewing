@@ -87,6 +87,7 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
   const syncs: ThreadId[] = [];
   const synced = yield* Queue.unbounded<ThreadId>();
   const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
+    getRunOutlines: () => Effect.succeed([]),
     getThreadRecords: (id) =>
       Effect.sync(
         () =>

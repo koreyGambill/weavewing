@@ -707,9 +707,9 @@ function UsageOverview({
                 </span>
                 {metric === "cost" &&
                   (nothingPriced
-                    ? " · no list price for these models"
+                    ? " · no list price for these models. Refresh updates the prices."
                     : somethingUnpriced
-                      ? ` · API estimate · leaves out ${formatPercent(merged.costQuality.unpricedShare)} of records, which have no list price`
+                      ? ` · API estimate · leaves out ${formatPercent(merged.costQuality.unpricedShare)} of records, which have no list price. Refresh updates the prices.`
                       : " · API estimate")}
               </span>
             </p>

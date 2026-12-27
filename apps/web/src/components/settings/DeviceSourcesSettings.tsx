@@ -39,7 +39,7 @@ import {
 } from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { distinctEnvironmentLabel } from "@weave/client-runtime/environment-labels";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
   newSimlockDeviceHost,
@@ -150,7 +150,7 @@ export function DeviceSourcesSettings(props: {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
   const label = (environment: (typeof environments)[number]) =>
-    settingsScopeEnvironmentLabel(environment, environments);
+    distinctEnvironmentLabel(environment, environments);
   const targets = environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: label(environment),

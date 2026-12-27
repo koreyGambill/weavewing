@@ -245,6 +245,7 @@ const allQuestions = async (onClose = vi.fn()) => {
       composerActionsDisabled={false}
       onSend={async () => null}
       onClose={onClose}
+      onShowChat={() => {}}
     />,
   );
   await sheet.press("Show others");

@@ -1,5 +1,6 @@
 import { type ComposerImageAttachment, type DraftId } from "../../composerDraftStore";
 import { type ScopedThreadRef } from "@weave/contracts";
+import { imageContextReference } from "../../lib/composerContextRecords";
 import {
   getPendingSnapShotAnimations,
   pendingSnapShotAnimationIdsForTarget,
@@ -17,6 +18,8 @@ export function useComposerImageGroups(
   composerPreviewAnnotations: ReadonlyArray<{ readonly id: string }>,
   /** Images a chip shows as its own glyphs, such as a question answer's note images. */
   chipImages: ReadonlyArray<{ readonly id: string }>,
+  /** What the draft's text refers to. An image with a chip there shows in the text alone. */
+  inlineContextIds: ReadonlySet<string>,
 ) {
   const pendingSnapShotAnimations = useSyncExternalStore(
     subscribeToPendingSnapShotAnimations,
@@ -35,6 +38,9 @@ export function useComposerImageGroups(
     uncommittedSnapShotIds: pendingSnapShotIds.filter(
       (id) => !composerImages.some((image) => image.id === id),
     ),
-    standaloneComposerImages: composerImages.filter((image) => !ownedIds.has(image.id)),
+    standaloneComposerImages: composerImages.filter(
+      (image) =>
+        !ownedIds.has(image.id) && !inlineContextIds.has(imageContextReference(image).contextId),
+    ),
   };
 }

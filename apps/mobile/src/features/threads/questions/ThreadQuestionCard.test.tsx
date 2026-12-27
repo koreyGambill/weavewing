@@ -590,6 +590,7 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   expect(harness.addResponse).toHaveBeenCalledWith(
     threadRef,
     expect.objectContaining({ id: "Q3" }),
+    "Q1",
   );
 
   harness.workspace = {

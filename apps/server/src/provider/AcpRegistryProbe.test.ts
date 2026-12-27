@@ -122,6 +122,7 @@ describe("ACP Registry probe", () => {
         },
       ],
       modelOptionIds: ["effort"],
+      acceptsImages: false,
       sessionManagement: {
         canList: true,
         canLoad: true,

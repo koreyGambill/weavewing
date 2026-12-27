@@ -469,7 +469,15 @@ describe("scores", () => {
         [{ ...snapshot(4, { goals }), reason: "before resume" }],
         [
           { at: at(1), goals: goals.map(({ id }) => ({ goalId: id, stoppedAt: at(1) })) },
-          { at: at(4), goals: stopped.map((goalId) => ({ goalId, stoppedAt: at(1) })) },
+          {
+            at: at(4),
+            goals: stopped
+              .filter((id) => id !== "arc")
+              .map((goalId) => ({ goalId, stoppedAt: at(1) })),
+            arcs: stopped
+              .filter((id) => id === "arc")
+              .map((goalId) => ({ goalId, stoppedAt: at(1) })),
+          },
         ],
       );
       const played = record({ snapshots: [before!] });

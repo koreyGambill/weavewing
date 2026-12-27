@@ -186,7 +186,7 @@ export function useThreadFindHighlights(input: {
       rangesRef.current = ranges;
       paint(ranges, readSelection());
     };
-    let frame: number | null = null;
+    const scheduled: { frame: number | null } = { frame: null };
     const observer = new MutationObserver((mutations) => {
       // Ignore timer and status mutations outside searchable text and folds.
       const relevant = mutations.filter((mutation) => {
@@ -206,9 +206,9 @@ export function useThreadFindHighlights(input: {
         const row = target?.closest("[data-timeline-row-id]");
         if (row) cache.delete(row);
       }
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
+      if (scheduled.frame !== null) return;
+      scheduled.frame = requestAnimationFrame(() => {
+        scheduled.frame = null;
         repaint();
       });
     });
@@ -230,7 +230,7 @@ export function useThreadFindHighlights(input: {
     repaint();
     return () => {
       observer.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
       cache.clear();
       paintRef.current = null;
       rangesRef.current = [];

@@ -7,7 +7,7 @@ import {
   ScheduledTaskRunId,
   type ScheduledTaskRunOutcome,
   ThreadId,
-  TurnTokenUsage,
+  type TurnTokenUsage,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { readOwnTurnUsage, storedUsage } from "../usage/sessionUsage.ts";
 import type { PricedRecord } from "../usage/usagePricing.ts";
 
 export const RUN_RETENTION_PER_TASK = 200;
@@ -53,7 +54,6 @@ const encodeTrigger = Schema.encodeSync(TriggerJson);
 const NotificationIdsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeNotificationIds = Schema.decodeUnknownOption(NotificationIdsJson);
 const encodeNotificationIds = Schema.encodeSync(NotificationIdsJson);
-const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTokenUsage));
 
 /** Inserts an open run. Callers prune once they decide to keep it. */
 export const startRun = Effect.fn("ScheduledTaskRunHistory.startRun")(function* (input: {
@@ -376,8 +376,14 @@ export const runUsage = Effect.fn("ScheduledTaskRunHistory.runUsage")(function* 
   runId: RunId,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const turns = yield* sql<{ usage_json: string | null; model: string | null }>`
-    SELECT json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
+  const turns = yield* sql<{
+    session_id: string;
+    ordinal: number;
+    usage_json: string | null;
+    model: string | null;
+  }>`
+    SELECT t.provider_thread_id AS session_id, t.ordinal,
+      json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
       json_extract(t.payload_json, '$.model') AS model
     FROM orchestration_v2_projection_provider_turns t
     JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id
@@ -393,10 +399,8 @@ export const runUsage = Effect.fn("ScheduledTaskRunHistory.runUsage")(function* 
   let otherTokens: number | null = null;
   const records: Array<PricedRecord> = [];
   const otherRecords: Array<PricedRecord> = [];
-  for (const turn of turns) {
-    const decoded = turn.usage_json === null ? Option.none() : decodeUsage(turn.usage_json);
-    if (Option.isNone(decoded)) continue;
-    const used = turnUsage(decoded.value, turn.model, subagentModel?.model ?? null);
+  for (const turn of yield* readOwnTurnUsage(turns.flatMap(storedUsage))) {
+    const used = turnUsage(turn.usage, turn.model, subagentModel?.model ?? null);
     if (used === null) continue;
     tokens = sum(tokens, used.tokens);
     if (used.record !== null) records.push(used.record);

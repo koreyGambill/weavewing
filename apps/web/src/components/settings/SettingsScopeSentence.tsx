@@ -41,11 +41,13 @@ import {
   selectProjectAxis,
   settingsScopeCheckoutChoices,
   settingsScopeCheckoutLabel,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabel,
-  settingsScopeEnvironmentLabels,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
+import {
+  distinctEnvironmentLabel,
+  distinctEnvironmentLabels,
+  environmentAddress,
+} from "@weave/client-runtime/environment-labels";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
@@ -276,7 +278,7 @@ function EnvironmentScopeMenu({
       }
       label={
         selected
-          ? settingsScopeEnvironmentLabel(selected, environments)
+          ? distinctEnvironmentLabel(selected, environments)
           : environmentValue !== ALL_ENVIRONMENTS_VALUE
             ? "Unavailable environment"
             : singleEnvironment
@@ -296,14 +298,11 @@ function EnvironmentScopeMenu({
             }
       }
       options={options.map((environment) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+        const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
         return {
           value: environment.environmentId,
           label: primary,
-          secondary:
-            environments.length <= 1
-              ? ""
-              : secondary || settingsScopeEnvironmentAddress(environment),
+          secondary: environments.length <= 1 ? "" : secondary || environmentAddress(environment),
           icon: (
             <EnvironmentMachineIcon
               aria-hidden

@@ -10,6 +10,7 @@ import {
   snoozeWakeLabel,
   threadWokeAt,
 } from "@weave/client-runtime/state/thread-settled";
+import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
 import { hasUnseenRunFailure, type SnoozePreset } from "@weave/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
@@ -496,6 +497,8 @@ export interface ThreadListV2GroupListItem {
   readonly expanded: boolean;
   /** The group is closed over the selected thread, so its header carries the selection. */
   readonly holdsSelectedThread: boolean;
+  /** The threads a closed group hides that wait on the user. */
+  readonly needsUserCount: number;
 }
 
 export interface ThreadListV2Grouping {
@@ -539,6 +542,7 @@ export function threadListV2ListItemsAreEqual(
         previous.type === "v2-group" &&
         previous.groupKey === item.groupKey &&
         previous.holdsSelectedThread === item.holdsSelectedThread &&
+        previous.needsUserCount === item.needsUserCount &&
         previous.label === item.label &&
         previous.count === item.count &&
         previous.expanded === item.expanded
@@ -611,6 +615,7 @@ function resolveThreadListV2ItemTimeLabel(
 export function buildThreadListV2ListItems(input: {
   readonly grouping?: ThreadListV2Grouping | undefined;
   readonly selectedThreadKey?: string | null | undefined;
+  readonly waitingCardsEnvironmentIds?: ReadonlyArray<EnvironmentId>;
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly snoozedCount?: number;
@@ -674,7 +679,12 @@ export function buildThreadListV2ListItems(input: {
   const result: ThreadListV2ListItem[] = [
     ...pendingItems,
     ...(input.grouping
-      ? sectionActiveThreads(activeItems, input.grouping, input.selectedThreadKey)
+      ? sectionActiveThreads(
+          activeItems,
+          input.grouping,
+          input.selectedThreadKey,
+          input.waitingCardsEnvironmentIds ?? [],
+        )
       : activeItems),
   ];
   const shelfDisabled = input.shelfPreferencesLoading === true;
@@ -713,6 +723,7 @@ function sectionActiveThreads(
   items: readonly ThreadListV2ThreadListItem[],
   grouping: ThreadListV2Grouping,
   selectedThreadKey: string | null | undefined,
+  waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId>,
 ): ThreadListV2ListItem[] {
   const pinned = items.filter((item) => item.item.pinned);
   const active = items.filter((item) => !item.item.pinned);
@@ -766,6 +777,14 @@ function sectionActiveThreads(
                 ({ item: { thread } }) =>
                   `${thread.environmentId}:${thread.id}` === selectedThreadKey,
               ),
+            needsUserCount: expanded
+              ? 0
+              : items.filter(({ item: { thread } }) =>
+                  threadNeedsUser(
+                    thread,
+                    waitingCardsEnvironmentIds.includes(thread.environmentId),
+                  ),
+                ).length,
           },
           ...(expanded ? items : []),
         ];

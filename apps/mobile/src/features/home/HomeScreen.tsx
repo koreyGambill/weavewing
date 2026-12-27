@@ -5,6 +5,7 @@ import {
 } from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { WaitingEverywhereEntry } from "../threads/waiting/WaitingThreadsSheet";
+import { FilteredServerNotice } from "./FilteredServerNotice";
 import { MachineWarning } from "./MachineWarning";
 import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -69,7 +70,9 @@ import {
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useThreadSearch } from "../../state/queries";
+import { openThreadFindOnQuery } from "../threads/threadFind";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import { useThreadListV2 } from "../threads/useThreadListV2";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
@@ -460,11 +463,11 @@ export function HomeScreen(props: HomeScreenProps) {
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    if (match?.messageId) {
+      const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+      requestThreadMessageJump(threadKey, match.messageId);
+      openThreadFindOnQuery(threadKey, findForMessageMatch(match, threadSearch.query));
     }
     onSelectThread(thread);
   };
@@ -521,6 +524,7 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           expanded={item.expanded}
           holdsSelectedThread={item.holdsSelectedThread}
+          needsUserCount={item.needsUserCount}
           onToggle={() => grouping.toggleSection(item.groupKey)}
           actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}
         />
@@ -751,6 +755,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : (
         listControlsWithoutFilters
       )}
+      {props.visible ? <FilteredServerNotice environmentId={props.selectedEnvironmentId} /> : null}
     </>
   );
 

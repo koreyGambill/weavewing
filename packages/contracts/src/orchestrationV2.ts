@@ -1848,6 +1848,13 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   /** The provider confirmed the prompt. Absent proves nothing: most adapters record a turn first. */
   promptAcknowledged: Schema.optional(Schema.Literal(true)),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+  contextUsageAtEnd: Schema.optional(
+    Schema.Struct({
+      usedTokens: NonNegativeInt,
+      maxTokens: Schema.optional(PositiveInt),
+      updatedAt: Schema.String,
+    }),
+  ),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** Kept when a later update of the turn omits it, like `tokenUsage`. */
   contextBreakdown: Schema.optional(ProviderTurnContextBreakdown),
@@ -3053,6 +3060,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** When the user's own stop reached the latest run, if that came before the run ended. */
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
+  /** When the user's own stop came after the latest run had ended and cut helpers of it. */
+  latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
@@ -3799,6 +3808,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtcFromString),
+  latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtcFromString),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),

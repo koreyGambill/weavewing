@@ -2,6 +2,9 @@ import type { ChannelPost } from "@weave/contracts";
 
 const MAX_NAME_LENGTH = 48;
 
+/** What the `weavewing` command line signs in as. */
+export const LOCAL_CLI_LABEL = "weave thread cli";
+
 /** A name a program gave itself, on one short line and without characters that show nothing. */
 export const cleanSenderName = (name: string) =>
   Array.from(name.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim())
@@ -25,8 +28,10 @@ const visibleName = (name: string) =>
 export const recordedSenderName = (post: Pick<ChannelPost, "author" | "origin">) => {
   if (post.author.kind !== "system") return post.author.id;
   // Trusted only on a post from here: a program could sign in as a reminder's id.
-  if (post.origin === "here")
+  if (post.origin === "here") {
+    if (post.author.id === LOCAL_CLI_LABEL) return "A script on this computer";
     return post.author.id.startsWith("bookmark:") ? "Your reminder" : post.author.id;
+  }
   const name = cleanSenderName(post.author.id);
   return name === "" || (post.origin === undefined && OWN_NAMES.test(visibleName(post.author.id)))
     ? "Unknown sender"

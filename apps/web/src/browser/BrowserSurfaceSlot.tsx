@@ -26,11 +26,11 @@ export function BrowserSurfaceSlot(props: {
 
   // The lease lives as long as this element for one tab, so the ref callback owns it.
   const attachSurface = (element: HTMLDivElement) => {
-    let lease = acquireBrowserSurface(tabId, fitSourceContent);
+    const surface = { lease: acquireBrowserSurface(tabId, fitSourceContent) };
     const update = () => {
       const rect = element.getBoundingClientRect();
       const presentation = presentationRef.current;
-      const presented = lease.present(
+      const presented = surface.lease.present(
         {
           x: Math.round(rect.x),
           y: Math.round(rect.y),
@@ -42,9 +42,9 @@ export function BrowserSurfaceSlot(props: {
         presentation.zIndex,
       );
       if (presentation.visible && !presented) {
-        lease.release();
-        lease = acquireBrowserSurface(tabId, fitSourceContent);
-        lease.present(
+        surface.lease.release();
+        surface.lease = acquireBrowserSurface(tabId, fitSourceContent);
+        surface.lease.present(
           {
             x: Math.round(rect.x),
             y: Math.round(rect.y),
@@ -70,7 +70,7 @@ export function BrowserSurfaceSlot(props: {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
       if (updateRef.current === update) updateRef.current = null;
-      lease.release();
+      surface.lease.release();
     };
   };
 

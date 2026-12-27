@@ -105,7 +105,10 @@ import {
 } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
-import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import {
+  distinctEnvironmentLabel,
+  distinctEnvironmentLabels,
+} from "@weave/client-runtime/environment-labels";
 import {
   EVENT_DRAFT_DEFAULTS,
   eventKindPatch,
@@ -1113,7 +1116,7 @@ function ScheduledTaskEnvironmentList({
     "No automations on": [],
   };
   for (const { environment, connected, tasks, error } of states) {
-    const label = settingsScopeEnvironmentLabel(environment, environments);
+    const label = distinctEnvironmentLabel(environment, environments);
     if (!connected) {
       summaries["Not connected:"]!.push(
         `${label} (${connectionStatusTitle(environment.connection)})`,
@@ -1130,7 +1133,7 @@ function ScheduledTaskEnvironmentList({
   return (
     <SettingsGroup>
       {populated.map(({ environment, tasks, timeZone }) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+        const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
         return (
           <div key={environment.environmentId} className="divide-y divide-border/50">
             <EnvironmentRow
@@ -2327,10 +2330,7 @@ function ScheduledTaskEditorForm({
               </SelectTrigger>
               <SelectPopup>
                 {runsOnEnvironments.map((entry) => {
-                  const { secondary } = settingsScopeEnvironmentLabels(
-                    entry,
-                    connectedEnvironments,
-                  );
+                  const { secondary } = distinctEnvironmentLabels(entry, connectedEnvironments);
                   return (
                     <SelectItem
                       key={entry.environmentId}

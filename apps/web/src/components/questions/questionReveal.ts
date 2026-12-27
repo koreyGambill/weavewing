@@ -1,3 +1,6 @@
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+
+import { bringChatForward } from "../../lib/sideChatPane";
 import { toastManager } from "../ui/toast";
 
 /**
@@ -30,6 +33,8 @@ export function requestQuestionReveal(
   notFound: () => void,
   search = true,
 ): "handled" | "pending" {
+  const threadRef = parseScopedThreadKey(threadKey);
+  if (threadRef) bringChatForward(threadRef);
   const current = listeners.get(threadKey);
   if (current === undefined || current.size === 0) {
     pending.set(threadKey, { target, notFound, search });

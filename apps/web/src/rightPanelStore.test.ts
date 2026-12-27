@@ -390,7 +390,7 @@ describe("rightPanelStore", () => {
     }
   });
 
-  it("opens related threads beside the main chat and keeps them in the current browser session", async () => {
+  it("opens related threads beside the main chat and keeps them, with their tiles, across a reload", async () => {
     const store = useRightPanelStore.getState();
     const agentRef = scopeThreadRef("env-2" as EnvironmentId, refB.threadId);
     store.add(refA, "notes");
@@ -409,15 +409,14 @@ describe("rightPanelStore", () => {
     expect(main?.activeTabId).toBe(tabs[0]!.id);
     await reloadRightPanelStore();
     const restored = useRightPanelStore.getState().byThreadKey;
-    expect(
-      selectThreadRightPanelState(restored, refA).surfaces.map((surface) => surface.kind),
-    ).toEqual(["notes"]);
-    expect(
-      getTileGroups(selectThreadTileLayout(restored, refA)).flatMap((group) => group.tabs),
-    ).toContain(CONVERSATION_TAB_ID);
+    expect(selectThreadRightPanelState(restored, refA)).toEqual(panel);
+    expect(selectThreadTileLayout(restored, refA)).toEqual(
+      selectThreadTileLayout(byThreadKey, refA),
+    );
 
     // Passing a link destination places related threads and side chats in that tile (e.g. tile-2).
     const freshStore = useRightPanelStore.getState();
+    for (const tab of tabs) freshStore.closeSurface(refA, tab.id);
     freshStore.openRelatedThread(refA, refB, "subagent", "Subagent", "tile-2");
     freshStore.openSideChat(refA, ThreadId.make("thread-C"), "tile-2");
     const groups = getTileGroups(
@@ -427,6 +426,25 @@ describe("rightPanelStore", () => {
     expect(groups[0]?.tabs).toContain(CONVERSATION_TAB_ID);
     expect(groups[1]?.tabs).toContain(`related-thread:${scopedThreadKey(refB)}`);
     expect(groups[1]?.tabs).toContain("side-chat:thread-C");
+  });
+
+  it("drops only a damaged thread tab when a saved layout loads", () => {
+    const store = useRightPanelStore.getState();
+    store.openRelatedThread(refA, refB, "thread", "Thread B", "tile-2");
+    const key = scopedThreadKey(refA);
+    const saved = useRightPanelStore.getState().byThreadKey[key]!;
+    const restored = migratePersistedRightPanelState({
+      byThreadKey: {
+        [key]: {
+          ...saved,
+          surfaces: [
+            { id: "related-thread:broken", kind: "related-thread", title: "No thread" },
+            ...saved.surfaces,
+          ],
+        },
+      },
+    });
+    expect(restored.byThreadKey[key]?.surfaces).toEqual(saved.surfaces);
   });
 
   it("keeps one tab per thread whether it opens as a related thread or a side chat", () => {

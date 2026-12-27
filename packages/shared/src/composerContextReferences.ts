@@ -2,6 +2,7 @@ import { agentFileName, fileNameImitatesMessage, neutralFileName } from "./agent
 import { escapeXmlAttribute } from "./xml.ts";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  type ArtifactAnswerContextRecord,
   type ChatAttachment,
   type ComposerContextId,
   type ComposerContextKind,
@@ -145,6 +146,10 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
   const cleaned = normalized.slice(0, end);
   return cleaned.length > 0 ? cleaned : kind;
+}
+
+export function questionRecordDisplayRef(record: ArtifactAnswerContextRecord): string {
+  return /^Q\d+(?=:| · discuss:)/u.exec(record.label)?.[0] ?? record.questionId;
 }
 
 /** One record per thread, so re-attaching a renamed thread reuses its chip. */
@@ -599,10 +604,15 @@ export function composerContextPayloadFields(
       return fields;
     }
     case "artifact-answer": {
+      const displayRef = questionRecordDisplayRef(record);
+      const questionRef =
+        displayRef === record.questionId
+          ? record.questionId
+          : `${record.questionId} (shown to the user as ${displayRef}, question_update id=${record.questionId})`;
       if (record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID)
         return [
           {
-            key: `comment on question ${record.questionId}, not an answer`,
+            key: `comment on question ${questionRef}, not an answer`,
             value: record.question,
             shown: shownAs(null),
           },
@@ -612,7 +622,7 @@ export function composerContextPayloadFields(
       const choice = { key: "choice", value: record.choice, shown: shownAs("Answer") };
       if (record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID)
         return [
-          { key: `question ${record.questionId}`, value: record.question, shown: shownAs(null) },
+          { key: `question ${questionRef}`, value: record.question, shown: shownAs(null) },
           choice,
           { key: "note", value: record.note, shown: shownAs("Note") },
         ];

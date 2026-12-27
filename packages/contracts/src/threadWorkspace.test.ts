@@ -7,6 +7,7 @@ import {
   ThreadQuestionUpdateInput,
   ThreadWorkspace,
   threadDesignGroup,
+  threadQuestionListTitle,
   threadQuestionTitle,
 } from "./threadWorkspace.ts";
 
@@ -201,6 +202,14 @@ describe("threadQuestionTitle", () => {
       "One two three four five six seven eight…",
     );
     expect(threadQuestionTitle(`${"x".repeat(90)}`)).toBe(`${"x".repeat(80)}…`);
+  });
+
+  it("keeps enough of a question in a list to read it there", () => {
+    const prompt = "Which of the two pictures goes with the post about the new checkout?";
+    expect(threadQuestionListTitle(prompt)).toBe(prompt);
+    expect(threadQuestionListTitle(`${prompt} ${prompt}`)).toBe(
+      `${prompt} Which of the two pictures goes with…`,
+    );
   });
 });
 

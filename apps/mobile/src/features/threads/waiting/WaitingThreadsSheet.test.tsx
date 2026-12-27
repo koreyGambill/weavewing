@@ -10,6 +10,8 @@ const harness = vi.hoisted(() => ({
   offline: [] as ReadonlyArray<string>,
   machines: null as ReadonlyMap<string, string> | null,
   openThread: vi.fn(),
+  openThreadAt: vi.fn(),
+  returned: false,
   active: new Set<() => void>(),
 }));
 
@@ -53,7 +55,14 @@ vi.mock("@effect/atom-react", () => ({
       rows: harness.rows,
       offline: harness.offline,
       machines: harness.machines,
+      returned: harness.returned,
     })[atom],
+}));
+vi.mock("../requestedThreadAsk", () => ({
+  waitingListRequestedAtom: "returned",
+  requestWaitingList: (returned: boolean) => {
+    harness.returned = returned;
+  },
 }));
 vi.mock("../../../state/waiting-scopes", () => ({
   offlineEnvironmentsAtom: "offline",
@@ -61,6 +70,7 @@ vi.mock("../../../state/waiting-scopes", () => ({
   waitingThreadRowsAtom: "rows",
 }));
 vi.mock("../useDismissThenOpenThread", () => ({
+  useOpenThreadAt: () => harness.openThreadAt,
   useDismissThenOpenThread: () => ({
     open: true,
     openThread: harness.openThread,
@@ -106,6 +116,81 @@ afterEach(() => {
   harness.offline = [];
   harness.machines = null;
   harness.openThread.mockClear();
+  harness.openThreadAt.mockClear();
+  harness.returned = false;
+});
+
+const asking = (key: string, ref: WaitingThreadRow["ref"], questions = 2): WaitingThreadRow => ({
+  key,
+  ref,
+  title: `Asks ${key}`,
+  attention: { request: null, questions, tasks: 0, answers: 0, total: questions },
+  requestText: null,
+  flagged: 0,
+  snoozedUntil: null,
+});
+const questionsAsk = { kind: "questions", returnTo: "screen" };
+
+describe("a thread with open questions", () => {
+  it("opens on them, but on its chat when its agent has stopped there", async () => {
+    harness.rows = [
+      asking("a", here),
+      {
+        ...asking("b", there),
+        attention: { request: "approval", questions: 2, tasks: 0, answers: 0, total: 3 },
+        requestText: "Approve: npm test",
+      },
+    ];
+    const { container, unmount } = await render();
+    try {
+      await act(async () => rowButton(container, "Asks a")?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(here, questionsAsk);
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, undefined);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens from the entry at once when it is the only one waiting", async () => {
+    harness.rows = [asking("a", here)];
+    const { container, unmount } = await render(<WaitingEverywhereEntry />);
+    try {
+      await act(async () => rowButton(container, "Waiting on you")?.click());
+      expect(harness.openThreadAt).toHaveBeenCalledExactlyOnceWith(here, questionsAsk);
+      expect(container.querySelector('[aria-label="Waiting on you"]')).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("shows the list again after its questions, while something still waits", async () => {
+    harness.rows = [asking("b", there), asking("c", elsewhere)];
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const sheet = () => container.querySelector('[aria-label="Waiting on you"]');
+    // The entry mounts anew once no thread covers the list any more.
+    const comeBack = async () => {
+      harness.returned = true;
+      await act(async () => root.render(null));
+      await act(async () => root.render(<WaitingEverywhereEntry />));
+      expect(harness.returned).toBe(false);
+    };
+    try {
+      await comeBack();
+      expect(sheet()).not.toBeNull();
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "questions",
+        returnTo: "waiting-list",
+      });
+      harness.rows = [{ ...asking("b", there, 0), flagged: 1 }];
+      await comeBack();
+      expect(sheet()).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });
 
 it("names each row's machine while more than one machine is enabled", async () => {
@@ -213,7 +298,7 @@ it("opens the thread a row names", async () => {
   const { container, unmount } = await render();
   try {
     await act(async () => rowButton(container, "Ship docs")?.click());
-    expect(harness.openThread).toHaveBeenCalledWith(there);
+    expect(harness.openThread).toHaveBeenCalledWith(there, undefined);
   } finally {
     await unmount();
   }
@@ -271,7 +356,7 @@ describe("the thread list's Waiting on you entry", () => {
       await act(async () => entry?.click());
       expect(container.querySelector('[aria-label="Waiting on you"]')).not.toBeNull();
       await act(async () => rowButton(container, "Ship docs")?.click());
-      expect(harness.openThread).toHaveBeenCalledWith(there);
+      expect(harness.openThread).toHaveBeenCalledWith(there, undefined);
     } finally {
       await unmount();
     }
@@ -326,7 +411,7 @@ describe("the thread list's Waiting on you entry", () => {
       const row = rowButton(container, "Reply to Ryan");
       expect(row?.getAttribute("aria-label")).toBe("Reply to Ryan: 1 flagged for you");
       await act(async () => row?.click());
-      expect(harness.openThread).toHaveBeenCalledWith(here);
+      expect(harness.openThread).toHaveBeenCalledWith(here, undefined);
     } finally {
       await unmount();
     }
@@ -399,7 +484,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
     );
     await act(async () => show?.click());
     await act(async () => rowButton(container, "Dozing")?.click());
-    expect(harness.openThread).toHaveBeenCalledWith(elsewhere);
+    expect(harness.openThread).toHaveBeenCalledWith(elsewhere, undefined);
   } finally {
     await unmount();
   }
