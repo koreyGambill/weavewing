@@ -51,6 +51,7 @@ import {
   type OrchestrationV2Run,
 } from "@weave/contracts";
 import {
+  newestWorktreeSetup,
   worktreeSetupAgentStarted,
   worktreeSetupEndMissed,
 } from "@weave/client-runtime/worktree-setup";
@@ -302,7 +303,7 @@ export function resolveWorktreeSetupProgress(input: {
 }) {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
-  const newest = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  const newest = newestWorktreeSetup(latest, held);
   const snapshot = newest && worktreeSetupEndMissed(newest, input.runs) ? null : newest;
   return {
     snapshot,

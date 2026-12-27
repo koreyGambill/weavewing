@@ -18,6 +18,20 @@ export function resolveVisibleWorktreeSetup(input: {
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 
+/**
+ * The newer of two updates about a thread's setups. A subscription can replay an older one, so the
+ * count decides, but a restarted server counts from zero: a setup that began later is newer anyway.
+ */
+export function newestWorktreeSetup(
+  latest: WorktreeSetupSnapshot | null,
+  held: WorktreeSetupSnapshot | null,
+): WorktreeSetupSnapshot | null {
+  if (!latest || !held) return latest ?? held;
+  const beganLater = Date.parse(latest.startedAt) - Date.parse(held.startedAt);
+  if (beganLater !== 0) return beganLater > 0 ? latest : held;
+  return latest.sequence >= held.sequence ? latest : held;
+}
+
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }

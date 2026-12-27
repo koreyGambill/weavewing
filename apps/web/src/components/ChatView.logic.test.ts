@@ -985,6 +985,23 @@ describe("worktree setup visibility", () => {
       expect(resolve([{ status: "failed", workspacePreparation }], failed).snapshot).toBe(failed);
     });
 
+    it("shows the steps of the setup after Retry, though a restarted server counts from zero", () => {
+      const cut = { ...base, sequence: 7 };
+      const retried = { ...base, sequence: 0, startedAt: "2099-01-01T00:00:00.000Z" };
+      const shown = (latest: WorktreeSetupSnapshot, held: WorktreeSetupSnapshot) =>
+        resolveWorktreeSetupProgress({
+          threadId,
+          localPreparing: false,
+          runStatus: "preparing",
+          latest,
+          held,
+          runs: [{ status: "preparing", workspacePreparation }],
+        }).snapshot;
+      expect(shown(retried, cut)).toBe(retried);
+      // A late update about the setup that was cut never comes back over it.
+      expect(shown(cut, retried)).toBe(retried);
+    });
+
     it("keeps a setup script that still runs after its agent started and failed", () => {
       const script = {
         ...base,
