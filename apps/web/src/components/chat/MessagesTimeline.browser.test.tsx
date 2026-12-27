@@ -1823,16 +1823,22 @@ describe("MessagesTimeline messages", () => {
     return {
       viewport,
       painted,
-      /** How far each frame since the switch has scrolled into the saved row, and its largest gap. */
-      shown: () =>
-        painted.frames
-          .filter(({ tops }) => [...tops.keys()].some((id) => id.startsWith("entry-other-")))
+      /**
+       * How far each frame has scrolled into the saved row, and its largest gap, from the first
+       * frame without the thread before. A frame that shows no row at all has no number.
+       */
+      shown: () => {
+        const isBefore = ({ tops }: PaintedRows) =>
+          [...tops.keys()].some((id) => id.startsWith("entry-first-"));
+        return painted.frames
+          .slice(painted.frames.findLastIndex(isBefore) + 1)
           .map(({ tops, gap }) => ({
             above: Math.round(
               viewport.getBoundingClientRect().top - (tops.get(saved) ?? Number.NaN),
             ),
             filled: gap <= 60,
-          })),
+          }));
+      },
       [Symbol.asyncDispose]: async () => {
         painted[Symbol.dispose]();
         await screen[Symbol.asyncDispose]();
@@ -1860,14 +1866,16 @@ describe("MessagesTimeline messages", () => {
     const { viewport } = thread;
     viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true }));
     const from = viewport.scrollTop;
+    expect(from).toBeGreaterThan(300);
     viewport.scrollTop = from - 300;
-    const before = thread.painted.frames.length;
     // Scrolling up mounts and measures rows above, which moves the saved row's place in the list.
     await thread.painted.next(12);
-    expect(from).toBeGreaterThan(300);
-    expect(thread.painted.frames.length - before).toBeGreaterThan(10);
-    const saved = thread.shown().slice(-10);
-    expect(saved.map(({ above }) => above)).toEqual(saved.map(() => -290));
+    expect(
+      thread
+        .shown()
+        .slice(-10)
+        .map(({ above }) => above),
+    ).toEqual(Array.from({ length: 10 }, () => -290));
   });
 
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {

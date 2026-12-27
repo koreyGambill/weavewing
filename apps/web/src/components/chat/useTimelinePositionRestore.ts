@@ -54,22 +54,28 @@ function landBeforePaint(
   list: Pick<LegendListRef, "scrollToOffset">,
   element: HTMLElement,
   target: (element: HTMLElement) => number | undefined,
-): () => void {
+): { readonly latest: () => Promise<void> | undefined; readonly stop: () => void } {
   let landings = 0;
+  let latest: Promise<void> | undefined;
   const land = () => {
     const offset = target(element);
     if (offset === undefined || Math.abs(element.scrollTop - offset) <= 1) return;
     landings += 1;
     if (landings > LANDINGS_MAX) return;
-    void list.scrollToOffset({ offset, animated: false });
-    // Rows this landing mounts are measured by now, still ahead of the paint.
-    queueMicrotask(land);
+    const from = element.scrollTop;
+    latest = list.scrollToOffset({ offset, animated: false });
+    // Rows this landing mounts are measured by now, still ahead of the paint. The list can also
+    // hold a landing back while new rows settle, and asking again would not hurry it.
+    if (element.scrollTop !== from) queueMicrotask(land);
   };
   const content = element.firstElementChild;
   const unobserve = content ? observeResize(content, land) : undefined;
-  return () => {
-    landings = LANDINGS_MAX;
-    unobserve?.();
+  return {
+    latest: () => latest,
+    stop: () => {
+      landings = LANDINGS_MAX;
+      unobserve?.();
+    },
   };
 }
 
@@ -136,12 +142,12 @@ export function startTimelinePositionRestore({
       ),
     );
   };
-  const stopLanding = restoresRow
+  const landing = restoresRow
     ? landBeforePaint(list, viewport.scrollNode, savedRowOffset)
     : undefined;
   const stop = () => {
     cancelled = true;
-    stopLanding?.();
+    landing?.stop();
     releaseScrollHold();
     unsubscribe();
   };
@@ -174,9 +180,15 @@ export function startTimelinePositionRestore({
     if (cancelled) return;
     if (settlesAtEnd) {
       await settleListScroll(list, measuredEndOffset, () => cancelled);
-    } else if (restoresRow) {
-      // Keep the saved row mounted until its measured position and the DOM agree.
-      await settleListScroll(list, savedRowOffset, () => cancelled);
+    } else if (landing) {
+      // Keep the saved row mounted until its measured position and the DOM agree. A landing the list
+      // still holds back would otherwise pull the reader to an old offset after the restore.
+      for (;;) {
+        const landed = landing.latest();
+        await landed;
+        await settleListScroll(list, savedRowOffset, () => cancelled);
+        if (cancelled || landing.latest() === landed) break;
+      }
     }
     if (!cancelled) finish();
   });
