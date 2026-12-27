@@ -6483,13 +6483,15 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
       harness.resolveRuntimePolicy.mockReturnValue(
         Effect.succeed({ cwd: "/home/user/code", runtimeMode, interactionMode: "default" }),
       );
-      // Yields first, so a search that started before the prompt would come first here.
+      // Yields first, so a search that started before the prompt would show here.
       harness.startRootRun.mockImplementation(() =>
         Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void order.push("prompt")))),
       );
       yield* harness.start;
-      expect(order).toEqual(["prompt", "refresh"]);
+      // The search for new links waits until the turn ends.
+      expect(order).toEqual(["prompt"]);
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      expect(harness.startRootRun.mock.calls[0]?.[0].afterTurn).toBeDefined();
       expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy).toMatchObject({
         cwd: runtimeMode === "full-access" ? "/home/user/code" : "/tmp/isolated-scratch/thread",
         ...(runtimeMode === "full-access" ? {} : { readOnlyRoots: ["/home/user/code"] }),
@@ -6500,6 +6502,32 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
           "/tmp/linked-worktree",
         ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("looks for environment links on a thread's first turn once it has the prompt", () =>
+  Effect.gen(function* () {
+    const order: string[] = [];
+    const harness = makeLocalCommandHarness({
+      text: "Start",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      discovery: {
+        refresh: () => Effect.sync(() => order.push("refresh")).pipe(Effect.andThen(Effect.never)),
+        writableRoots: () => Effect.succeed([]),
+      },
+    });
+    const initial = harness.projection();
+    const last = Math.max(...initial.runs.map((run) => run.ordinal));
+    harness.setProjection({
+      ...initial,
+      runs: initial.runs.map((run) => ({ ...run, ordinal: run.ordinal === last ? 1 : 0 })),
+    });
+    // Yields first, so a search that started before the prompt would come first here.
+    harness.startRootRun.mockImplementation(() =>
+      Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void order.push("prompt")))),
+    );
+    yield* harness.start;
+    expect(order).toEqual(["prompt", "refresh"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 effectIt.effect("starts again under a runtime mode the thread changed to during startup", () =>
