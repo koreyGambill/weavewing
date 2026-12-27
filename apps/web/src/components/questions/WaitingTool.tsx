@@ -95,6 +95,7 @@ import {
 } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { onAnswersSent } from "./sentAnswers";
+import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
@@ -275,6 +276,7 @@ export function WaitingTool({
   const footerThread = scopedRef ?? threadRef;
   const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
   const places = usePlaces();
+  const goToThread = useGoToThread();
   const [deferredOpen, setDeferredOpen] = useState(false);
   const [settledOpen, setSettledOpen] = useState(false);
   // A flag received or dismissed while open stays open under the fold, until the fold is closed.
@@ -583,13 +585,19 @@ export function WaitingTool({
             />
           )}
         </Tabs.Panel>
-        {tab === "questions" && footerThread !== null ? (
+        {tab === "questions" && threadKey === null ? (
+          <UnsentAnswersFooter
+            rows={rows}
+            openKey={openKey}
+            onScreenKey={onScreenKey}
+            onShow={showRow}
+            onOpenThread={goToThread}
+          />
+        ) : tab === "questions" && footerThread !== null ? (
           <AnswerFooter
             threadRef={footerThread}
             elsewhereTitle={elsewhereTitle}
-            threadTitle={
-              threadKey === null || showsThisThread ? "the thread on screen" : chosenTitle
-            }
+            threadTitle={showsThisThread ? "the thread on screen" : chosenTitle}
           />
         ) : null}
       </Tabs.Root>

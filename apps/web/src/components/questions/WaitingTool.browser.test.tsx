@@ -42,6 +42,7 @@ import { addQuestionAnswersToComposer, noticeQueuedAnswers } from "./questionCom
 import { questionDraftWriter } from "./questionDraftWriter";
 import { servePendingQuestionReveal } from "./questionReveal";
 import { markAnswersSent } from "./sentAnswers";
+import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { WaitingTool } from "./WaitingTool";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { turnAgeKey } from "../../state/userTurnAges.logic";
@@ -235,10 +236,15 @@ vi.mock(import("./waitingToolState"), async (original) => {
   let lists: WaitingToolLists = {
     requests: [],
     questions: [
-      { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
+      {
+        ...row(designing, "G1", "Settings page layout"),
+        itemKey: "Q6",
+        group: "G1",
+        drafted: true,
+      },
       { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
       { ...row(here, "Q2", "Toast on every retry?"), since: "2026-12-09T11:00:00.000Z" },
-      row(elsewhere, "Q3", "Back off exponentially?"),
+      { ...row(elsewhere, "Q3", "Back off exponentially?"), drafted: true },
       { ...row(elsewhere, "Q4", "Cap the delay?"), itemKey: "Q40" },
     ],
     deferred: [row(here, "Q5", "Log each retry?")],
@@ -548,6 +554,51 @@ it("moves on to another thread's question once the open one's answer is sent", a
   await send(here, "Q1");
   await vi.waitFor(() => expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /));
   await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+});
+
+it("counts the answers not sent in every listed thread and steps through them, sending nothing", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  const next = screen.getByRole("button", { name: "2 answers not sent. Show the next one" });
+  await expect.element(next).toHaveTextContent("2 not sent");
+  await next.click();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^G1 /);
+  await next.click();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+  expect(screen.router?.state.location.pathname).toBe("/env-1/thread-a");
+
+  // Already in its thread's message box, it only lacks Send, which is there.
+  addQuestionAnswersToComposer(elsewhere, [
+    threadQuestionAnswerRecord(elsewhere.threadId, {
+      ...question("Q3", "Back off exponentially?"),
+      answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+    })!,
+  ]);
+  await next.click();
+  await next.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it.each([
+  [1, "1 answer not sent. Show the next one", "1 not sent"],
+  [0, "All answers sent", "All sent"],
+])("names %i answers not sent", async (count, name, text) => {
+  const row = (ref: string) => ({ key: ref, itemKey: ref, threadKey: "t", drafted: true });
+  await using screen = await render(
+    <UnsentAnswersFooter
+      rows={Array.from({ length: count }, (_, index) => row(`Q${index}`) as never)}
+      openKey={null}
+      onScreenKey={null}
+      onShow={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name })).toHaveTextContent(text);
 });
 
 it("gives the keyboard to the answer's own message box, never to the thread left behind", async () => {

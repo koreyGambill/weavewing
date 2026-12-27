@@ -183,6 +183,27 @@ describe("waitingToolLists", () => {
     expect(waitingBadge(grouped).count).toBe(2);
   });
 
+  it("marks a row whose draft, or one of its group's, has not gone out", () => {
+    const lists = waitingToolLists(
+      [
+        thread("drafts", 1, {
+          waiting: [
+            item("question", "Q1", "open", { group: "G1" }),
+            item("question", "Q2", "open", { group: "G1", drafted: true }),
+            item("question", "Q3", "open", { drafted: true }),
+            item("question", "Q4"),
+          ],
+        }),
+      ],
+      [ENV],
+    );
+    expect(lists.questions.map((row) => [row.ref, row.drafted])).toEqual([
+      ["G1", true],
+      ["Q3", true],
+      ["Q4", undefined],
+    ]);
+  });
+
   it("keys a group's open row and its set-aside row apart", () => {
     const split = waitingToolLists(
       [
