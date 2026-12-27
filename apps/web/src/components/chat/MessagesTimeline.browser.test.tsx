@@ -4540,7 +4540,17 @@ describe("question cards of a turn", () => {
       const top = () => Math.round(row(rowId)?.getBoundingClientRect().top ?? Number.NaN);
       const list = props.listRef.current!;
       const viewportTop = list.getScrollableNode()!.getBoundingClientRect().top;
-      if (kind === "question") revealQuestionInChat(props.routeThreadKey, askedQuestion.id);
+      // Wait for the jump itself: the row can stand still between two frames of a smooth scroll.
+      if (kind === "question") {
+        using scroll = vi.spyOn(list, "scrollToIndex");
+        revealQuestionInChat(props.routeThreadKey, askedQuestion.id);
+        await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
+        await scroll.mock.results.at(-1)!.value;
+      } else {
+        await vi.waitFor(() =>
+          expect(row(rowId)?.querySelector("[data-citation-highlighted]")).toBeTruthy(),
+        );
+      }
       const viewportBottom = viewportTop + list.getScrollableNode()!.clientHeight;
       // Too near the end to reach the top of the viewport, so rows above it stay in view.
       let landed = Number.NaN;

@@ -2215,6 +2215,22 @@ it.each([
   await grow(5, 20, 40, 60);
 });
 
+it("follows an answer that outgrows the view right after the message was sent", async () => {
+  const thread = threadWithHistory("quick-answer", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Next question{Enter}");
+  const sent = await vi.waitFor(() => {
+    const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+    if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+    return command.messageId;
+  });
+  const grow = await startAnswer(thread.id, sent);
+  await grow(60);
+  await grow(80);
+});
+
 it("opening a comment at the end still follows the next answer", async () => {
   const thread = threadWithHistory("marker", 6);
   using _environment = installFakeEnvironment([thread], { comments: true });
