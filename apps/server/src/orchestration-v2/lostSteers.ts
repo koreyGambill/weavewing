@@ -2,7 +2,6 @@ import type {
   MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
-  OrchestrationV2HeldByRestart,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
@@ -27,9 +26,9 @@ export interface HeldSteer {
 
 /**
  * Finds the user's messages that ending turns may not have got, and moves each into a held run of
- * its own. A delivery nobody picked up was never sent. One that had started, or that the provider
- * still marks as unread, may have arrived. Any other message did. Returns the ending runs without
- * the messages they lose.
+ * its own: those whose delivery was still open, or that the provider still marks as unread. Each may
+ * have arrived, since a server that is still stopping can deliver it. Returns the ending runs
+ * without the messages they lose.
  */
 export function holdLostSteers(input: {
   readonly ending: ReadonlyArray<OrchestrationV2Run>;
@@ -39,8 +38,8 @@ export function holdLostSteers(input: {
   readonly providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "runAttemptId">>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly messages: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>;
-  /** Steers and steering restarts that were not settled when the server ended. */
-  readonly deliveries: ReadonlyArray<Pick<OrchestrationEffectV2, "request" | "attemptCount">>;
+  /** Steers that were not settled when the server ended. */
+  readonly deliveries: ReadonlyArray<Pick<OrchestrationEffectV2, "request">>;
   readonly isUserPrompt: (message: OrchestrationV2ConversationMessage) => boolean;
   readonly derive: IdAllocatorV2Derive;
   readonly now: DateTime.Utc;
@@ -63,17 +62,13 @@ export function holdLostSteers(input: {
       !input.providerTurns.some((turn) => turn.runAttemptId === attempt.id)
         ? run.userMessageId
         : undefined;
-    const reasonFor = (item: UserMessageItem): OrchestrationV2HeldByRestart | undefined => {
-      const delivery = input.deliveries.find(({ request }) =>
-        item.messageId === restartedFor
-          ? request.type === "provider-turn.restart" && request.runId === run.id
-          : request.type === "provider-turn.steer" && request.messageId === item.messageId,
-      );
-      if (delivery?.attemptCount === 0) return "not-sent";
-      return delivery !== undefined || item.messageId === restartedFor || item.status === "pending"
-        ? "maybe-received"
-        : undefined;
-    };
+    const openDelivery = (item: UserMessageItem) =>
+      input.deliveries
+        .map(({ request }) => request)
+        .find(
+          (request) =>
+            request.type === "provider-turn.steer" && request.messageId === item.messageId,
+        );
     const lost = own.flatMap((item) => {
       const message = input.messages.get(item.messageId);
       if (
@@ -81,25 +76,24 @@ export function holdLostSteers(input: {
         item.declinedRequestId !== undefined ||
         message === undefined ||
         !input.isUserPrompt(message) ||
-        isOverrideSteer(message.origin)
+        isOverrideSteer(message.origin) ||
+        (item.messageId !== restartedFor &&
+          item.status !== "pending" &&
+          openDelivery(item) === undefined)
       )
         return [];
-      const reason = reasonFor(item);
-      return reason === undefined ? [] : [{ item, message, reason }];
+      return [{ item, message }];
     });
     const kept = own.filter((item) => !lost.some((entry) => entry.item === item));
     if (lost.length === 0 || kept[0] === undefined) return run;
 
-    for (const { item, message, reason } of lost) {
+    for (const { item, message } of lost) {
       const ordinal = input.lastRunOrdinal + held.length + 1;
       const runId = derive.run({ threadId: run.threadId, ordinal });
       const rootNodeId = derive.rootNode({ runId });
       const attemptId = derive.runAttempt({ runId, attemptOrdinal: 1 });
       const { providerInstanceId, modelSelection, providerThreadId } = run;
-      const steered = input.deliveries.find(
-        ({ request }) =>
-          request.type === "provider-turn.steer" && request.messageId === item.messageId,
-      )?.request;
+      const steered = openDelivery(item);
       const waiting = { status: "pending" as const, startedAt: null, completedAt: null };
       held.push({
         run: {
@@ -116,7 +110,7 @@ export function holdLostSteers(input: {
           activeAttemptId: attemptId,
           status: "queued",
           queueHeld: true,
-          heldByRestart: reason,
+          heldByRestart: "maybe-received",
           requestedAt: message.createdAt,
           startedAt: null,
           completedAt: null,

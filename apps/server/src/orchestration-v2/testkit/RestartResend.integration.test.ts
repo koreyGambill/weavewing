@@ -320,6 +320,7 @@ const steerThenCrash = <E = never>(
     E,
     SqlClient.SqlClient | Orchestrator.OrchestratorV2 | EventSink.EventSinkV2
   >,
+  more: Effect.Effect<unknown, Error, Orchestrator.OrchestratorV2> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const holdFirstTurn = yield* Deferred.make<void>();
@@ -346,6 +347,7 @@ const steerThenCrash = <E = never>(
       yield* send("From a helper", { ...steer, ...agent });
       yield* send("Also the import", steer);
       yield* send("From a helper again", { ...steer, ...agent });
+      yield* more;
       yield* settled("provider-turn.steer");
     }).pipe(Effect.provide(server({ worker: true, holdFirstTurn })));
     // The process is gone: put back what only a crash leaves behind.
@@ -1315,14 +1317,10 @@ describe("a user's message that a restart kept from the agent", () => {
 });
 
 describe("a message that a restart kept from the turn it was sent into", () => {
-  for (const [delivery, reason] of [
-    ["never picked up", "not-sent"],
-    ["started", "maybe-received"],
-    ["unread", "maybe-received"],
-    ["read", undefined],
-  ] as const) {
+  for (const delivery of ["never picked up", "started", "unread", "read"] as const) {
+    const lost = delivery !== "read";
     live(
-      `is ${reason ?? "not held"} when its delivery was ${delivery}, and other messages keep their numbers`,
+      `is ${lost ? "held" : "not held"} when its delivery was ${delivery}, and other messages keep their numbers`,
       scoped(
         Effect.gen(function* () {
           const { server, start, sent } = yield* setUp;
@@ -1331,12 +1329,12 @@ describe("a message that a restart kept from the turn it was sent into", () => {
           const held = runs.filter((run) => run.status === "queued");
           assert.deepEqual(
             held.map((run) => [String(run.userMessageId), run.heldByRestart]),
-            reason === undefined ? [] : [["restart-resend:Also the import", reason]],
+            lost ? [["restart-resend:Also the import", "maybe-received"]] : [],
           );
           assert.deepEqual(inputs(runs[0]), [
             "First",
             "From a helper",
-            ...(reason === undefined ? ["Also the import"] : []),
+            ...(lost ? [] : ["Also the import"]),
             "From a helper again",
           ]);
           assert.deepEqual(
@@ -1421,6 +1419,76 @@ describe("a message that a restart kept from the turn it was sent into", () => {
   );
 
   live(
+    "waits apart from messages the turn did get, with its picture, before what was queued",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, prompts } = yield* setUp;
+        yield* steerThenCrash(
+          server,
+          "never picked up",
+          Effect.gen(function* () {
+            const item = (yield* read).turnItems.find(
+              (row) => row.type === "user_message" && row.text === "Unread picture",
+            )!;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("restart-resend:unread-picture"),
+                  type: "turn-item.updated",
+                  threadId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...item, status: "pending", completedAt: null },
+                },
+              ],
+            });
+          }),
+          Effect.gen(function* () {
+            const targetRunId = (yield* read).runs[0]!.id;
+            const steer = { dispatchMode: { type: "steer_active" as const, targetRunId } };
+            yield* send("Received", steer);
+            yield* send("Unread picture", { ...steer, attachments: [attachment] });
+            yield* send("Queued", { dispatchMode: { type: "queue_after_active" } });
+          }),
+        );
+        const { runs } = yield* start();
+        const waiting = runs
+          .filter((run) => run.status === "queued")
+          .sort((a, b) => a.queuePosition! - b.queuePosition!);
+        assert.deepEqual(
+          waiting.map((run) => [
+            run.userMessageId.replace("restart-resend:", ""),
+            run.heldByRestart,
+          ]),
+          [
+            ["Also the import", "maybe-received"],
+            ["Unread picture", "maybe-received"],
+            ["Queued", "not-sent"],
+          ],
+        );
+        assert.include(inputs(runs[0])!, "Received");
+        assert.notInclude(inputs(runs[0])!, "Unread picture");
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-picture"),
+            threadId,
+            runId: waiting[1]!.id,
+          });
+          yield* settle;
+          assert.deepEqual((yield* prompts).at(-1)?.attachments, [attachment]);
+          assert.deepEqual(
+            (yield* read).runs
+              .filter((run) => run.status === "queued")
+              .map((run) => run.id)
+              .sort(),
+            [waiting[0]!.id, waiting[2]!.id].sort(),
+          );
+        }).pipe(Effect.provide(server({ worker: true })));
+      }),
+    ),
+  );
+
+  live(
     "is held too when the turn was to start again with it",
     scoped(
       Effect.gen(function* () {
@@ -1494,7 +1562,7 @@ describe("a message that a restart kept from the turn it was sent into", () => {
         assert.deepInclude(runs[1], {
           status: "queued",
           userMessageId: MessageId.make("restart-resend:Also the import"),
-          heldByRestart: "not-sent",
+          heldByRestart: "maybe-received",
         });
         assert.deepEqual(yield* sent, ["First"]);
       }),

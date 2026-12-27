@@ -376,7 +376,7 @@ export const make = Effect.gen(function* () {
       deliveries: yield* outbox
         .listUnsettled({
           threadId: projection.thread.id,
-          effectTypes: ["provider-turn.steer", "provider-turn.restart"],
+          effectTypes: ["provider-turn.steer"],
         })
         .pipe(Effect.mapError(readError)),
       isUserPrompt,
