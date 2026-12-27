@@ -568,6 +568,53 @@ it("reopens a long draft scrolled to its caret without taking focus", async () =
   expect(caret.bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().bottom - 48 + 1);
 });
 
+describe("typing after a click on a chip", () => {
+  const chips = [
+    { kind: "a mention", chip: "[app.ts](src/app.ts)" },
+    { kind: "a file", chip: "[notes.txt](weave-context://v1/file/file_notes)" },
+    { kind: "an image", chip: "![shot.png](weave-context://v1/image/image_shot)" },
+  ];
+  const mountWith = async (text: string, chip: string) => {
+    const screen = await mountEditor(text.replace("CHIP", chip), true, [babysit]);
+    const { editor } = screen;
+    let position = -1;
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.spec.atom) position = at;
+    });
+    expect(position).toBeGreaterThan(0);
+    return Object.assign(screen, {
+      position,
+      value: () => serializeEditorDoc(editor.state.doc).value,
+    });
+  };
+
+  it.each(
+    chips.flatMap(({ kind, chip }) => [
+      { kind, chip, place: "the start", text: "CHIP after" },
+      { kind, chip, place: "the end", text: "before CHIP " },
+    ]),
+  )("keeps $kind at $place of the text", async ({ chip, place, text }) => {
+    await using screen = await mountWith(text, chip);
+    const { editor, position } = screen;
+    // A chip only stands at the very end once the space behind it is gone.
+    if (place === "the end")
+      await act(async () => editor.commands.deleteRange({ from: position + 1, to: position + 2 }));
+    await userEvent.click(editor.view.nodeDOM(position) as HTMLElement);
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(screen.value()).toBe(text.replace("CHIP", `${chip}x`).trimEnd()));
+  });
+
+  it.each([...chips, { kind: "a skill", chip: "$babysit" }])(
+    "replaces $kind that was selected with the keyboard",
+    async ({ chip }) => {
+      await using screen = await mountWith("CHIP after", chip);
+      await focusAt(screen.editor, 1);
+      await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}x");
+      await vi.waitFor(() => expect(screen.value()).toBe("x after"));
+    },
+  );
+});
+
 describe("Markdown markers around styled text", () => {
   it.each([
     { keys: "{Backspace}", expected: "**** after" },
