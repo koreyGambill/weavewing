@@ -3973,6 +3973,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  // Opening at the end starts over with every new row, so an answer already streaming in would
+  // hide a chat's first message until it pauses. A chat that is loaded and empty needs no opening.
+  const [emptyListKey, setEmptyListKey] = useState<string | null>(null);
+  if (
+    groupedFeed.length === 0 &&
+    props.contentPresentation.kind === "ready" &&
+    emptyListKey !== feedThreadKey
+  )
+    setEmptyListKey(feedThreadKey);
   useThreadShownTiming(feedThreadKey, groupedFeed.length > 0 && !settling);
   const historyPrefetch = useThreadHistoryPrefetch({
     threadKey: feedThreadKey,
@@ -4516,7 +4525,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollToOverflowEnabled
             estimatedItemSize={180}
             alignItemsAtEnd
-            initialScrollAtEnd
+            initialScrollAtEnd={emptyListKey !== feedThreadKey}
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               handleMetricsChange();
