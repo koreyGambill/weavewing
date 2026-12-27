@@ -235,7 +235,9 @@ reasoning, internal and agent-sent messages, fresh-session scheduled runs, repli
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a
 fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from.
 
-Replay starts with your two most recent eligible messages, newest first. **Chat replay priority**
+Replay reads the newest 300 messages of the thread. It also finds your own newest 20 however far back
+they lie, so messages between agents cannot push them out. It starts with your two most recent
+eligible messages, newest first. **Chat replay priority**
 then favors either the newest stretch of chat or your older messages over agent replies.
 If one of your messages is too long to fit, replay keeps its beginning and end and says how much is
 missing between them. It does the same for a long question that a short answer of yours depends on.
@@ -302,7 +304,9 @@ automation.
 subagents it may start, and runs per hour. In threads the automation started, including
 its one continuing thread, turns you start count as runs too; in a thread you
 started, only the automation's own runs are limited. Follow-ups the agent queues for
-itself belong to the same run. A run over its cost or token budget stops mid-turn
+itself belong to the same run. A message you sent into a run that a restart then
+[held](./composer.md#queued-messages) counts as a turn you start once it is sent.
+A run over its cost or token budget stops mid-turn
 and shows as stopped at its budget; the agent can't continue it until the next
 scheduled run. Cost counts the agent's priced usage plus an estimate for its
 subagents and compaction, so a run can stop a little early. With a subagent or

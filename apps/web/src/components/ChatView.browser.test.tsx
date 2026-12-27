@@ -83,6 +83,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  goOffline,
   hasPendingAssetUrl,
   installFakeEnvironment,
   acknowledgePendingCommand,
@@ -2079,6 +2080,62 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   );
 });
 
+it("each reply says why it cannot be rewound to, as turns start and end and the connection drops", async () => {
+  const thread = threadWithHistory("rewind-reasons", 2);
+  using _environment = installFakeEnvironment([thread], { rewindToReply: true, httpShell: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const expectReasons = async (...reasons: ReadonlyArray<string>) => {
+    const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
+    await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
+    for (const [reply, reason] of reasons.entries()) {
+      await userEvent.hover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+      await userEvent.unhover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
+    }
+  };
+  const BUSY = "Finish the current turn and queued work before rewinding.";
+  const LAST = "There is no later conversation to move.";
+  const EARLIER = "Rewind to here needs the provider's saved conversation.";
+  const OFFLINE = "Reconnect to this environment to rewind.";
+
+  await expectReasons(EARLIER, LAST);
+
+  const live = runningRun(thread.id, "live-run", 3, "live-user");
+  await act(async () => {
+    await emitThreadEvent(thread.id, { type: "run.created", payload: live });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: userItem(thread.id, live.id, "live-user", 4, "Continue"),
+    });
+  });
+  await expectReasons(BUSY, BUSY);
+
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: assistantItem(thread.id, live.id, "live-assistant", 5, "All done."),
+    });
+    await emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...live, status: "completed", completedAt: live.startedAt },
+    });
+  });
+  // The reply that was the last one now has a later turn behind it.
+  await expectReasons(EARLIER, EARLIER, LAST);
+
+  using _offline = await act(() => goOffline());
+  await expectReasons(OFFLINE, OFFLINE, OFFLINE);
+});
+
 /** A thread whose last question is long enough to fold, with a short answer below it. */
 function threadEndingInLongMessage(name: string) {
   const history = threadWithHistory(name, 6);
@@ -2229,6 +2286,111 @@ it("follows an answer that outgrows the view right after the message was sent", 
   const grow = await startAnswer(thread.id, sent);
   await grow(60);
   await grow(80);
+});
+
+/** Where each frame shows a row, from the first that has it; null for a frame that has lost it. */
+function recordRow(matches: (row: Element) => boolean) {
+  const tops: Array<number | null> = [];
+  let recording = true;
+  const record = () => {
+    if (!recording) return;
+    const shown = [...document.querySelectorAll("[data-timeline-row-id]")].findLast(matches);
+    if (shown) tops.push(Math.round(shown.getBoundingClientRect().top));
+    else if (tops.length > 0) tops.push(null);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the row; the tests wait on the record
+    requestAnimationFrame(record);
+  };
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the row; the tests wait on the record
+  requestAnimationFrame(record);
+  return {
+    tops,
+    more: async () => {
+      const enough = tops.length + 8;
+      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
+    },
+    [Symbol.dispose]: () => void (recording = false),
+  };
+}
+
+it("keeps a sent message in every frame until its answer starts", async () => {
+  const thread = threadWithHistory("stays", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Next question");
+  using frames = recordRow((row) => row.textContent?.includes("Next question") === true);
+  await userEvent.keyboard("{Enter}");
+  const sent = await vi.waitFor(() => {
+    const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+    if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+    return command.messageId;
+  });
+  await expect.element(page.getByText("Next question", { exact: true })).toBeInViewport();
+  await frames.more();
+  // The server writes the run, the message and its row one after another, each its own event.
+  const run = runningRun(thread.id, `${thread.id}-new`, 7, sent);
+  await act(() =>
+    emitThreadEvent(thread.id, { type: "run.created", payload: { ...run, status: "starting" } }),
+  );
+  await frames.more();
+  const row = userItem(thread.id, run.id, sent, 99, "Next question");
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "message.updated",
+      payload: {
+        id: sent,
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: null,
+        role: "user",
+        text: "Next question",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: run.requestedAt,
+        updatedAt: run.requestedAt,
+      },
+    }),
+  );
+  await frames.more();
+  await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload: row }));
+  await frames.more();
+  expect(frames.tops).not.toContain(null);
+  // Following the end only ever moves it up.
+  expect(frames.tops).toEqual(frames.tops.toSorted((a, b) => b! - a!));
+  await expect
+    .poll(() => page.getByText("Next question", { exact: true }).elements().length)
+    .toBe(1);
+});
+
+it("keeps the working line while late news of the previous turn arrives", async () => {
+  const thread = threadWithHistory("late-news", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  using frames = recordRow(
+    (row) => row.getAttribute("data-timeline-row-id") === "working-indicator-row",
+  );
+  await userEvent.keyboard("Next question{Enter}");
+  const sent = await vi.waitFor(() => {
+    const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+    if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+    return command.messageId;
+  });
+  await frames.more();
+  // Such as a removed queued message or the rest of a thread that was still loading.
+  const previous = thread.runs.at(-1)!;
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...previous, completedAt: DateTime.add(previous.completedAt!, { seconds: 5 }) },
+    }),
+  );
+  await frames.more();
+  await startAnswer(thread.id, sent);
+  await frames.more();
+  expect(frames.tops).not.toContain(null);
 });
 
 it("opening a comment at the end still follows the next answer", async () => {
@@ -3065,35 +3227,33 @@ it("gathers Hand off, Fork and Side chat under one composer menu that never send
   expect(document.querySelector("[data-composer-row-menu]")?.hasAttribute("inert")).toBe(true);
 });
 
-it("opens Hand off idle and requests a summary only when Generate summary is clicked", async () => {
+type SummaryHandoffAnswer = Effect.Effect<
+  { readonly kind: "summary"; readonly text: string; readonly truncated: boolean },
+  OrchestrationV2PrepareSummaryHandoffError
+>;
+
+/** Opens a thread with a draft and its Hand off dialog; `answers` are what the summary requests get. */
+async function openSummaryHandoff(id: string, answers: ReadonlyArray<SummaryHandoffAnswer> = []) {
   await import("~/index.css");
-  await using viewport = new AsyncDisposableStack();
+  const stack = new AsyncDisposableStack();
   const initial = { width: window.innerWidth, height: window.innerHeight };
-  viewport.defer(() => page.viewport(initial.width, initial.height));
+  stack.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1400, 860);
-  const thread = threadWithHistory("row-handoff-idle", 1);
-  using _environment = installFakeEnvironment([thread], {
-    // Thread commands run one at a time, so an unanswered visit would hold the summary request.
-    acceptCommands: true,
-    summaryHandoff: true,
-    summaryHandoffOptions: true,
-  });
+  const thread = threadWithHistory(id, 1);
+  stack.use(
+    installFakeEnvironment([thread], {
+      // Thread commands run one at a time, so an unanswered visit would hold the summary request.
+      acceptCommands: true,
+      summaryHandoff: true,
+      summaryHandoffOptions: true,
+    }),
+  );
   const calls: unknown[] = [];
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  using _prepare = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
-    (input: unknown) => {
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff, (input: unknown) => {
       calls.push(input);
-      if (calls.length === 2) {
-        return Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" }));
-      }
-      return Effect.promise(() => held).pipe(
-        Effect.as({ kind: "summary", text: "Summary of the work.", truncated: false }),
-      );
-    },
+      return answers[calls.length - 1] ?? Effect.never;
+    }),
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -3105,26 +3265,44 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  // AppRoot brings its own router.
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const menu = page.getByRole("button", { name: "Hand off, fork, side chat, or location" });
   const dialog = page.getByRole("dialog", { name: "Hand off summary" });
-  const openHandoff = async () => {
+  const open = async () => {
     await menu.click();
     await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
     await expect.element(dialog).toBeVisible();
   };
+  await open();
+  return Object.assign(stack, {
+    calls,
+    dialog,
+    generate: dialog.getByRole("button", { name: "Generate summary" }),
+    menu,
+    open,
+    pickModel: async (name: RegExp) => {
+      await dialog.getByRole("button", { name: "Summary model" }).click();
+      await page.getByRole("option", { name }).click();
+    },
+    thread,
+    expectNothingSent: () => {
+      expect(dispatchedCommands().some(({ type }) => type === "message.dispatch")).toBe(false);
+      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+        "Keep this draft",
+      );
+    },
+  });
+}
 
-  await openHandoff();
-  await dialog.getByRole("button", { name: "Summary model" }).click();
-  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+it("opens Hand off idle, and Cancel forgets the chosen summary model", async () => {
+  await using handoff = await openSummaryHandoff("row-handoff-idle");
+  const { calls, dialog, generate, menu, open, pickModel } = handoff;
+  await pickModel(/GPT-5\.5/);
   await expect
     .element(dialog.getByText("A different model summarizes saved messages."))
     .toBeVisible();
-  expect(calls).toHaveLength(0);
   await expect
     .element(
       dialog.getByText(
@@ -3132,7 +3310,7 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
       ),
     )
     .toBeVisible();
-  await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeEnabled();
+  await expect.element(generate).toBeEnabled();
   // This server does not advertise saved-context handoffs, so the no-model choice is not offered.
   await expect
     .element(dialog.getByRole("button", { name: "Build without a model" }))
@@ -3141,48 +3319,60 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(menu).toHaveFocus();
-  await openHandoff();
+  await open();
   await expect
     .element(dialog.getByText("A different model summarizes saved messages."))
     .not.toBeInTheDocument();
   expect(calls).toHaveLength(0);
+  handoff.expectNothingSent();
+});
 
-  const generate = dialog.getByRole("button", { name: "Generate summary" });
+it("requests a summary only when Generate summary is clicked, and Cancel forgets it", async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await using handoff = await openSummaryHandoff("row-handoff-generate", [
+    Effect.promise(() => held).pipe(
+      Effect.as({ kind: "summary" as const, text: "Summary of the work.", truncated: false }),
+    ),
+  ]);
+  const { calls, dialog, generate, open, thread } = handoff;
+  const text = dialog.getByRole("textbox", { name: "Handoff text" });
+  expect(calls).toHaveLength(0);
   await generate.click();
   await expect.element(generate).toBeDisabled();
   await vi.waitFor(() => expect(calls).toEqual([{ threadId: thread.id }]));
   release();
-  await expect
-    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
-    .toHaveValue("Summary of the work.");
+  await expect.element(text).toHaveValue("Summary of the work.");
   expect(calls).toHaveLength(1);
 
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
-  await openHandoff();
-  await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeVisible();
-  await expect
-    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
-    .not.toBeInTheDocument();
-  const picker = dialog.getByRole("button", { name: "Summary model" });
-  await picker.click();
-  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  await open();
+  await expect.element(generate).toBeVisible();
+  await expect.element(text).not.toBeInTheDocument();
+  handoff.expectNothingSent();
+});
+
+it("retries a failed summary with the model chosen since, and only when asked", async () => {
+  await using handoff = await openSummaryHandoff("row-handoff-retry", [
+    Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" })),
+  ]);
+  const { calls, dialog, generate, pickModel, thread } = handoff;
+  await pickModel(/GPT-5\.5/);
   await generate.click();
   const retry = dialog.getByRole("button", { name: "Retry" });
   await expect.element(retry).toBeEnabled();
-  expect(calls[1]).toMatchObject({ strategy: "portable" });
-  await picker.click();
-  await page.getByRole("option", { name: /GPT-5\.4/ }).click();
-  expect(calls).toHaveLength(2);
+  expect(calls[0]).toMatchObject({ strategy: "portable" });
+  await pickModel(/GPT-5\.4/);
+  expect(calls).toHaveLength(1);
   await retry.click();
-  await vi.waitFor(() => expect(calls[2]).toEqual({ threadId: thread.id }));
+  await vi.waitFor(() => expect(calls[1]).toEqual({ threadId: thread.id }));
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
-  expect(calls).toHaveLength(3);
-  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
-  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-    "Keep this draft",
-  );
+  expect(calls).toHaveLength(2);
+  handoff.expectNothingSent();
 });
 
 it("builds a handoff without a model only when asked, and never falls back to one", async () => {

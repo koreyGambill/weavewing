@@ -93,7 +93,13 @@ export function SenderCard(props: {
         label={
           <span className="flex h-lh min-w-0 items-center gap-x-1 overflow-hidden text-foreground/80">
             <span className="flex min-w-0 max-w-full items-center gap-1">
-              <span className={cn("min-w-0 truncate", !sender && "@max-[36rem]/sender:hidden")}>
+              {/* In a narrow row the name stands alone; without a name the label is the sender. */}
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  !sender && details.name && "@max-[36rem]/sender:hidden",
+                )}
+              >
                 {details.label}
               </span>
               {sender ? (

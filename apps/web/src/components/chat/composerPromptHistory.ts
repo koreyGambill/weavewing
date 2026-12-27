@@ -7,8 +7,13 @@ import {
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 import { Schema } from "effect";
+import {
+  type ComposerContextReference,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
@@ -141,16 +146,28 @@ export function recallableComposerPrompt(
   return trimmed;
 }
 
-/** A sent message's text as the composer can hold it, with the mention records its chips need. */
+/**
+ * A sent message's text as the composer can hold it, with the mention records its chips need.
+ * `restored` names the draft's own reference for each sent attachment that comes back with the text,
+ * by the context id it was sent with. Marks of other attachments are left out.
+ */
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  restored: ReadonlyMap<string, ComposerContextReference> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
   const prompt = recallableComposerPrompt(
-    message.text,
-    new Set([...threadRecords, ...environmentRecords].map((record) => record.contextId)),
+    replaceComposerContextReferences(message.text, (occurrence) => {
+      const reference = restored.get(occurrence.contextId);
+      return reference ? formatInlineContextReference(reference) : occurrence.source;
+    }),
+    new Set(
+      [...threadRecords, ...environmentRecords, ...restored.values()].map(
+        ({ contextId }) => contextId,
+      ),
+    ),
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(

@@ -62,6 +62,7 @@ import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -390,7 +391,12 @@ const makeLaptop = Effect.fn(function* (
     Layer.provide(NodeServices.layer),
     Layer.provideMerge(
       PeerForwarding.layer.pipe(
-        Layer.provideMerge(ThreadReplies.layer.pipe(Layer.provide(EffectOutbox.layer))),
+        Layer.provideMerge(
+          ThreadReplies.layer.pipe(
+            Layer.provide(EffectOutbox.layer),
+            Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
+          ),
+        ),
       ),
     ),
     Layer.provide(Layer.succeedContext(linking)),
@@ -534,6 +540,7 @@ const makeLaptop = Effect.fn(function* (
             }),
           ),
           Layer.provide(EffectOutbox.layer),
+          Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
           Layer.provide(Layer.succeedContext(linking)),
           Layer.fresh,
           Layer.build,

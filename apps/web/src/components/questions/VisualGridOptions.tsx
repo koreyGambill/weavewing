@@ -100,13 +100,8 @@ export function VisualGridOptions({
                 ) : null}
               </TooltipTrigger>
               <TooltipPopup side="top">
-                {drawingUrl === null ? null : (
-                  <img
-                    alt=""
-                    src={drawingUrl}
-                    className="mx-auto my-1 size-24 object-contain"
-                    style={{ backgroundColor }}
-                  />
+                {option.drawing === null ? null : (
+                  <GridTooltipDrawing template={template} drawing={option.drawing} />
                 )}
                 <span className="block font-medium">{option.title}</span>
                 {option.recommended ? <span className="block">Recommended</span> : null}
@@ -156,5 +151,24 @@ export function VisualGridOptions({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function GridTooltipDrawing({
+  template,
+  drawing,
+}: {
+  readonly template: string | undefined;
+  readonly drawing: string;
+}) {
+  const { appearance, variables } = useHtmlRenderTheme();
+  const src = gridDrawingUrl(template, drawing, variables);
+  return src === null ? null : (
+    <img
+      alt=""
+      src={src}
+      className="mx-auto my-1 size-24 object-contain"
+      style={{ backgroundColor: gridDrawingBackground(template, drawing, appearance) }}
+    />
   );
 }

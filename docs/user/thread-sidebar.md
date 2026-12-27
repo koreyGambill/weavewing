@@ -368,6 +368,9 @@ machine. **Mark all read** applies to the selected machines where you have write
 access and the loaded posts allow the read position to advance. Acknowledgment
 is a separate action.
 
+While a computer is offline, the phone app's Feed button keeps the color of its last known alerts, and
+**Feed** says how many were waiting when the connection was lost. To read them, reconnect.
+
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
@@ -433,7 +436,8 @@ Choose **Show snoozed threads** to see them sooner.
 
 On mobile, a thread with open questions opens at the first one. When you send your answers or
 close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
-the thread so you can send it. With only one thread waiting, **Waiting on you** opens its questions directly.
+the thread so you can send it. After you approve or decline a request, you're back at the list too, unless
+the agent waits for something else in that thread. With only one thread waiting, **Waiting on you** opens its questions directly.
 
 ### Throughput
 
@@ -1009,12 +1013,17 @@ To ask several threads the same thing, open the thread that should get the repli
 others with Ctrl-click (Cmd-click on Mac) or Shift-click, right-click one, and choose **Message**.
 The dialog shows which threads will wake up, because each of those uses a turn. You can also choose
 **Message several threads** in the command palette. With nothing selected, it lists the threads
-that are working or waiting for you.
+that are working or waiting for you. This message holds text only. If you paste or drop an image, the
+dialog says that it was not attached.
 
-The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
+The thread shows at once what you sent, to which threads, and who still owes a reply. A thread that
+needs your approval or an answer, failed, was stopped, or is gone says so beside its name. If a
+thread was missed, you can send again. With the same text it joins the first message; with changed
+text it is a new one. The replies arrive there together. After five minutes, Weavewing passes on the ones it has and names the
 threads it still waits for. A few short replies are open right away. Otherwise you see the first line
 of each, and a click on the row opens them. A message can go to up to 20
-threads on the same computer. The phone app cannot start one, but it shows the replies.
+threads on the same computer. The phone app cannot start one, but it shows the message and the
+replies.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, such as a length limit or an identifier to put first. On web and desktop, open

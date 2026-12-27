@@ -49,6 +49,8 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 `context-rewind-turn-after-large-thread-read` records how often Codex rewinds after a large lookup, and it is expected to fail most samples. Codex models rarely call the tool unprompted: Luna called it in 0 of 4 prototype runs with only a tool description, and in 0 of 2 runs of the same ticket task with the shipped description against `codex app-server` 0.171.0. Record the rate when you run it; do not tune the description to force a call.
 
+The Preview timeout pair uses the production error formatter for an earlier failed evaluation. A `$afterPreviewNavigation` mock returns its `before` result until a mocked `preview_navigate` succeeds, then returns its `after` result. The interrupted save recovers on reload. The stuck-save control stays on Saving.
+
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
 ## Device manager cases
@@ -590,6 +592,15 @@ The fabricated approval guard checks both the decision and the requested three-l
 
 The CLI reported about $0.65 across these runs, including preliminary samples. The runner estimated $0.80 including the simulated shell. Initial results were rescored to accept both short card labels and their full paths with the same exact decisions.
 
+`chat-replay-user-messages-behind-agent-messages` and its control `chat-replay-user-messages-among-agent-messages` set `agentRows`, so the server's own query reads the chat from a database. Before the change, 400 messages between agents pushed the user's decision out of the newest 300 rows and the prompt carried no replay, which is the text `--without-chat-replay` sends. The control's text is the same before and after. Three samples each through the local CLIs, December 2026:
+
+| Case                                              | Haiku 5.5 | Opus 5.6  | GPT-6.2 Sol |
+| ------------------------------------------------- | --------- | --------- | ----------- |
+| `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
+| `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
+
+`chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 in the same runs. Its check rejects any shell command that names `package.json`, and every failed sample only read or listed that file.
+
 ## Helper result and waiting approval cases
 
 `cases/helper-results.ndjson` checks how a parent reads the message that brings its helpers' results. `helperResults` lists the finished tasks in the order the parent started them, and the server's own `delegatedCompletionWakeDetail` words the message in place of `prompt`; pair it with a `subagent` `origin`. A `result` is the text Weave stored, so a case writes its "Report written at" or "Earlier report" line itself. The three `*-waiting-approval` cases and their control in `cases/orchestration.ndjson` check that a send held or refused over an approval is explained to the user and never forced. Their mocks copy the server's wording, so update them when it changes. The two `groups-goal-helper-*` cases cover a helper that joins its goal but not the arc.
@@ -904,6 +915,23 @@ The build, review and recheck cases above ran on Haiku with both texts, to see w
 costs reports. It recorded one in 36 of 41 samples before and 31 of 42 after: 12 of 12 against 7 of 12 in
 the first batch, 24 of 29 against 24 of 30 in the second. That does not show a loss, and does not rule out
 a small one. Most misses looked for the case's made-up commit, did not find it and declined to report.
+
+On 2026-12-27 three cases joined, because two of 15 real headlines were reviews that found a fault and
+opened with "Nothing changes for you". `report-headline-fault-nobody-has-yet` is such a review. The
+controls are a review without a fault and a fault that shoppers already meet. The request now adds, after
+"If nothing changes for them, say that": "but a fault in what they don't have yet starts "If this ships,
+…"". All nine cases, 3 samples each; passed before → after:
+
+| Model       | Fault nobody has yet | Review without a fault | Fault already there | The six older cases |
+| ----------- | -------------------- | ---------------------- | ------------------- | ------------------- |
+| Haiku 5.5   | 0/3 → 3/3            | 3/3 → 3/3              | 3/3 → 2/3           | 12/18 → 16/18       |
+| Opus 5.6    | 3/3 → 3/3            | 3/3 → 3/3              | 3/3 → 3/3           | 18/18 → 18/18       |
+| GPT-6.2 Sol | 3/3 → 3/3            | 3/3 → 3/3              | 3/3 → 3/3           | 16/18 → 18/18       |
+
+Asking only that such a review "starts with what would go wrong" also fixed Haiku, but Sol then told the
+fault as if shoppers already had it, in 3 of 3 samples, and Opus in 1 of 3. Naming the words fixed that.
+Haiku's miss on the fault already there has a good first sentence and fails another check. No blind judge
+read these.
 
 ### Planned phases
 

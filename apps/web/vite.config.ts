@@ -468,6 +468,9 @@ export default defineConfig(({ command }) => {
     // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
     css: {
       devSourcemap: buildSourcemap !== false,
+      // Lightning CSS's Features.LightDark. Its fallback reads the window's color scheme, so
+      // light-dark() colors would ignore a tile with a theme of its own.
+      lightningcss: { exclude: 1048576 },
     },
     build: {
       outDir: "dist",

@@ -85,6 +85,8 @@ export interface ThreadRunSummary {
   readonly status: OrchestrationV2RunStatus;
   readonly requestedAt: string | null;
   readonly startedAt: string | null;
+  /** While the provider has not started the run: when its message left the queue for it. */
+  readonly startingAt?: string;
   readonly completedAt: string | null;
   readonly assistantMessageId: MessageId | null;
   /**
@@ -188,6 +190,8 @@ export interface EnvironmentThreadShell {
   readonly workInFlight?: boolean;
   /** A queued follow-up Stop would hold, which a handoff refuses; absent from older servers. */
   readonly hasQueuedRun?: boolean;
+  /** Why a restart holds a message of the user; absent when none is held so. */
+  readonly heldByRestart?: OrchestrationV2ThreadShell["heldByRestart"];
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
@@ -391,6 +395,7 @@ export function presentThreadShell(
     ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),
     ...(thread.workInFlight === undefined ? {} : { workInFlight: thread.workInFlight }),
     ...(thread.hasQueuedRun === undefined ? {} : { hasQueuedRun: thread.hasQueuedRun }),
+    ...(thread.heldByRestart === undefined ? {} : { heldByRestart: thread.heldByRestart }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
@@ -474,9 +479,13 @@ export function resolveThreadProviderStack(
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
 }
 
+const validTime = (value: string | null | undefined) =>
+  value != null && Number.isFinite(Date.parse(value)) ? value : null;
+
 /**
- * Both shell and detail timers count from the activity-owning run's work
- * start, never last activity. A wake keeps the start of the work it continues.
+ * How long a thread has been at work, for lists. Both shell and detail count from the
+ * activity-owning run's work start, never last activity. A wake keeps the start of the work it
+ * continues; under a turn in the chat, use `resolveTurnWorkingStartedAt`.
  */
 export function resolveThreadWorkingStartedAt(input: {
   readonly latestRun: Pick<
@@ -485,14 +494,38 @@ export function resolveThreadWorkingStartedAt(input: {
   > | null;
   readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
 }): string | null {
-  const valid = (value: string | null | undefined) =>
-    value != null && Number.isFinite(Date.parse(value)) ? value : null;
-  if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
+  if (input.runtime?.activityStartedAt !== undefined)
+    return validTime(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
-    return valid(run.startedAt) ?? valid(run.requestedAt);
+    return validTime(run.startedAt) ?? validTime(run.requestedAt);
   }
   return null;
+}
+
+/**
+ * How long the turn at work has run by itself, so the time under it is the one it ends with. Until
+ * the provider starts it, it counts from when its message was sent off, not from when it was written.
+ */
+export function resolveTurnWorkingStartedAt(input: {
+  readonly latestRun: Pick<
+    ThreadRunSummary,
+    "runId" | "status" | "startedAt" | "startingAt" | "requestedAt" | "completedAt"
+  > | null;
+  readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
+}): string | null {
+  const run = input.latestRun;
+  const atWork =
+    run !== null &&
+    run.completedAt === null &&
+    (run.status === "preparing" ||
+      run.status === "starting" ||
+      run.status === "running" ||
+      run.status === "waiting");
+  return (
+    (atWork ? (validTime(run.startedAt) ?? validTime(run.startingAt)) : null) ??
+    resolveThreadWorkingStartedAt(input)
+  );
 }
 
 export function formatWorkingDurationLabel(elapsedMs: number): string {

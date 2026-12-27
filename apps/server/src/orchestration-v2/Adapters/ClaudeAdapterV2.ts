@@ -202,6 +202,7 @@ import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
+  mentionsClaudeSkill,
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -5709,7 +5710,9 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // The instruction notice this turn's prompt carries, recorded once Claude Code accepts the prompt.
   instructionUpdate: ClaudeInstructionUpdate | null;
-  // Run and cleared once Claude Code shows it read the prompt.
+  // Set once Claude Code shows it read the prompt.
+  promptAcknowledged: boolean;
+  // Run and cleared at the same time.
   onPromptAcknowledged: Effect.Effect<void> | null;
 }
 
@@ -6473,6 +6476,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+  // The search reads every skill folder. Attachment notes add file names to the text, so a message
+  // with attachments always searches.
+  const skillsNamedIn = (
+    text: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+    cwd: string | null,
+  ) =>
+    attachments.length > 0 || mentionsClaudeSkill(text)
+      ? userInvocableSkills(cwd)
+      : Effect.undefined;
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -7058,6 +7071,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const acknowledgePrompt = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
           const acknowledged = context.onPromptAcknowledged;
           context.onPromptAcknowledged = null;
+          if (!context.promptAcknowledged) {
+            context.promptAcknowledged = true;
+            yield* emitProviderEvent({
+              type: "provider_turn.updated",
+              driver: CLAUDE_PROVIDER,
+              providerTurn: providerTurnPayload({
+                context,
+                status: "running",
+                completedAt: null,
+              }),
+            });
+          }
           if (acknowledged !== null) yield* acknowledged;
         });
 
@@ -7762,6 +7787,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.context.promptAcknowledged ? { promptAcknowledged: true as const } : {}),
           ...(input.context.executedModel === undefined
             ? {}
             : { model: input.context.executedModel }),
@@ -9987,6 +10013,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (yield* Ref.get(queryContext))?.promptEchoMode ?? "unknown",
             )
           ) {
+            // The turn's end, written below, records it.
+            requested.context.promptAcknowledged = true;
             yield* acknowledgePrompt(requested.context);
           }
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -14243,7 +14271,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : skillsNamedIn(
+                      turnText,
+                      turnInput.message.attachments,
+                      turnInput.runtimePolicy.cwd,
+                    ),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -14391,6 +14423,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerUuids: new Set(),
               executedModel: undefined,
               instructionUpdate: instructionUpdate ?? null,
+              promptAcknowledged: false,
               onPromptAcknowledged: turnInput.onPromptAcknowledged ?? null,
             };
             const attachTurn = Effect.gen(function* () {
@@ -14859,6 +14892,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 existing.openedPermissionMode === currentTurn.queryPolicy.permissionMode)
                 ? steerSelection
                 : undefined;
+            const skills = yield* skillsNamedIn(
+              turnInput.message.text,
+              turnInput.message.attachments,
+              currentTurn.input.runtimePolicy.cwd,
+            );
             const userMessage = yield* makeClaudeUserMessageWithAttachments({
               text: applyClaudePromptEffortPrefix(
                 turnInput.message.text,
@@ -14873,7 +14911,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+              ...(skills === undefined ? {} : { skills }),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

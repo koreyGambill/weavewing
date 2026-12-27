@@ -43,8 +43,12 @@ export function ComposerChangesControl({
           />
         }
       >
-        <span className="tabular-nums text-success-foreground">+{formatDiffCount(insertions)}</span>
-        <span className="tabular-nums text-error-foreground">−{formatDiffCount(deletions)}</span>
+        <span className="tabular-nums text-diff-addition-foreground">
+          +{formatDiffCount(insertions)}
+        </span>
+        <span className="tabular-nums text-diff-deletion-foreground">
+          −{formatDiffCount(deletions)}
+        </span>
       </TooltipTrigger>
       <TooltipPopup>Open Changes</TooltipPopup>
     </Tooltip>

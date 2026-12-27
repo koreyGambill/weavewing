@@ -1,7 +1,7 @@
 import { use } from "react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
-import { View, useWindowDimensions } from "react-native";
+import { Platform, View, useWindowDimensions } from "react-native";
 import { EnvironmentAccentDot } from "../../components/EnvironmentAccent";
 import { AppText } from "../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../native/header-items-width";
@@ -10,6 +10,9 @@ import { useEnvironmentAccent } from "../../state/environment-accents";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2Status } from "./threadListV2";
+
+// The iOS bar keeps its height at every text size, so two larger lines would cover the clock.
+const TITLE_MAX_FONT_SCALE = Platform.OS === "ios" ? 1.35 : undefined;
 
 export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string) {
   const status = resolveThreadListV2Status(thread);
@@ -52,6 +55,7 @@ function ThreadHeaderTitle(props: {
         <AppText
           className="min-w-0 shrink text-base leading-5 font-weave-bold text-header-foreground"
           numberOfLines={2}
+          maxFontSizeMultiplier={TITLE_MAX_FONT_SCALE}
         >
           {props.title}
         </AppText>

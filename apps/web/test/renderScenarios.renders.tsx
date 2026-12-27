@@ -15,7 +15,7 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "~/components/ComposerPromptEditorTiptap";
-import { commitsSoFar, startCounting, stopCounting } from "./renderCounter";
+import { quiet, startCounting, stopCounting } from "./renderCounter";
 import { render } from "./render";
 
 declare module "vite-plus/test/browser" {
@@ -128,22 +128,6 @@ function sizedContainer() {
   const container = document.createElement("div");
   container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
   return container;
-}
-
-// Legend List measures rows, and the minimap follows scroll, on later frames, and how
-// much of that lands inside a window varies run to run. Every window opens and closes
-// on a quiet tree: no commit across two consecutive checks.
-async function quiet() {
-  let seen = -1;
-  await vi.waitFor(
-    () => {
-      const now = commitsSoFar();
-      const settled = now === seen;
-      seen = now;
-      expect(settled).toBe(true);
-    },
-    { interval: 100, timeout: 10_000 },
-  );
 }
 
 // Off the guest page the connection runtime retries a missing environment on timers, and

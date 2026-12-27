@@ -170,6 +170,7 @@ export function ThreadTaskCard({
   return (
     <ThreadCard
       id={id}
+      attentionCard={waiting ? `task:${task.ref}` : undefined}
       label={label}
       waiting={waiting}
       heading={<ThreadCardHeading refLabel={task.ref} title={task.text} editable={waiting} />}

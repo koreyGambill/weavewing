@@ -10,7 +10,7 @@ import {
 } from "@weave/contracts";
 import {
   byWaitingUrgency,
-  threadRequest,
+  threadWaitingAsk,
   threadWaitingAttention,
   waitingCards,
   type ThreadWaitingAttention,
@@ -235,7 +235,11 @@ const ATTENTION_PARTS: ReadonlyArray<{
   { key: "answers", one: "answer to read", many: "answers to read" },
 ];
 
-const REQUEST_PHRASE = { approval: "1 approval", input: "1 answer needed to go on" } as const;
+const REQUEST_PHRASE = {
+  approval: "1 approval",
+  input: "1 answer needed to go on",
+  held: "1 message held by a restart",
+} as const;
 
 /** What needs the user in words, such as "1 approval, 2 tasks". */
 export function waitingAttentionPhrase(attention: ThreadWaitingAttention): string {
@@ -304,8 +308,10 @@ export interface WaitingThreadRow {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly attention: ThreadWaitingAttention;
-  /** What the thread has stopped on, in its own words; null when nothing. */
-  readonly requestText: string | null;
+  /** The most urgent thing it waits for, in its own words; absent when it gave none. */
+  readonly ask?: { readonly text: string; readonly more: number };
+  /** Whether the thread has stopped on it. */
+  readonly stopped: boolean;
   /** Open flagged passages, never part of `attention`. */
   readonly flagged: number;
   /**
@@ -313,6 +319,13 @@ export interface WaitingThreadRow {
    * snoozed. Whether that time has passed is left to the reader's clock.
    */
   readonly snoozedUntil: string | null;
+}
+
+const ASK_WORDS = 20;
+
+function firstWords(text: string): string {
+  const words = text.trim().split(/\s+/);
+  return words.length <= ASK_WORDS ? words.join(" ") : `${words.slice(0, ASK_WORDS).join(" ")}…`;
 }
 
 /**
@@ -325,6 +338,7 @@ export function waitingThreadRows(
     WaitingAttentionSource & {
       readonly title: string;
       readonly updatedAt: string;
+      readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
       readonly waitingFlags?: ReadonlyArray<ThreadFlagWaitingRow> | undefined;
       /** As {@link WaitingThreadRow.snoozedUntil}. */
       readonly snoozedUntil?: string | null | undefined;
@@ -341,24 +355,26 @@ export function waitingThreadRows(
     // Flags show where waiting cards do, as the thread's Collaboration lists them.
     const flagged = cardsOn ? openFlagCount(shell.waitingFlags) : 0;
     if (attention.total === 0 && flagged === 0) continue;
+    // A helper's request counts on its parent, so its own row speaks for its cards alone.
+    const asking =
+      attention.request === null
+        ? { waiting: shell.waiting, waitingCounts: shell.waitingCounts }
+        : shell;
+    const ask = attention.total === 0 ? null : threadWaitingAsk(asking, cardsOn);
     rows.push({
       key: `${shell.environmentId}:${shell.id}`,
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
       attention,
-      requestText: attention.request === null ? null : (threadRequest(shell)?.text ?? null),
+      ...(ask === null ? {} : { ask: { text: firstWords(ask.text), more: ask.more } }),
+      stopped: attention.request !== null,
       flagged,
       snoozedUntil: shell.snoozedUntil ?? null,
       updatedAtMs: Date.parse(shell.updatedAt),
     });
   }
   return rows
-    .sort((a, b) =>
-      byWaitingUrgency(
-        { stopped: a.requestText !== null, updatedAtMs: a.updatedAtMs },
-        { stopped: b.requestText !== null, updatedAtMs: b.updatedAtMs },
-      ),
-    )
+    .sort((a, b) => byWaitingUrgency(a, b))
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
 }
 
@@ -374,7 +390,9 @@ export const sameWaitingThreadRows = (
     return (
       row.key === other.key &&
       row.title === other.title &&
-      row.requestText === other.requestText &&
+      row.ask?.text === other.ask?.text &&
+      row.ask?.more === other.ask?.more &&
+      row.stopped === other.stopped &&
       row.snoozedUntil === other.snoozedUntil &&
       row.flagged === other.flagged &&
       ATTENTION_KEYS.every((key) => row.attention[key] === other.attention[key])

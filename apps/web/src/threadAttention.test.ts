@@ -3,11 +3,14 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   readThreadAttention,
-  isThreadVisible,
+  visibleThreadTab,
   showThreadAttention,
   subscribeThreadAttention,
 } from "./threadAttention";
 import { applyTileAction, syncTileLayout } from "./threadTileLayout";
+
+const isThreadVisible = (...args: Parameters<typeof visibleThreadTab>) =>
+  visibleThreadTab(...args) !== null;
 
 it("recognizes only displayed conversations across tiles, Focus, floating panes and documents", () => {
   const host = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("host") };

@@ -91,6 +91,7 @@ import {
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isProviderNativeSubagentThread,
   isStableForkRun,
   type EnvironmentId,
@@ -170,6 +171,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 import { projectScriptCwd, resolveProjectScripts } from "@weave/shared/projectScripts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@weave/shared/orchestrationV2ThreadError";
@@ -402,8 +404,12 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
-import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
-import { restoreMessageDraft } from "./chat/queuedMessageEdit";
+import {
+  QueuedRunsControl,
+  type QueuedRunsControlHandle,
+  type TakeBackQueuedRun,
+} from "./chat/QueuedRunsControl";
+import { restoreMessageDraft, takeBackIntoDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -436,6 +442,7 @@ import {
 } from "./chat/draftHeroTransition";
 import {
   buildLocalDraftThread,
+  deriveAcknowledgedServerUserMessageIds,
   deriveCommittedServerUserMessageIds,
   deriveTimelineWorking,
   dismissBranchMismatchForSession,
@@ -679,15 +686,10 @@ export default function ChatView(props: ChatViewProps) {
     };
   })() as MessagesTimelineHistoryControls | undefined;
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
+  const serverAcknowledgedUserMessageIds = deriveAcknowledgedServerUserMessageIds(
+    committedServerMessageIds,
+    serverProjection,
+  );
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -998,10 +1000,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(resumeReleases) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -1204,8 +1203,11 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  // The timeline already shows these with their own actions, and a banner would cover the message.
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null ||
+      serverRuntime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) &&
+    visibleThreadError === serverRuntime?.lastError
       ? null
       : visibleThreadError;
 
@@ -1618,6 +1620,7 @@ export default function ChatView(props: ChatViewProps) {
     activeLatestRun,
     latestUserMessageId:
       serverProjection?.messages.findLast((message) => message.role === "user")?.id ?? null,
+    messages: serverProjection?.messages ?? null,
     phase,
     activePendingApproval: activePendingApproval?.requestId ?? null,
     activePendingUserInput: activePendingUserInput?.requestId ?? null,
@@ -1804,6 +1807,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
+  const besideScrollPositionKey =
+    relatedWorkspace === null
+      ? undefined
+      : JSON.stringify([scopedThreadKey(relatedWorkspace), displayedTimelineKey]);
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);
@@ -2357,6 +2364,7 @@ export default function ChatView(props: ChatViewProps) {
     legendListRef,
     composerTimelineInset,
     routeThreadKey,
+    scrollPositionKey: besideScrollPositionKey,
     activeThreadKey,
     isServerThread,
     serverProjection,
@@ -2856,6 +2864,13 @@ export default function ChatView(props: ChatViewProps) {
     if (scopedThreadKey(target) === routeThreadKey) scheduleComposerFocusStable();
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
+  const takeBackQueuedMessage = (message: Parameters<TakeBackQueuedRun["restore"]>[0]) => {
+    const undo = takeBackIntoDraft(message);
+    if (typeof message.target !== "string" && scopedThreadKey(message.target) === routeThreadKey)
+      scheduleComposerFocusStable();
+    return undo;
+  };
+  const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =
     pendingUserInputs.length > 0
       ? "Answer or dismiss the question first."
@@ -3438,6 +3453,11 @@ export default function ChatView(props: ChatViewProps) {
         })}
         onEditQueuedRun={queuedRunEdit.beginEdit}
         onCancelEdit={queuedRunEdit.cancelEdit}
+        takeBack={{
+          blockedReason: scheduledEditBlockedReason,
+          target: composerDraftTarget,
+          restore: takeBackQueuedMessageStable,
+        }}
         timestampFormat={timestampFormat}
         onOpenThread={onOpenRelatedThreadStable}
         onImageExpand={onExpandDraftImage}
@@ -4158,6 +4178,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
+                  scrollPositionKey={besideScrollPositionKey}
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.

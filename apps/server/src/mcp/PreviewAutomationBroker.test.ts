@@ -17,6 +17,7 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -356,6 +357,43 @@ it.effect("names the click target that matched nothing when the server browser t
     expect(error._tag).toBe("PreviewAutomationTimeoutError");
     expect(error.message).toBe(
       'Preview automation click timed out after 15000ms. No element matches ".definitely-no-such-weave-target".',
+    );
+  }),
+);
+
+it.effect("waits for the server browser to report that it sent an evaluation stop", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const clientId = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
+    const delivered = yield* Queue.unbounded<RoutedRequest>();
+    const requests = requestsFrom(
+      yield* broker.connect(makeHost({ clientId }), { preferred: true }),
+    );
+    yield* Stream.runForEach(requests, (request) => Queue.offer(delivered, request)).pipe(
+      Effect.forkScoped,
+    );
+    yield* Effect.yieldNow;
+    const pending = yield* broker
+      .invoke<void>({ scope, operation: "evaluate", input: {} })
+      .pipe(Effect.flip, Effect.forkScoped);
+    const request = yield* Queue.take(delivered);
+
+    yield* TestClock.adjust(Duration.millis(16_500));
+    yield* broker.respond({
+      clientId,
+      connectionId: request.connectionId,
+      requestId: request.requestId,
+      ok: false,
+      error: {
+        _tag: "PreviewAutomationTimeoutError",
+        message: "Evaluation did not finish within 15000ms.",
+        detail: { scriptStopSent: true },
+      },
+    });
+
+    const error = yield* Fiber.join(pending);
+    expect(error.message).toBe(
+      "The script was stopped after 15 seconds. The page's own code may have stopped too, so what it shows may be wrong; reload before judging the page.",
     );
   }),
 );
@@ -1023,7 +1061,7 @@ it.effect(
         .pipe(Effect.flip, Effect.forkScoped);
       yield* Queue.take(delivered);
 
-      yield* TestClock.adjust("16 seconds");
+      yield* TestClock.adjust("17 seconds");
       expect((yield* Fiber.join(stalled))._tag).toBe("PreviewAutomationTimeoutError");
 
       yield* broker.respond({

@@ -255,6 +255,22 @@ describe("splitSnoozedWaitingThreads", () => {
     expect(ids(snoozed.onAgent)).toEqual(["talking"]);
   });
 
+  it("leaves a snoozed thread asleep when a restart holds its message", () => {
+    const held = selectWaitingThreads(
+      [
+        thread("held", 2, counts({}), { heldByRestart: "not-sent" }),
+        thread("held asleep", 1, counts({}), {
+          heldByRestart: "not-sent",
+          snoozedUntil: "2026-12-15T13:00:00.000Z",
+        }),
+      ],
+      [],
+    );
+    const { awake, snoozed } = splitSnoozedWaitingThreads(held, NOW);
+    expect(awake.waiting.map(({ request }) => request?.text)).toEqual(["Not sent"]);
+    expect(ids(snoozed.waiting)).toEqual(["held asleep"]);
+  });
+
   it("returns the threads themselves while none is snoozed at the clock", () => {
     const { awake, snoozed } = splitSnoozedWaitingThreads(listed, "2026-12-16T01:00:00.000Z");
     expect(awake).toBe(listed);

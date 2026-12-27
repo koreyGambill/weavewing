@@ -211,16 +211,19 @@ import type { RunStopPresentation } from "@weave/client-runtime/state/thread-exe
 import {
   isLegacyArchivedFeedEntry,
   jumpTargetEntryId,
+  threadHasUnfinishedRun,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
+import { ApprovalCardScroll, type ApprovalCardScrollHandle } from "./ApprovalCardScroll";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
 import { LeftOutAnswersNotice } from "./questions/LeftOutAnswersNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -331,7 +334,10 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly threadRuns?:
     | ReadonlyArray<
-        Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId" | "startedAt" | "completedAt">
+        Pick<
+          OrchestrationV2Run,
+          "id" | "ordinal" | "threadId" | "status" | "startedAt" | "completedAt"
+        >
       >
     | undefined;
   readonly archiveImportedHistory?: boolean;
@@ -419,6 +425,8 @@ export interface ThreadDetailScreenProps {
   ) => void;
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
+  /** A message that a restart held was sent or removed. */
+  readonly onAnswerHeldMessage?: (runId: RunId) => void;
   readonly showContent?: boolean;
 }
 
@@ -622,7 +630,16 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const restartHoldThreadRef =
+    props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
+  const queuedCount = useNoticeReplacesQueueButton({
+    threadRef: restartHoldThreadRef,
+    queuedCount: waitingCount,
+    keyboardVisible: isKeyboardVisible,
+  })
+    ? 0
+    : waitingCount;
   const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(
     props.selectedThreadDetailRef,
   );
@@ -1450,14 +1467,15 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
-  const approvalScrollRef = useRef<Animated.ScrollView>(null);
+  const { activePendingApproval } = props;
+  const approvalScrollRef = useRef<ApprovalCardScrollHandle>(null);
   // By request, since a card that goes away sends no blur and the next one starts at its command.
   const approvalQuestionFocused = useRef<RuntimeRequestId | null>(null);
   // The keyboard takes height from the card, whose question is at its end, below a long command.
   const showApprovalQuestion = () => {
     const requestId = props.activePendingApproval?.requestId;
     if (requestId !== undefined && approvalQuestionFocused.current === requestId)
-      approvalScrollRef.current?.scrollToEnd({ animated: false });
+      approvalScrollRef.current?.showAnswers();
   };
   const keyboardShown = useEffectEvent(showApprovalQuestion);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native card once the keyboard is up, because its height shrinks on the UI thread without a layout event
@@ -1993,6 +2011,7 @@ function ThreadDetailBody(
                     latestRun={props.activityRun}
                     activeWorkStartedAt={props.activeWorkStartedAt}
                     runlessWorkActive={props.runlessWorkActive ?? false}
+                    hasUnfinishedRun={threadHasUnfinishedRun(props.threadRuns)}
                     listRef={listRef}
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
@@ -2231,6 +2250,7 @@ function ThreadDetailBody(
                     props.questionsSheetOpen !== true ? null : (
                       <ThreadQuestionsSheet
                         threadRef={props.selectedThreadDetailRef}
+                        threadTitle={props.selectedThread.title}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
                         {...(props.questionsSheetStartId == null
@@ -2281,6 +2301,21 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    {restartHoldThreadRef === null ? null : (
+                      <RestartHoldNotice
+                        threadRef={restartHoldThreadRef}
+                        onAnswered={props.onAnswerHeldMessage}
+                        keyboardVisible={isKeyboardVisible}
+                        threadKey={selectedThreadKey}
+                        composerBlockedReason={
+                          activeUserInputRequestId !== null
+                            ? "Answer or dismiss the question first."
+                            : props.queuedRunEdit !== null
+                              ? "Finish editing the queued message first."
+                              : null
+                        }
+                      />
+                    )}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
@@ -2369,30 +2404,30 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        {props.activePendingApproval ? (
-                          <Animated.ScrollView
-                            key={props.activePendingApproval.requestId}
+                        {activePendingApproval ? (
+                          <ApprovalCardScroll
+                            key={activePendingApproval.requestId}
                             ref={approvalScrollRef}
                             style={approvalHeightStyle}
-                            onLayout={showApprovalQuestion}
-                            onContentSizeChange={showApprovalQuestion}
-                            keyboardShouldPersistTaps="handled"
-                            nestedScrollEnabled
+                            onSizeChange={showApprovalQuestion}
                           >
-                            <PendingApprovalCard
-                              canOperateThread={props.canOperateThread}
-                              approval={props.activePendingApproval}
-                              status="waiting"
-                              respondingApprovalId={props.respondingApprovalId}
-                              onRespond={props.onRespondToApproval}
-                              onInputFocusChange={(focused) => {
-                                approvalQuestionFocused.current = focused
-                                  ? (props.activePendingApproval?.requestId ?? null)
-                                  : null;
-                                handleOwnedInputFocusChange(focused);
-                              }}
-                            />
-                          </Animated.ScrollView>
+                            {(onAnswersLayout) => (
+                              <PendingApprovalCard
+                                onAnswersLayout={onAnswersLayout}
+                                canOperateThread={props.canOperateThread}
+                                approval={activePendingApproval}
+                                status="waiting"
+                                respondingApprovalId={props.respondingApprovalId}
+                                onRespond={props.onRespondToApproval}
+                                onInputFocusChange={(focused) => {
+                                  approvalQuestionFocused.current = focused
+                                    ? (activePendingApproval?.requestId ?? null)
+                                    : null;
+                                  handleOwnedInputFocusChange(focused);
+                                }}
+                              />
+                            )}
+                          </ApprovalCardScroll>
                         ) : null}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard

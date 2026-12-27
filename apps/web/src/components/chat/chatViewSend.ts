@@ -21,6 +21,8 @@ import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
+import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
+import type { ComposerContextReference } from "../../lib/composerContextReferences";
 import { findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -237,8 +239,42 @@ export async function rewindToMessage(input: {
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     });
+    const images: ComposerImageAttachment[] = [];
+    const restoredFiles: ComposerFileAttachment[] = [];
+    const references = new Map<string, ComposerContextReference>();
+    files.forEach((file, index) => {
+      const sent = message.attachments?.[index];
+      const contextId = message.context?.records.find(
+        (record) =>
+          (record.kind === "image" || record.kind === "file") &&
+          "attachmentId" in record &&
+          record.attachmentId === sent?.id,
+      )?.contextId;
+      const attachment = {
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+      };
+      if (sent?.type === "image") {
+        const image: ComposerImageAttachment = {
+          ...attachment,
+          type: "image",
+          previewUrl: URL.createObjectURL(file),
+        };
+        images.push(image);
+        if (contextId) references.set(contextId, imageContextReference(image));
+      } else {
+        const restoredFile: ComposerFileAttachment = { ...attachment, type: "file" };
+        restoredFiles.push(restoredFile);
+        if (contextId) references.set(contextId, fileContextReference(restoredFile));
+      }
+    });
+    store.addImages(draftTarget, images, { allowDuplicates: true });
+    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
+    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, references);
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
@@ -251,24 +287,6 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
-    const images: ComposerImageAttachment[] = [];
-    const restoredFiles: ComposerFileAttachment[] = [];
-    files.forEach((file, index) => {
-      const attachment = {
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      };
-      if (message.attachments?.[index]?.type === "image") {
-        images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
-      } else {
-        restoredFiles.push({ ...attachment, type: "file" });
-      }
-    });
-    store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Failed to revert thread state." };

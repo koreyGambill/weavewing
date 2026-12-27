@@ -9,8 +9,11 @@ import type {
   WaitingItemContextRecord,
 } from "@weave/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import * as Equal from "effect/Equal";
 import {
+  composerDraftContent,
   composerDraftHasUserContent,
+  flushComposerDrafts,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -83,6 +86,29 @@ export function restoreMessageDraft(input: {
   if (reply) store.setReplyTo(target, reply);
   restoreTrackedAnswerDraft(target, context, input.trackedAsks);
   return text;
+}
+
+/**
+ * Puts a waiting message into the empty composer it goes back to, and stores that at once, so
+ * closing the app before the server removes the message cannot lose it. Returns how to undo it, or
+ * null when it could not be stored. Undoing leaves a composer alone that holds anything else by then.
+ */
+export function takeBackIntoDraft(
+  message: Parameters<typeof restoreMessageDraft>[0],
+): (() => void) | null {
+  const content = () => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(message.target);
+    return draft === null ? null : composerDraftContent(draft);
+  };
+  restoreMessageDraft(message);
+  const placed = content();
+  const undo = () => {
+    if (Equal.equals(content(), placed))
+      useComposerDraftStore.getState().clearComposerContent(message.target);
+  };
+  if (flushComposerDrafts()) return undo;
+  undo();
+  return null;
 }
 
 /** Staged attachments upload as soon as they are added, so a dropped edit must release them. */

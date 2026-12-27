@@ -590,18 +590,20 @@ export function decideCommentCommand(input: {
           effects: [],
         };
       }
+      const { next: _next, ...withoutNext } = comment.check;
+      const check = command.afterRestart === true ? withoutNext : comment.check;
       // A turn that already gave its verdict keeps it however the run ends.
       const after = afterRun(
-        comment.check.state === "running"
+        check.state === "running"
           ? {
-              ...comment.check,
+              ...check,
               state: command.outcome,
               ...(command.outcome === "failed"
                 ? { reason: "The check stopped before it finished." }
                 : {}),
               updatedAt: now,
             }
-          : { ...comment.check, updatedAt: now },
+          : { ...check, updatedAt: now },
       );
       return {
         comments: [{ ...comment, check: after.check, updatedAt: now }],

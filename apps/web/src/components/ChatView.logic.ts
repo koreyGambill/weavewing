@@ -16,6 +16,7 @@ import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@wea
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage } from "@weave/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@weave/client-runtime/state/shell";
+import { ACTIVE_RUN_STATUSES } from "@weave/client-runtime/state/thread-workflows";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -47,6 +48,7 @@ import {
   type ThreadLinkedPullRequest,
   type RunId,
   type WorktreeSetupSnapshot,
+  type OrchestrationV2Run,
 } from "@weave/contracts";
 import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
@@ -287,16 +289,32 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export { resolveVisibleWorktreeSetup } from "@weave/client-runtime/worktree-setup";
 
+const ENDED_SETUP_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
   runStatus: NonNullable<Thread["latestRun"]>["status"] | undefined;
   latest: WorktreeSetupSnapshot | null | undefined;
   held: WorktreeSetupSnapshot | null;
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "workspacePreparation">>;
 }) {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
-  const snapshot = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  const newest = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  // The last update can be missed: the subscription closes when the run ends, and a server that
+  // restarted sends none. The run then says that its setup is over.
+  const preparedRun = input.runs.findLast((run) => run.workspacePreparation !== undefined);
+  const missedEnd =
+    newest?.phase === "running" &&
+    !worktreeSetupAgentStarted(newest) &&
+    preparedRun !== undefined &&
+    ENDED_SETUP_STATUSES.has(preparedRun.status);
+  const snapshot = missedEnd ? null : newest;
   return {
     snapshot,
     isPreparingWorktree:
@@ -970,6 +988,10 @@ export interface LocalDispatchSnapshot {
   preparingWorktree: boolean;
   submissionIntent: ComposerSubmissionIntent;
   latestUserMessageId: ChatMessage["id"] | null;
+  /** The message this dispatch sends, when it sends one. */
+  sentMessageId: ChatMessage["id"] | null;
+  /** Kept, because a later load of a long thread leaves out older messages. */
+  sentMessageArrived: boolean;
   latestRunId: RunId | null;
   latestRunRequestedAt: string | null;
   latestRunStartedAt: string | null;
@@ -983,12 +1005,15 @@ export function createLocalDispatchSnapshot(
   options?: {
     environmentId?: EnvironmentId;
     preparingWorktree?: boolean;
+    latestRun?: Thread["latestRun"];
     latestUserMessageId?: ChatMessage["id"] | null;
+    sentMessageId?: ChatMessage["id"] | null | undefined;
     submissionIntent?: ComposerSubmissionIntent;
   },
 ): LocalDispatchSnapshot {
   const environmentId = options?.environmentId ?? activeThread?.environmentId;
-  const latestRun = activeThread?.latestRun ?? null;
+  // The thread's shell can lag behind or lack times its loaded runs have.
+  const latestRun = options?.latestRun ?? activeThread?.latestRun ?? null;
   const runtime = activeThread?.runtime ?? null;
   return {
     startedAt: new Date(
@@ -997,6 +1022,8 @@ export function createLocalDispatchSnapshot(
     preparingWorktree: Boolean(options?.preparingWorktree),
     submissionIntent: options?.submissionIntent ?? "foreground",
     latestUserMessageId: options?.latestUserMessageId ?? null,
+    sentMessageId: options?.sentMessageId ?? null,
+    sentMessageArrived: false,
     latestRunId: latestRun?.runId ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
@@ -1019,6 +1046,26 @@ export function deriveCommittedServerUserMessageIds(
 }
 
 /**
+ * The messages whose optimistic row can go. The server announces a message one event before its row,
+ * so a message of an active run waits for that row. A queued message has none until it starts and
+ * shows in the queue, and a cancelled one never gets one.
+ */
+export function deriveAcknowledgedServerUserMessageIds(
+  committedIds: ReadonlySet<ChatMessage["id"]>,
+  projection: Pick<ThreadStructure, "messages" | "runs"> | null,
+): ReadonlySet<ChatMessage["id"]> {
+  if (projection === null) return committedIds;
+  const rowPendingRunIds = new Set<RunId | null>(
+    projection.runs.flatMap(({ id, status }) => (ACTIVE_RUN_STATUSES.has(status) ? [id] : [])),
+  );
+  const ids = new Set(committedIds);
+  for (const message of projection.messages) {
+    if (message.role === "user" && !rowPendingRunIds.has(message.runId)) ids.add(message.id);
+  }
+  return ids;
+}
+
+/**
  * The server checks the full history, but the first page of an
  * agent-started thread or a long turn can hold no user message.
  */
@@ -1037,11 +1084,27 @@ export function hasCompactableConversation(input: {
   );
 }
 
+/** True once the server holds the sent message, even when the loaded thread leaves it out. */
+export function hasSentMessageArrived(
+  { sentMessageArrived, sentMessageId, startedAt }: LocalDispatchSnapshot,
+  messages: ThreadStructure["messages"],
+  latestRun: Thread["latestRun"] | null,
+): boolean {
+  if (sentMessageArrived) return true;
+  if (sentMessageId === null) return false;
+  return (
+    messages.some((message) => message.id === sentMessageId) ||
+    (latestRun?.completedAt ?? "") > startedAt
+  );
+}
+
 export function hasServerAcknowledgedLocalDispatch(input: {
   localDispatch: LocalDispatchSnapshot | null;
   phase: SessionPhase;
   latestRun: Thread["latestRun"] | null;
   latestUserMessageId?: ChatMessage["id"] | null;
+  /** The loaded thread's messages; null while only its shell is known. */
+  messages?: ThreadStructure["messages"] | null;
   runtime: Thread["runtime"] | null;
   hasPendingApproval: boolean;
   hasPendingUserInput: boolean;
@@ -1087,6 +1150,10 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     }
     return true;
   }
+
+  // Late news of an earlier run, such as a removed queued message, says nothing about this one.
+  if (input.localDispatch.sentMessageId !== null && input.messages)
+    return hasSentMessageArrived(input.localDispatch, input.messages, latestRun);
 
   return (
     latestRunChanged ||

@@ -1,10 +1,13 @@
 import {
   isListedThreadLineage,
   type EnvironmentId,
+  type OrchestrationV2HeldByRestart,
   type ThreadId,
   type WaitingCounts,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 
+import { collapseWaitingGroups } from "./designGroups.ts";
 import { scopedThreadKey } from "./environment/index.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { APPROVAL_KIND_COPY } from "./state/threadRequests.ts";
@@ -14,13 +17,23 @@ import { threadRaisedHandWhileSnoozed } from "./state/threadSettled.ts";
 export type ThreadRequestSource = Partial<
   Pick<
     EnvironmentThreadShell,
-    "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest" | "lineage"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "heldByRestart"
+    | "lineage"
   >
 > & { readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> };
 
-/** What a thread has stopped on until the user approves or answers. */
+/** How a thread's row names a message that a restart holds. */
+export const HELD_BY_RESTART_TEXT = {
+  "not-sent": "Not sent",
+  "maybe-received": "Maybe not received",
+} as const satisfies Record<OrchestrationV2HeldByRestart, string>;
+
+/** What a thread has stopped on until the user approves, answers, or sends a held message. */
 export interface ThreadRequest {
-  readonly kind: "approval" | "input";
+  readonly kind: "approval" | "input" | "held";
   /** What it asks, in its own words where it gave some. */
   readonly text: string;
   /** The questions it asks beyond the one in `text`. */
@@ -44,7 +57,10 @@ export function threadRequest(thread: ThreadRequestSource): ThreadRequest | null
   }
   if (thread.pendingSubagentRequest === "approval")
     return { kind: "approval", text: "Subagent needs approval", more: 0 };
-  if (!thread.hasPendingUserInput && thread.pendingSubagentRequest == null) return null;
+  if (!thread.hasPendingUserInput && thread.pendingSubagentRequest == null)
+    return thread.heldByRestart === undefined
+      ? null
+      : { kind: "held", text: HELD_BY_RESTART_TEXT[thread.heldByRestart], more: 0 };
   const asked = thread.hasPendingUserInput && own?.userOnly !== true ? own?.action : undefined;
   return {
     kind: "input",
@@ -101,6 +117,38 @@ export function threadWaitingAttention(
   const request = (listed && threadRequest(shell)?.kind) || null;
   const total = questions + tasks + answers + (request === null ? 0 : 1);
   return total === 0 ? NOTHING : { request, questions, tasks, answers, total };
+}
+
+/** What a thread waits for, in its own words, and how much more waits behind it. */
+export interface ThreadWaitingAsk {
+  /** Set when the thread has stopped on it. */
+  readonly request: ThreadRequest["kind"] | null;
+  readonly text: string;
+  readonly more: number;
+}
+
+/** The most urgent thing a thread waits for: its request, or its first open card. */
+export function threadWaitingAsk(
+  thread: Pick<WaitingAttentionSource, "waitingCounts"> &
+    ThreadRequestSource & { readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined },
+  waitingCardsOn: boolean,
+): ThreadWaitingAsk | null {
+  const attention = threadWaitingAttention(thread, waitingCardsOn);
+  const request = threadRequest(thread);
+  if (request !== null)
+    return {
+      request: request.kind,
+      text: request.text,
+      more: request.more + waitingCards(attention),
+    };
+  const [first] = waitingCardsOn
+    ? collapseWaitingGroups(
+        (thread.waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
+      )
+    : [];
+  if (first === undefined) return null;
+  const covered = first.members?.length ?? 1;
+  return { request: null, text: first.title, more: Math.max(0, attention.total - covered) };
 }
 
 /** The cards in a thread's count, for a place that shows its request in another way. */

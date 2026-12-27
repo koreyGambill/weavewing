@@ -106,6 +106,7 @@ vi.mock("../../../lib/appState", () => ({
   isAppActive: () => true,
   subscribeAppState: () => () => {},
 }));
+vi.mock("../../../state/threads", () => ({ environmentThreadDetails: {} }));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 
 import { ThreadTimelineSheet } from "./ThreadTimelineSheet";

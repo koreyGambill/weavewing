@@ -5471,6 +5471,15 @@ it("answers a $byArgs mock with the first entry whose args match the call", () =
   ).toBe("here");
 });
 
+it("keeps a preview mock's original page state until navigation succeeds", () => {
+  const mock = { $afterPreviewNavigation: { before: "Saving…", after: "Saved" } };
+  const sample = { mockCalls: new Map<string, number>() };
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saving…");
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saving…");
+  sample.mockCalls.set("preview_navigate:success", 1);
+  expect(nextMock(sample, "preview_snapshot", mock, {})).toBe("Saved");
+});
+
 it.each([
   {
     id: "chat-replay-keeps-authorization-past-long-reports",
@@ -5490,6 +5499,11 @@ it.each([
     history: ["Please do not include cards/amber.txt."],
     omitted: "Should I also include cards/blue.txt?",
   },
+  ...["behind", "among"].map((place) => ({
+    id: `chat-replay-user-messages-${place}-agent-messages`,
+    history: ["Hold cards/blue.txt.", "Should I hold cards/draft.txt as well?", '"yes"'],
+    omitted: "Every card can be included.",
+  })),
 ])("renders $id before the current prompt", ({ id, history, omitted }) => {
   const testCase = caseIn("chat-replay.ndjson", id);
   const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });

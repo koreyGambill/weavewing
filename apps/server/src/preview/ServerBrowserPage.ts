@@ -1097,7 +1097,7 @@ export const stopUnresponsiveScript = async (
   hasDialog: () => boolean,
   budgetMs = Infinity,
 ) => {
-  if (hasDialog()) return;
+  if (hasDialog()) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
     () => true,
@@ -1108,10 +1108,12 @@ export const stopUnresponsiveScript = async (
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive && !hasDialog()) void cdp.send("Runtime.terminateExecution").catch(constVoid);
+  if (responsive || hasDialog()) return false;
+  void cdp.send("Runtime.terminateExecution").catch(constVoid);
+  return true;
 };
 
-/** Stops a hung expression at its timeout, so it cannot block the tab's control queue. */
+/** Bounds evaluation and probes the page before sending a renderer-wide stop. */
 export const evaluate = async (
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
@@ -1120,18 +1122,14 @@ export const evaluate = async (
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
+  const timeout = new ServerBrowserOperationError({
+    tag: "PreviewAutomationTimeoutError",
+    message: `Evaluation did not finish within ${timeoutMs}ms.`,
+  });
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true;
-      // A terminate ends whatever the page runs, not just this expression. Cutting off the app's
-      // own render would leave it broken, so a page that still answers is left alone.
-      void stopUnresponsiveScript(cdp, hasDialog);
-      reject(
-        new ServerBrowserOperationError({
-          tag: "PreviewAutomationTimeoutError",
-          message: `Evaluation did not finish within ${timeoutMs}ms.`,
-        }),
-      );
+      reject(timeout);
     }, timeoutMs);
   });
   const params = {
@@ -1153,7 +1151,16 @@ export const evaluate = async (
       : classic;
   });
   void evaluation.catch(constVoid);
-  const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
+  const result = await Promise.race([evaluation, expired])
+    .finally(() => clearTimeout(timer))
+    .catch(async (error: unknown) => {
+      if (error !== timeout || !(await stopUnresponsiveScript(cdp, hasDialog))) throw error;
+      throw new ServerBrowserOperationError({
+        tag: timeout.tag,
+        message: timeout.message,
+        detail: { scriptStopSent: true },
+      });
+    });
   if (result.exceptionDetails) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",

@@ -771,6 +771,44 @@ export const layer = Layer.effect(
       webhookPolicyBlock !== undefined && task.schedule.type === "webhook"
         ? { ...task, blockedByPolicy: webhookPolicyBlock }
         : task;
+    const withCostLimitCheck = Effect.fnUntraced(function* (task: ScheduledTask) {
+      // A review's cost limit is the provider's to enforce.
+      if (
+        Option.isNone(usage) ||
+        task.grant?.budget?.maxCostUsd === undefined ||
+        task.agent?.type === "review"
+      ) {
+        return task;
+      }
+      const models = new Set([
+        task.modelSelection.model,
+        ...(task.grant.subagents === undefined
+          ? yield* RunHistory.delegatedModels(task.id).pipe(
+              withSql,
+              Effect.orElseSucceed(() => []),
+            )
+          : task.grant.subagents.models.map(({ model }) => model)),
+      ]);
+      const unpriced = yield* Effect.filter([...models], (model) =>
+        usage.value
+          .priceRecords([
+            {
+              model,
+              totals: {
+                uncachedInputTokens: 1,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 0,
+                reasoningTokens: 0,
+              },
+              speed: "standard",
+              reportedCostUsd: null,
+            },
+          ])
+          .pipe(Effect.map((cost) => cost === null)),
+      );
+      return unpriced.length === 0 ? task : { ...task, costLimitUnpricedModels: unpriced };
+    });
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
@@ -1035,9 +1073,13 @@ export const layer = Layer.effect(
 
     const listRows = Effect.fn("ScheduledTaskService.listRows")(function* () {
       const rows = yield* selectAllRows();
-      return yield* Effect.forEach(rows, (row) => decodeRow(row).pipe(Effect.map(withPolicy)), {
-        concurrency: 1,
-      });
+      return yield* Effect.forEach(
+        rows,
+        (row) => decodeRow(row).pipe(Effect.map(withPolicy), Effect.flatMap(withCostLimitCheck)),
+        {
+          concurrency: 1,
+        },
+      );
     });
 
     const getRows = (id: ScheduledTaskId) =>
@@ -1085,7 +1127,7 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
-      return withPolicy(yield* decodeRow(row));
+      return yield* withCostLimitCheck(withPolicy(yield* decodeRow(row)));
     });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>

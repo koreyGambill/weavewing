@@ -2,6 +2,8 @@
 // Same walk as apps/mobile/src/features/development/render-counter.ts: bailed-out subtrees
 // (child === alternate.child) keep stale PerformedWork flags and are skipped.
 
+import { expect, vi } from "vite-plus/test";
+
 interface Fiber {
   readonly tag: number;
   readonly type: unknown;
@@ -86,11 +88,6 @@ if (!("__REACT_DEVTOOLS_GLOBAL_HOOK__" in globalThis))
     },
   });
 
-/** Every commit since load, counted or not, so a scenario can wait for the tree to go quiet. */
-export function commitsSoFar(): number {
-  return state.everCommitted;
-}
-
 export function startCounting(): void {
   state.commits = 0;
   state.counts = new Map();
@@ -105,4 +102,22 @@ export function stopCounting(): RenderReport {
     renders: sorted.reduce((total, [, count]) => total + count, 0),
     components: Object.fromEntries(sorted),
   };
+}
+
+/**
+ * Waits until no commit lands between two consecutive checks. Legend List measures rows, and the
+ * minimap follows scroll, on later frames, and how much of that lands inside a window varies run
+ * to run, so every window opens and closes on a quiet tree.
+ */
+export async function quiet() {
+  let seen = -1;
+  await vi.waitFor(
+    () => {
+      const now = state.everCommitted;
+      const settled = now === seen;
+      seen = now;
+      expect(settled).toBe(true);
+    },
+    { interval: 100, timeout: 15_000 },
+  );
 }

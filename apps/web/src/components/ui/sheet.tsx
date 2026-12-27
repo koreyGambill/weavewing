@@ -1,3 +1,4 @@
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
 import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
@@ -111,7 +112,7 @@ function SheetPopup({
           style={{ ...transitionStyle, ...style }}
           {...props}
         >
-          {children}
+          <TileAppearanceContext value={null}>{children}</TileAppearanceContext>
           {showCloseButton && (
             <SheetPrimitive.Close
               aria-label="Close"

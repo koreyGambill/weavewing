@@ -1164,6 +1164,9 @@ export const OrchestrationV2ApprovedSwitch = Schema.Struct({
 });
 export type OrchestrationV2ApprovedSwitch = typeof OrchestrationV2ApprovedSwitch.Type;
 
+const OrchestrationV2HeldByRestart = Schema.Literals(["not-sent", "maybe-received"]);
+export type OrchestrationV2HeldByRestart = typeof OrchestrationV2HeldByRestart.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1183,6 +1186,11 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /**
+   * Why a restart holds this message: it was never sent, or it was being sent and the agent may have
+   * received it. Absent for any other hold, and meaningless without `queueHeld`.
+   */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1250,7 +1258,10 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   includesSideChatContext: Schema.optional(Schema.Literal(true)),
   /** Exclusive upper bound of the side-chat context selected for this prompt. */
   sideChatContextBefore: Schema.optional(IsoDateTime),
-  /** The compaction whose chat replay the provider accepted in this attempt's prompt. Kept when a later update omits it. */
+  /**
+   * The compaction whose chat replay the provider accepted in this attempt's prompt, or that had no
+   * message of the user's to replay. Kept when a later update omits it.
+   */
   replayedCompactionId: Schema.optional(Schema.String),
   status: Schema.Literals([
     "pending",
@@ -1837,6 +1848,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** The provider confirmed the prompt. Absent proves nothing: most adapters record a turn first. */
+  promptAcknowledged: Schema.optional(Schema.Literal(true)),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   contextUsageAtEnd: Schema.optional(
     Schema.Struct({
@@ -2415,6 +2428,25 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+/** A question the user sent to several threads, on the notice in the thread that gets the replies. */
+export const OrchestrationV2AskedThreads = Schema.Struct({
+  /** The `ask` of the `thread_replies` notifications that answer it. */
+  ask: Schema.String,
+  text: Schema.String,
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      /**
+       * Absent while the thread owes its reply. `answered`: the reply is in and waits for the
+       * others. `replied`: the reply, or why there is none, was passed on.
+       */
+      state: Schema.optional(Schema.Literals(["sending", "unsent", "answered", "replied"])),
+    }),
+  ),
+});
+export type OrchestrationV2AskedThreads = typeof OrchestrationV2AskedThreads.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2574,6 +2606,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3075,6 +3108,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * sent or removed. Absent from older servers.
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
+  /** Why a restart holds the user's next queued message. Absent when none is held so. */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
@@ -3630,6 +3665,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4484,6 +4520,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
     /** Set by the server for a promotion from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
   }),
@@ -4497,6 +4535,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4510,6 +4550,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
@@ -4785,6 +4827,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commentId: CommentId,
     messageId: MessageId,
     outcome: Schema.Literals(["no-verdict", "failed", "waiting", "resumed"]),
+    /** A restart ended the turn: a follow-up that waited for it ends too, so nothing starts by itself. */
+    afterRestart: Schema.optional(Schema.Literal(true)),
   }),
   /** The check's verdict, recorded through `comment_answer`. */
   Schema.Struct({

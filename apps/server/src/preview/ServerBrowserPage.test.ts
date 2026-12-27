@@ -948,11 +948,14 @@ describe("server browser evaluate", () => {
         10,
         () => row.dialog,
       );
-      const rejected = expect(evaluation).rejects.toMatchObject({
-        tag: "PreviewAutomationTimeoutError",
-      });
+      const rejected = evaluation.catch((error: unknown) => error);
       await vi.runAllTimersAsync();
-      await rejected;
+      const error = await rejected;
+      expect(error).toBeInstanceOf(ServerBrowserPage.ServerBrowserOperationError);
+      expect(error).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+      expect((error as ServerBrowserPage.ServerBrowserOperationError).detail).toEqual(
+        row.terminated ? { scriptStopSent: true } : undefined,
+      );
       const methods = send.mock.calls.map(([method]) => method);
       expect(methods.includes("Runtime.terminateExecution")).toBe(row.terminated);
     } finally {
