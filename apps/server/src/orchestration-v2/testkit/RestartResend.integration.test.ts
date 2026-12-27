@@ -678,6 +678,45 @@ describe("a user's message that a restart kept from the agent", () => {
   );
 
   live(
+    "stays held when an agent writes to the thread",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* waitForIdle(threadId);
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          // A stopping server interrupts the turn, after which ordinary sends release the queue.
+          const last = (yield* read).runs[0]!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("restart-resend:interrupted-turn"),
+                type: "run.updated",
+                threadId,
+                runId: last.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...last, status: "interrupted" },
+              },
+            ],
+          });
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* Effect.gen(function* () {
+          yield* send("Second");
+          yield* storeRunning({ ordinal: 2 });
+        }).pipe(Effect.provide(server()));
+        yield* start();
+        yield* Effect.gen(function* () {
+          yield* send("Report", { createdBy: "agent", creationSource: "mcp" });
+          yield* waitForIdle(threadId);
+        }).pipe(Effect.provide(server({ worker: true })));
+        assert.deepEqual(yield* sent, ["First", "Report"]);
+      }),
+    ),
+  );
+
+  live(
     "never goes out once the user took it back",
     scoped(
       Effect.gen(function* () {

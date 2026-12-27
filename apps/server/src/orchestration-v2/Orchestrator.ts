@@ -10028,7 +10028,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (startsOrQueuesRun ||
             (dispatchMode.type === "steer_active" && command.deliveryIntent === "auto")))) &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) =>
+              run.status === "queued" &&
+              run.queueHeld === true &&
+              // Only the user may let out what a restart holds; an agent or a schedule may not.
+              (sentByUserFromClient || run.heldByRestart === undefined),
+          )
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
