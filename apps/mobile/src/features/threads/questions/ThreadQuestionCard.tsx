@@ -40,6 +40,7 @@ import {
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { useChatFormField } from "../chatFormField";
+import { CustomSnoozeSheet } from "../CustomSnoozeSheet";
 import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
@@ -234,23 +235,39 @@ function SnoozeButton(props: {
   readonly disabled: boolean;
   readonly onSnooze: (wake: ThreadQuestionSnoozeWake) => void;
 }) {
+  const [pickingTime, setPickingTime] = useState(false);
   if (props.disabled)
     return <Button fullWidth size="row" label="Snooze" disabled onPress={() => {}} />;
   return (
-    <Menu
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={`Snooze ${props.questionId}`}
-      actions={QUESTION_SNOOZE_CHOICES.map((choice) => ({ id: choice.id, title: choice.title }))}
-      onPressAction={({ nativeEvent }) => {
-        const wake = snoozeChoiceWake(nativeEvent.event, new Date());
-        if (wake !== null) props.onSnooze(wake);
-      }}
-    >
-      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-2">
-        <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
-      </View>
-    </Menu>
+    <>
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={`Snooze ${props.questionId}`}
+        actions={[...QUESTION_SNOOZE_CHOICES, { id: "custom", title: "Until this time…" }]}
+        onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "custom") {
+            setPickingTime(true);
+            return;
+          }
+          const wake = snoozeChoiceWake(nativeEvent.event, new Date());
+          if (wake !== null) props.onSnooze(wake);
+        }}
+      >
+        <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-2">
+          <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
+        </View>
+      </Menu>
+      {pickingTime ? (
+        <CustomSnoozeSheet
+          title="Snooze until"
+          confirmLabel="Until this time"
+          dateOnly
+          onClose={() => setPickingTime(false)}
+          onSnooze={(at) => props.onSnooze({ until: "time", at })}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -666,6 +683,7 @@ function QuestionCard(props: {
           />
         ) : (
           <SnoozeButton
+            key={original.id}
             questionId={original.id}
             disabled={!usable || agentWithdrew}
             onSnooze={(wake) => void changeState("deferred", { wake })}
