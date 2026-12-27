@@ -26,6 +26,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { cutOffTurnUsage } from "../usage/turnRequests.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
@@ -764,6 +765,14 @@ export const make = Effect.gen(function* () {
             ) &&
             (candidate.status === "pending" || candidate.status === "running"),
         )) {
+          const turnTokenUsage =
+            providerTurn.turnTokenUsage ??
+            cutOffTurnUsage(providerTurn, projection.earlierRequests?.get(providerTurn.id), {
+              model: providerTurn.model ?? run.modelSelection?.model,
+              hasSubagents: (projection.subagents ?? []).some(
+                (subagent) => subagent.runId === run.id && subagent.origin === "provider_native",
+              ),
+            });
           events.push({
             id: yield* allocateEventId(),
             type: "provider-turn.updated",
@@ -772,7 +781,12 @@ export const make = Effect.gen(function* () {
             nodeId: providerTurn.nodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...providerTurn, status: "cancelled", completedAt: now },
+            payload: {
+              ...providerTurn,
+              status: "cancelled",
+              completedAt: now,
+              ...(turnTokenUsage === undefined ? {} : { turnTokenUsage }),
+            },
           });
         }
         for (const message of projection.messages.filter(
