@@ -109,4 +109,15 @@ describe("chat canvas model", () => {
     expect(store.getState().measurements.width).toBe(900);
     expect(store.getState()).not.toBe(measured);
   });
+
+  it("starts with the width last measured, not one that an older chat repeats", () => {
+    const older = createChatCanvasStore();
+    const { timelineGutter } = older.getState().measurements;
+    createChatCanvasStore()
+      .getState()
+      .setMeasurements({ ...measurements(1400), timelineGutter: timelineGutter + 6 });
+    // It has no list, so it only reports its new size.
+    older.getState().setMeasurements({ ...measurements(900), timelineGutter });
+    expect(createChatCanvasStore().getState().measurements.timelineGutter).toBe(timelineGutter + 6);
+  });
 });

@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 
 import * as Schema from "effect/Schema";
 
-import { bucketMs, DayTimes } from "../src/observability/ActionTimes.ts";
+import { bucketMs, DayTimes, ONLY_SLOW } from "../src/observability/ActionTimes.ts";
 
 const decodeDay = Schema.decodeSync(DayTimes);
 type Counts = Record<string, number>;
@@ -71,7 +71,12 @@ export function compareActionTimes(days: ReadonlyArray<typeof DayTimes.Type>, wa
   const rows = [...names].toSorted().map((action) => {
     const old = previous[1].actions.get(action) ?? {};
     const now = newest[1].actions.get(action) ?? {};
-    const [median, p95] = [compare(old, now, 0.5), compare(old, now, 0.95)];
+    // Once a quick one drops below the limit it is missing, and the rest look slower.
+    const judge = (p: number) =>
+      action.startsWith(ONLY_SLOW)
+        ? { verdict: "not compared", text: "not compared" }
+        : compare(old, now, p);
+    const [median, p95] = [judge(0.5), judge(0.95)];
     return { action, median, p95, count: `${total(old)} to ${total(now)}` };
   });
   const list = (found: typeof rows) => found.map(({ action }) => action).join("; ") || "nothing";

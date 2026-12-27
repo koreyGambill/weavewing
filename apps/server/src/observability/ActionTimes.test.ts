@@ -35,7 +35,7 @@ const span = (
   }) satisfies TraceRecord;
 
 const decodeDay = Schema.decodeEffect(ActionTimes.DayTimes);
-const opened = span("web.openThread.painted", 100, { "weave.in_memory": true });
+const opened = span("ws.orchestrationV2.subscribeThread", 100);
 const noon = Date.UTC(2026, 11, 26, 12);
 const minutes = (count: number) => count * 60_000;
 
@@ -64,7 +64,7 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
       Effect.map((versions) =>
         versions.map(({ version, actions }) => [
           version,
-          Object.values(actions["Click to painted: thread in memory"] ?? {}),
+          Object.values(actions["Open a thread"] ?? {}),
         ]),
       ),
     );
@@ -144,6 +144,12 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
       run.add(span("secret", 5));
       run.add(span("orchestrationV2.providerTurnStart.start", 5));
       run.add(span("readChatReplaySource", 5));
+      // As the page reports them: only a click or key press from 100 ms, a frame from 200 ms.
+      run.add(span("web.input.slow", 100, { ...secret, "weave.input": "pointer" }));
+      run.add(span("web.input.slow", 100, { ...secret, "weave.input": "key" }));
+      for (const odd of [["pointer"], { toString: 1 }, null])
+        run.add(span("web.input.slow", 100, { "weave.input": odd }));
+      run.add(span("web.frame.long", 200, { ...secret, "weave.since_input_ms": 5 }));
       run.add(span("ws.rpc.vcs.pull", 5, {}, "Interrupted"));
       run.add(span("ws.rpc.vcs.pull", Number.NaN));
       yield* run.stop;
@@ -155,6 +161,9 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
         "Send a message": { 17: 1 },
         "Start the agent's turn": { 17: 1 },
         "Start a turn: read the chat to replay": { 17: 1 },
+        "Only slow ones: click": { 48: 1 },
+        "Only slow ones: key press": { 48: 1 },
+        "Only slow ones: page stood still": { 56: 1 },
       });
     }),
   );
@@ -185,6 +194,19 @@ it("names what got slower, and what has too little data", () => {
   expect(report).toContain("Load of the computer: 2.0 to 6.0");
   expect(report).toMatch(/\| Open \| 400 to 400 \| 97 to 210 ms, slower/);
   expect(report).toMatch(/\| Search .* at most 10% slower/);
+});
+
+it("counts what is only reported when slow, but calls it neither slower nor faster", () => {
+  const name = "Only slow ones: click";
+  const report = compareActionTimes([
+    day("1 aaa", 1, { [name]: { 49: 400, 60: 40 } }),
+    // The many short ones got faster still and are no longer reported.
+    day("1 bbb", 1, { [name]: { 60: 40 } }),
+  ]);
+  expect(report).toContain("Slower: nothing\nToo little data to say: nothing\n");
+  expect(report).toMatch(
+    /\| Only slow ones: click \| 440 to 40 \| not compared \| not compared \|/,
+  );
 });
 
 it("finds a slower tail behind an unchanged median", () => {
