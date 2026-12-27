@@ -69,6 +69,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
   createLocalDispatchSnapshot,
+  deriveAcknowledgedServerUserMessageIds,
   deriveCommittedServerUserMessageIds,
   composerElementContextCount,
   deriveComposerSendState,
@@ -391,6 +392,29 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       }),
     ).toBe(true);
   });
+});
+
+describe("deriveAcknowledgedServerUserMessageIds", () => {
+  type Projection = NonNullable<Parameters<typeof deriveAcknowledgedServerUserMessageIds>[1]>;
+  const sent = MessageId.make("sent");
+  const acknowledged = (status: string | null, committed: ReadonlyArray<MessageId> = []) =>
+    deriveAcknowledgedServerUserMessageIds(new Set(committed), {
+      messages: [{ id: sent, role: "user", runId: status === null ? null : "run" }],
+      runs: status === null ? [] : [{ id: "run", status }],
+    } as unknown as Projection).has(sent);
+
+  it.each(["preparing", "starting", "running", "waiting"])(
+    "waits for the row of a message whose run is %s",
+    (status) => {
+      expect(acknowledged(status)).toBe(false);
+      expect(acknowledged(status, [sent])).toBe(true);
+    },
+  );
+
+  it.each(["queued", "cancelled", "failed", "completed", null])(
+    "expects no row for a message whose run is %s",
+    (status) => expect(acknowledged(status)).toBe(true),
+  );
 });
 
 describe("deriveCommittedServerUserMessageIds", () => {
