@@ -75,6 +75,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import {
   isInSideChatPane,
   messageBoxPaneKey,
+  relatedPaneHasMessageBox,
   RelatedThreadWorkspaceContext,
 } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -726,6 +727,8 @@ export function useComposerStash(input: {
     if (stashMenuClosesOn.prompt !== prompt || composerMenuOpen) setIsStashMenuOpen(false);
   }
 
+  const paneKey =
+    use(RelatedThreadWorkspaceContext) === null ? null : scopedThreadKey(routeThreadRef);
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
@@ -734,6 +737,7 @@ export function useComposerStash(input: {
     event.preventDefault();
     event.stopPropagation();
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (messageBoxPaneKey(event.target) !== paneKey) return;
     if (pendingUserInputs.length > 0) {
       toggleMenu();
       return;
@@ -745,8 +749,6 @@ export function useComposerStash(input: {
   // dialog even when a focused widget (the model picker search) stops the key.
   const backgroundThread = use(BackgroundThreadContext);
   const isOutgoing = use(OutgoingConversationCheck);
-  const paneKey =
-    use(RelatedThreadWorkspaceContext) === null ? null : scopedThreadKey(routeThreadRef);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(
@@ -763,10 +765,15 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        when: (event) =>
-          !isOutgoing() &&
-          !isInSideChatPane(event.target) &&
-          messageBoxPaneKey(event.target) === paneKey,
+        when: (event) => {
+          if (isOutgoing() || isInSideChatPane(event.target)) return false;
+          const owner = messageBoxPaneKey(event.target);
+          // The main chat keeps the browser's save dialog shut for a chat without a message box.
+          return (
+            owner === paneKey ||
+            (paneKey === null && owner !== null && !relatedPaneHasMessageBox(owner))
+          );
+        },
       },
     );
   }, [backgroundThread, handleStashShortcut, isOutgoing, paneKey, readShortcutContext]);

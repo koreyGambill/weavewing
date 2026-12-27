@@ -25,6 +25,42 @@ function Harness({ input }: { input: StashInput }) {
   return null;
 }
 
+function stashInput({
+  environmentId,
+  target,
+  promptRef,
+}: {
+  environmentId: EnvironmentId;
+  target: DraftId;
+  promptRef: { current: string };
+}): StashInput {
+  return {
+    environmentId,
+    composerDraftTarget: target,
+    promptRef,
+    readAttachmentDraft: () => ({ images: [], files: [] }),
+    readTerminalContexts: () => [],
+    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
+    projectSelectionRequired: false,
+    pendingUserInputs: [],
+    activePendingProgress: null,
+    prompt: promptRef.current,
+    composerMenuOpen: false,
+    isComposerCollapsedMobile: false,
+    composerPreviewAnnotations: [],
+    composerReviewComments: [],
+    composerThreadContexts: [],
+    attachmentTargetKey: target,
+    isComposerDraftTargetOpen: () => true,
+    composerEditorRef: { current: null },
+    isRevertingCheckpoint: () => false,
+    setComposerCursor: vi.fn(),
+    setComposerTrigger: vi.fn(),
+    importContextRecords: () => new Map(),
+    expandMobileComposer: vi.fn(),
+  };
+}
+
 it("keeps the draft when stashing while a pasted image is still compressing", async () => {
   const target = DraftId.make("stash-preparing-image");
   using _draft = {
@@ -49,31 +85,7 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
   };
   const environmentId = EnvironmentId.make("stash-env");
   const promptRef = { current: "Describe this screenshot" };
-  const input = {
-    environmentId,
-    composerDraftTarget: target,
-    promptRef,
-    readAttachmentDraft: () => ({ images: [], files: [] }),
-    readTerminalContexts: () => [],
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
-    composerMenuOpen: false,
-    isComposerCollapsedMobile: false,
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
-    composerThreadContexts: [],
-    attachmentTargetKey: target,
-    isComposerDraftTargetOpen: () => true,
-    composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
-  } satisfies StashInput;
+  const input = stashInput({ environmentId, target, promptRef });
   await using _screen = await render(<Harness input={input} />);
 
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -233,4 +245,32 @@ it("restores every attachment of a prompt set aside past the limit", async () =>
     ),
   );
   expect(usePromptStashStore.getState().entries).toEqual([]);
+});
+
+it("keeps the browser's save dialog shut, and the draft, for a chat without a message box", async () => {
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const target = DraftId.make("stash-beside-deleted-chat");
+  const environmentId = EnvironmentId.make("stash-env");
+  const promptRef = { current: "Main draft" };
+  await using screen = await render(
+    <>
+      <Harness input={stashInput({ environmentId, target, promptRef })} />
+      <div data-related-thread-pane="deleted-chat">
+        <p role="status">This thread was deleted.</p>
+      </div>
+    </>,
+  );
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const press = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
+  await act(() => {
+    screen.getByRole("status").element().dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(promptRef.current).toBe("Main draft");
 });

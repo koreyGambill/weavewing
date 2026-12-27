@@ -44,12 +44,23 @@ export function messageBoxPaneKey(target: EventTarget | null): string | null {
   if (paneKey !== null) return paneKey;
   const tile = target instanceof Element ? target.closest("[data-tile-content]") : null;
   if (tile !== null && tile !== target) return null;
-  return paneKeyOf(
-    (
-      tile ?? document.querySelector('[data-tile-content][data-focused="true"]:not([hidden])')
-    )?.querySelector("[data-related-thread-pane]"),
+  return paneKeyOf((tile ?? activeTileContent())?.querySelector("[data-related-thread-pane]"));
+}
+
+/** A lone visible tile is not marked as focused, since there is nothing to tell it apart from. */
+function activeTileContent(): Element | null {
+  const visible = [...document.querySelectorAll("[data-tile-content]:not([hidden])")];
+  return (
+    visible.find((content) => content.getAttribute("data-focused") === "true") ??
+    (visible.length === 1 ? visible[0]! : null)
   );
 }
+
+/** Whether a chat beside the main one shows a message box; a deleted or unreachable one does not. */
+export const relatedPaneHasMessageBox = (paneKey: string) =>
+  document.querySelector(
+    `[data-related-thread-pane="${CSS.escape(paneKey)}"] [data-testid="composer-editor"]`,
+  ) !== null;
 
 /**
  * Opens an embedded side chat's tool diffs in its parent's diff panel and runs its shell commands

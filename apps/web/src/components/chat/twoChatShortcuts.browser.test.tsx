@@ -148,13 +148,44 @@ it.each(["main", "second"] as const)(
       await expect.poll(() => pickerOpen(editor)).toBe(false);
     }
 
+    const paste = async (target: Element) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "Pasted");
+      target.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+      await expect.poll(() => editor.textContent).toContain("Pasted");
+      expect(other.textContent).toBe("Other");
+      await userEvent.click(editor);
+      await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
+      await expect.poll(() => editor.textContent).toBe("");
+    };
     tileOf(editor).focus();
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "Pasted");
-    tileOf(editor).dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-    );
-    await expect.poll(() => editor.textContent).toBe("Pasted");
-    expect(other.textContent).toBe("Other");
+    await paste(tileOf(editor));
+    editor.blur();
+    await paste(document.body);
   },
 );
+
+it("stashes the draft of a maximized chat, not of the one it hides", async () => {
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  await using chats = await openTwoChats("maximized");
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.click(chats.main);
+  await userEvent.keyboard("Hidden");
+  await userEvent.click(chats.second);
+  await userEvent.keyboard("Shown");
+  await page.getByRole("button", { name: "Maximize tile" }).last().click();
+  await expect.poll(() => tileOf(chats.main).hidden).toBe(true);
+  (document.activeElement as HTMLElement).blur();
+  await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
+  await expect
+    .poll(() => usePromptStashStore.getState().entries.map(({ prompt }) => prompt))
+    .toEqual(["Shown"]);
+  expect(chats.main.textContent).toBe("Hidden");
+});
