@@ -43,6 +43,11 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+function historyPost(channelId: Channel["id"], id: number, title: string): ChannelPost {
+  const { alert: _alert, ...post } = alertPost;
+  return { ...post, channelId, id, title, body: "" };
+}
+
 it("creates an empty channel and shows typed creation failures and list-only defaults", async () => {
   const created: Channel = {
     ...alertChannel,
@@ -86,18 +91,22 @@ it("creates an empty channel and shows typed creation failures and list-only def
   const dialog = page.getByRole("dialog", { name: "New channel" });
   const name = dialog.getByRole("textbox", { name: "Name" });
   const create = dialog.getByRole("button", { name: "Create channel" });
+  const submit = async () => {
+    await expect.element(create).toBeEnabled();
+    await act(() => (create.element() as HTMLButtonElement).click());
+  };
   for (const [value, error] of [
     ["Existing", "A channel already uses that name."],
     ["Alerts", "That name is reserved for the built-in Alerts channel."],
     ["Over capacity", "This environment has reached its channel limit."],
   ]) {
     await name.fill(value!);
-    await create.click();
+    await submit();
     await expect.element(dialog.getByRole("alert")).toHaveTextContent(error!);
   }
   await name.fill(created.name);
   await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
-  await create.click();
+  await submit();
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(panel.getByText("No posts in this channel yet.")).toBeVisible();
   const settings = async () => {
@@ -296,15 +305,13 @@ it("anchors prepended history and keeps one continuous list as the live page cha
     id: "00000000-0000-4000-8000-000000000013" as Channel["id"],
     name: "Long history",
     kind: "feed",
+    settings: { ...alertChannel.settings, mustAcknowledge: false },
     postsRevision: 1,
     readThroughPostId: 10,
   };
-  let rows = Array.from({ length: 60 }, (_, index) => ({
-    ...alertPost,
-    channelId: feed.id,
-    id: 60 - index,
-    title: `History post ${60 - index}`,
-  }));
+  let rows = Array.from({ length: 60 }, (_, index) =>
+    historyPost(feed.id, 60 - index, `History post ${60 - index}`),
+  );
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
   const firstOlderPage = Deferred.makeUnsafe<void>();
@@ -645,15 +652,10 @@ it("retries an older channel page, keeps 250 posts contiguous, and marks read af
     id: "00000000-0000-4000-8000-000000000019" as Channel["id"],
     name: "Release history",
     kind: "feed",
+    settings: { ...alertChannel.settings, mustAcknowledge: false },
     postsRevision: 1,
   };
-  const post = (id: number) => ({
-    ...alertPost,
-    body: "",
-    channelId: feed.id,
-    id,
-    title: `Release post ${id}`,
-  });
+  const post = (id: number) => historyPost(feed.id, id, `Release post ${id}`);
   let rows = Array.from({ length: 250 }, (_, index) => post(250 - index));
   let shouldFail = true;
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
