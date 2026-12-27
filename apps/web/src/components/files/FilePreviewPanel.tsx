@@ -1835,7 +1835,7 @@ export default function FilePreviewPanel({
       tabIndex={showsFileText ? -1 : undefined}
       data-workspace-focus-default={showsFileText && !mayOpenEditor ? "" : undefined}
       data-file-content-focus={showsFileText && !mayOpenEditor ? "" : undefined}
-      data-file-path={showsFileText && !mayOpenEditor ? (relativePath ?? undefined) : undefined}
+      data-file-path={showsFileText ? (relativePath ?? undefined) : undefined}
       onClick={(event) => {
         // The editor's find Close button focuses the editor; rest where Escape leaves it instead.
         // Read-only find stays open on that button and keeps focus on its scrollable view.

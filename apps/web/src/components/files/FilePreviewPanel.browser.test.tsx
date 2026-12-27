@@ -151,6 +151,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { dispatchCommandPalette, useCommandPaletteStore } from "~/commandPaletteStore";
+import ChatMarkdown from "../ChatMarkdown";
 import FilePreviewPanel from "./FilePreviewPanel";
 import {
   selectThreadRightPanelState,
@@ -734,6 +735,68 @@ describe("source file focus", () => {
       (fileRow.element() as HTMLElement).focus();
       await userEvent.keyboard("{Enter}");
       await vi.waitFor(editorHasFocus);
+    },
+  );
+
+  it.each([
+    { path: "server.ts", contents: "const server = 1;\n" },
+    { path: "notes.md", contents: "# Release notes\n" },
+  ])(
+    "gives the view of $path the keyboard when an answer's link opens it",
+    async ({ path, contents }) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      const previous = useRightPanelStore.getState().byThreadKey;
+      using _panels = {
+        [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: previous }),
+      };
+      state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
+      function OpenedFile() {
+        const panel = useRightPanelStore((store) =>
+          selectThreadRightPanelState(store.byThreadKey, threadRef),
+        );
+        const file = panel.surfaces.find((surface) => surface.kind === "file");
+        return file ? (
+          <div data-tile-content="" tabIndex={-1} style={{ width: 900 }}>
+            {filePreview(file.relativePath)}
+          </div>
+        ) : null;
+      }
+      await using screen = await render(
+        <>
+          <div {...workspaceAreaProps("composer", 1)}>
+            <textarea aria-label="Message" />
+          </div>
+          <ChatMarkdown text={`See [${path}](${path}).`} cwd="/workspace" threadRef={threadRef} />
+          <OpenedFile />
+        </>,
+      );
+      using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+      const view = () => screen.container.querySelector("[data-file-find-scope]");
+      const link = screen.getByRole("link", { name: path });
+      await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
+
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(document.activeElement).toBe(view()));
+
+      // Going on to type must not change the file, which saves by itself.
+      await userEvent.keyboard("x");
+      expect(state.optimistic).toBeNull();
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+      );
+      await vi.waitFor(() => {
+        expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement);
+        expect(view()!.contains(document.activeElement)).toBe(true);
+      });
+
+      await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(document.activeElement).toBe(view()));
     },
   );
 
