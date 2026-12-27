@@ -398,6 +398,23 @@ describe("mobile task permissions", () => {
     expect(state.draft.text).toBe("Edited locally");
   });
 
+  it("says before sending whether the message waits behind the running turn", async () => {
+    state.grantedEnvironments.add("secondary");
+    const joinsQueue = async (choice?: "queue" | "steer") => {
+      const sends: boolean[] = [];
+      await useThreadComposerState(NO_SIDE_CHATS).onSendMessage(choice, undefined, (send) =>
+        sends.push(send.joinsQueue),
+      );
+      return sends;
+    };
+    expect(await joinsQueue()).toEqual([false]);
+    state.thread.runtime = { status: "running", activeRunId: "run" };
+    expect(await joinsQueue()).toEqual([true]);
+    state.queueWorkflow = { canPromoteToSteer: true, queuedRuns: [], activeRun: null };
+    expect(await joinsQueue("queue")).toEqual([true]);
+    expect(await joinsQueue("steer")).toEqual([false]);
+  });
+
   it("queues a message without an access level when the user changed none", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

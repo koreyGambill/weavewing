@@ -271,7 +271,10 @@ import { ChatFormsProvider } from "./chatFormField";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { usePairAgain } from "../connection/usePairAgain";
-import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import {
+  resolveThreadFeedSubmissionAnchor,
+  threadFeedFollowsSubmission,
+} from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
 import { threadSubmissionAtom } from "../../state/thread-submission";
@@ -399,7 +402,7 @@ export interface ThreadDetailScreenProps {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded" | "queue">,
-    onWillEnqueue?: () => void,
+    onWillEnqueue?: (send: { readonly joinsQueue: boolean }) => void,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
@@ -1749,7 +1752,9 @@ function ThreadDetailBody(
           }
         : undefined;
     const keyboardDismissal = { started: false };
-    const onWillEnqueue = () => {
+    const submission = { joinsQueue: false };
+    const onWillEnqueue = ({ joinsQueue }: { readonly joinsQueue: boolean }) => {
+      submission.joinsQueue = joinsQueue;
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1779,7 +1784,12 @@ function ThreadDetailBody(
     if (!keyboardDismissal.started) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (keyboardDismissal.started || nextAnchorMessageId === messageId);
+      threadFeedFollowsSubmission({
+        closedKeyboard: keyboardDismissal.started,
+        anchored: nextAnchorMessageId === messageId,
+        hasUserMessage,
+        joinsQueue: submission.joinsQueue,
+      });
     if (keyboardDismissal.started || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {

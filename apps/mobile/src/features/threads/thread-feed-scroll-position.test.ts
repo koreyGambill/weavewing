@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   resolveThreadFeedSubmissionAnchor,
   resolveThreadWorkGroupInitialScroll,
+  threadFeedFollowsSubmission,
 } from "./thread-feed-scroll-position";
 
 describe("tool-group scroll restoration", () => {
@@ -23,6 +24,17 @@ describe("tool-group scroll restoration", () => {
       viewOffset: -80,
     });
   });
+});
+
+it("moves the chat to a sent message unless it waits in the queue", () => {
+  const followUp = {
+    closedKeyboard: false,
+    anchored: false,
+    hasUserMessage: true,
+    joinsQueue: false,
+  };
+  expect(threadFeedFollowsSubmission(followUp)).toBe(true);
+  expect(threadFeedFollowsSubmission({ ...followUp, joinsQueue: true })).toBe(false);
 });
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
