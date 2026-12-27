@@ -3,12 +3,12 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 type End = { translationX: number; translationY: number; canceled: boolean };
-const ends = vi.hoisted((): Array<(end: End) => void> => []);
+const configs = vi.hoisted((): Array<{ onDeactivate: (end: End) => void }> => []);
 vi.mock("react-native", () => ({ View: "div" }));
 vi.mock("react-native-gesture-handler", () => ({
   GestureDetector: (props: { children: React.ReactNode }) => props.children,
   usePanGesture: (config: { onDeactivate: (end: End) => void }) => {
-    ends.push(config.onDeactivate);
+    configs.push(config);
     return {};
   },
 }));
@@ -16,7 +16,7 @@ vi.mock("../../../native/native-layout-metrics", () => ({ useDeviceType: () => "
 
 import { ChatEdgeSwipe } from "./ChatEdgeSwipe.ios";
 
-it("keeps the gesture's handler while the screen renders again, and runs the latest swipe", async () => {
+it("keeps the gesture's configuration while the screen renders again, and runs the latest swipe", async () => {
   const root = createRoot(document.createElement("div"));
   const [before, after] = [vi.fn(), vi.fn()];
   const render = (onSwipe: () => void) =>
@@ -29,11 +29,12 @@ it("keeps the gesture's handler while the screen renders again, and runs the lat
     );
   await render(before);
   await render(after);
-  expect(ends.at(-1)).toBe(ends[0]);
+  expect(configs.length).toBeGreaterThan(1);
+  expect(configs.at(-1)).toBe(configs[0]);
 
-  ends[0]!({ translationX: -20, translationY: 0, canceled: false });
+  configs[0]!.onDeactivate({ translationX: -20, translationY: 0, canceled: false });
   expect(after).not.toHaveBeenCalled();
-  ends[0]!({ translationX: -80, translationY: 0, canceled: false });
+  configs[0]!.onDeactivate({ translationX: -80, translationY: 0, canceled: false });
   expect(after).toHaveBeenCalledOnce();
   expect(before).not.toHaveBeenCalled();
   await act(async () => root.unmount());

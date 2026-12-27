@@ -270,7 +270,7 @@ import {
 } from "./thread-work-log";
 import {
   appendPendingThreadMessages,
-  createThreadFeedGrouping,
+  useGroupedThreadFeed,
   isCompactionCommandFeedEntry,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
@@ -3221,17 +3221,6 @@ function ThreadFeedPlaceholder(props: {
       </View>
     </View>
   );
-}
-
-// Being a hook lets the compiler cache the rows, as with useThreadFeedPresentation, so a render
-// that changes none of them hands the list the same array.
-function useGroupedThreadFeed(
-  presentedFeed: ReturnType<typeof useThreadFeedPresentation>,
-  workflowOpeningMessageId: string | undefined,
-  setupAnchorIndex: number | undefined,
-) {
-  const [groupFeed] = useState(createThreadFeedGrouping);
-  return groupFeed(presentedFeed, { workflowOpeningMessageId, setupAnchorIndex });
 }
 
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
