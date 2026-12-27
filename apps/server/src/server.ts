@@ -944,7 +944,12 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links to other environments, shared by Settings (WebSocket) and agents (/mcp).
   Layer.provide(
     PeerForwarding.layer.pipe(
-      Layer.provideMerge(ThreadReplies.layer.pipe(Layer.provide(EffectOutboxV2.layer))),
+      Layer.provideMerge(
+        ThreadReplies.layer.pipe(
+          Layer.provide(EffectOutboxV2.layer),
+          Layer.provide(RuntimeLayer.layerEventSink),
+        ),
+      ),
       Layer.provideMerge(PeerMcpClient.layer),
       Layer.provideMerge(PeerLinks.layer.pipe(Layer.provide(TailscaleClient.layerCli))),
     ),

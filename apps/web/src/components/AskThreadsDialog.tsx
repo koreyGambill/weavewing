@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { useId, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useId, useState } from "react";
 import { create } from "zustand";
 
 import { randomUUID } from "../lib/utils";
@@ -56,6 +56,28 @@ export function AskThreadsDialogHost() {
   return request === null ? null : <AskThreadsDialog request={request} />;
 }
 
+/** How long the notice may take to reach the chat after the server confirmed the message. */
+const ROW_WAIT_MS = 600;
+
+/** Whether the notice for this message shows up in a chat on screen. */
+async function askedRowInView(requestId: string): Promise<boolean> {
+  const row = `[data-asked-threads$="${CSS.escape(encodeURIComponent(`user:${requestId}`))}"]`;
+  const until = performance.now() + ROW_WAIT_MS;
+  while (performance.now() < until) {
+    const element = document.querySelector(row);
+    if (element !== null)
+      return new Promise((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          resolve(entry?.isIntersecting === true);
+        });
+        observer.observe(element);
+      });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
 function AskThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
   readonly checked: boolean;
@@ -97,9 +119,11 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
     () => new Set(request.picked ? reachable.map((thread) => thread.id) : []),
   );
   const [text, setText] = useState("");
+  const [attachmentRefused, setAttachmentRefused] = useState(false);
   const [sending, setSending] = useState(false);
-  // One id per dialog, so sending again reaches nobody twice.
-  const [requestId] = useState(randomUUID);
+  // One id per question, so sending it again reaches nobody twice and completes the same notice.
+  // A changed text is a new question to whoever was missed.
+  const [question, setQuestion] = useState({ text: "", requestId: "" });
   const askThreads = useAtomCommand(orchestrationEnvironment.askThreads, { reportFailure: false });
   const permitted = useAtomValue(
     orchestrationEnvironment.askThreads.permissionAtom(collector.environmentId),
@@ -110,14 +134,30 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   const recipients = offered.filter((thread) => chosen.has(thread.id));
   const summary = askSummary(recipients.map(askEffect));
 
+  const paste = (event: ClipboardEvent) =>
+    setAttachmentRefused(event.clipboardData.files.length > 0);
+  const dragOver = (event: DragEvent) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  };
+  const drop = (event: DragEvent) => {
+    if (event.dataTransfer.files.length === 0) return;
+    // The browser would open the file in place of the app, and the text would be gone.
+    event.preventDefault();
+    event.stopPropagation();
+    setAttachmentRefused(true);
+  };
+
   const send = async () => {
+    const trimmed = text.trim();
+    const requestId = question.text === trimmed ? question.requestId : randomUUID();
+    setQuestion({ text: trimmed, requestId });
     setSending(true);
     const result = await askThreads({
       environmentId: collector.environmentId,
       input: {
         threadId: collector.threadId,
         threadIds: recipients.map((thread) => thread.id),
-        text: text.trim(),
+        text: trimmed,
         requestId,
         creationSource: "web",
       },
@@ -135,19 +175,6 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
     }
     const { sentThreadIds, failedThreadIds } = result.value;
     const failed = recipients.filter((thread) => failedThreadIds.includes(thread.id));
-    toastManager.add(
-      failed.length === 0
-        ? {
-            type: "success",
-            title: `Sent to ${sentThreadIds.length} ${sentThreadIds.length === 1 ? "thread" : "threads"}`,
-            description: `Their replies arrive in "${collectorTitle}".`,
-          }
-        : {
-            type: "error",
-            title: `Sent to ${sentThreadIds.length} of ${recipients.length} threads`,
-            description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}. You can try again.`,
-          },
-    );
     useThreadSelectionStore
       .getState()
       .removeFromSelection(
@@ -155,7 +182,22 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
           scopedThreadKey(scopeThreadRef(collector.environmentId, threadId)),
         ),
       );
-    if (failed.length === 0) return close();
+    if (failed.length === 0) {
+      close();
+      // The asking thread shows the same, so say it only to someone who does not see that.
+      if (await askedRowInView(requestId)) return;
+      toastManager.add({
+        type: "success",
+        title: `Sent to ${sentThreadIds.length} ${sentThreadIds.length === 1 ? "thread" : "threads"}`,
+        description: `Their replies arrive in "${collectorTitle}".`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: `Sent to ${sentThreadIds.length} of ${recipients.length} threads`,
+      description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}. You can try again.`,
+    });
     setSent((earlier) => [...earlier, ...sentThreadIds]);
     setChosen(new Set(failedThreadIds));
   };
@@ -167,7 +209,7 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
         if (!open && !sending) close();
       }}
     >
-      <DialogPopup className="sm:max-w-lg">
+      <DialogPopup className="sm:max-w-lg" onDragOver={dragOver} onDrop={drop}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -191,8 +233,22 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                   id={`${id}-text`}
                   autoFocus
                   value={text}
-                  onChange={(event) => setText(event.target.value)}
+                  // What is typed now would be lost once the dialog closes.
+                  readOnly={sending}
+                  aria-describedby={attachmentRefused ? `${id}-refused` : undefined}
+                  onPaste={paste}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    // Text pasted along with an image must not hide that the image stayed out.
+                    if ((event.nativeEvent as InputEvent).inputType !== "insertFromPaste")
+                      setAttachmentRefused(false);
+                  }}
                 />
+                {attachmentRefused ? (
+                  <p id={`${id}-refused`} role="alert" className="text-sm text-destructive">
+                    Only text can be sent to several threads, so nothing was attached.
+                  </p>
+                ) : null}
               </div>
               {/* Scrolls by itself, so the cost and the limit below stay in view. */}
               <ul

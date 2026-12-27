@@ -3,7 +3,9 @@ import {
   type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderTurn,
   ProjectId,
+  RunAttemptId,
   RunId,
   ScheduledTaskGrant,
   ScheduledTaskId,
@@ -20,12 +22,14 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import { readOwnTurnUsage, storedUsage } from "../usage/sessionUsage.ts";
 import type { PricedRecord } from "../usage/usagePricing.ts";
 import * as RunHistory from "./RunHistory.ts";
 
@@ -83,22 +87,26 @@ export const startedByTask = (taskId: string, threadId: string) =>
   threadId.startsWith(`${AUTOMATION_THREAD_PREFIX}${taskId}:`);
 
 interface Candidate {
-  readonly scope: Omit<AutomationScope, "runId">;
-  /** The task started the thread, so every turn there is limited, a person's included. */
-  readonly owned: boolean;
+  readonly threadId: ThreadId;
+  /** The tasks that can run there; which one a run is under depends on who started it. */
+  readonly tasks: ReadonlyArray<{
+    readonly scope: Omit<AutomationScope, "runId">;
+    /** The task started the thread, so every turn there is limited, a person's included. */
+    readonly owned: boolean;
+  }>;
   /** The delegated thread, directly under the automation's thread, that the lookup came through. */
   readonly via: ThreadId | null;
 }
 
 /**
- * Walks delegated-task lineage (not forks) up from `threadId` to the nearest thread a task with a
- * grant started, or is bound to.
+ * Walks delegated-task lineage (not forks) up from `threadId`: the threads, nearest first, that
+ * tasks with a grant started, are bound to, or ran in because it triggered them.
  */
-const candidateForThread = Effect.fn("AutomationLimits.candidateForThread")(function* (
+const candidatesForThread = Effect.fn("AutomationLimits.candidatesForThread")(function* (
   threadId: ThreadId,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{
+  const rows = yield* sql<{
     thread_id: string;
     project_id: string;
     task_id: string;
@@ -120,41 +128,85 @@ const candidateForThread = Effect.fn("AutomationLimits.candidateForThread")(func
     FROM chain JOIN scheduled_tasks s ON s.grant_json IS NOT NULL AND (
       s.thread_id = chain.thread_id
       OR substr(chain.thread_id, 1, length(${AUTOMATION_THREAD_PREFIX} || s.task_id || ':'))
-        = ${AUTOMATION_THREAD_PREFIX} || s.task_id || ':')
-    ORDER BY chain.depth LIMIT 1`.pipe(NodeSqliteClient.readOnly);
-  if (row === undefined) return null;
-  const grant = decodeGrant(row.grant_json);
-  const model = decodeModel(row.model_selection_json);
-  if (Option.isNone(grant) || Option.isNone(model)) return null;
-  const candidate: Candidate = {
-    scope: {
-      taskId: ScheduledTaskId.make(row.task_id),
-      threadId: ThreadId.make(row.thread_id),
-      projectId: ProjectId.make(row.project_id),
-      grant: grant.value,
-      modelSelection: model.value as AutomationScope["modelSelection"],
-    },
-    owned: startedByTask(row.task_id, row.thread_id),
-    via: row.via === null ? null : ThreadId.make(row.via),
-  };
-  return candidate;
+        = ${AUTOMATION_THREAD_PREFIX} || s.task_id || ':'
+      OR s.task_id IN (SELECT run.task_id FROM scheduled_task_runs run
+        WHERE run.thread_id = chain.thread_id))
+    ORDER BY chain.depth, s.task_id`.pipe(NodeSqliteClient.readOnly);
+  const candidates = [...Map.groupBy(rows, (row) => row.thread_id)].map(
+    ([thread, found]): Candidate => ({
+      threadId: ThreadId.make(thread),
+      tasks: found.flatMap((row) => {
+        const grant = decodeGrant(row.grant_json);
+        const model = decodeModel(row.model_selection_json);
+        if (Option.isNone(grant) || Option.isNone(model)) return [];
+        return {
+          scope: {
+            taskId: ScheduledTaskId.make(row.task_id),
+            threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
+            grant: grant.value,
+            modelSelection: model.value as AutomationScope["modelSelection"],
+          },
+          owned: startedByTask(row.task_id, row.thread_id),
+        };
+      }),
+      via: found[0]!.via === null ? null : ThreadId.make(found[0]!.via),
+    }),
+  );
+  return candidates;
 });
 
 /**
- * The run whose limits the thread's latest run shares: the newest one a schedule or a person
- * started. Turns an agent sent (follow-ups, delegated results) belong to the run before them, and
- * a queued turn owns nothing until it starts.
+ * Whether run `r`, whose message is `m`, has limits of its own: a schedule or a person started it.
+ * Every other turn belongs to the run before it: an agent's follow-up, a delegated result, a
+ * background task's wake, or work that goes on after a restart. A turn that never started owns
+ * nothing.
  */
-const ownerRun = Effect.fn("AutomationLimits.ownerRun")(function* (threadId: ThreadId) {
+const ownsLimits = (sql: SqlClient.SqlClient) => sql`(r.status <> 'queued'
+  AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+  AND (json_extract(m.payload_json, '$.createdBy') = 'user'
+    OR json_extract(m.payload_json, '$.scheduledTaskId') IS NOT NULL))`;
+
+/**
+ * Joins message `m`, the one run `r` began with. A message sent into a running turn that restarts
+ * the turn takes the first one's place in the run, but the run is still the one it was. Such a
+ * message is known by its item, not its time: one that waited can be older than the run. A notice's
+ * item doesn't say, so a message that starts a run of its own goes before one.
+ */
+const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
+  SELECT first.message_id FROM orchestration_v2_projection_run_attempts restart
+  JOIN orchestration_v2_projection_messages first
+    ON first.run_id = restart.run_id AND first.role = 'user'
+  WHERE restart.run_id = r.run_id
+    AND json_extract(restart.payload_json, '$.reason') = 'steering_restart'
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items item
+      INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+      WHERE item.thread_id = first.thread_id
+        AND json_extract(item.payload_json, '$.messageId') = first.message_id
+        AND item.type IN ('user_message', 'assistant_message') AND json_valid(item.payload_json)
+        AND json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer'))
+  ORDER BY json_extract(first.payload_json, '$.createdBy') = 'user'
+      OR json_extract(first.payload_json, '$.scheduledTaskId') IS NOT NULL DESC,
+    first.created_at, first.rowid LIMIT 1
+), json_extract(r.payload_json, '$.userMessageId'))`;
+
+/** The run whose limits `attemptId`'s run shares, or without one the thread's latest run. */
+const ownerRun = Effect.fn("AutomationLimits.ownerRun")(function* (
+  threadId: ThreadId,
+  attemptId: RunAttemptId | null,
+) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ run_id: string; task_id: string | null }>`
     SELECT r.run_id, json_extract(m.payload_json, '$.scheduledTaskId') AS task_id
     FROM orchestration_v2_projection_runs r
     LEFT JOIN orchestration_v2_projection_messages m
-      ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
-    WHERE r.thread_id = ${threadId} AND r.status <> 'queued'
-      AND json_extract(m.payload_json, '$.senderThreadId') IS NULL
-      AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+      ON ${firstMessage(sql)}
+    WHERE r.thread_id = ${threadId} AND ${ownsLimits(sql)}
+      AND r.ordinal <= coalesce((
+        SELECT ran.ordinal FROM orchestration_v2_projection_run_attempts a
+        JOIN orchestration_v2_projection_runs ran ON ran.run_id = a.run_id
+        WHERE a.attempt_id = ${attemptId}), 9e99)
     ORDER BY r.ordinal DESC LIMIT 1`.pipe(NodeSqliteClient.readOnly);
   return row === undefined ? null : { runId: RunId.make(row.run_id), taskId: row.task_id };
 });
@@ -169,36 +221,43 @@ const spawningRun = Effect.fn("AutomationLimits.spawningRun")(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ run_id: string; task_id: string | null }>`
-    SELECT owner.run_id, json_extract(m.payload_json, '$.scheduledTaskId') AS task_id
+    SELECT r.run_id, json_extract(m.payload_json, '$.scheduledTaskId') AS task_id
     FROM orchestration_v2_projection_subagents task
     JOIN orchestration_v2_projection_runs spawn ON spawn.run_id = task.run_id
-    JOIN orchestration_v2_projection_runs owner
-      ON owner.thread_id = spawn.thread_id AND owner.ordinal <= spawn.ordinal
-        AND owner.status <> 'queued'
+    JOIN orchestration_v2_projection_runs r
+      ON r.thread_id = spawn.thread_id AND r.ordinal <= spawn.ordinal
     LEFT JOIN orchestration_v2_projection_messages m
-      ON m.message_id = json_extract(owner.payload_json, '$.userMessageId')
+      ON ${firstMessage(sql)}
     WHERE task.thread_id = ${threadId} AND task.child_thread_id = ${childThreadId}
-      AND json_extract(m.payload_json, '$.senderThreadId') IS NULL
-      AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
-    ORDER BY spawn.ordinal, owner.ordinal DESC LIMIT 1`.pipe(NodeSqliteClient.readOnly);
+      AND ${ownsLimits(sql)}
+    ORDER BY spawn.ordinal, r.ordinal DESC LIMIT 1`.pipe(NodeSqliteClient.readOnly);
   return row === undefined ? null : { runId: RunId.make(row.run_id), taskId: row.task_id };
 });
 
-/** In a thread a person started, only the bound task's own runs, and their delegated work, are. */
-const scopeOf = Effect.fn("AutomationLimits.scopeOf")(function* (candidate: Candidate | null) {
-  if (candidate === null) return null;
-  const spawned =
-    candidate.via === null ? null : yield* spawningRun(candidate.scope.threadId, candidate.via);
-  const run = spawned ?? (yield* ownerRun(candidate.scope.threadId));
-  if (!candidate.owned && run?.taskId !== candidate.scope.taskId) return null;
-  const scope: AutomationScope = { ...candidate.scope, runId: run?.runId ?? null };
-  return scope;
+/**
+ * A run is under the task that started it. Any other run in a thread a task started is under that
+ * task; in a thread a person started it has no limits.
+ */
+const scopeOf = Effect.fn("AutomationLimits.scopeOf")(function* (
+  candidates: ReadonlyArray<Candidate>,
+  attemptId: RunAttemptId | null = null,
+) {
+  for (const { threadId, tasks, via } of candidates) {
+    const spawned = via === null ? null : yield* spawningRun(threadId, via);
+    const run = spawned ?? (yield* ownerRun(threadId, via === null ? attemptId : null));
+    const task =
+      tasks.find(({ scope }) => scope.taskId === run?.taskId) ?? tasks.find(({ owned }) => owned);
+    if (task === undefined) continue;
+    const scope: AutomationScope = { ...task.scope, runId: run?.runId ?? null };
+    return scope;
+  }
+  return null;
 });
 
 export const automationForThread = Effect.fn("AutomationLimits.automationForThread")(function* (
   threadId: ThreadId,
 ) {
-  return yield* scopeOf(yield* candidateForThread(threadId));
+  return yield* scopeOf(yield* candidatesForThread(threadId));
 });
 
 /**
@@ -223,26 +282,28 @@ const treeWork = Effect.fn("AutomationLimits.treeWork")(function* (threadId: Thr
         AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
     )
     SELECT t.thread_id, t.project_id, r.run_id, r.status,
-      (json_extract(m.payload_json, '$.senderThreadId') IS NOT NULL
-        OR json_type(m.payload_json, '$.delegatedCompletion') IS NOT NULL) AS follow_up
+      (json_extract(m.payload_json, '$.createdBy') IS NOT 'user'
+        AND json_extract(m.payload_json, '$.scheduledTaskId') IS NULL) AS follow_up
     FROM tree
     JOIN orchestration_v2_projection_threads t ON t.thread_id = tree.thread_id
     JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
     LEFT JOIN orchestration_v2_projection_messages m
       ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
-    WHERE r.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')`.pipe(
-    NodeSqliteClient.readOnly,
-  );
-  const active = new Map<ThreadId, ProjectId>();
+    WHERE r.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')
+    ORDER BY r.ordinal`.pipe(NodeSqliteClient.readOnly);
+  const active = new Map<ThreadId, { readonly projectId: ProjectId; readonly runId: RunId }>();
   const queued: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
   for (const row of rows) {
     if (row.status !== "queued") {
-      active.set(ThreadId.make(row.thread_id), ProjectId.make(row.project_id));
+      active.set(ThreadId.make(row.thread_id), {
+        projectId: ProjectId.make(row.project_id),
+        runId: RunId.make(row.run_id),
+      });
     } else if (row.follow_up === 1) {
       queued.push({ threadId: ThreadId.make(row.thread_id), runId: RunId.make(row.run_id) });
     }
   }
-  return { active: [...active].map(([threadId, projectId]) => ({ threadId, projectId })), queued };
+  return { active: [...active].map(([threadId, run]) => ({ threadId, ...run })), queued };
 });
 
 const sameModel = (
@@ -250,7 +311,14 @@ const sameModel = (
   right: { readonly instanceId: string; readonly model: string },
 ) => left.instanceId === right.instanceId && left.model === right.model;
 
+type ProviderTurnEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly type: "provider-turn.updated" }
+>;
+
 interface RequestUsage {
+  /** Set from the start of a Claude request, so its later updates carry the same one. */
+  readonly startedBy: string | undefined;
   readonly input: number;
   readonly cached: number;
   readonly output: number;
@@ -283,9 +351,32 @@ const turnSpendParts = (spend: TurnSpend) =>
     })),
   };
 
+const ledgerSpend = (usage: TurnTokenUsage, model: string) => {
+  const used = RunHistory.turnUsage(usage, model, null);
+  return {
+    tokens: used === null ? 0 : used.tokens + (used.otherTokens ?? 0),
+    records:
+      used === null ? [] : [used.record, used.otherRecord].filter((record) => record !== null),
+  };
+};
+
+/**
+ * Whether a report updates the turn's last request. Codex reports each request once, though at
+ * times twice with equal figures; the others report again as the output grows.
+ */
+const updatesRequest = (last: RequestUsage, next: RequestUsage, driver: string | undefined) => {
+  if (last.input !== next.input) return false;
+  if (last.startedBy !== undefined && next.startedBy !== undefined)
+    return last.startedBy === next.startedBy;
+  return driver !== "codex" || (last.cached === next.cached && last.output === next.output);
+};
+
 const nextTurnSpend = (
   previous: TurnSpend | undefined,
-  turn: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-turn.updated" }>["payload"],
+  turn: Pick<
+    ProviderTurnEvent["payload"],
+    "model" | "nativeTurnRef" | "tokenUsage" | "turnTokenUsage"
+  >,
   fallbackModel: string,
 ): TurnSpend => {
   const model = turn.model ?? previous?.model ?? fallbackModel;
@@ -293,14 +384,10 @@ const nextTurnSpend = (
   const ledger =
     turn.turnTokenUsage === undefined ? Option.none() : decodeUsage(turn.turnTokenUsage);
   if (Option.isSome(ledger)) {
-    const used = RunHistory.turnUsage(ledger.value, model, null);
-    const final = {
-      tokens: used === null ? 0 : used.tokens + (used.otherTokens ?? 0),
-      records:
-        used === null ? [] : [used.record, used.otherRecord].filter((record) => record !== null),
-    };
-    return { model, requests, final };
+    return { model, requests, final: ledgerSpend(ledger.value, model) };
   }
+  // The ledger is the turn's last word; a snapshot that arrives behind it adds nothing.
+  if (previous !== undefined && previous.final !== null) return previous;
   const snapshot = turn.tokenUsage;
   // A context-size update without per-request counts is not a request.
   if (snapshot?.inputTokens === undefined) return previous ?? { model, requests, final: null };
@@ -308,18 +395,127 @@ const nextTurnSpend = (
     input: snapshot.inputTokens,
     cached: snapshot.cachedInputTokens ?? 0,
     output: snapshot.outputTokens ?? 0,
+    startedBy: snapshot.promptCacheExpiresAt,
   };
-  // A request reports again as its output grows; a new input size is a new request.
   const last = requests.at(-1);
   return {
     model,
     requests:
-      last !== undefined && last.input === request.input
+      last !== undefined && updatesRequest(last, request, turn.nativeTurnRef?.driver)
         ? [...requests.slice(0, -1), request]
         : [...requests, request],
     final: null,
   };
 };
+
+const decodeStoredTurn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    OrchestrationV2ProviderTurn.mapFields(
+      Struct.pick(["model", "nativeTurnRef", "tokenUsage", "turnTokenUsage"]),
+    ),
+  ),
+);
+
+const turnKey = (threadId: string, turnId: string) => `${threadId}:${turnId}`;
+
+/**
+ * What a run has used so far, from what is on record: its turns up to the next run with limits of
+ * its own, and all in the threads it delegated. A turn without ledger figures, such as one a
+ * restart cut off, is put together from its events before `beforeSequence`; the event log keeps at
+ * least a day.
+ */
+const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
+  scope: AutomationScope,
+  runId: RunId,
+  beforeSequence: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    turn_id: string;
+    thread_id: string;
+    session_id: string;
+    ordinal: number;
+    usage_json: string | null;
+    model: string | null;
+  }>`WITH RECURSIVE
+    owner AS (
+      SELECT ordinal FROM orchestration_v2_projection_runs
+      WHERE run_id = ${runId} AND thread_id = ${scope.threadId}
+    ),
+    following AS (
+      SELECT MIN(r.ordinal) AS ordinal FROM orchestration_v2_projection_runs r
+      LEFT JOIN orchestration_v2_projection_messages m
+        ON ${firstMessage(sql)}
+      WHERE r.thread_id = ${scope.threadId} AND ${ownsLimits(sql)}
+        AND r.ordinal > (SELECT ordinal FROM owner)
+    ),
+    own_runs AS (
+      SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${scope.threadId} AND ordinal >= (SELECT ordinal FROM owner)
+        AND ordinal < coalesce((SELECT ordinal FROM following), 9e99)
+    ),
+    limited_elsewhere AS (
+      SELECT thread_id FROM scheduled_tasks WHERE grant_json IS NOT NULL AND thread_id IS NOT NULL
+    ),
+    tree(thread_id, depth) AS (
+      SELECT child_thread_id, 1 FROM (
+        SELECT task.child_thread_id, task.run_id, MIN(spawn.ordinal)
+        FROM orchestration_v2_projection_subagents task
+        JOIN orchestration_v2_projection_runs spawn ON spawn.run_id = task.run_id
+        WHERE task.thread_id = ${scope.threadId} AND task.child_thread_id IS NOT NULL
+        GROUP BY task.child_thread_id
+      ) WHERE run_id IN (SELECT run_id FROM own_runs)
+        AND child_thread_id NOT IN (SELECT thread_id FROM limited_elsewhere)
+      UNION
+      SELECT t.thread_id, tree.depth + 1 FROM orchestration_v2_projection_threads t
+      JOIN tree ON json_extract(t.payload_json, '$.lineage.parentThreadId') = tree.thread_id
+      WHERE tree.depth < ${MAX_LINEAGE_DEPTH}
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        AND t.thread_id NOT IN (SELECT thread_id FROM limited_elsewhere)
+    )
+    SELECT t.provider_turn_id AS turn_id, t.thread_id, t.provider_thread_id AS session_id,
+      t.ordinal, json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
+      json_extract(t.payload_json, '$.model') AS model
+    FROM orchestration_v2_projection_provider_turns t
+    WHERE t.thread_id IN (SELECT thread_id FROM tree)
+      OR (t.thread_id = ${scope.threadId} AND t.run_attempt_id IN (
+        SELECT attempt_id FROM orchestration_v2_projection_run_attempts
+        WHERE run_id IN (SELECT run_id FROM own_runs)))`.pipe(NodeSqliteClient.readOnly);
+  const spends = new Map<string, TurnSpend>();
+  for (const turn of yield* readOwnTurnUsage(rows.flatMap(storedUsage))) {
+    const model = turn.model ?? scope.modelSelection.model;
+    spends.set(turnKey(turn.thread_id, turn.turn_id), {
+      model,
+      requests: [],
+      final: ledgerSpend(turn.usage, model),
+    });
+  }
+  const unsettled = Map.groupBy(
+    rows.filter((turn) => !spends.has(turnKey(turn.thread_id, turn.turn_id))),
+    (turn) => turn.thread_id,
+  );
+  for (const [threadId, turns] of unsettled) {
+    const updates = yield* sql<{ turn_id: string; payload_json: string }>`
+      SELECT json_extract(payload_json, '$.id') AS turn_id, payload_json FROM orchestration_events
+      WHERE aggregate_kind = 'thread' AND stream_id = ${threadId} AND sequence < ${beforeSequence}
+        AND event_type = 'provider-turn.updated'
+        AND json_extract(payload_json, '$.id') IN ${sql.in(turns.map((turn) => turn.turn_id))}
+      ORDER BY sequence`.pipe(NodeSqliteClient.readOnly);
+    for (const { turn_id, payload_json } of updates) {
+      const update = decodeStoredTurn(payload_json);
+      if (Option.isNone(update)) continue;
+      const key = turnKey(threadId, turn_id);
+      spends.set(key, nextTurnSpend(spends.get(key), update.value, scope.modelSelection.model));
+    }
+  }
+  return spends as ReadonlyMap<string, TurnSpend>;
+});
+
+const count = (tokens: number) => tokens.toLocaleString("en-US");
+
+/** Names what the limit counted, because the run's own figures leave some of it out. */
+const limitReached = (limit: string, counted: string) =>
+  `Stopped at its limit of ${limit}: ${counted} counted, including helpers and work before a restart.`;
 
 const SCHEDULING_REFUSED =
   "An agent in a limited automation can't create tasks, change limits or run tasks now. Ask the user to do it in Settings → Automations.";
@@ -365,7 +561,7 @@ export const layer = Layer.effect(
     const usage = yield* Effect.serviceOption(UsageService.UsageService);
     const withSql = Effect.provideService(SqlClient.SqlClient, sql);
     const candidates = yield* Ref.make<
-      ReadonlyMap<ThreadId, { readonly at: number; readonly candidate: Candidate | null }>
+      ReadonlyMap<ThreadId, { readonly at: number; readonly found: ReadonlyArray<Candidate> }>
     >(new Map());
     const subagentCounts = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const spends = yield* Ref.make<ReadonlyMap<RunId, ReadonlyMap<string, TurnSpend>>>(new Map());
@@ -373,27 +569,29 @@ export const layer = Layer.effect(
     const enforced = yield* Ref.make<ReadonlyMap<string, true>>(new Map());
 
     // The task and thread are cached; whose run it is in a person's thread is read each time.
-    const forThread = Effect.fn("AutomationLimits.forThread")(
-      function* (threadId: ThreadId) {
+    const scopeFor = Effect.fn("AutomationLimits.scopeFor")(
+      function* (threadId: ThreadId, attemptId: RunAttemptId | null) {
         const now = yield* Clock.currentTimeMillis;
         const cached = (yield* Ref.get(candidates)).get(threadId);
-        const candidate =
+        const found =
           cached !== undefined && now - cached.at < SCOPE_CACHE_MS
-            ? cached.candidate
-            : yield* candidateForThread(threadId).pipe(
+            ? cached.found
+            : yield* candidatesForThread(threadId).pipe(
                 withSql,
-                Effect.tap((found) =>
+                Effect.tap((read) =>
                   Ref.update(candidates, (map) =>
-                    remember(map, threadId, { at: now, candidate: found }),
+                    remember(map, threadId, { at: now, found: read }),
                   ),
                 ),
               );
-        return yield* scopeOf(candidate).pipe(withSql);
+        return yield* scopeOf(found, attemptId).pipe(withSql);
       },
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not read an automation's limits", { cause }).pipe(Effect.as(null)),
       ),
     );
+
+    const forThread = (threadId: ThreadId) => scopeFor(threadId, null);
 
     const runKey = (scope: AutomationScope) => Effect.succeed(scope.runId);
 
@@ -548,10 +746,11 @@ export const layer = Layer.effect(
         : Effect.succeed(records.length === 0 ? 0 : null);
 
     /**
-     * Interrupts the work under `threadId` and cancels the turns agents queued there, once per
-     * `tag`. Neither interrupting nor stopping a thread drops its queue, so that is done here.
+     * Interrupts run `key`'s work under `threadId` and cancels the turns agents queued there, once
+     * per `tag`. Neither interrupting nor stopping a thread drops its queue, so that is done here.
      */
     const halt = Effect.fn("AutomationLimits.halt")(function* (
+      key: RunId,
       threadId: ThreadId,
       tag: string,
       reason: string,
@@ -564,10 +763,13 @@ export const layer = Layer.effect(
         withSql,
         Effect.orElseSucceed(() => ({ active: [], queued: [] })),
       );
+      // A later run of the thread, or another automation's, goes on.
+      const isOwn = (target: { readonly threadId: ThreadId }) =>
+        forThread(target.threadId).pipe(Effect.map((scope) => scope?.runId === key));
       const warn = (cause: unknown) =>
         Effect.logWarning("Could not stop work over its automation budget", { threadId, cause });
       yield* Effect.forEach(
-        work.queued,
+        yield* Effect.filter(work.queued, isOwn),
         (queued) =>
           threads
             .dispatch({
@@ -580,7 +782,7 @@ export const layer = Layer.effect(
         { discard: true },
       );
       yield* Effect.forEach(
-        work.active,
+        yield* Effect.filter(work.active, isOwn),
         (target) =>
           threads
             .interruptThread({
@@ -602,14 +804,15 @@ export const layer = Layer.effect(
         map.has(key) ? ([false, map] as const) : ([true, remember(map, key, reason)] as const),
       );
       if (first) {
-        yield* RunHistory.markBudgetStopped(scope.threadId, reason).pipe(
+        yield* RunHistory.markBudgetStopped(scope.threadId, key, reason).pipe(
           withSql,
-          Effect.flatMap((taskIds) =>
+          Effect.flatMap((rows) =>
             Effect.forEach(
-              taskIds,
-              (taskId) =>
+              rows,
+              ({ taskId, startedAt }) =>
                 sql`UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = ${reason}
-                  WHERE task_id = ${taskId} AND last_run_status IN ('running', 'succeeded')`,
+                  WHERE task_id = ${taskId} AND last_run_at = ${startedAt}
+                    AND last_run_status IN ('running', 'succeeded')`,
               { discard: true },
             ),
           ),
@@ -618,13 +821,11 @@ export const layer = Layer.effect(
           ),
         );
       }
-      yield* halt(scope.threadId, key, reason);
+      yield* halt(key, scope.threadId, key, reason);
     });
 
-    const trackSpend = Effect.fnUntraced(function* (
-      event: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-turn.updated" }>,
-    ) {
-      const scope = yield* forThread(event.threadId);
+    const trackSpend = Effect.fnUntraced(function* (event: ProviderTurnEvent, sequence: number) {
+      const scope = yield* scopeFor(event.threadId, event.payload.runAttemptId);
       const budget = scope?.grant.budget;
       if (scope === null || budget === undefined) return;
       const key = yield* runKey(scope);
@@ -633,14 +834,23 @@ export const layer = Layer.effect(
       // result arriving, stops where it runs.
       const stop = yield* stopOf(key);
       if (stop !== undefined) {
-        return yield* halt(event.threadId, `${key}:${event.threadId}:${event.payload.id}`, stop);
+        return yield* halt(
+          key,
+          event.threadId,
+          `${key}:${event.threadId}:${event.payload.id}`,
+          stop,
+        );
       }
-      const turnKey = `${event.threadId}:${event.payload.id}`;
+      const id = turnKey(event.threadId, event.payload.id);
+      // Not known since the start, or dropped for newer runs: a restart must not hand it its
+      // budget again.
+      const before =
+        (yield* Ref.get(spends)).get(key) ??
+        (yield* storedSpend(scope, key, sequence).pipe(withSql));
       const turns = yield* Ref.modify(spends, (all) => {
-        const previous = all.get(key) ?? new Map<string, TurnSpend>();
-        const next = new Map(previous).set(
-          turnKey,
-          nextTurnSpend(previous.get(turnKey), event.payload, scope.modelSelection.model),
+        const next = new Map(before).set(
+          id,
+          nextTurnSpend(before.get(id), event.payload, scope.modelSelection.model),
         );
         return [next, remember(all, key, next)] as const;
       });
@@ -650,13 +860,17 @@ export const layer = Layer.effect(
         return yield* stopRun(
           scope,
           key,
-          `Stopped at the ${budget.maxTokens.toLocaleString("en-US")} token run budget.`,
+          limitReached(`${count(budget.maxTokens)} tokens`, count(tokens)),
         );
       }
       if (budget.maxCostUsd === undefined) return;
       const cost = yield* price(parts.flatMap((part) => part.records));
       if (cost !== null && cost > budget.maxCostUsd) {
-        yield* stopRun(scope, key, `Stopped at the $${budget.maxCostUsd.toFixed(2)} run budget.`);
+        yield* stopRun(
+          scope,
+          key,
+          limitReached(`$${budget.maxCostUsd.toFixed(2)}`, `about $${cost.toFixed(3)}`),
+        );
       }
     });
 
@@ -672,10 +886,15 @@ export const layer = Layer.effect(
       yield* stopRun(scope, key, "Stopped: this automation's subagents must go through Weavewing.");
     });
 
+    const events = Stream.unwrap(
+      threads.latestDomainEventSequence.pipe(
+        Effect.map((afterSequence) => threads.streamDomainEventsFrom({ afterSequence })),
+      ),
+    );
     yield* forkParked(
-      Stream.runForEach(threads.streamDomainEvents, (event) =>
+      Stream.runForEach(events, ({ event, sequence }) =>
         (event.type === "provider-turn.updated"
-          ? trackSpend(event)
+          ? trackSpend(event, sequence)
           : event.type === "subagent.updated"
             ? refuseNativeSubagent(event)
             : Effect.void

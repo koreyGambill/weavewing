@@ -1492,6 +1492,8 @@ function queuedRunBatch(projection: OrchestrationV2ThreadProjection, first: Orch
       run.freshContext !== true &&
       !transfers.has(run.id) &&
       message !== undefined &&
+      // An automation's prompt keeps a run of its own, which its limit and history go by.
+      message.scheduledTaskId === undefined &&
       message.context?.sideChatRefresh === undefined &&
       batch.length < 20 &&
       textBytes + Buffer.byteLength(message.text, "utf8") <= 100_000 &&

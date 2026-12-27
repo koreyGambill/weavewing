@@ -75,6 +75,10 @@ built-in subagents used. If a turn is cut off before it reports its
 cost, that cost counts with the thread's next turn. Models without a known price show as **Unpriced**; Antigravity
 turns record no model, so they always do. Mobile does not show this figure yet.
 
+An automation's run limit can stop a run a little below or above the sum shown here. The limit
+also counts turns that a restart cut off, which this figure leaves out, and it acts only once a
+request has passed it.
+
 ## Set custom model prices
 
 On web or desktop, open the environment dropdown on **Usage**, then choose **Model prices** to add,

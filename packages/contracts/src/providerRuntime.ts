@@ -62,6 +62,17 @@ const TurnTokenUsageCommonFields = {
   hasSubagents: Schema.Boolean,
   // Native model ids the provider reported for the main agent's work. Absent means unknown.
   models: Schema.optional(Schema.Array(TrimmedNonEmptyStringSchema)),
+  // The part of the counts above from requests whose own prompt was longer than `thresholdTokens`,
+  // which some models bill at a higher rate. Absent means the turn's request sizes are unknown.
+  longPrompts: Schema.optional(
+    Schema.Struct({
+      thresholdTokens: PositiveInt,
+      inputTokens: NonNegativeInt,
+      cachedInputTokens: NonNegativeInt,
+      cacheCreationTokens: NonNegativeInt,
+      outputTokens: NonNegativeInt,
+    }),
+  ),
   // The provider ran a local command; its counters describe that result, not model work.
   localCommand: Schema.optional(Schema.Boolean),
   // Provider-ledger counts beyond the main agent, such as native subagents and compaction.
