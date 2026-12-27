@@ -154,10 +154,7 @@ const setUp = Effect.gen(function* () {
     return recover("startup").pipe(
       Effect.provide(server(options)),
       Effect.andThen(
-        Effect.gen(function* () {
-          yield* settle;
-          return yield* read;
-        }).pipe(Effect.provide(server({ worker: true, ...options }))),
+        settle.pipe(Effect.andThen(read), Effect.provide(server({ worker: true, ...options }))),
       ),
     );
   };
@@ -512,8 +509,7 @@ describe("a user's message that a restart kept from the agent", () => {
             });
           yield* press(1);
           assert.equal((yield* press(2).pipe(Effect.exit))._tag, "Failure");
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
         }).pipe(Effect.provide(server({ worker: true })));
         assert.deepEqual(yield* sent, ["First"]);
         assert.deepInclude((yield* start()).runs[1], {
@@ -813,6 +809,140 @@ describe("a user's message that a restart kept from the agent", () => {
     ),
   );
 
+  for (const [name, received] of [
+    ["resent by itself", false],
+    ["sent by hand", true],
+  ] as const) {
+    live(
+      `meets no older checkpoint capture when ${name}, so the next message goes out`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          const captures = SqlClient.SqlClient.use(
+            (sql) => sql<{ readonly status: string }>`
+              SELECT status FROM orchestration_v2_effect_outbox
+              WHERE effect_type = 'checkpoint.capture'`,
+          ).pipe(Effect.map((rows) => rows.map((row) => row.status)));
+          // The cut server's turn ends late, with the write that stores its capture.
+          const oldTurnEnds = yield* Effect.gen(function* () {
+            yield* create;
+            yield* send("First");
+            if (received) yield* storeRunning({});
+            const run = (yield* read).runs[0]!;
+            const scope = (yield* read).checkpointScopes[0]!;
+            return EventSink.EventSinkV2.use((events) =>
+              Effect.gen(function* () {
+                const now = yield* DateTime.now;
+                return yield* events.writeIfRunCurrent({
+                  threadId,
+                  runId: run.id,
+                  activeAttemptId: run.activeAttemptId!,
+                  expectedStatus: "running",
+                  events: [
+                    {
+                      id: EventId.make("restart-resend:late-end"),
+                      type: "run.updated",
+                      threadId,
+                      runId: run.id,
+                      occurredAt: now,
+                      payload: {
+                        ...run,
+                        status: "completed",
+                        completedAt: now,
+                        checkpointPending: true,
+                      },
+                    },
+                  ],
+                  effects: [
+                    {
+                      id: `effect:checkpoint.capture:${run.id}`,
+                      commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+                      threadId,
+                      request: { type: "checkpoint.capture", runId: run.id, scopeId: scope.id },
+                    },
+                  ],
+                });
+              }),
+            );
+          }).pipe(Effect.provide(server()));
+          yield* Effect.gen(function* () {
+            yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((recovery) =>
+              recovery.reconcile("startup"),
+            );
+            assert.isFalse((yield* oldTurnEnds).committed);
+            assert.deepEqual(yield* captures, []);
+          }).pipe(Effect.provide(server()));
+          const restarted = yield* start();
+          yield* Effect.gen(function* () {
+            if (received) {
+              yield* dispatch({
+                type: "queued-run.start",
+                commandId: CommandId.make("restart-resend:send-held"),
+                threadId,
+                runId: restarted.runs[0]!.id,
+              });
+            }
+            yield* send("Second", { dispatchMode: { type: "queue_after_active" } });
+            yield* settle;
+            assert.deepEqual(yield* sent, ["First", "Second"]);
+            assert.deepEqual(
+              (yield* read).runs.map((run) => [
+                run.status,
+                run.checkpointPending ?? false,
+                run.checkpointId !== null,
+              ]),
+              [
+                ["completed", false, true],
+                ["completed", false, true],
+              ],
+            );
+            assert.deepEqual(yield* captures, ["succeeded", "succeeded"]);
+          }).pipe(Effect.provide(server({ worker: true })));
+        }),
+      ),
+    );
+  }
+
+  live(
+    "never sends a turn again that ended before its checkpoint was taken",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        // Without a worker the turn ends, and the process dies during its capture.
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          const runId = (yield* read).runs[0]!.id;
+          yield* ProviderTurnStartService.ProviderTurnStartServiceV2.use((turns) =>
+            turns.start({ threadId, runId }),
+          );
+          yield* EventSink.EventSinkV2.use((events) =>
+            events.stream({ afterSequence: 0 }).pipe(
+              Stream.filter(
+                ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+              ),
+              Stream.runHead,
+            ),
+          );
+          assert.isTrue((yield* read).runs[0]?.checkpointPending);
+          yield* SqlClient.SqlClient.use(
+            (sql) => sql`UPDATE orchestration_v2_effect_outbox
+              SET status = CASE effect_type WHEN 'checkpoint.capture' THEN 'running' ELSE 'succeeded' END
+              WHERE status = 'pending'`,
+          );
+        }).pipe(Effect.provide(server()));
+        const [run] = (yield* start()).runs;
+        assert.equal(run?.status, "completed");
+        assert.isUndefined(run?.checkpointPending);
+        yield* send("Second").pipe(
+          Effect.andThen(settle),
+          Effect.provide(server({ worker: true })),
+        );
+        assert.deepEqual(yield* sent, ["First", "Second"]);
+      }),
+    ),
+  );
+
   live(
     "stays held when an agent writes to the thread",
     scoped(
@@ -821,8 +951,7 @@ describe("a user's message that a restart kept from the agent", () => {
         yield* Effect.gen(function* () {
           yield* create;
           yield* send("First");
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
           // A stopping server interrupts the turn, after which ordinary sends release the queue.
           const last = (yield* read).runs[0]!;
           yield* (yield* EventSink.EventSinkV2).write({
@@ -848,6 +977,50 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* waitForIdle(threadId);
         }).pipe(Effect.provide(server({ worker: true })));
         assert.deepEqual(yield* sent, ["First", "Report"]);
+      }),
+    ),
+  );
+
+  live(
+    "stays held when the user writes another message, and goes out once on its own button",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({});
+        }).pipe(Effect.provide(server()));
+        const waiting = (yield* start()).runs[0]!;
+        yield* Effect.gen(function* () {
+          yield* send("Second");
+          // One sent while that turn runs follows it, also past the held message.
+          yield* send("Third", { dispatchMode: { type: "queue_after_active" } });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["Second", "Third"]);
+          const { runs } = yield* read;
+          assert.deepInclude(
+            runs.find((run) => run.id === waiting.id),
+            { status: "queued", queueHeld: true, heldByRestart: "maybe-received" },
+          );
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-old"),
+            threadId,
+            runId: waiting.id,
+          });
+          yield* settle;
+          assert.deepEqual(yield* sent, ["Second", "Third", "First"]);
+          const { visibleTurnItems } = yield* read;
+          assert.deepEqual(
+            visibleTurnItems.flatMap(({ item }) =>
+              item.type === "user_message" ? [item.text] : [],
+            ),
+            ["Second", "Third", "First"],
+          );
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* start();
+        assert.lengthOf(yield* sent, 3);
       }),
     ),
   );

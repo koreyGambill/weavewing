@@ -277,17 +277,21 @@ in the thread's queue. A message that may have reached the agent is held instead
 
 If you stop the agent or the server restarts, queued messages keep their order and are held.
 So is a message you sent into a running turn, if the agent may not have read it; the turn goes on
-first, and the message waits for you. A message says why a restart holds it, and that the agent may have received it if that is not certain.
-Until you send or remove it, the thread list marks the thread as needing you. **Send now** sends that message only. **Take back** returns it to the composer, which must be empty; a message with
-files can only be sent, edited or removed. A message that you held by stopping the agent is marked
-**Paused, not sent**. Press **Resume** in an empty composer to continue. For
+first, and the message waits for you.
+A message says why a restart holds it, and that the agent may have received it if that is not certain.
+Until you send or remove it, the thread list marks the thread as needing you.
+**Send now** sends that message only. **Take back** returns it to the composer, which must be empty;
+a message with files can only be sent, edited or removed. A message that you held by stopping the
+agent is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
 stopped runs and usage limits, this uses the provider's native continuation without sending a new
 prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
-Sending a new message also resumes the queue, unless it steers a turn that is already
-running. You can edit or remove held messages without starting them.
+Sending a new message also resumes a queue that you paused by stopping the agent, unless it steers a
+turn that is already running. A message that a restart holds stays held: your new message goes out, and
+the held one waits for its own button, so that the agent never gets it twice unasked. You can edit
+or remove held messages without starting them.
 
 The pencil on a queued message opens it in the composer for editing. The original message
 stays in the queue until you save, and it is highlighted while you edit. The message's

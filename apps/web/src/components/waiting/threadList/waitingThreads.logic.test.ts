@@ -267,9 +267,7 @@ describe("splitSnoozedWaitingThreads", () => {
       [],
     );
     const { awake, snoozed } = splitSnoozedWaitingThreads(held, NOW);
-    expect(awake.waiting.map(({ request }) => request?.text)).toEqual([
-      "Not sent: Weavewing restarted",
-    ]);
+    expect(awake.waiting.map(({ request }) => request?.text)).toEqual(["Not sent"]);
     expect(ids(snoozed.waiting)).toEqual(["held asleep"]);
   });
 

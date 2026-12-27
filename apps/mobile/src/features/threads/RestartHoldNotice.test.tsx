@@ -13,7 +13,10 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ View: ({ children }: Children) => <div>{children}</div> }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.workflow }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (_atom: unknown, select = (value: unknown): unknown => value) =>
+    select(harness.workflow),
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
@@ -43,7 +46,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   },
 }));
 
-import { RestartHoldNotice } from "./RestartHoldNotice";
+import { RestartHoldNotice, useNoticeShowsWholeQueue } from "./RestartHoldNotice";
 
 const threadId = ThreadId.make("thread:held");
 let container: HTMLElement;
@@ -123,6 +126,24 @@ it("keeps the message held while the composer holds a draft, and says so", async
   expect(container.textContent).toContain("Weavewing restarted before this was sent.");
   expect(button("Take back").disabled).toBe(true);
   expect(container.textContent).toContain("Send or clear your draft first");
+});
+
+it.each([
+  ["the held message is the only one waiting", held("not-sent"), 1, "no button"],
+  ["others wait too", held("not-sent"), 2, "button"],
+  ["only the queue can edit or remove it", held("not-sent", [{ type: "file" }]), 1, "button"],
+  ["Stop holds the message, so no notice shows it", held(undefined), 1, "button"],
+])("tells the queue button what to do when %s", async (_name, workflow, queuedCount, expected) => {
+  harness.workflow = workflow;
+  function Probe() {
+    const covered = useNoticeShowsWholeQueue(
+      { environmentId: EnvironmentId.make("environment:held"), threadId },
+      queuedCount,
+    );
+    return covered ? "no button" : "button";
+  }
+  await act(async () => root.render(<Probe />));
+  expect(container.textContent).toBe(expected);
 });
 
 it("stays away for a message that Stop holds", async () => {
