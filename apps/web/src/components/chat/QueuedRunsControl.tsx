@@ -10,10 +10,9 @@ import {
   restartHoldText,
   takeBackBlockedReason,
 } from "@weave/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
+  readableMessageText,
 } from "@weave/shared/composerContextReferences";
 import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import type {
@@ -383,9 +382,7 @@ export function QueuedRunsControl({
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : assistantCitationsToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-              ).trim();
+            : readableMessageText(item.text).trim();
           // Pictures show as such, and a file that the text points at shows its name there.
           const otherFiles = item.attachments.filter(
             (attachment) =>

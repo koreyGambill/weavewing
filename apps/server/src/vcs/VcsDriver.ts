@@ -62,12 +62,26 @@ export interface VcsDeleteCheckpointRefsInput {
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
 }
 
+export interface VcsCopyCheckpointRefInput {
+  readonly cwd: string;
+  readonly from: CheckpointRef;
+  readonly to: CheckpointRef;
+}
+
 export interface VcsCheckpointOps {
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,
   ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+  ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Names an existing checkpoint once more. False when that did not work, as when a submodule has
+   * no part of it; nothing then has the new name. Fails when a part could not be taken back, and
+   * the name must not be used for another checkpoint.
+   */
+  readonly copyCheckpointRef: (
+    input: VcsCopyCheckpointRefInput,
   ) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,

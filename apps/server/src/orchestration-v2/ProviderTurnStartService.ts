@@ -143,6 +143,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { skippedBaselineOrdinal } from "./CheckpointService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { readChatReplaySource } from "./ChatReplay.ts";
 import {
@@ -2010,6 +2011,7 @@ export const layer: Layer.Layer<
         appThread: projection.thread,
         run,
         checkpointScope,
+        reuseOrdinalWithinScope: skippedBaselineOrdinal(projection.runs, run.ordinal),
       });
       if (input.mayOpen !== undefined && !(yield* input.mayOpen)) return;
       const sessionResult = yield* Effect.result(

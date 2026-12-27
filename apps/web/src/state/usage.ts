@@ -11,6 +11,8 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@weave/contracts";
+import { connectionCatalogDisplayUrl } from "@weave/client-runtime/connection";
+import { compactEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { refreshUsage, usageSummaryInput } from "@weave/client-runtime/state/usage";
 import {
   resolveUsageAccess,
@@ -41,6 +43,15 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
 
+    const labels = compactEnvironmentLabels(
+      Array.from(presentations, ([environmentId, { entry, serverConfig }]) => ({
+        environmentId,
+        label: entry.target.label,
+        displayUrl: connectionCatalogDisplayUrl(entry),
+        entry,
+        serverConfig,
+      })),
+    );
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
@@ -53,7 +64,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
-          label: presentation.entry.target.label,
+          label: labels.get(environmentId) ?? presentation.entry.target.label,
           isConnected,
           ...access,
           summary: null,
@@ -72,7 +83,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
-        label: presentation.entry.target.label,
+        label: labels.get(environmentId) ?? presentation.entry.target.label,
         isPending: result.waiting,
         canReadDiagnostics: true,
         isConnected,
@@ -94,7 +105,11 @@ const appSpendByWindowAtom = Atom.family((windowKey: string) =>
     const { sinceDay, untilDay, timeZone, sinceTime, untilTime } = JSON.parse(
       windowKey,
     ) as UsageSummaryInput;
-    const spends: { readonly environmentId: EnvironmentId; readonly spend: AppSpend | null }[] = [];
+    const spends: {
+      readonly environmentId: EnvironmentId;
+      readonly spend: AppSpend | null;
+      readonly isPending: boolean;
+    }[] = [];
     for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const access = resolveUsageAccess({
@@ -114,7 +129,11 @@ const appSpendByWindowAtom = Atom.family((windowKey: string) =>
           },
         }),
       );
-      spends.push({ environmentId, spend: AsyncResult.getOrElse(result, () => null) });
+      spends.push({
+        environmentId,
+        spend: AsyncResult.getOrElse(result, () => null),
+        isPending: result.waiting,
+      });
     }
     return spends;
   }).pipe(Atom.withLabel(`web-usage:app-spend:${windowKey}`)),
@@ -122,12 +141,13 @@ const appSpendByWindowAtom = Atom.family((windowKey: string) =>
 
 /**
  * Spend on turns each selected environment's server ran in the window, from its own turn ledger.
- * Null until a selected environment answers.
+ * Null until a selected environment answers. A new window keeps the last answer, pending, until
+ * its own arrives.
  */
 export function useAppSpend(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
-): readonly AppSpend[] | null {
+): { readonly spends: readonly AppSpend[]; readonly isPending: boolean } | null {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
     untilDay: input.untilDay,
@@ -135,11 +155,30 @@ export function useAppSpend(
     sinceTime: input.sinceTime,
     untilTime: input.untilTime,
   });
-  const answered = useAtomValue(appSpendByWindowAtom(windowKey)).flatMap(
-    ({ environmentId, spend }) =>
-      spend !== null && (selectedEnvironmentIds?.has(environmentId) ?? true) ? [spend] : [],
-  );
-  return answered.length === 0 ? null : answered;
+  const window = useAtomValue(appSpendByWindowAtom(windowKey));
+  const [lastAnswered, setLastAnswered] = useState(window);
+  const isSelected = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+    selectedEnvironmentIds?.has(environmentId) ?? true;
+  const selected = window.filter(isSelected);
+  const isAnswered = selected.some(({ spend }) => spend !== null);
+  if (isAnswered && lastAnswered !== window) setLastAnswered(window);
+  const isPending = selected.some((entry) => entry.isPending);
+  const shown = isAnswered || !isPending ? selected : lastAnswered.filter(isSelected);
+  const spends = shown.flatMap(({ spend }) => (spend === null ? [] : [spend]));
+  return spends.length === 0 ? null : { spends, isPending };
+}
+
+const usagePriceRefreshFailedAtom = Atom.family((environmentIdsKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(environmentIdsKey) as EnvironmentId[]).some(
+      (environmentId) => get(serverEnvironment.usagePriceRefreshAtom(environmentId)).failed,
+    ),
+  ).pipe(Atom.withLabel(`web-usage:price-refresh-failed:${environmentIdsKey}`)),
+);
+
+/** Whether the last Refresh could not fetch the price list on one of these environments. */
+export function useUsagePriceRefreshFailed(environmentIds: readonly EnvironmentId[]): boolean {
+  return useAtomValue(usagePriceRefreshFailedAtom(JSON.stringify(environmentIds)));
 }
 
 export interface UsageView {

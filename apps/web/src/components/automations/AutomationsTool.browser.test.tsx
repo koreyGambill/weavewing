@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   other: vi.fn(),
   navigate: vi.fn(),
   environment: null as unknown,
+  environments: [] as unknown[],
   shell: null as unknown,
 }));
 
@@ -35,7 +36,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
   useConnectedEnvironmentIds: () => state.connected,
-  useEnvironments: (() => ({ environments: [] })) as never,
+  useEnvironments: (() => ({ environments: state.environments })) as never,
   useEnvironment: (() => state.environment) as never,
 }));
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -174,6 +175,7 @@ function setup() {
     spy.mockReset().mockResolvedValue({ _tag: "Success" });
   }
   state.environment = null;
+  state.environments = [];
   state.shell = null;
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   useThreadContextSidebarStore.setState({
@@ -209,6 +211,35 @@ it("lists rules soonest first and leaves agents' wakes out", async () => {
   expect(screen.getByText(/^Failed \d+[mhd] ago$/).elements().length).toBeGreaterThan(0);
   expect(document.body.textContent).not.toContain("Wake after landing");
   await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
+});
+
+it("tells two servers of one name apart in its rows", async () => {
+  using _clock = setup();
+  state.connected = ["local", "copy"].map((id) => EnvironmentId.make(id));
+  state.environments = state.connected.map((environmentId) => ({
+    environmentId,
+    label: "Workstation",
+    displayUrl: `http://${environmentId}.example.test`,
+  }));
+  await using _screen = await render(<Host />);
+  await expect.element(page.getByText(/local\.example\.test · Workstation/).first()).toBeVisible();
+});
+
+it("names a scheduled message's picture instead of showing its address", async () => {
+  using _now = setup();
+  const text = "Paint ![door.png](weave-context://v1/image/image_door) blue";
+  state.tasks.push(
+    task("Scheduled message", {
+      prompt: text,
+      message: { text, attachments: [] },
+      wake: true,
+      threadId: "thread",
+      schedule: { type: "once", runAt: iso(60) },
+      nextRunAt: iso(60),
+    }),
+  );
+  await using screen = await render(<Host />);
+  await expect.element(screen.getByText(/· Paint door\.png blue$/)).toBeVisible();
 });
 
 it("pauses, runs, edits and deletes a rule from its row", async () => {

@@ -8,7 +8,14 @@ import {
 import type { CommentId, MessageId, ScopedThreadRef } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { MessageSquareIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
@@ -22,7 +29,7 @@ import {
 } from "~/state/comments";
 import { Popover, PopoverPopup } from "../../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { CommentCard } from "./CommentCard";
+import { COMMENT_CARD_WIDTH_REM, CommentCard } from "./CommentCard";
 import { useCommentPopOut } from "./useCommentPopOut";
 
 const HIGHLIGHT = {
@@ -36,6 +43,71 @@ interface Placed {
   readonly range: Range;
   /** First line, in pixels from the message's top. */
   readonly top: number;
+}
+
+const CARD_GAP = 10;
+
+type CardPosition = {
+  boundary: Element;
+  side: "right" | "bottom";
+  anchor: { contextElement: HTMLElement; getBoundingClientRect: () => DOMRect };
+};
+
+function observeCardPosition(
+  root: HTMLElement,
+  range: RefObject<Range | null>,
+  setPosition: (position: CardPosition) => void,
+) {
+  const viewport = root.ownerDocument.documentElement;
+  const boundary =
+    root.closest('[data-tile-content], [data-chat-column="pane"], [data-side-chat-pane]') ??
+    viewport;
+  const markerRect = () =>
+    root.querySelector('[data-comment-marker][aria-expanded="true"]')?.getBoundingClientRect();
+  const passageRect = () => {
+    const rect = range.current?.getBoundingClientRect();
+    return rect?.height ? rect : undefined;
+  };
+  let side: CardPosition["side"] | undefined;
+  const measure = () => {
+    const tile = boundary.getBoundingClientRect();
+    const right = Math.max(markerRect()?.right ?? 0, passageRect()?.right ?? 0);
+    const rem = Number.parseFloat(getComputedStyle(viewport).fontSize);
+    const width = Math.min(COMMENT_CARD_WIDTH_REM * rem, viewport.clientWidth - 2 * rem);
+    // Include Base UI's collision padding and the two popup borders.
+    const next =
+      Math.min(tile.right, viewport.clientWidth) - right >= width + CARD_GAP + 7
+        ? "right"
+        : "bottom";
+    if (side === next) return;
+    side = next;
+    setPosition({
+      boundary,
+      side: next,
+      anchor: {
+        contextElement: root,
+        getBoundingClientRect: () => {
+          const marker = markerRect();
+          const passage = passageRect() ?? marker ?? root.getBoundingClientRect();
+          if (next === "right") {
+            return new DOMRect(
+              Math.max(marker?.right ?? 0, passage.right),
+              marker?.top ?? passage.top,
+            );
+          }
+          const bounds = boundary.getBoundingClientRect();
+          const top = Math.max(0, bounds.top);
+          const bottom = Math.min(viewport.clientHeight, bounds.bottom);
+          const end = marker?.right ?? passage.right;
+          // With the whole visible tile covered, place the card at its top edge.
+          if (passage.top <= top && passage.bottom >= bottom) return new DOMRect(end, top);
+          return new DOMRect(end, passage.top, 0, passage.height);
+        },
+      },
+    });
+  };
+  measure();
+  return observeResize([root, boundary, viewport], measure);
 }
 
 /** Adds ranges to the shared named highlights and returns how to take them out again. */
@@ -137,7 +209,6 @@ export function MessageComments({
     readonly placed: ReadonlyArray<Placed>;
     readonly detached: ReadonlyArray<CommentView>;
   }>({ placed: [], detached: [] });
-  const markerRefs = useRef(new Map<number, HTMLButtonElement>());
   const openId = open?.threadKey === threadKey ? open.commentId : null;
   const openView = views.find((view) => view.comment.id === openId) ?? null;
   // Changes only when a passage or its paint changes, not on every answer token.
@@ -150,25 +221,7 @@ export function MessageComments({
   const currentViews = useEffectEvent(() => views);
   // The open card's passage, read when the popover measures its anchor.
   const openRangeRef = useRef<Range | null>(null);
-  const [cardAnchor] = useState(() => ({
-    getBoundingClientRect: () => {
-      const marker = rootRef.current
-        ?.querySelector('[data-comment-marker][aria-expanded="true"]')
-        ?.getBoundingClientRect();
-      const line = openRangeRef.current
-        ? Array.from(openRangeRef.current.getClientRects()).find((rect) => rect.height > 0)
-        : undefined;
-      // The marker's own width keeps it uncovered when the card flips to the text's side.
-      return marker !== undefined
-        ? new DOMRect(
-            marker.left,
-            line?.top ?? marker.top,
-            marker.width,
-            line?.height ?? marker.height,
-          )
-        : new DOMRect(line?.right ?? 0, line?.top ?? 0, 0, line?.height ?? 0);
-    },
-  }));
+  const [cardPosition, setCardPosition] = useState<CardPosition | null>(null);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- paints commented passages with the CSS highlight registry and measures their lines for the gutter
   useEffect(() => {
@@ -195,13 +248,14 @@ export function MessageComments({
             event.clientY <= rect.bottom,
         ),
       );
-      if (hit) setOpen({ threadKey, commentId: hit.view.comment.id });
+      if (hit) {
+        openRangeRef.current = hit.range;
+        setOpen({ threadKey, commentId: hit.view.comment.id });
+      }
     };
     root.addEventListener("click", onClick);
     return () => root.removeEventListener("click", onClick);
   }, [placement, rootRef, setOpen, threadKey]);
-
-  if (views.length === 0) return null;
 
   // Placement holds the views it measured; render the newest ones for the same comments.
   const fresh = (view: CommentView) =>
@@ -225,7 +279,19 @@ export function MessageComments({
   );
   const openMarker = openMarkerIndex === -1 ? null : markers[openMarkerIndex]!;
 
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks the open card's tile and passage geometry as the layout resizes
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (root && openId !== null && openMarkerIndex !== -1)
+      return observeCardPosition(root, openRangeRef, setCardPosition);
+  }, [openId, openMarkerIndex, rootRef]);
+
+  if (views.length === 0) return null;
+
   const openComment = (view: CommentView) => {
+    openRangeRef.current =
+      placement.placed.find(({ view: placed }) => placed.comment.id === view.comment.id)?.range ??
+      null;
     setOpen({ threadKey, commentId: view.comment.id });
     markRevisionSeen(setSeen, seen, view.comment);
   };
@@ -251,10 +317,6 @@ export function MessageComments({
               <TooltipTrigger
                 render={
                   <button
-                    ref={(node) => {
-                      if (node) markerRefs.current.set(index, node);
-                      else markerRefs.current.delete(index);
-                    }}
                     type="button"
                     data-comment-marker=""
                     aria-label={label}
@@ -295,7 +357,7 @@ export function MessageComments({
           );
         })}
       </div>
-      {openView !== null && openMarker !== null ? (
+      {openView !== null && openMarker !== null && cardPosition !== null ? (
         <Popover
           open
           onOpenChange={(next, details) => {
@@ -309,11 +371,16 @@ export function MessageComments({
           <PopoverPopup
             aria-label={`Comment #${openView.number}`}
             padding="none"
-            side="right"
-            align="start"
-            sideOffset={10}
-            collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "end" }}
-            anchor={cardAnchor}
+            side={cardPosition.side}
+            align={cardPosition.side === "right" ? "start" : "end"}
+            sideOffset={CARD_GAP}
+            collisionAvoidance={{
+              side: cardPosition.side === "right" ? "none" : "flip",
+              align: "shift",
+              fallbackAxisSide: "none",
+            }}
+            collisionBoundary={cardPosition.boundary}
+            anchor={cardPosition.anchor}
             // The card grows while open (replies, streamed answers, a long draft). Base UI's viewport
             // fixes the positioner at the size measured on open, so the card would run past the window;
             // without it the positioner follows the card and collision handling keeps it on screen.

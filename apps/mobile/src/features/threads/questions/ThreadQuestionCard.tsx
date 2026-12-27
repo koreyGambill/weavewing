@@ -40,6 +40,7 @@ import {
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { useChatFormField } from "../chatFormField";
+import { CustomSnoozeSheet } from "../CustomSnoozeSheet";
 import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
@@ -232,6 +233,7 @@ export function OptionRow(props: {
 function SnoozeButton(props: {
   readonly questionId: string;
   readonly disabled: boolean;
+  readonly onPickTime: () => void;
   readonly onSnooze: (wake: ThreadQuestionSnoozeWake) => void;
 }) {
   if (props.disabled)
@@ -241,8 +243,12 @@ function SnoozeButton(props: {
       accessible
       accessibilityRole="button"
       accessibilityLabel={`Snooze ${props.questionId}`}
-      actions={QUESTION_SNOOZE_CHOICES.map((choice) => ({ id: choice.id, title: choice.title }))}
+      actions={[...QUESTION_SNOOZE_CHOICES, { id: "custom", title: "Until this time…" }]}
       onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "custom") {
+          props.onPickTime();
+          return;
+        }
         const wake = snoozeChoiceWake(nativeEvent.event, new Date());
         if (wake !== null) props.onSnooze(wake);
       }}
@@ -359,6 +365,7 @@ function QuestionCard(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [pickingTimeFor, setPickingTimeFor] = useState<string | null>(null);
 
   // The shared saver still holds edits an earlier mount made, or a failed write keeps for retry.
   const unsaved = draft.pending();
@@ -668,6 +675,7 @@ function QuestionCard(props: {
         ) : (
           <SnoozeButton
             questionId={original.id}
+            onPickTime={() => setPickingTimeFor(original.id)}
             disabled={!usable || agentWithdrew}
             onSnooze={(wake) => void changeState("deferred", { wake })}
           />
@@ -710,6 +718,15 @@ function QuestionCard(props: {
           }
         />
       </View>
+      {pickingTimeFor === original.id && usable && !agentWithdrew && !deferred ? (
+        <CustomSnoozeSheet
+          title="Snooze until"
+          confirmLabel="Until this time"
+          dateOnly
+          onClose={() => setPickingTimeFor(null)}
+          onSnooze={(at) => void changeState("deferred", { wake: { until: "time", at } })}
+        />
+      ) : null}
     </View>
   );
 

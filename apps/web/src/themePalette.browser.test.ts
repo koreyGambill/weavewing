@@ -1,9 +1,14 @@
 import { converter } from "culori/fn";
 import { describe, expect, it } from "vite-plus/test";
+import { themeContrastRatio } from "@weave/shared/themeColors";
 
 import "~/index.css";
 import { refreshTheme, setMainViewThemeOverride } from "./hooks/useTheme";
-import { getStandardPaintedThemeColors } from "./themePalette";
+import {
+  getStandardPaintedThemeColors,
+  getThemeColorVariable,
+  THEME_COLOR_ROLES,
+} from "./themePalette";
 
 const toRgb = converter("rgb");
 
@@ -64,5 +69,46 @@ it("restores the app palette after leaving a computer with its own theme", () =>
     expect(root.dataset.themeId).toBe(appPalette);
   } finally {
     setMainViewThemeOverride(undefined);
+  }
+});
+
+it.each([
+  ["light", "dark"],
+  ["dark", "light"],
+] as const)("keeps %s tile text and controls readable in a %s workspace", (scheme, workspace) => {
+  const root = document.documentElement;
+  const previousDark = root.classList.contains("dark");
+  const tile = document.createElement("section");
+  using _scope = {
+    [Symbol.dispose]: () => {
+      tile.remove();
+      root.classList.toggle("dark", previousDark);
+    },
+  };
+  root.classList.toggle("dark", workspace === "dark");
+  tile.dataset.tileTheme = "sample";
+  tile.className = "bg-background";
+  tile.style.colorScheme = scheme;
+  const palette = getStandardPaintedThemeColors(scheme);
+  for (const role of THEME_COLOR_ROLES) {
+    tile.style.setProperty(getThemeColorVariable(role), palette[role]);
+  }
+  tile.innerHTML = `
+    <p>Inherited body text</p>
+    <p class="text-foreground">body text</p>
+    <p class="text-muted-foreground">muted text</p>
+    <button role="tab" class="text-muted-foreground">Files</button>
+    <svg class="text-icon-muted" stroke="currentColor"><path d="M0 0h10v10" /></svg>
+  `;
+  document.body.append(tile);
+  const background = toRgb(getComputedStyle(tile).backgroundColor)!;
+  const rgb = ({ r, g, b }: typeof background) => ({ r: r * 255, g: g * 255, b: b * 255 });
+  for (const element of tile.children) {
+    const style = getComputedStyle(element);
+    const color = element.tagName === "svg" ? style.stroke : style.color;
+    expect(
+      themeContrastRatio(rgb(toRgb(color)!), rgb(background)),
+      element.outerHTML,
+    ).toBeGreaterThanOrEqual(4.5);
   }
 });

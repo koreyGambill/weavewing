@@ -92,6 +92,7 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  finishedRunTimes,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   type PendingDelegatedTaskGroup,
@@ -138,6 +139,7 @@ import Animated, {
   FadeInDown,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
@@ -270,7 +272,10 @@ import { ChatFormsProvider } from "./chatFormField";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { usePairAgain } from "../connection/usePairAgain";
-import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import {
+  resolveThreadFeedSubmissionAnchor,
+  threadFeedFollowsSubmission,
+} from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
 import { threadSubmissionAtom } from "../../state/thread-submission";
@@ -326,7 +331,9 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly threadRuns?:
-    | ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId">>
+    | ReadonlyArray<
+        Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId" | "startedAt" | "completedAt">
+      >
     | undefined;
   readonly archiveImportedHistory?: boolean;
   readonly pendingHandoff?: HandoffEndpoints | null;
@@ -396,7 +403,7 @@ export interface ThreadDetailScreenProps {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded" | "queue">,
-    onWillEnqueue?: () => void,
+    onWillEnqueue?: (send: { readonly joinsQueue: boolean }) => void,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
@@ -1563,6 +1570,32 @@ function ThreadDetailBody(
       ),
     [userInputCoverageApplies],
   );
+  // With the keyboard open, a tall question card leaves no room for the control below the header.
+  const [floatingControlHasRoom, setFloatingControlHasRoom] = useState(true);
+  useAnimatedReaction(
+    () => {
+      const keyboardLift = keyboardStickyEnabled
+        ? Math.max(0, -keyboardTranslation.value - composerKeyboardOffset)
+        : 0;
+      const spaceAboveCard =
+        screenAreaHeight -
+        navigationHeaderHeight -
+        keyboardLift -
+        contentInsetEndAdjustment.value -
+        floatingControlLift.value;
+      return !userInputCoverageApplies || spaceAboveCard >= FLOATING_WORKING_CONTROL_COVERAGE;
+    },
+    (hasRoom, previous) => {
+      if (hasRoom !== previous) runOnJS(setFloatingControlHasRoom)(hasRoom);
+    },
+    [
+      composerKeyboardOffset,
+      keyboardStickyEnabled,
+      navigationHeaderHeight,
+      screenAreaHeight,
+      userInputCoverageApplies,
+    ],
+  );
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
@@ -1729,7 +1762,9 @@ function ThreadDetailBody(
           }
         : undefined;
     const keyboardDismissal = { started: false };
-    const onWillEnqueue = () => {
+    const submission = { joinsQueue: false };
+    const onWillEnqueue = ({ joinsQueue }: { readonly joinsQueue: boolean }) => {
+      submission.joinsQueue = joinsQueue;
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1759,7 +1794,12 @@ function ThreadDetailBody(
     if (!keyboardDismissal.started) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (keyboardDismissal.started || nextAnchorMessageId === messageId);
+      threadFeedFollowsSubmission({
+        closedKeyboard: keyboardDismissal.started,
+        anchored: nextAnchorMessageId === messageId,
+        hasUserMessage,
+        joinsQueue: submission.joinsQueue,
+      });
     if (keyboardDismissal.started || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
@@ -1939,6 +1979,7 @@ function ThreadDetailBody(
                     detailRef={props.selectedThreadDetailRef}
                     workspaceRoot={props.threadCwd}
                     feed={displayedThreadFeed}
+                    runTimes={props.threadRuns && finishedRunTimes(props.threadRuns)}
                     inlineSideChats={sideChatPlacement.byMessageId}
                     pendingHandoff={props.pendingHandoff}
                     worktreeSetup={props.worktreeSetup}
@@ -2079,53 +2120,55 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
-                  <FloatingWorkingControl
-                    colorScheme={isDarkMode ? "dark" : "light"}
-                    status={floatingStatus}
-                    extensionStatus={
-                      floatingStatus !== null &&
-                      (floatingStatus.kind === "working" ||
-                        floatingStatus.kind === "compacting" ||
-                        floatingStatus.kind === "background" ||
-                        floatingStatus.kind === "goal" ||
-                        floatingStatus.kind === "lifecycle")
-                        ? extensionStatus
-                        : null
-                    }
-                    lift={floatingControlLift}
-                    devicePreview={
-                      devicePreviews.length > 0
-                        ? { count: devicePreviews.length, onPress: openDevicePreview }
-                        : null
-                    }
-                    browserPreview={
-                      browserTabs.tabs.length > 0
-                        ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
-                        : null
-                    }
-                    showScrollToEnd={showScrollToEndButton}
-                    onScrollToEnd={handleScrollToEnd}
-                    onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
-                    previousPrompt={
-                      previousPrompt.available
-                        ? {
-                            mode: previousPrompt.mode,
-                            onPress: previousPrompt.goToPrevious,
-                            onShowList: previousPrompt.openList,
-                          }
-                        : null
-                    }
-                    agents={floatingAgents}
-                    onOpenAgents={openAgents}
-                    queuedCount={queuedCount}
-                    onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                  />
+                  {floatingControlHasRoom ? (
+                    <FloatingWorkingControl
+                      colorScheme={isDarkMode ? "dark" : "light"}
+                      status={floatingStatus}
+                      extensionStatus={
+                        floatingStatus !== null &&
+                        (floatingStatus.kind === "working" ||
+                          floatingStatus.kind === "compacting" ||
+                          floatingStatus.kind === "background" ||
+                          floatingStatus.kind === "goal" ||
+                          floatingStatus.kind === "lifecycle")
+                          ? extensionStatus
+                          : null
+                      }
+                      lift={floatingControlLift}
+                      devicePreview={
+                        devicePreviews.length > 0
+                          ? { count: devicePreviews.length, onPress: openDevicePreview }
+                          : null
+                      }
+                      browserPreview={
+                        browserTabs.tabs.length > 0
+                          ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
+                          : null
+                      }
+                      showScrollToEnd={showScrollToEndButton}
+                      onScrollToEnd={handleScrollToEnd}
+                      onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
+                      previousPrompt={
+                        previousPrompt.available
+                          ? {
+                              mode: previousPrompt.mode,
+                              onPress: previousPrompt.goToPrevious,
+                              onShowList: previousPrompt.openList,
+                            }
+                          : null
+                      }
+                      agents={floatingAgents}
+                      onOpenAgents={openAgents}
+                      queuedCount={queuedCount}
+                      onOpenQueue={() => {
+                        Keyboard.dismiss();
+                        navigation.navigate("ThreadQueue", {
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        });
+                      }}
+                    />
+                  ) : null}
                   <ComposerPanels
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}

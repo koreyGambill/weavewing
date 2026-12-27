@@ -9,7 +9,12 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
-import { GRID_PAGE_ROWS, gridColumns, gridDrawingUrl } from "@weave/client-runtime/visual-grid";
+import {
+  GRID_PAGE_ROWS,
+  gridColumns,
+  gridDrawingBackground,
+  gridDrawingUrl,
+} from "@weave/client-runtime/visual-grid";
 
 /**
  * A grid question's options as small picture tiles, a fixed number of rows to a page. Picks stay
@@ -22,7 +27,7 @@ export function VisualGridOptions({
   onChoose,
 }: QuestionOptionsSlot & { readonly question: ThreadQuestion }) {
   const options = designOptions(question);
-  const { variables } = useHtmlRenderTheme();
+  const { appearance, variables } = useHtmlRenderTheme();
   const [width, setWidth] = useState(0);
   const [page, setPage] = useState(0);
   const observeWidth = (box: HTMLDivElement) => {
@@ -51,6 +56,10 @@ export function VisualGridOptions({
           const label = option.recommended ? `${option.title}, recommended` : option.title;
           const drawingUrl =
             option.drawing === null ? null : gridDrawingUrl(template, option.drawing, variables);
+          const backgroundColor =
+            option.drawing === null
+              ? undefined
+              : gridDrawingBackground(template, option.drawing, appearance);
           return (
             <Tooltip key={option.id}>
               <TooltipTrigger
@@ -78,6 +87,7 @@ export function VisualGridOptions({
                     alt=""
                     draggable={false}
                     src={drawingUrl}
+                    style={{ backgroundColor }}
                     className="pointer-events-none size-10 object-contain"
                   />
                 )}
@@ -91,7 +101,12 @@ export function VisualGridOptions({
               </TooltipTrigger>
               <TooltipPopup side="top">
                 {drawingUrl === null ? null : (
-                  <img alt="" src={drawingUrl} className="mx-auto my-1 size-24 object-contain" />
+                  <img
+                    alt=""
+                    src={drawingUrl}
+                    className="mx-auto my-1 size-24 object-contain"
+                    style={{ backgroundColor }}
+                  />
                 )}
                 <span className="block font-medium">{option.title}</span>
                 {option.recommended ? <span className="block">Recommended</span> : null}

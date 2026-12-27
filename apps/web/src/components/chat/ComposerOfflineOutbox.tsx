@@ -1,4 +1,5 @@
 import type { OfflineOutboxEntry } from "@weave/client-runtime/state/threads";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { ClockIcon } from "lucide-react";
 import { offlineOutbox } from "../../state/offlineOutbox";
 import { Button } from "../ui/button";
@@ -22,7 +23,7 @@ export function offlineOutboxBannerItem(entry: OfflineOutboxEntry): ComposerBann
       "Keep this page open. Reloading keeps the draft but cancels automatic sending.",
     children: (
       <p className="max-h-24 overflow-auto whitespace-pre-wrap text-sm">
-        {entry.input.message.text}
+        {readableMessageText(entry.input.message.text)}
       </p>
     ),
     actions:

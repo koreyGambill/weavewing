@@ -46,6 +46,7 @@ type Props = {
   readonly title?: string;
   /** Defaults to "Snooze". */
   readonly confirmLabel?: string;
+  readonly dateOnly?: boolean;
 };
 
 const roundedCorner = Shape.RoundedCorner;
@@ -149,17 +150,19 @@ export function CustomSnoozeSheet(props: Props) {
                 modifiers={[fillMaxWidth(), padding(24, 24, 24, 16)]}
               >
                 <Text style={titleTypography}>{props.title ?? "Custom snooze"}</Text>
-                <RNHostView matchContents={{ vertical: true }} modifiers={[fillMaxWidth()]}>
-                  <SegmentedControl
-                    variant="card"
-                    options={modes}
-                    selected={mode}
-                    onSelect={(value) => {
-                      setMode(value);
-                      setError(null);
-                    }}
-                  />
-                </RNHostView>
+                {props.dateOnly ? null : (
+                  <RNHostView matchContents={{ vertical: true }} modifiers={[fillMaxWidth()]}>
+                    <SegmentedControl
+                      variant="card"
+                      options={modes}
+                      selected={mode}
+                      onSelect={(value) => {
+                        setMode(value);
+                        setError(null);
+                      }}
+                    />
+                  </RNHostView>
+                )}
                 {mode === "date" ? (
                   <RNHostView matchContents={{ vertical: true }} modifiers={[fillMaxWidth()]}>
                     <SegmentedControl

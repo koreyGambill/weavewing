@@ -3,7 +3,11 @@ import type {
   ThreadPendingUserInput,
 } from "@weave/client-runtime/state/thread-requests";
 import type { ThreadRunSummary } from "@weave/client-runtime/state/models";
-import { cutShortRunLabel } from "@weave/client-runtime/state/thread-execution";
+import {
+  cutShortRunLabel,
+  type FinishedRunTimes,
+  sameFinishedRunTimes,
+} from "@weave/client-runtime/state/thread-execution";
 import { linkRequestTargetName } from "@weave/client-runtime/link-request";
 import {
   turnItemIsReactionOnlyAssistantMessage,
@@ -1404,6 +1408,7 @@ function deriveThreadFeedRunFolds(
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
   trailingAssistantIds: ReadonlySet<string>,
+  runTimes: FinishedRunTimes | undefined,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
   const retainedAnswerIds = finalAnswerIds(feed);
@@ -1544,9 +1549,10 @@ function deriveThreadFeedRunFolds(
     const latestRunMatches = latestRun?.runId === runId;
     const lastEntryEnd =
       lastEntry.type === "message" ? lastEntry.message.updatedAt : lastEntry.createdAt;
+    const times = latestRunMatches ? latestRun : runTimes?.get(runId);
     const elapsedMs =
-      latestRunMatches && latestRun.startedAt && latestRun.completedAt
-        ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
+      times?.startedAt && times.completedAt
+        ? computeElapsedMs(times.startedAt, times.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(
@@ -1728,6 +1734,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.trackedAnswers !== display.trackedAnswers ||
+    !sameFinishedRunTimes(previous.display.runTimes, display.runTimes) ||
     previous.display.inlineAnswerPassages !== display.inlineAnswerPassages ||
     !setsEqual(
       previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,
@@ -1882,6 +1889,8 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: string | null;
   readonly questionCardIds?: ReadonlySet<string>;
+  /** A run missing here is timed by its messages. */
+  readonly runTimes?: FinishedRunTimes;
   readonly inlineAnswerPassages?: boolean;
   readonly trackedAnswers?: {
     readonly threadId: ThreadId;
@@ -2124,6 +2133,7 @@ export function deriveThreadFeedPresentation(
           start,
           display.questionCardIds ?? NO_QUESTION_CARD_IDS,
         ),
+        display.runTimes,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {

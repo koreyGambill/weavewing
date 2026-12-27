@@ -48,16 +48,18 @@ export function displayTileRoot(layout: ThreadTileLayout): TileNode {
 }
 
 /** Every tile on screen: the displayed tree plus floating tiles that hover above a zoomed view. */
-export function visibleTileGroups(layout: ThreadTileLayout): TileGroup[] {
-  if (!layout.maximizedGroupId) return getTileGroups(layout).filter((group) => !group.minimized);
+export function visibleTileGroups(layout: ThreadTileLayout, compact = false): TileGroup[] {
+  const shown = getTileGroups(layout).filter((group) => !group.minimized);
+  if (compact) {
+    const group = shown.find((entry) => entry.id === layout.focusedGroupId) ?? shown[0];
+    return group ? [group] : [];
+  }
+  if (!layout.maximizedGroupId) return shown;
   return [
     ...getTileGroups(displayTileRoot(layout)),
-    ...getTileGroups(layout).filter(
+    ...shown.filter(
       (group) =>
-        group.floating &&
-        !group.minimized &&
-        group.id !== layout.maximizedGroupId &&
-        group.id !== layout.besideGroupId,
+        group.floating && group.id !== layout.maximizedGroupId && group.id !== layout.besideGroupId,
     ),
   ];
 }

@@ -1,8 +1,10 @@
+import { compactEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { untilLabel } from "@weave/client-runtime/relative-time";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
@@ -141,9 +143,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const filtering = search.trim() !== "" || status !== "all";
   const finishedExpanded = showFinished || search.trim() !== "";
   const multipleEnvironments = connected.length > 1;
-  const environmentLabels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
+  const environmentLabels = compactEnvironmentLabels(environments);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the tool or its side panel, including after focus fell back to the page.
   useEffect(() => {
@@ -521,10 +521,10 @@ function ScheduledMessageRow(props: {
         <ThreadTitle thread={thread}>{props.title}</ThreadTitle>
         <Tooltip>
           <TooltipTrigger render={<span className="truncate text-xs text-muted-foreground" />}>
-            {when} · {task.prompt}
+            {when} · {readableMessageText(task.prompt)}
           </TooltipTrigger>
           <TooltipPopup className="max-w-80 whitespace-pre-wrap">
-            {task.message?.text ?? task.prompt}
+            {readableMessageText(task.message?.text ?? task.prompt)}
           </TooltipPopup>
         </Tooltip>
       </div>

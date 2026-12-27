@@ -50,7 +50,8 @@ function renderChatReplay(
 }
 
 // Chat from the thread this one was forked from belongs to another conversation.
-const localItems = (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) =>
+type ReplayRow = Pick<OrchestrationV2ProjectedTurnItem, "visibility" | "item">;
+const localItems = (rows: ReadonlyArray<ReplayRow>) =>
   rows.flatMap((row) => (row.visibility === "local" ? [row.item] : []));
 
 const liveRuns = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>) =>
@@ -136,7 +137,7 @@ export function chatReplayFreshUsage(
  * conversation's boundary, such as a fresh session or a rewind, belongs to no conversation it has.
  */
 export function chatReplayForTurn(input: {
-  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly rows: ReadonlyArray<ReplayRow>;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
   readonly run: Pick<OrchestrationV2Run, "ordinal">;
   /** The conversation's `contextBoundaryOrdinal`. */
@@ -170,7 +171,7 @@ export function chatReplayForTurn(input: {
 
 /** What each budget and priority would keep of the thread's chat as it stands. */
 export function chatReplayPreview(input: {
-  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly rows: ReadonlyArray<ReplayRow>;
   readonly hasEarlier: boolean;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>;
   /** The conversation's `contextBoundaryOrdinal`. */

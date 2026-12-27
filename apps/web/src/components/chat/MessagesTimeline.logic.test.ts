@@ -43,6 +43,7 @@ import {
   type MessagesTimelineRow,
   workEntryDisplayLabel,
 } from "./MessagesTimeline.logic";
+import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { workEntryIconPresentation } from "@weave/client-runtime/work-log/presentation";
 
 describe("resolveAssistantMessageCopyState", () => {
@@ -1866,6 +1867,21 @@ describe("deriveMessagesTimelineRows", () => {
     expect(foldRow?.runId).toBe("turn-1");
     expect(foldRow?.expanded).toBe(false);
     expect(foldRow?.label).toBe("Worked for 22s");
+
+    // The run's own times win, so the label stays the same once another turn is the latest.
+    const ownTimes = { startedAt: "2026-01-01T00:00:02Z", completedAt: "2026-01-01T00:00:21Z" };
+    for (const latestRunId of ["turn-1", "turn-2"]) {
+      const timed = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: { runId: latestRunId as never, status: "completed", ...ownTimes },
+        runTimes: new Map([["turn-1" as never, ownTimes]]),
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(timed.find((row) => row.kind === "turn-fold")?.label).toBe("Worked for 19s");
+    }
 
     // The wait for an approval is not work, so the time is only called the total.
     const waited = timelineEntries.map((entry) =>
@@ -4499,6 +4515,35 @@ describe("streaming v2 row projection", () => {
         expect(next.rows[index]).toBe(row);
       }
     }
+  });
+
+  it("keeps the built rows through a run update that finishes no turn, and times one that does", () => {
+    const { input, historyRunId, runId } = fixture("Partial");
+    const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 4, 0, 0, second));
+    const runs = (historyEnd: number | null) => [
+      {
+        id: historyRunId,
+        startedAt: at(0),
+        completedAt: historyEnd === null ? null : at(historyEnd),
+      },
+      { id: runId, startedAt: at(5), completedAt: null },
+    ];
+    const update = (
+      historyEnd: number | null,
+      previous?: ReturnType<typeof deriveMessagesTimelineRowsWithState>,
+    ) =>
+      deriveMessagesTimelineRowsWithState(
+        { ...input, runTimes: finishedRunTimes(runs(historyEnd)) },
+        previous,
+      );
+    const label = (rows: MessagesTimelineRow[]) =>
+      rows.find((row) => row.kind === "turn-fold")?.label;
+
+    const unfinished = update(null);
+    const finished = update(42, unfinished);
+    expect(label(finished.rows)).toBe("Worked for 42s");
+    expect(label(unfinished.rows)).not.toBe("Worked for 42s");
+    expect(update(42, finished).rows).toBe(finished.rows);
   });
 
   it("marks a text part once the next text of its turn starts streaming", () => {

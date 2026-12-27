@@ -53,7 +53,7 @@ export async function refreshUsage({
   registry: AtomRegistry.AtomRegistry;
   server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "usageSummary" | "refreshUsageRates" | "usageModelFilterAtom"
+    "usageSummary" | "refreshUsageRates" | "usageModelFilterAtom" | "usagePriceRefreshAtom"
   >;
   presentations: Pick<ReturnType<typeof createEnvironmentPresentationAtoms>, "presentationAtom">;
   environmentIds: readonly EnvironmentId[];
@@ -82,7 +82,13 @@ export async function refreshUsage({
         const sessionUnavailable =
           ratesResult._tag === "Failure" &&
           isEnvironmentRpcUnavailable(squashAtomCommandFailure(ratesResult));
-        registry.refresh(query);
+        // Every query that shows a price reads again once this changes, whichever view it is in.
+        registry.update(server.usagePriceRefreshAtom(environmentId), ({ count }) => ({
+          count: count + 1,
+          failed:
+            !sessionUnavailable &&
+            (ratesResult._tag === "Failure" || ratesResult.value.status !== "fresh"),
+        }));
         if (sessionUnavailable || controller.signal.aborted) return;
         await executeAtomQuery(registry, query, {
           reportFailure: false,

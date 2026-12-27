@@ -63,7 +63,11 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import type { ThreadRunSummary } from "@weave/client-runtime/state/shell";
-import { cutShortRunLabel } from "@weave/client-runtime/state/thread-execution";
+import {
+  cutShortRunLabel,
+  type FinishedRunTimes,
+  sameFinishedRunTimes,
+} from "@weave/client-runtime/state/thread-execution";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { resolveWeaveMcpToolDefinition } from "@weave/shared/weaveMcpToolPresentation";
 import { compactDynamicToolOutput } from "@weave/shared/toolOutput";
@@ -1268,6 +1272,7 @@ function deriveTurnFolds(input: {
   terminalAssistantMessageIds: ReadonlySet<string>;
   trailingAssistantEntryIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
+  runTimes?: FinishedRunTimes | undefined;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
@@ -1432,9 +1437,10 @@ function deriveTurnFolds(input: {
     // A turn cut short by a steer leaves trailing work entries behind its
     // terminal message — take whichever ended last.
     const lastEntryEnd = timelineEntryEnd(lastEntry);
+    const ownTimes = latestRun ?? input.runTimes?.get(runId);
     const runTimes =
-      latestRun?.startedAt && latestRun.completedAt
-        ? { start: latestRun.startedAt, end: latestRun.completedAt }
+      ownTimes?.startedAt && ownTimes.completedAt
+        ? { start: ownTimes.startedAt, end: ownTimes.completedAt }
         : null;
 
     // The work after a steer folds below that steer, keyed apart from the run so each segment
@@ -1864,6 +1870,8 @@ export function deriveMessagesTimelineRows(input: {
   /** A discussed approval keeps its card in view, as a waiting one does, while the agent explains it. */
   discussingApprovalRequestId?: RuntimeRequestId | null;
   latestRun?: TimelineLatestRun | null;
+  /** A run missing here is timed by its messages. */
+  runTimes?: FinishedRunTimes | undefined;
   runningRunId?: RunId | null;
   expandedRunIds?: ReadonlySet<RunId>;
   expandedAttemptIds?: ReadonlySet<RunAttemptId>;
@@ -1971,6 +1979,7 @@ export function deriveMessagesTimelineRows(input: {
             terminalAssistantMessageIds,
           ),
           latestRun: input.latestRun ?? null,
+          runTimes: input.runTimes,
           unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
           runlessWorkActive,
           liveSubagentEntryIds,
@@ -3033,6 +3042,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries: previousEntries,
     latestRun: previousRun,
+    runTimes: previousRunTimes,
     turnDiffSummaries: previousCheckpoints,
     expandedRunIds: previousExpandedRuns,
     expandedAttemptIds: previousExpandedAttempts,
@@ -3045,6 +3055,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries,
     latestRun,
+    runTimes,
     turnDiffSummaries,
     expandedRunIds,
     expandedAttemptIds,
@@ -3059,6 +3070,7 @@ function replaceStreamingMessageRows(
     timelineEntries.length !== previousEntries.length ||
     !shallow(previousContext, context) ||
     !shallow(previousRun, latestRun) ||
+    !sameFinishedRunTimes(previousRunTimes, runTimes) ||
     !shallow(previousExpandedRuns, expandedRunIds) ||
     !shallow(previousExpandedAttempts, expandedAttemptIds) ||
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||

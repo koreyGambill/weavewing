@@ -4287,6 +4287,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     };
     readonly modelUsage?: SDKResultMessage["modelUsage"];
     readonly resultIndex?: number;
+    readonly sessionId?: string;
   }) =>
     claudeSdkFrame({
       type: "result",
@@ -4307,7 +4308,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       modelUsage: input.modelUsage ?? {},
       permission_denials: [],
       uuid: input.uuid,
-      session_id: WAKE_NATIVE_SESSION,
+      session_id: input.sessionId ?? WAKE_NATIVE_SESSION,
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.resultIndex === undefined ? {} : { result_index: input.resultIndex }),
       ...(input.errors === undefined ? {} : { errors: input.errors }),
@@ -6086,6 +6087,99 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(initCwds, ["/workspace", "/workspace"]);
     }).pipe(
       Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps a late result from before /clear out of the new session's cost", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        freshQueueOnReopen: true,
+        close: (queue) => Queue.shutdown(queue),
+      });
+      const cleared = "cleared-native-session";
+      const total = (inputTokens: number, outputTokens: number, costUSD: number) => ({
+        "claude-opus-5-5": {
+          inputTokens,
+          outputTokens,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          webSearchRequests: 0,
+          costUSD,
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000,
+        },
+      });
+      const start = (ordinal: number, text: string, providerThread = harness.providerThread) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread,
+            now: DateTime.makeUnsafe(0),
+            attemptId: RunAttemptId.make(`late-before-clear-${ordinal}`),
+            text,
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+          }),
+        );
+      const lastCost = () => {
+        const event = harness.events.findLast((entry) => entry.type === "provider_turn.updated");
+        return event?.type === "provider_turn.updated"
+          ? event.providerTurn.turnTokenUsage?.reportedCostUsd
+          : undefined;
+      };
+      yield* start(1, "/clear");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          session_id: cleared,
+          uuid: "00000000-0000-4000-8000-000000000511",
+        }),
+      );
+      // It still names the old session, with everything that one had used.
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000512",
+          result: "",
+          modelUsage: total(900, 90, 5),
+          resultIndex: 0,
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isUndefined(lastCost());
+
+      const thread = harness.events.findLast((entry) => entry.type === "provider_thread.updated");
+      yield* start(
+        2,
+        "Go on.",
+        thread?.type === "provider_thread.updated" ? thread.providerThread : undefined,
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000513",
+          result: "Done.",
+          usage: {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          modelUsage: total(120, 12, 0.5),
+          resultIndex: 1,
+          sessionId: cleared,
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.equal(lastCost(), 0.5);
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,

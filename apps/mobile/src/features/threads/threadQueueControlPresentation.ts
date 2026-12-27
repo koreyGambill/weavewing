@@ -1,10 +1,9 @@
 import type { CancelQueuedRunInput } from "@weave/client-runtime/operations";
 import type { QueuedThreadRun } from "@weave/client-runtime/state/thread-workflows";
 import type { EnvironmentId, RunId, ThreadId, TurnOrigin } from "@weave/contracts";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
+  readableMessageText,
 } from "@weave/shared/composerContextReferences";
 
 /** A queued wake's sender line, with what it waits on; null for any other sender. */
@@ -61,9 +60,7 @@ export function resolveThreadQueueRowControls(input: {
     // Editing and sending keep the original text so quoted citations stay linked.
     displayText: isAttachmentOnlyBootstrapPrompt(input.text)
       ? ""
-      : assistantCitationsToPlainText(
-          replaceComposerContextReferences(input.text, (reference) => reference.label),
-        ).trim(),
+      : readableMessageText(input.text).trim(),
     isEditing,
     ...(input.switchesProvider && !input.canSendNow
       ? { sendHint: "Starts on its new provider when the current run ends" }

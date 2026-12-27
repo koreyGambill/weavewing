@@ -185,6 +185,56 @@ function summarizeThreadRun(
   };
 }
 
+type TimedRun = Pick<OrchestrationV2Run, "id" | "startedAt" | "completedAt">;
+
+export type FinishedRunTimes = ReadonlyMap<
+  RunId,
+  { readonly startedAt: string; readonly completedAt: string }
+>;
+
+const finishedRunTimesByRuns = new WeakMap<ReadonlyArray<TimedRun>, FinishedRunTimes>();
+
+/**
+ * When each finished run started and ended, so a turn keeps its time once it is no longer the
+ * latest. The same runs return the same map, which lets a streaming update reuse built rows.
+ */
+export function finishedRunTimes(runs: ReadonlyArray<TimedRun>): FinishedRunTimes {
+  const known = finishedRunTimesByRuns.get(runs);
+  if (known !== undefined) return known;
+  const times: FinishedRunTimes = new Map(
+    runs.flatMap(({ id, startedAt, completedAt }) =>
+      startedAt === null || completedAt === null
+        ? []
+        : [
+            [
+              id,
+              {
+                startedAt: DateTime.formatIso(startedAt),
+                completedAt: DateTime.formatIso(completedAt),
+              },
+            ] as const,
+          ],
+    ),
+  );
+  finishedRunTimesByRuns.set(runs, times);
+  return times;
+}
+
+/** Whether two maps say the same, as after a run update that finishes no run. */
+export function sameFinishedRunTimes(
+  left: FinishedRunTimes | undefined,
+  right: FinishedRunTimes | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.size !== right.size) return false;
+  for (const [runId, times] of left) {
+    const other = right.get(runId);
+    if (times.startedAt !== other?.startedAt || times.completedAt !== other.completedAt)
+      return false;
+  }
+  return true;
+}
+
 function presentedUsageLimitRun(
   projection: ThreadStructure,
 ): OrchestrationV2ClientThreadProjection["runs"][number] | null {

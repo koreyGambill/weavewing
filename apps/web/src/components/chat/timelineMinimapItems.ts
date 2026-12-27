@@ -1,6 +1,9 @@
 import { nonUserMessageOrigin } from "@weave/client-runtime/user-message";
 import { parseThreadLinkHref } from "@weave/shared/threadLinks";
-import { isAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  readableMessageText,
+} from "@weave/shared/composerContextReferences";
 import type { MessageId, ThreadId, ThreadUserTurn } from "@weave/contracts";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -214,7 +217,7 @@ export function resolveTimelineMinimapPreview(
     ? null
     : {
         ...item,
-        userText: compactMinimapPreview(item.userText),
+        userText: compactMinimapPreview(readableMessageText(item.userText ?? "")),
         // The tooltip shows three lines; bound parsing work while long responses stream.
         assistantText: compactMinimapPreview(
           item.assistantText === null

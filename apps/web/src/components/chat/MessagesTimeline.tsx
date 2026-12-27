@@ -1,3 +1,4 @@
+import type { FinishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { localQuestionAnswers } from "../questions/questionPlacement.logic";
 import { flushSync } from "react-dom";
 
@@ -362,6 +363,7 @@ interface MessagesTimelineProps {
       ) => ReactNode)
     | undefined;
   latestRun: TimelineLatestRun | null;
+  runTimes?: FinishedRunTimes | undefined;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
@@ -549,6 +551,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  runTimes,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -1038,6 +1041,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovalRequestIds,
     discussingApprovalRequestId: discussingApproval?.requestId ?? null,
     latestRun,
+    runTimes,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,

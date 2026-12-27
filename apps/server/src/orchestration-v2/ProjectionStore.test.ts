@@ -7138,6 +7138,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       let windowReads = 0;
       let foldedGroups = 0;
+      let inheritedRows = 0;
+      let declinedRows = 0;
+      let forkSource:
+        | { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId }
+        | undefined;
 
       for (let round = 0; round < 5; round += 1) {
         const threadId = ThreadId.make(`thread:window-equivalence:${round}`);
@@ -7324,6 +7329,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                     : kind === "one row"
                       ? 0
                       : Math.floor(random() * 30);
+          // The replay shows a request the user declined, with their note, and no other request.
+          if (kind === "short")
+            for (const declinedByUser of [true, false])
+              add("approval_request", {
+                requestId: `request:window-equivalence:${round}:${items.length}`,
+                requestKind: "command",
+                prompt: "rm notes.txt",
+                declinedByUser,
+                ...(declinedByUser ? { declineNote: "Keep my notes" } : {}),
+              });
           for (let row = 0; row < work; row += 1) {
             // The first rows of a long fold and the work of a late wake belong to the run before.
             const owner =
@@ -7483,7 +7498,79 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const { read, page } of requests)
           assert.deepEqual(yield* read.pipe(Effect.withTracer(tracer)), page);
         assert.notInclude(spans, "ProjectionStore.readTimelineWindow");
+
+        // The newest replay rows are the page's, also in a fork, which reads the whole index only
+        // when rows of its source could belong to them.
+        for (const forkedFrom of [null, forkSource]) {
+          if (forkedFrom === undefined) continue;
+          const forked = {
+            ...created,
+            payload: {
+              ...created.payload,
+              forkedFrom,
+              lineage: {
+                ...created.payload.lineage,
+                ...(forkedFrom === null
+                  ? {}
+                  : { parentThreadId: forkedFrom.threadId, relationshipToParent: "fork" as const }),
+              },
+            },
+          };
+          const replay = (limit: number) =>
+            timeline({ view: "replay", beforePosition: Number.POSITIVE_INFINITY, limit });
+          yield* projectionStore.apply(forked);
+          const all = (yield* replay(10_000)).items;
+          const own = all.filter((row) => row.visibility === "local").length;
+          assert.isAbove(own, 20);
+          declinedRows += all.filter(
+            ({ item }) => item.type === "approval_request" && item.declineNote === "Keep my notes",
+          ).length;
+          assert.isFalse(
+            all.some(({ item }) => item.type === "approval_request" && !item.declinedByUser),
+          );
+          if (forkedFrom !== null) inheritedRows += all.length - own;
+          for (const limit of [1, 20, own - 1, own, own + 1, 10_000]) {
+            yield* projectionStore.apply(forked);
+            spans.length = 0;
+            const rows = yield* projectionStore
+              .getNewestReplayRows(threadId, limit)
+              .pipe(Effect.withTracer(tracer));
+            if (round === 0 && forkedFrom === null && limit === 1) {
+              const traced = traceSqlStatements();
+              yield* projectionStore
+                .getNewestReplayRows(threadId, limit)
+                .pipe(Effect.withTracer(traced.tracer));
+              const query = traced.statements.find((statement) =>
+                statement.includes("item.rowid IN"),
+              );
+              assert.isDefined(query);
+              const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+                `EXPLAIN QUERY PLAN ${query}`,
+              )).map((step) => step.detail);
+              // The thread is walked backwards once, for the newest messages, and no further.
+              assert.include(plan, "SEARCH item USING INTEGER PRIMARY KEY (rowid=?)");
+              assert.notInclude(plan.join(), "thread_ordinal_idx");
+            }
+            assert.equal(
+              spans.includes("ProjectionStore.readTimelineIndex"),
+              forkedFrom !== null && limit >= own,
+              `limit ${limit} of ${own}`,
+            );
+            const page = yield* replay(limit);
+            assert.deepEqual(rows, {
+              items: page.items.map(({ position: _position, ...row }) => row),
+              hasEarlier: page.hasEarlier,
+            });
+          }
+        }
+        forkSource = {
+          type: "run",
+          threadId,
+          runId: RunId.make(`run:window-equivalence:${round}:${runs.length}`),
+        };
       }
+      assert.isAbove(inheritedRows, 20);
+      assert.isAtLeast(declinedRows, 10);
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
     }),

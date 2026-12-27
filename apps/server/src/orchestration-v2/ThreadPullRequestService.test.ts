@@ -638,6 +638,190 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
+  it.effect(
+    "finds a run's new pull request at its end, and once however often the run is saved",
+    () =>
+      Effect.gen(function* () {
+        const own = { ...threadShell("own"), branch: "own-work", worktreePath: "/worktrees/own" };
+        const helperOf = (id: string, branch: string, worktreePath: string) => ({
+          ...threadShell(id),
+          branch,
+          worktreePath,
+          lineage: {
+            rootThreadId: own.id,
+            parentThreadId: own.id,
+            relationshipToParent: "subagent" as const,
+          },
+        });
+        const helper = helperOf("helper", "helper-work", "/worktrees/helper");
+        const sharing = helperOf("sharing-helper", "own-work", "/worktrees/own");
+        const other = { ...threadShell("other"), branch: "other-work" };
+        const threads = new Map<ThreadId, OrchestrationV2ThreadShell>(
+          [own, helper, sharing, other].map((thread) => [thread.id, thread]),
+        );
+        const project: OrchestrationProjectShell = {
+          id: own.projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const opened = new Map<string, number>();
+        const lookups: Array<string> = [];
+        const askedAgain: Array<string> = [];
+        // Where the remote points, and where the last read of the project's settings says it does.
+        const repository = { actual: "project", known: "project" };
+        const looked = yield* Queue.unbounded<string>();
+        const saved: Array<readonly [string, number | undefined]> = [];
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.fromQueue(domainEvents),
+            getPullRequestSnapshot: ({ threadId }) =>
+              Effect.sync(() => {
+                if (threadId !== undefined) lookups.push(threadId);
+                const thread = threadId === undefined ? undefined : threads.get(threadId);
+                return { snapshotSequence: 1, threads: thread === undefined ? [] : [thread] };
+              }).pipe(Effect.tap(() => Queue.offer(looked, threadId ?? "sweep"))),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                if (command.type !== "thread.pull-request.sync") throw new Error(command.type);
+                saved.push([command.threadId, command.branchPullRequest?.number]);
+                threads.set(command.threadId, {
+                  ...threads.get(command.threadId)!,
+                  branchPullRequest: command.branchPullRequest,
+                });
+                return { sequence: 2, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: ({ branch }, options) =>
+              Effect.sync(() => {
+                if (options?.askAgain) askedAgain.push(branch);
+                const number = opened.get(branch);
+                return number === undefined
+                  ? null
+                  : {
+                      number,
+                      url: `https://github.com/acme/${repository.actual}/pull/${number}`,
+                      title: branch,
+                      baseRef: "main",
+                      headRef: branch,
+                      state: "open" as const,
+                      updatedAt: "2026-09-20T00:00:00.000Z",
+                      closedAt: null,
+                      mergedAt: null,
+                      repositoryKey: `github.com/acme/${repository.actual}`,
+                    };
+              }),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: (_cwd, options) =>
+              Effect.sync(() => {
+                if (options?.refresh === true) repository.known = repository.actual;
+                return {
+                  canonicalKey: `github.com/acme/${repository.known}`,
+                  locator: {
+                    source: "git-remote" as const,
+                    remoteName: "origin",
+                    remoteUrl: `git@github.com:acme/${repository.known}.git`,
+                  },
+                  provider: SourceControlProviderKind.make("github"),
+                  owner: "acme",
+                  name: repository.known,
+                };
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunOpportunisticWork: Effect.succeed(false),
+          }),
+          Layer.succeed(ServerActivation.ServerActivation, undefined),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          const save = (thread: OrchestrationV2ThreadShell, run: string, status: string) =>
+            Queue.offer(domainEvents, {
+              type: "run.updated",
+              threadId: thread.id,
+              payload: { id: run, status },
+            } as unknown as OrchestrationV2DomainEvent);
+          // The other thread's lookup marks that every event before it was read.
+          let marks = 0;
+          const settle = Effect.gen(function* () {
+            yield* save(other, `mark-${(marks += 1)}`, "completed");
+            while ((yield* Queue.take(looked)) !== other.id);
+            yield* service.drain;
+            return lookups.splice(0).filter((id) => id !== other.id);
+          });
+
+          opened.set("own-work", 1);
+          yield* save(own, "run-1", "completed");
+          expect(yield* settle).toEqual([own.id]);
+          expect(saved.splice(0)).toEqual([[own.id, 1]]);
+
+          // Noting a helper's report saves the ended run again.
+          yield* save(own, "run-1", "completed");
+          yield* save(own, "run-1", "completed");
+          expect(yield* settle).toEqual([]);
+
+          // A resumed run and the next run end anew.
+          yield* save(own, "run-1", "running");
+          yield* save(own, "run-1", "completed");
+          expect(yield* settle).toEqual([own.id]);
+          yield* save(own, "run-2", "interrupted");
+          expect(yield* settle).toEqual([own.id]);
+
+          // The host lists a helper's pull request late, and no sweep would find it.
+          yield* save(helper, "helper-run", "completed");
+          expect(yield* settle).toEqual([helper.id]);
+          opened.set("helper-work", 2);
+          yield* TestClock.adjust("59 seconds");
+          yield* service.drain;
+          expect([saved, askedAgain]).toEqual([[], []]);
+          yield* TestClock.adjust("1 second");
+          yield* settle;
+          expect(saved.splice(0)).toEqual([[helper.id, 2]]);
+          expect(askedAgain).toEqual(["helper-work"]);
+
+          // A helper in its parent's folder finds the pull request for both.
+          opened.set("own-work", 3);
+          yield* save(sharing, "sharing-run", "completed");
+          yield* settle;
+          expect(saved.splice(0)).toEqual([
+            [sharing.id, 3],
+            [own.id, 3],
+          ]);
+          // The first look found it, so there is no second one.
+          yield* TestClock.adjust("10 minutes");
+          yield* settle;
+          expect(askedAgain).toHaveLength(1);
+
+          // The remote moved in a file that the project's settings only include.
+          repository.actual = "moved";
+          opened.set("own-work", 4);
+          yield* save(own, "run-3", "completed");
+          yield* settle;
+          expect(saved).toEqual([[own.id, 4]]);
+        }).pipe(Effect.provide(dependencies));
+      }),
+  );
+
   it.effect.each([
     { state: "open", checkedOut: false },
     { state: "merged", checkedOut: false },

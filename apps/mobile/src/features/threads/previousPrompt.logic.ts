@@ -1,5 +1,6 @@
 import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import type { MessageId } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { incomingMessageCard } from "./messageCards";
@@ -74,7 +75,7 @@ export function promptAboveVisibleTop(
 
 /** One line of a prompt for the list, without markup-heavy whitespace. */
 export function promptSnippet(text: string, maxLength = 140): string {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = readableMessageText(text).replace(/\s+/g, " ").trim();
   if (line.length === 0) return "Attachment";
   return line.length > maxLength ? `${line.slice(0, maxLength - 1)}…` : line;
 }

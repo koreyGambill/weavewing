@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - copies a database the way the local update does.
+import * as NodeSqlite from "node:sqlite";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +11,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { migrationClassifications, migrationManifest, runMigrations } from "./Migrations.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -296,6 +300,43 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
+
+// A turn's start names one of these indexes, so without it no turn would start.
+it.effect.each([
+  { from: "nothing", migration: null },
+  { from: "a backup at migration 155", migration: 155 },
+  { from: "a backup at migration 156", migration: 156 },
+  { from: "a backup of this version", migration: newerMigrationId - 1 },
+])("opening a database from $from leaves the partial indexes that queries need", ({ migration }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const restored = path.join(directory, "restored.sqlite");
+    if (migration !== null) {
+      const live = path.join(directory, "live.sqlite");
+      yield* runMigrations({ toMigrationInclusive: migration }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: live })),
+      );
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(live, { readOnly: true })),
+        (database) => Effect.promise(() => NodeSqlite.backup(database, restored)),
+        (database) => Effect.sync(() => database.close()),
+      );
+    }
+    const indexes = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ readonly name: string; readonly sql: string }>`
+        SELECT name, sql FROM sqlite_master WHERE name IN (
+          'orchestration_v2_projection_messages_slash_idx',
+          'orchestration_v2_projection_threads_unsettled_idx'
+        ) ORDER BY name`;
+    });
+    const opened = yield* indexes.pipe(Effect.provide(SqlitePersistence.layerFromPath(restored)));
+    assert.lengthOf(opened, 2);
+    assert.deepEqual(opened, yield* indexes.pipe(Effect.provide(SqlitePersistence.layerMemory)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 // The npm launcher reads the highest migration id from these file names.
 it.effect("registers every migration file", () =>

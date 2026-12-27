@@ -1,5 +1,5 @@
 import { designOptions, type DesignOptionView } from "@weave/client-runtime/design-groups";
-import { gridDrawingSvg } from "@weave/client-runtime/visual-grid";
+import { gridDrawingBackground, gridDrawingSvg } from "@weave/client-runtime/visual-grid";
 import type { EnvironmentId, ThreadQuestion } from "@weave/contracts";
 import { useMemo, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -432,7 +432,11 @@ const drawingMiddleware = (node: Parameters<typeof withoutLoadingElements>[0]) =
   withDrawingViewBox(inlineStyles(withoutLoadingElements(node)));
 
 /** A grid option's SVG drawing, themed, or a blank square when it is not one. */
-function GridDrawing(props: { readonly svg: string | null; readonly ink: string | undefined }) {
+function GridDrawing(props: {
+  readonly svg: string | null;
+  readonly ink: string | undefined;
+  readonly backgroundColor: string | undefined;
+}) {
   const ast = useMemo(() => {
     if (props.svg === null) return null;
     try {
@@ -443,7 +447,7 @@ function GridDrawing(props: { readonly svg: string | null; readonly ink: string 
   }, [props.svg]);
   if (ast === null) return <View className="h-10 w-10 rounded-md bg-subtle" />;
   return (
-    <View className="h-10 w-10">
+    <View className="h-10 w-10" style={{ backgroundColor: props.backgroundColor }}>
       <SvgAst
         ast={ast}
         override={{ width: "100%", height: "100%", color: props.ink, accessible: false }}
@@ -460,7 +464,7 @@ function GridDrawing(props: { readonly svg: string | null; readonly ink: string 
 export function VisualGridOptions(props: VisualOptionsProps) {
   const { question } = props;
   const options = designOptions(question);
-  const { variables } = useHtmlRenderTheme();
+  const { appearance, variables } = useHtmlRenderTheme();
   const [width, setWidth] = useState(0);
   const [anchor, setAnchor] = useState(() =>
     Math.max(
@@ -515,6 +519,11 @@ export function VisualGridOptions(props: VisualOptionsProps) {
                         : gridDrawingSvg(template, option.drawing, variables)
                     }
                     ink={variables["--foreground"]}
+                    backgroundColor={
+                      option.drawing === null
+                        ? undefined
+                        : gridDrawingBackground(template, option.drawing, appearance)
+                    }
                   />
                   <Text
                     numberOfLines={2}

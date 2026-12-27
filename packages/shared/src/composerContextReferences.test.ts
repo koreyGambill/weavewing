@@ -32,6 +32,7 @@ import {
   toKindScopedComposerContextId,
   trackedAskContextForMessage,
   withAgentFileNames,
+  readableMessageText,
 } from "./composerContextReferences.ts";
 import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 import { sentContextSections } from "./sentContext.ts";
@@ -184,6 +185,24 @@ describe("labels and reference links", () => {
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
     expect(isImageReferencesOnly("  ")).toBe(false);
+  });
+});
+
+describe("readableMessageText", () => {
+  const link = "![blue-door.png](weave-context://v1/image/image_door)";
+
+  it("shows references by name and quotes by their words", () => {
+    expect(readableMessageText(`Paint the door ${link} now`)).toBe(
+      "Paint the door blue-door.png now",
+    );
+    expect(readableMessageText("See [notes](https://example.com) first")).toBe(
+      "See [notes](https://example.com) first",
+    );
+  });
+
+  it.each([1, 10, 30])("names a reference that lost its last %i characters", (lost) => {
+    expect(readableMessageText(`Paint ${link.slice(0, -lost)}`)).toBe("Paint blue-door.png…");
+    expect(readableMessageText(`Paint ${link.slice(0, -lost)}…`)).toBe("Paint blue-door.png…");
   });
 });
 
