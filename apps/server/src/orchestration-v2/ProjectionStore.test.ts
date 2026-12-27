@@ -2011,6 +2011,19 @@ it.effect("a shell says the user's own message never went out while its workspac
       },
     });
     yield* expectHeld("not-sent", "a later message was cancelled before it went out");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "queued",
+        queueHeld: true,
+        startedAt: null,
+        completedAt: null,
+      },
+    });
+    yield* expectHeld("not-sent", "a later message is held behind it");
   }).pipe(Effect.provide(layerTest)),
 );
 
