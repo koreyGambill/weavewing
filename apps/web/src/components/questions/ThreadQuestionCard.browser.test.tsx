@@ -546,12 +546,12 @@ const drafted: ThreadQuestion = {
   answeredBy: null,
 };
 
-function DraftedCard() {
+function DraftedCard({ question = drafted }: { readonly question?: ThreadQuestion }) {
   // Re-renders when the composer changes, as the timeline row does.
   useSyncExternalStore(useComposerDraftStore.subscribe, () =>
     useComposerDraftStore.getState().getComposerDraft(threadRef),
   );
-  return <ThreadQuestionCard question={drafted} threadRef={threadRef} />;
+  return <ThreadQuestionCard question={question} threadRef={threadRef} />;
 }
 
 const queuedAnswers = () =>
@@ -573,6 +573,28 @@ it("answers from the note with the answer shortcut, while Enter still starts a n
   await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
 });
+
+it.each(["radio", "checkbox"] as const)(
+  "answers with the shortcut while a picked %s has the keyboard",
+  async (role) => {
+    using _composer = emptyComposer();
+    // router: false because the card never navigates.
+    await using screen = await render(
+      <DraftedCard question={{ ...drafted, multiSelect: role === "checkbox" }} />,
+      { router: false },
+    );
+    const picked = screen.getByRole(role, { name: /Mac only/ });
+    (picked.element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(picked).toBeChecked();
+    expect(queuedAnswers()).toEqual([]);
+
+    await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+    await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+    await expect.element(picked).toBeChecked();
+  },
+);
 
 it("leaves the answer shortcut to an input method that is composing", async () => {
   using _composer = emptyComposer();
