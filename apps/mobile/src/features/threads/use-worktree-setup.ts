@@ -1,5 +1,13 @@
-import type { EnvironmentId, ThreadId, WorktreeSetupSnapshot } from "@weave/contracts";
-import { resolveVisibleWorktreeSetup } from "@weave/client-runtime/worktree-setup";
+import type {
+  EnvironmentId,
+  OrchestrationV2Run,
+  ThreadId,
+  WorktreeSetupSnapshot,
+} from "@weave/contracts";
+import {
+  resolveVisibleWorktreeSetup,
+  worktreeSetupEndMissed,
+} from "@weave/client-runtime/worktree-setup";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
@@ -9,7 +17,7 @@ export function useWorktreeSetup(input: {
   environmentId: EnvironmentId | null;
   threadId: ThreadId | null;
   preparing: boolean;
-  runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "startedAt" | "status" | "workspacePreparation">>;
   followUpSent: boolean;
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
@@ -25,11 +33,13 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const snapshot = resolveWorktreeSetupSnapshot(input.threadId, query.data, live);
+  const newest = resolveWorktreeSetupSnapshot(input.threadId, query.data, live);
+  const snapshot = newest && worktreeSetupEndMissed(newest, input.runs) ? null : newest;
   // Hold the newest snapshot so it survives the subscription closing once setup stops running.
   // Set during render so each emission commits once; the resolver returns `live` by identity
-  // on the next pass, which ends the update.
-  if (snapshot && snapshot !== live) setHeld({ key, snapshot });
+  // on the next pass, which ends the update. One whose end was missed is dropped, because a
+  // restarted server counts its updates from zero again and Retry's would look older.
+  if (snapshot !== live) setHeld(snapshot && { key, snapshot });
   return {
     snapshot,
     visible: resolveVisibleWorktreeSetup({

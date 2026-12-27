@@ -270,7 +270,7 @@ import {
 } from "./thread-work-log";
 import {
   appendPendingThreadMessages,
-  createThreadFeedGrouping,
+  useGroupedThreadFeed,
   isCompactionCommandFeedEntry,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
@@ -3963,14 +3963,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const setupAnchorIndex = presentedFeed.findIndex(
     (entry) => entry.type === "message" && entry.message.role === "user",
   );
-  const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
-    workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex:
-      props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
-        ? setupAnchorIndex
-        : undefined,
-  });
+  const groupedFeed = useGroupedThreadFeed(
+    presentedFeed,
+    workflowOpening?.messageId,
+    props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
+      ? setupAnchorIndex
+      : undefined,
+  );
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
   // Opening at the end starts over with every new row, so an answer already streaming in would
