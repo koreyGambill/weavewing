@@ -347,6 +347,17 @@ describe("thread questions", () => {
         }),
       ).toBeNull();
     }
+    // The agent received this very answer, so its chip can only be one an ended browser brought back.
+    const received = question("Q1", "answered", {
+      answer: draft(["a"]),
+      answeredBy: "user",
+      sentInMessageId: sentIn,
+    });
+    expect(
+      syncComposerQuestionAnswers("t1", [record, other], snapshot(1, received), {
+        keepAnswers: true,
+      }),
+    ).toEqual([other]);
     // The agent withdrew it: still answerable, so the chip stays.
     expect(
       syncComposerQuestionAnswers(
