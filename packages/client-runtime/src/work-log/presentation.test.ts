@@ -444,6 +444,15 @@ describe("summarizeToolGroup with approvals", () => {
       expect(summarizeToolGroup([approval!, again!]).summary).toBe(summary);
   });
 
+  it("counts each prompt of one MCP server, which share an id", () => {
+    const prompts = ["first", "second"].map((id) => {
+      const [, approval] = asked("mcp-elicitation:acme", "failed", states.declined);
+      const item = approval!.structuredPayload as Approval;
+      return entry({ ...item, id: TurnItemId.make(id), requestKind: "mcp-elicitation" });
+    });
+    expect(summarizeToolGroup(prompts).summary).toBe("Declined 2 requests");
+  });
+
   it("keeps a failed command apart from a declined approval that names no call", () => {
     const [, approval] = asked("request", "failed", states.declined);
     const failed = entry(commandItem({ status: "failed", nativeItemRef: ref("call") }));

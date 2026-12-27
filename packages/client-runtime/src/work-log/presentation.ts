@@ -833,6 +833,8 @@ function summaryActionPriority(action: ToolGroupAction | WeaveMcpToolSummaryActi
 type HeldBack = "declined" | "cancelled" | "waiting";
 
 function nativeCallKey(item: OrchestrationV2TurnItem | undefined): string | null {
+  // A server's own prompt belongs to no call, and Codex gives all of one server's the same id.
+  if (item?.type === "approval_request" && item.requestKind === "mcp-elicitation") return null;
   const ref = item?.nativeItemRef;
   return ref?.nativeId ? `${ref.driver}:${ref.nativeId}` : null;
 }
