@@ -732,6 +732,61 @@ describe("a user's message that a restart kept from the agent", () => {
   );
 
   live(
+    "leaves the cut turn its reported use once, and starts a turn of its own on Send now",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({
+            nativeTurnRef: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              nativeId: "restart-resend:cut",
+              strength: "strong",
+            },
+            tokenUsage: {
+              usedTokens: 1_030,
+              inputTokens: 1_000,
+              cachedInputTokens: 200,
+              outputTokens: 30,
+              updatedAt: "2026-12-27T00:00:00.000Z",
+            },
+          });
+        }).pipe(Effect.provide(server()));
+        const totals = (projection: Effect.Success<typeof read>) =>
+          projection.providerTurns.map(({ status, turnTokenUsage: usage }) => [
+            status,
+            usage?.usageStatus,
+            usage?.inputTokens,
+            usage?.outputTokens,
+          ]);
+        const cut = ["cancelled", "partial", 1_000, 30];
+
+        const held = yield* start();
+        assert.equal(held.runs[0]!.heldByRestart, "maybe-received");
+        assert.deepEqual(totals(held), [cut]);
+        assert.deepEqual(totals(yield* start()), [cut]);
+
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-now-after-use"),
+            threadId,
+            runId: held.runs[0]!.id,
+          });
+          yield* settle;
+          const after = yield* read;
+          assert.equal(after.runs[0]!.status, "completed");
+          assert.equal(after.providerTurns.length, 2);
+          assert.deepEqual(totals(after)[0], cut);
+        }).pipe(Effect.provide(server({ worker: true })));
+        assert.deepEqual(yield* sent, ["First"]);
+      }),
+    ),
+  );
+
+  live(
     "offers Retry when a restart cut the workspace setup, and goes out once",
     scoped(
       Effect.gen(function* () {
@@ -768,6 +823,8 @@ describe("a user's message that a restart kept from the agent", () => {
         assert.isTrue(
           workspacePreparationRetryRunIds(cut.runs, cut.turnItems).has(cut.runs[0]!.id),
         );
+        // No agent ever ran, so there is no turn that could get totals.
+        assert.deepEqual(cut.providerTurns, []);
         assert.deepEqual(yield* sent, []);
 
         // A second restart cuts the retry as well.
