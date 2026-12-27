@@ -562,7 +562,7 @@ type Part = { readonly text: string; readonly op: string };
  * Splits a script on top-level `;`, newlines, `&&` and `||`, keeping quotes, `$(…)`, `{ … }`
  * groups and heredocs whole. Each part keeps the operator after it.
  */
-export const splitTop = (script: string) => {
+const splitTop = (script: string) => {
   const parts: Array<Part> = [];
   let current = "";
   let depth = 0;
@@ -625,7 +625,7 @@ export const splitTop = (script: string) => {
 };
 
 /** Splits a pipeline on top-level `|`. */
-export const splitPipe = (pipeline: string) => {
+const splitPipe = (pipeline: string) => {
   const stages: Array<string> = [];
   let current = "";
   let depth = 0;
