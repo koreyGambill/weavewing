@@ -28,6 +28,8 @@ import { presentClientLabel } from "~/connection/clientMetadata";
 export interface ReachServerInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  /** The label with what tells it from same-named servers first. */
+  readonly shortLabel?: string | undefined;
   /** Runs on the computer this app runs on: the desktop's own servers. */
   readonly onThisComputer: boolean;
   /** Its loopback is this computer's, so servers here reach it at 127.0.0.1. */
@@ -114,6 +116,8 @@ export interface ReachParty {
   readonly id: string;
   readonly kind: PartyKind;
   readonly label: string;
+  /** The label for a narrow cell, with what tells it from others first. */
+  readonly shortLabel?: string | undefined;
   /** Set for a server, including one known only because it links in. */
   readonly environmentId: EnvironmentId | null;
   readonly onThisComputer: boolean;
@@ -704,6 +708,7 @@ export function buildReachModel(input: {
     id: serverPartyId(server.environmentId),
     kind: "server",
     label: server.label,
+    shortLabel: server.shortLabel,
     environmentId: server.environmentId,
     onThisComputer: server.onThisComputer,
   }));
