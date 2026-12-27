@@ -235,6 +235,7 @@ interface SharedPrLookupGitReads {
   remotes: ReadonlyArray<string> | undefined;
   readonly configValues: Map<string, RememberedPrLookupValue>;
   readonly remoteUrls: Map<string, RememberedPrLookupValue>;
+  remoteListing: SourceControlProvider.RemoteListing | undefined;
 }
 
 const prLookupGitReads = Context.Reference<SharedPrLookupGitReads | null>(
@@ -1336,9 +1337,23 @@ export const make = Effect.gen(function* () {
         remotes: undefined,
         configValues: new Map(),
         remoteUrls: new Map(),
+        remoteListing: undefined,
       };
       return effect.pipe(
         Effect.provideService(prLookupGitReads, shared),
+        Effect.provideService(SourceControlProvider.RememberRemoteListing, (listingCwd, read) =>
+          Effect.suspend(() =>
+            isActivePrLookupGitReads(shared, listingCwd) && shared.remoteListing !== undefined
+              ? Effect.succeed(shared.remoteListing)
+              : Effect.tap(read, (listing) =>
+                  Effect.sync(() => {
+                    if (isActivePrLookupGitReads(shared, listingCwd)) {
+                      shared.remoteListing = listing;
+                    }
+                  }),
+                ),
+          ),
+        ),
         Effect.ensuring(
           Effect.sync(() => {
             shared.open = false;
@@ -1346,6 +1361,7 @@ export const make = Effect.gen(function* () {
             shared.remotes = undefined;
             shared.configValues.clear();
             shared.remoteUrls.clear();
+            shared.remoteListing = undefined;
           }),
         ),
       );

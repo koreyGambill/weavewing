@@ -23,6 +23,25 @@ export type ResolveSourceControlLink = (input: {
   readonly url: URL;
 }) => Effect.Effect<SourceControlLinkSubject, SourceControlProviderError> | undefined;
 
+/** What git prints for a checkout's remotes and for the marks a host's tools leave on them. */
+export interface RemoteListing {
+  readonly remotes: string;
+  readonly marks: string;
+}
+
+/**
+ * Reads a checkout's remote listing, or returns the one read earlier in the same pull request
+ * lookup, whose steps each need it. Outside a lookup it always reads.
+ */
+export const RememberRemoteListing = Context.Reference<
+  <E, R>(
+    cwd: string,
+    read: Effect.Effect<RemoteListing, E, R>,
+  ) => Effect.Effect<RemoteListing, E, R>
+>("weave/SourceControlProvider/RememberRemoteListing", {
+  defaultValue: () => (_cwd, read) => read,
+});
+
 export interface SourceControlProviderContext {
   readonly provider: SourceControlProviderInfo;
   readonly remoteName: string;
