@@ -308,7 +308,8 @@ change the limit (`1` runs the steps one by one). A step that runs past `--timeo
 `CHECK_CHANGED_TIMEOUT` (default 900) is killed with every process it started and reported as
 `TIMEOUT` with the last 65,536 characters of the output it printed before the kill. The main test step grows
 with the change, so it is killed only when no test file has finished for 10 minutes, or after 60 minutes,
-and then names the files that were still running. In another test step, the last
+and then names the files that were still running. It also fails when a chosen file never ran, for example
+because no Vitest project includes it. In another test step, the last
 file reported is only a clue to what stalled, because Vitest reports files as they finish and
 several workers or projects can run at once. A test that stopped reporting may hang, which a
 longer timeout only delays. When the files are exactly those of the last passing run, it prints that
