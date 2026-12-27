@@ -428,8 +428,16 @@ it.effect.each([
   { ends: "succeeds", fails: false, attemptCount: 1, expected: ["succeeded", "settled"] },
   { ends: "fails for good", fails: true, attemptCount: 5, expected: ["failed", "settled"] },
   { ends: "will be tried again", fails: true, attemptCount: 1, expected: ["retried"] },
-])("tells the executor when an effect that $ends has ended", ({ fails, attemptCount, expected }) =>
+  {
+    ends: "fails for good while the database is locked",
+    fails: true,
+    locked: true,
+    attemptCount: 5,
+    expected: ["locked", "failed", "settled"],
+  },
+])("tells the executor when an effect that $ends has ended", ({ fails, locked, ...rest }) =>
   Effect.gen(function* () {
+    const { attemptCount, expected } = rest;
     const now = DateTime.formatIso(yield* DateTime.now);
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (existing) => [...existing, call]);
@@ -453,7 +461,19 @@ it.effect.each([
       awaitCancellation: () => Effect.never,
       clearCancellation: () => Effect.void,
       succeed: () => record("succeeded").pipe(Effect.as(true)),
-      fail: () => record("failed").pipe(Effect.as(true)),
+      fail: () =>
+        Effect.gen(function* () {
+          if (locked === true && (yield* Ref.get(calls)).length === 0) {
+            yield* record("locked");
+            return yield* new EffectOutbox.EffectOutboxError({
+              operation: "fail",
+              effectId: claimedEffect.id,
+              cause: "database is locked",
+            });
+          }
+          yield* record("failed");
+          return true;
+        }),
       retry: () => record("retried").pipe(Effect.as(true)),
     });
     const layerExecutor = Layer.succeed(
@@ -478,6 +498,7 @@ it.effect.each([
           Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
         ),
       ),
+      Effect.exit,
     );
     assert.deepEqual(yield* Ref.get(calls), expected);
   }),

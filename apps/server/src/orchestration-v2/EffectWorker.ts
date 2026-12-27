@@ -990,6 +990,9 @@ export const layerWithOptions = (
           })
           .pipe(
             retryWhileLocked,
+            Effect.tap((failed) =>
+              failed ? (executor.settled?.(effect) ?? Effect.void) : Effect.void,
+            ),
             Effect.flatMap((failed) =>
               failed
                 ? Effect.logError("Terminalized process-bound effect after settlement failure", {
