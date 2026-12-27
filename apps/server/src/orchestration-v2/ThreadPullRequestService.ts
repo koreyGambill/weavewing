@@ -4,7 +4,6 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   type PullRequestSummary,
-  type RunId,
   type ThreadId,
   type ThreadLinkedPullRequest,
 } from "@weave/contracts";
@@ -31,6 +30,7 @@ import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { makeFirstEnds } from "./firstEnds.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -107,7 +107,6 @@ export function projectWorkspaceMatchesSnapshot(
 }
 
 const BACKFILL_ATTEMPTS = 5;
-const REMEMBERED_ENDED_RUNS = 1_000;
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -464,9 +463,8 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) =>
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
-  // An ended run is saved again whenever a helper's report is noted on it; only its end can bring
-  // a new pull request.
-  const endedRuns = new Set<RunId>();
+  // Only a run's end can bring a new pull request.
+  const isFirstEnd = makeFirstEnds();
 
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
@@ -485,17 +483,7 @@ export const make = Effect.gen(function* () {
             status === "failed" ||
             status === "cancelled" ||
             status === "interrupted");
-        if (!ended) {
-          endedRuns.delete(id);
-          break;
-        }
-        if (endedRuns.has(id)) break;
-        endedRuns.add(id);
-        const [oldest] = endedRuns;
-        if (endedRuns.size > REMEMBERED_ENDED_RUNS && oldest !== undefined) {
-          endedRuns.delete(oldest);
-        }
-        return enqueueThread(event.threadId, true);
+        return isFirstEnd(id, ended) ? enqueueThread(event.threadId, true) : Effect.void;
       }
     }
     return Effect.void;
