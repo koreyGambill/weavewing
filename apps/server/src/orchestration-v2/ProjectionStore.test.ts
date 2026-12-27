@@ -7789,6 +7789,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             if (before === null) break;
           }
           assert.deepEqual(found, usersRows.toReversed());
+          if (round === 0 && forkedFrom === null) {
+            const traced = traceSqlStatements();
+            yield* projectionStore
+              .getUserReplayRows(threadId, { exclude, limit: 3, before: null })
+              .pipe(Effect.withTracer(traced.tracer));
+            const query = traced.statements.find((statement) => statement.includes("UNION ALL"));
+            assert.isDefined(query);
+            const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${query}`,
+            ))
+              .map((step) => step.detail)
+              .join("\n");
+            // Declined requests are rare, so walking the thread for them reads all of it.
+            assert.include(plan, "turn_items_user_message_idx (thread_id=?)");
+            assert.include(plan, "turn_items_thread_type_idx (thread_id=? AND type=?)");
+            assert.notInclude(plan, "thread_ordinal_idx");
+          }
           for (const row of usersRows) {
             const reply = local
               .slice(0, local.indexOf(row))
