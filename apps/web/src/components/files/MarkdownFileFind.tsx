@@ -45,7 +45,7 @@ export function MarkdownFileFind(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the matches from the formatted DOM, again whenever its text or folds change
   useEffect(() => {
     let frame = 0;
-    const read = () => setMatches(collectFindRanges(container, query));
+    const read = () => setMatches(collectFindRanges(container, query, { collapseSpaces: true }));
     const observer = new MutationObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(read);
@@ -64,20 +64,30 @@ export function MarkdownFileFind(props: {
     };
   }, [container, query]);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- paints CSS Highlight ranges and scrolls to the selected one
+  // Stepping moves two marks, however many matches there are. This effect comes first, so that its
+  // cleanup hands the selected mark back before the one below clears them all.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- paints the selected CSS Highlight range and scrolls to it
   useEffect(() => {
-    if (active !== null && !revealFolded(active, container)) scrollToMatch(active);
+    if (active === null) return;
+    if (!revealFolded(active, container)) scrollToMatch(active);
+    marks?.delete(active);
+    activeMark?.add(active);
+    return () => {
+      activeMark?.delete(active);
+      marks?.add(active);
+    };
+  }, [active, container]);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- paints the CSS Highlight ranges of all matches
+  useEffect(() => {
     if (marks === null || activeMark === null) return;
     CSS.highlights.set("weave-file-find", marks);
     CSS.highlights.set("weave-file-find-active", activeMark);
-    for (const match of matches) (match === active ? activeMark : marks).add(match);
+    for (const match of matches) if (!activeMark.has(match)) marks.add(match);
     return () => {
-      for (const match of matches) {
-        marks.delete(match);
-        activeMark.delete(match);
-      }
+      for (const match of matches) marks.delete(match);
     };
-  }, [active, container, matches]);
+  }, [matches]);
 
   const step = (by: 1 | -1) =>
     setIndex(matches.length === 0 ? 0 : (activeIndex + by + matches.length) % matches.length);

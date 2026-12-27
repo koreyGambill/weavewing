@@ -15,8 +15,15 @@ interface ThreadFindRange {
   readonly range: Range;
 }
 
-/** Every match of `query` in the text `scope` shows, in reading order. */
-export function collectFindRanges(scope: Element, query: string): Range[] {
+/**
+ * Every match of `query` in the text `scope` shows, in reading order. `collapseSpaces` reads a run
+ * of spaces as the one the page shows; the chat's search counts them all, as its message text does.
+ */
+export function collectFindRanges(
+  scope: Element,
+  query: string,
+  { collapseSpaces = false } = {},
+): Range[] {
   if (query.length === 0) return [];
   const ranges: Range[] = [];
   let text = "";
@@ -56,7 +63,18 @@ export function collectFindRanges(scope: Element, query: string): Range[] {
       const value = node.nodeValue ?? "";
       const start = text.length;
       let offsets: number[] | null = null;
-      if (inPre || !value.includes("\r\n")) {
+      if (!inPre && collapseSpaces) {
+        offsets = [];
+        let afterSpace = text.endsWith(" ");
+        for (let index = 0; index < value.length; index++) {
+          const space = " \t\r\n".includes(value[index]!);
+          if (space && afterSpace) continue;
+          afterSpace = space;
+          offsets.push(index);
+          text += space ? " " : value[index];
+        }
+        offsets.push(value.length);
+      } else if (inPre || !value.includes("\r\n")) {
         text += inPre ? value : value.replace(/\n/g, " ");
       } else {
         offsets = [];
