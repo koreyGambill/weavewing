@@ -6,7 +6,7 @@ import {
   takeBackBlockedReason,
   type ThreadQueueWorkflowState,
 } from "@weave/client-runtime/state/thread-workflows";
-import type { ScopedThreadRef } from "@weave/contracts";
+import type { RunId, ScopedThreadRef } from "@weave/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
@@ -25,6 +25,7 @@ import {
 } from "../../state/use-composer-drafts";
 import {
   buildCancelQueuedRunCommand,
+  messagesHeldForUser,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -32,13 +33,8 @@ const NO_QUEUE = Atom.make<ThreadQueueWorkflowState | null>(null).pipe(
   Atom.withLabel("mobile-restart-hold:no-queue"),
 );
 
-const heldMessage = (workflow: ThreadQueueWorkflowState | null) =>
-  workflow?.queuedRuns.find(
-    ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
-  );
-
 const showsMessage = (workflow: ThreadQueueWorkflowState | null) =>
-  heldMessage(workflow) !== undefined;
+  messagesHeldForUser(workflow).length > 0;
 
 /**
  * Whether the notice stands in for the queue button: over an open keyboard there is no room for
@@ -68,6 +64,8 @@ export function RestartHoldNotice(props: {
   /** Set while something else holds the composer, such as an open question. */
   readonly composerBlockedReason: string | null;
   readonly keyboardVisible: boolean;
+  /** The message was sent or removed. Taken back, it goes on in this chat's composer. */
+  readonly onAnswered?: ((runId: RunId) => void) | undefined;
 }) {
   const { environmentId, threadId } = props.threadRef;
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(props.threadRef));
@@ -77,7 +75,7 @@ export function RestartHoldNotice(props: {
   const [busy, setBusy] = useState(false);
   const [textHeight, setTextHeight] = useState(0);
   const [shownHeight, setShownHeight] = useState(0);
-  const held = heldMessage(workflow);
+  const [held] = messagesHeldForUser(workflow);
   if (workflow == null || held === undefined) return null;
   const { run, text, attachments, context, message } = held;
   const blocked = takeBackBlockedReason(
@@ -98,6 +96,10 @@ export function RestartHoldNotice(props: {
     const result = await action().finally(() => setBusy(false));
     const failure = queuedMessageFailure(result);
     if (failure !== null) Dialog.alert(failureTitle, failure);
+    return result._tag === "Success";
+  };
+  const answer = async (...action: Parameters<typeof act>) => {
+    if (await act(...action)) props.onAnswered?.(run.id);
   };
   const remove = () =>
     cancel(buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }));
@@ -150,7 +152,7 @@ export function RestartHoldNotice(props: {
               size="compact"
               disabled={busy}
               onPress={() =>
-                void act("Message not sent", () =>
+                void answer("Message not sent", () =>
                   send({
                     environmentId,
                     input: {
@@ -174,7 +176,7 @@ export function RestartHoldNotice(props: {
                   message: "Everything shown here is removed. This cannot be undone.",
                   confirmText: "Remove",
                   destructive: true,
-                  onConfirm: () => void act("Message not removed", remove),
+                  onConfirm: () => void answer("Message not removed", remove),
                 })
               }
             />

@@ -1,4 +1,4 @@
-import { ThreadId, EnvironmentId, RuntimeRequestId } from "@weave/contracts";
+import { ThreadId, EnvironmentId, RunId, RuntimeRequestId } from "@weave/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Atom } from "effect/reactivity";
@@ -8,6 +8,7 @@ const harness = vi.hoisted(() => ({
   opened: [] as Array<unknown>,
   onTop: true,
   pending: null as unknown,
+  queue: null as unknown,
   navigation: { addListener: () => () => {}, isFocused: () => true },
 }));
 
@@ -17,7 +18,13 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
   harness.pending = Atom.make(null).pipe(Atom.keepAlive);
-  return { environmentThreadDetails: { pendingRequestsAtom: () => harness.pending } };
+  harness.queue = Atom.make(null).pipe(Atom.keepAlive);
+  return {
+    environmentThreadDetails: {
+      pendingRequestsAtom: () => harness.pending,
+      queueWorkflowAtom: () => harness.queue,
+    },
+  };
 });
 vi.mock("../../lib/appState", () => ({
   isAppActive: () => true,
@@ -147,6 +154,13 @@ it("gives the way back from an answered request once, and forgets it when the th
       approvals: approvals.map((requestId) => ({ requestId })),
       userInputs: userInputs.map((requestId) => ({ requestId })),
     });
+  const holding = (...runIds: ReadonlyArray<string>) =>
+    appAtomRegistry.set(harness.queue as Atom.Writable<unknown>, {
+      queuedRuns: runIds.map((id) => ({
+        run: { id, queueHeld: true, heldByRestart: "not-sent" },
+        message: { createdBy: "user" },
+      })),
+    });
   requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
   let leave = visit();
   // Another one that arrived with the answer on its way, or a second question, keeps the user here.
@@ -155,6 +169,9 @@ it("gives the way back from an answered request once, and forgets it when the th
   waiting([], ["answered", "second"]);
   expect(wayBack!(answered)).toBeNull();
   waiting(["answered"], []);
+  holding("held");
+  expect(wayBack!(answered)).toBeNull();
+  holding();
   expect(wayBack!(answered)).toBe("waiting-list");
   expect(wayBack!(answered)).toBeNull();
   leave();
@@ -165,4 +182,36 @@ it("gives the way back from an answered request once, and forgets it when the th
   leave = visit();
   expect(wayBack!(answered)).toBeNull();
   leave();
+});
+
+it("goes back once a held message is sent or removed, unless something else still waits", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let wayBack: ReturnType<typeof useRequestReturn> | undefined;
+  function Thread() {
+    wayBack = useRequestReturn(target);
+    return null;
+  }
+  const held = RunId.make("held");
+  const state = (approvals: ReadonlyArray<string>, runIds: ReadonlyArray<string>) => {
+    appAtomRegistry.set(harness.pending as Atom.Writable<unknown>, {
+      approvals: approvals.map((requestId) => ({ requestId })),
+      userInputs: [],
+    });
+    appAtomRegistry.set(harness.queue as Atom.Writable<unknown>, {
+      queuedRuns: runIds.map((id) => ({
+        run: { id, queueHeld: true, heldByRestart: "maybe-received" },
+        message: { createdBy: "user" },
+      })),
+    });
+  };
+  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  const root = createRoot(document.createElement("div"));
+  act(() => root.render(<Thread />));
+  state(["approval"], ["held"]);
+  expect(wayBack!(held)).toBeNull();
+  state([], ["held", "second"]);
+  expect(wayBack!(held)).toBeNull();
+  state([], ["held"]);
+  expect(wayBack!(held)).toBe("waiting-list");
+  act(() => root.unmount());
 });

@@ -425,6 +425,8 @@ export interface ThreadDetailScreenProps {
   ) => void;
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
+  /** A message that a restart held was sent or removed. */
+  readonly onAnswerHeldMessage?: (runId: RunId) => void;
   readonly showContent?: boolean;
 }
 
@@ -2302,6 +2304,7 @@ function ThreadDetailBody(
                     {restartHoldThreadRef === null ? null : (
                       <RestartHoldNotice
                         threadRef={restartHoldThreadRef}
+                        onAnswered={props.onAnswerHeldMessage}
                         keyboardVisible={isKeyboardVisible}
                         threadKey={selectedThreadKey}
                         composerBlockedReason={

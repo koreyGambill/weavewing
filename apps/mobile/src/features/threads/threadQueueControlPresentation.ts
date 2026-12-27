@@ -1,5 +1,9 @@
 import type { CancelQueuedRunInput } from "@weave/client-runtime/operations";
-import type { QueuedThreadRun } from "@weave/client-runtime/state/thread-workflows";
+import {
+  type QueuedThreadRun,
+  restartHoldText,
+  type ThreadQueueWorkflowState,
+} from "@weave/client-runtime/state/thread-workflows";
 import type { EnvironmentId, RunId, ThreadId, TurnOrigin } from "@weave/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -12,6 +16,12 @@ export function queuedWakeSenderLabel(origin: TurnOrigin | undefined): string | 
   const detail = origin.detail.trim();
   return detail === "" ? "Wake" : `Wake · ${detail}`;
 }
+
+/** The user's messages that a restart holds, which wait for the user. */
+export const messagesHeldForUser = (workflow: ThreadQueueWorkflowState | null) =>
+  (workflow?.queuedRuns ?? []).filter(
+    ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
+  );
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = "Remove queued message";
 

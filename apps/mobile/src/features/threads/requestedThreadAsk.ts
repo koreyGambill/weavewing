@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { RuntimeRequestId, ScopedThreadRef } from "@weave/contracts";
+import type { RunId, RuntimeRequestId, ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails } from "../../state/threads";
+import { messagesHeldForUser } from "./threadQueueControlPresentation";
 
 /** What a thread's screen is asked to open. */
 export type ThreadAskTarget =
@@ -53,7 +54,7 @@ export function useRequestReturn(thread: ScopedThreadRef | null) {
     },
     [threadKey],
   );
-  return (answeredId: RuntimeRequestId) => {
+  return (answeredId: RuntimeRequestId | RunId) => {
     const requested = appAtomRegistry.get(requestedAtom);
     if (thread === null || requested?.threadKey !== threadKey || requested.ask.kind !== "request")
       return null;
@@ -63,7 +64,10 @@ export function useRequestReturn(thread: ScopedThreadRef | null) {
       waiting === null ||
       [...waiting.approvals, ...waiting.userInputs].some(
         ({ requestId }) => requestId !== answeredId,
-      )
+      ) ||
+      messagesHeldForUser(
+        appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(thread)),
+      ).some(({ run }) => run.id !== answeredId)
     )
       return null;
     clearRequestedThreadAsk();

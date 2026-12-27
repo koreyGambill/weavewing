@@ -36,6 +36,7 @@ import {
   MessageId,
   ThreadId,
   type ProjectScript,
+  type RunId,
   type RuntimeRequestId,
 } from "@weave/contracts";
 import {
@@ -1291,7 +1292,7 @@ function ThreadRouteContent(
   };
   const leaveOnceAnswered = <Result extends { readonly _tag: string }>(
     result: Result | undefined,
-    answeredId: RuntimeRequestId | undefined,
+    answeredId: RuntimeRequestId | RunId | undefined,
   ) => {
     if (result?._tag === "Success" && answeredId !== undefined && navigation.isFocused())
       returnToWaiting(requestReturn(answeredId));
@@ -1526,6 +1527,7 @@ function ThreadRouteContent(
               requests.activePendingUserInput?.requestId,
             )
           }
+          onAnswerHeldMessage={(runId) => leaveOnceAnswered({ _tag: "Success" }, runId)}
           onDismissUserInput={async () =>
             leaveOnceAnswered(
               await requests.onDismissUserInput(),

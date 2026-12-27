@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
   workflow: null as unknown,
   draft: { text: "", attachments: [] as unknown[] },
   calls: [] as Array<ReadonlyArray<unknown>>,
+  answered: [] as string[],
   alerts: [] as unknown[],
   failure: undefined as string | undefined,
   refused: true,
@@ -117,6 +118,7 @@ const render = (threadKey = "held", keyboardVisible = false) =>
         threadKey={threadKey}
         composerBlockedReason={null}
         keyboardVisible={keyboardVisible}
+        onAnswered={(runId) => harness.answered.push(runId)}
       />,
     ),
   );
@@ -127,6 +129,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   harness.draft = { text: "", attachments: [] };
   harness.calls = [];
+  harness.answered = [];
   harness.alerts = [];
   harness.failure = undefined;
   harness.refused = true;
@@ -154,6 +157,20 @@ it("says why the message is held, and sends or takes it back", async () => {
     ["merge", "held", { text: "Fix the export", attachments: [] }],
     ["cancel", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
   ]);
+});
+
+it.each([
+  ["Send now", [], undefined, ["run:held"]],
+  ["Remove", [{ name: "picture.png" }], undefined, ["run:held"]],
+  // It goes on in this chat's composer.
+  ["Take back", [], undefined, []],
+  ["Send now", [], "This message was edited in the meantime.", []],
+])("%s with files %j and failure %j answers %j", async (label, files, failure, answered) => {
+  harness.workflow = held("not-sent", files);
+  harness.failure = failure;
+  await render();
+  await act(async () => button(label).click());
+  expect(harness.answered).toEqual(answered);
 });
 
 it("takes a message back to the thread it was pressed in, even when another one opens first", async () => {
