@@ -10,6 +10,7 @@ import { use, useId, useRef, useState, type ReactNode, type Ref, type RefObject 
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
+import type { AttentionCard } from "~/attentionCardInView";
 import { cn } from "~/lib/utils";
 import { formatFullTimestamp } from "~/timestampFormat";
 import { revealItemReference } from "../chat/questionReferenceReveal";
@@ -265,6 +266,7 @@ export function ThreadCardHeading({
  */
 export function ThreadCard({
   id,
+  attentionCard,
   label,
   waiting,
   heading,
@@ -275,6 +277,8 @@ export function ThreadCard({
   children,
 }: {
   readonly id: string | undefined;
+  /** Names the open item, so a notice about it can tell that the user sees it here. */
+  readonly attentionCard?: AttentionCard | undefined;
   readonly label: string;
   readonly waiting: boolean;
   readonly heading: ReactNode;
@@ -290,6 +294,7 @@ export function ThreadCard({
   return (
     <section
       id={id}
+      data-attention-card={attentionCard}
       ref={ref}
       aria-label={label}
       className={cn(

@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { workspacePreparationRetryRunIds } from "../../../../../packages/client-runtime/src/state/turnItemPresentation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -98,6 +99,9 @@ const setUp = Effect.gen(function* () {
       readonly worker?: boolean;
       /** Resolved once the first turn runs a tool, which it never ends. */
       readonly holdFirstTurn?: Deferred.Deferred<void>;
+      readonly wrapProjectionStore?: NonNullable<
+        Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+      >["wrapProjectionStore"];
     } = {},
   ) => {
     const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
@@ -133,6 +137,9 @@ const setUp = Effect.gen(function* () {
         {
           databaseLayer: database,
           runEffectWorker: options.worker === true,
+          ...(options.wrapProjectionStore === undefined
+            ? {}
+            : { wrapProjectionStore: options.wrapProjectionStore }),
           serverSettings: settings,
         },
       ),
@@ -720,6 +727,132 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* promote("seen", updatedAt(yield* read));
           assert.equal((yield* read).runs[1]?.steerWhenReadyRunId, active!.id);
         }).pipe(Effect.provide(server()));
+      }),
+    ),
+  );
+
+  live(
+    "offers Retry when a restart cut the workspace setup, and goes out once",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        const prepare = (type: "prepared-run.retry" | "prepared-run.release", id: string) =>
+          Effect.gen(function* () {
+            const run = (yield* read).runs[0]!;
+            return yield* dispatch({
+              type,
+              commandId: CommandId.make(`restart-resend:${id}`),
+              threadId,
+              runId: run.id,
+            });
+          });
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          yield* send("Later", { dispatchMode: { type: "queue_after_active" } });
+        }).pipe(Effect.provide(server()));
+
+        const cut = yield* start();
+        assert.deepEqual(
+          cut.runs.map((run) => [run.userMessageId, run.status, run.queueHeld ?? false]),
+          [
+            [MessageId.make("restart-resend:First"), "failed", false],
+            [MessageId.make("restart-resend:Later"), "queued", true],
+          ],
+        );
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cut.runs, cut.turnItems).has(cut.runs[0]!.id),
+        );
+        assert.deepEqual(yield* sent, []);
+
+        // A second restart cuts the retry as well.
+        yield* prepare("prepared-run.retry", "retry-1").pipe(Effect.provide(server()));
+        const cutAgain = yield* start();
+        assert.equal(cutAgain.runs[0]!.status, "failed");
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cutAgain.runs, cutAgain.turnItems).has(
+            cutAgain.runs[0]!.id,
+          ),
+        );
+        assert.deepEqual(yield* sent, []);
+
+        yield* Effect.gen(function* () {
+          yield* prepare("prepared-run.retry", "retry-2");
+          const refused = yield* Effect.exit(prepare("prepared-run.retry", "retry-3"));
+          assert.equal(refused._tag, "Failure");
+          yield* dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("restart-resend:worktree"),
+            threadId,
+            branch: "weave/0123abcd",
+            worktreePath: "/worktrees/restart-resend",
+            workspaceChange: "preparation",
+          });
+          yield* prepare("prepared-run.release", "release");
+          yield* settle;
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* start();
+        // The test provider cannot resume, so the later message arrives with a handoff before it.
+        assert.deepEqual(
+          (yield* sent).map((text) => text.split("\n").at(-1)),
+          ["First", "Later"],
+        );
+      }),
+    ),
+  );
+
+  live(
+    "waits for Retry when the shutdown is recorded while the finished setup lets it go",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, recover, sent } = yield* setUp;
+        const stopBeforeCommit = yield* Ref.make(false);
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          const run = (yield* read).runs[0]!;
+          yield* Ref.set(stopBeforeCommit, true);
+          const released = yield* Effect.exit(
+            dispatch({
+              type: "prepared-run.release",
+              commandId: CommandId.make("restart-resend:late-release"),
+              threadId,
+              runId: run.id,
+            }),
+          );
+          assert.isFalse(yield* Ref.get(stopBeforeCommit));
+          assert.equal(released._tag, "Failure");
+        }).pipe(
+          Effect.provide(
+            server({
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (...input) =>
+                  store.getThreadRecords(...input).pipe(
+                    Effect.tap(() =>
+                      Effect.gen(function* () {
+                        if (!(yield* Ref.getAndSet(stopBeforeCommit, false))) return;
+                        yield* recover("shutdown").pipe(Effect.provide(server()), Effect.orDie);
+                      }),
+                    ),
+                  ),
+              }),
+            }),
+          ),
+        );
+        const { runs, turnItems } = yield* start();
+        assert.isTrue(workspacePreparationRetryRunIds(runs, turnItems).has(runs[0]!.id));
+        assert.deepEqual(yield* sent, []);
       }),
     ),
   );
@@ -1432,6 +1565,38 @@ describe("a user's message that a restart kept from the agent", () => {
       ),
     );
   }
+
+  live(
+    "stays held when another held message before it is taken back",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* storeRunning({ promptAcknowledged: true });
+          const waits = { dispatchMode: { type: "queue_after_active" } } as const;
+          yield* send("Check it", { ...waits, createdBy: "system", creationSource: "server" });
+          yield* send("And the title?", waits);
+        }).pipe(Effect.provide(server()));
+        const settings = { continueThreadsAfterServerUpdate: false };
+        const [, check, own] = (yield* start(settings)).runs;
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("restart-resend:drop-check"),
+          threadId,
+          runId: check!.id,
+        }).pipe(Effect.provide(server()));
+        const after = yield* start(settings);
+        assert.deepEqual(yield* sent, []);
+        assert.equal(after.runs.find((run) => run.id === check!.id)?.status, "cancelled");
+        assert.deepEqual(
+          after.runs.find((run) => run.id === own!.id),
+          own,
+        );
+      }),
+    ),
+  );
 
   live(
     "never goes out once the user took it back",

@@ -4824,6 +4824,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commentId: CommentId,
     messageId: MessageId,
     outcome: Schema.Literals(["no-verdict", "failed", "waiting", "resumed"]),
+    /** A restart ended the turn: a follow-up that waited for it ends too, so nothing starts by itself. */
+    afterRestart: Schema.optional(Schema.Literal(true)),
   }),
   /** The check's verdict, recorded through `comment_answer`. */
   Schema.Struct({

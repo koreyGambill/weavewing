@@ -913,11 +913,56 @@ describe("worktree setup visibility", () => {
         runStatus: "running",
         latest,
         held,
+        runs: [],
       });
     expect(resolve(newest, base)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     const other = { ...base, threadId: ThreadId.make("another-thread") };
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
+  });
+
+  describe("when the setup's last update never arrived", () => {
+    const workspacePreparation = { type: "worktree" as const, baseRef: "main" };
+    const resolve = (
+      runs: Parameters<typeof resolveWorktreeSetupProgress>[0]["runs"],
+      held: WorktreeSetupSnapshot | null = base,
+    ) =>
+      resolveWorktreeSetupProgress({
+        threadId,
+        localPreparing: false,
+        runStatus: runs.at(-1)?.status,
+        latest: null,
+        held,
+        runs,
+      });
+    const nothing = { snapshot: null, isPreparingWorktree: false };
+
+    it.each(["failed", "cancelled", "interrupted"] as const)(
+      "stops showing it as running once its run is %s, and lets the user send again",
+      (status) => {
+        const run = { status, workspacePreparation };
+        expect(resolve([run])).toEqual(nothing);
+        expect(resolve([run, { status: "queued" }])).toEqual(nothing);
+        expect(resolve([run], null)).toEqual(nothing);
+      },
+    );
+
+    it("shows it again after Retry, and keeps a setup that ended with its own update", () => {
+      expect(resolve([{ status: "preparing", workspacePreparation }])).toEqual({
+        snapshot: base,
+        isPreparingWorktree: true,
+      });
+      const failed = { ...base, phase: "failed" as const, sequence: 2 };
+      expect(resolve([{ status: "failed", workspacePreparation }], failed).snapshot).toBe(failed);
+    });
+
+    it("keeps a setup script that still runs after its agent started and failed", () => {
+      const script = {
+        ...base,
+        stages: [stage("setup-script", "running"), stage("agent", "done")],
+      };
+      expect(resolve([{ status: "failed", workspacePreparation }], script).snapshot).toBe(script);
+    });
   });
 });
 
