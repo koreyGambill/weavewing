@@ -102,6 +102,52 @@ it("opens Send later with Alt+Shift+Enter in the chat being written in", async (
   await expect.element(menu).not.toBeInTheDocument();
 });
 
+it.each([
+  { opened: "its shortcut", closed: "Escape" },
+  { opened: "its shortcut", closed: "a click outside" },
+  { opened: "its shortcut", closed: "a preset" },
+  { opened: "its shortcut", closed: "a typed time" },
+  { opened: "its shortcut", closed: "a chosen date" },
+  { opened: "its shortcut", closed: "Escape in the date field" },
+  { opened: "Shift+click on Send", closed: "Escape" },
+] as const)(
+  "returns the keyboard to its own chat when Send later, opened with $opened, closes with $closed",
+  async ({ opened, closed }) => {
+    await using chats = await openTwoChats(`send-later-${opened}-${closed}`.replaceAll(/\W/g, "-"));
+    const menu = page.getByRole("menu", { name: "Send later" });
+    const dateField = page.getByLabelText("Send at", { exact: true });
+    for (const editor of [chats.second, chats.main]) {
+      await userEvent.click(editor);
+      await userEvent.keyboard("Ask again");
+      if (opened === "its shortcut")
+        await userEvent.keyboard("{Alt>}{Shift>}{Enter}{/Shift}{/Alt}");
+      else
+        editor
+          .closest("form")!
+          .querySelector('button[type="submit"]')!
+          .dispatchEvent(
+            new MouseEvent("click", { shiftKey: true, bubbles: true, cancelable: true }),
+          );
+      await expect.element(menu).toBeVisible();
+      if (closed === "a click outside")
+        await userEvent.click(document.documentElement, { position: { x: 700, y: 8 } });
+      else if (closed === "a preset") await userEvent.keyboard("{ArrowDown}{Enter}");
+      else if (closed === "a typed time") await userEvent.keyboard("45m{Enter}");
+      else if (closed === "Escape") await userEvent.keyboard("{Escape}");
+      else {
+        await userEvent.keyboard("{ArrowDown}{End}{Enter}");
+        await expect.element(dateField).toHaveFocus();
+        if (closed === "a chosen date") {
+          await userEvent.fill(dateField, "2099-01-01T09:00");
+          await userEvent.keyboard("{Enter}");
+        } else await userEvent.keyboard("{Escape}");
+      }
+      await expect.element(menu).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(editor);
+    }
+  },
+);
+
 it.each(["main", "second"] as const)(
   "stashes, picks a model and pastes in the %s chat with the keyboard, else in the active tile",
   async (name) => {

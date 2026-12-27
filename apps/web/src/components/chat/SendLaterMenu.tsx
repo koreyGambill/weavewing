@@ -37,6 +37,12 @@ export function SendLaterMenu(props: {
         align="end"
         className="w-64"
         aria-label="Send later"
+        // Without a trigger the keyboard would go to the first chat's message box.
+        finalFocus={() =>
+          props.anchor.current?.querySelector<HTMLElement>(
+            '[data-testid="composer-editor"][contenteditable="true"]',
+          )
+        }
       >
         {props.open ? (
           <SendLaterOptions
