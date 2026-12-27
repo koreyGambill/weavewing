@@ -267,8 +267,8 @@ also edit or remove it.
 
 When the current turn ends, waiting text messages for the same provider and model are sent
 together in the next turn, with your messages first. Each message keeps its sender and reply
-expectation. Attachments, provider commands, fresh sessions, and restart continuations take
-separate turns. Native background continuations that collect buffered provider output also run
+expectation. Attachments, provider commands, fresh sessions, restart continuations, and an
+automation's prompt take separate turns. Native background continuations that collect buffered provider output also run
 separately. Messages sent to an idle thread still start immediately.
 
 If Weavewing restarts right after you sent a message, before the agent got it, the message goes out
