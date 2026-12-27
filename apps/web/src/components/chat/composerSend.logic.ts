@@ -24,7 +24,8 @@ export function composerDraftContentChanged(
     before.pageAnswers !== after.pageAnswers ||
     before.goals !== after.goals ||
     before.trackedAnswer !== after.trackedAnswer ||
-    before.replyTo !== after.replyTo
+    before.replyTo !== after.replyTo ||
+    before.deletedSentAttachmentIds !== after.deletedSentAttachmentIds
   );
 }
 

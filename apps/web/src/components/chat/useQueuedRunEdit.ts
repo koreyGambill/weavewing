@@ -90,8 +90,6 @@ interface EditingQueuedRun {
   readonly originalText: string;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
-  /** The queued images whose last mark the user deleted; undo takes one out again. */
-  readonly deletedImageIds?: ReadonlySet<string>;
   /** Removing a server attachment changes the message even when the draft looks untouched. */
   readonly removedExistingAttachment?: true;
 }
@@ -127,8 +125,6 @@ interface QueuedRunEditContent {
   readonly replyTo?: ResponseContextRecord | null;
 }
 
-const NO_IMAGES: ReadonlySet<string> = new Set();
-
 type ImageContextRecord = Extract<ComposerContextRecord, { kind: "image"; attachmentId: string }>;
 
 /** The images a queued message was sent with that had a mark in its text. */
@@ -149,11 +145,15 @@ function imageIdsOfContexts(
 }
 
 /** What of the message's own attachments the edit still sends with this text. */
-const attachmentsToSend = (editing: EditingQueuedRun, text: string) =>
+const attachmentsToSend = (
+  editing: EditingQueuedRun,
+  text: string,
+  deletedIds: ReadonlyArray<string> | undefined,
+) =>
   queuedEditAttachments({
     attachments: editing.existingAttachments,
     markedIds: imageIdsOfContexts(editing, collectInlineContextIds(text)),
-    removedIds: editing.deletedImageIds ?? NO_IMAGES,
+    removedIds: new Set(deletedIds),
   }).sent;
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
@@ -303,6 +303,9 @@ export function useQueuedRunEdit(input: {
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
+  const deletedIds = useComposerDraftStore(
+    (store) => store.getComposerDraft(draftTarget)?.deletedSentAttachmentIds,
+  );
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
     .map((attachment) => ({ _tag: "attachment" as const, attachmentId: attachment.id }));
@@ -319,7 +322,7 @@ export function useQueuedRunEdit(input: {
           mark:
             markedImageRecords(editing).find((record) => record.attachmentId === attachment.id) ??
             null,
-          deleted: editing.deletedImageIds?.has(attachment.id) === true,
+          deleted: deletedIds?.includes(attachment.id) === true,
         }));
 
   const focusComposerSoon = () => {
@@ -348,6 +351,9 @@ export function useQueuedRunEdit(input: {
             context,
             trackedAsks: serverProjection?.thread.trackedAsks ?? [],
           });
+    const storedDeletions = useComposerDraftStore
+      .getState()
+      .getComposerDraft(target)?.deletedSentAttachmentIds;
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -358,6 +364,7 @@ export function useQueuedRunEdit(input: {
         originalText: text,
         existingAttachments: request.attachments,
         context,
+        ...(storedDeletions ? { removedExistingAttachment: true as const } : {}),
       },
       {
         runs: makeQueuedRunsAtom({
@@ -449,6 +456,8 @@ export function useQueuedRunEdit(input: {
         promptRef.current = nextPrompt;
         store.setPrompt(target, nextPrompt);
       }
+      const deleted = store.getComposerDraft(target)?.deletedSentAttachmentIds ?? [];
+      store.setDeletedSentAttachments(target, [...new Set([...deleted, attachmentId])]);
     }
     queuedRunEdits.update(editKey, (current) => ({
       ...current,
@@ -463,15 +472,17 @@ export function useQueuedRunEdit(input: {
     (removedContextIds: ReadonlyArray<string>, contextIds: ReadonlyArray<string>) => {
       const current = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
       if (!current) return;
+      const target = queuedRunEditDraftId(routeThreadRef, current.runId);
+      const store = useComposerDraftStore.getState();
       const marked = imageIdsOfContexts(current, contextIds);
-      const before = current.deletedImageIds ?? NO_IMAGES;
+      const before = store.getComposerDraft(target)?.deletedSentAttachmentIds ?? [];
       const deleted = new Set(
         [...before, ...imageIdsOfContexts(current, removedContextIds)].filter(
           (id) => !marked.has(id),
         ),
       );
-      if (deleted.size === before.size && [...deleted].every((id) => before.has(id))) return;
-      queuedRunEdits.update(editKey, (edit) => ({ ...edit, deletedImageIds: deleted }));
+      if (deleted.size === before.length && before.every((id) => deleted.has(id))) return;
+      store.setDeletedSentAttachments(target, [...deleted]);
     },
   );
 
@@ -523,7 +534,11 @@ export function useQueuedRunEdit(input: {
   ) => {
     if (editing === null || isSaving) return;
     const newAttachments = [...content.images, ...content.files];
-    const keptAttachments = attachmentsToSend(editing, content.prompt);
+    const keptAttachments = attachmentsToSend(
+      editing,
+      content.prompt,
+      useComposerDraftStore.getState().getComposerDraft(draftTarget)?.deletedSentAttachmentIds,
+    );
     if (keptAttachments.length + newAttachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       setThreadError(
         editing.threadId,

@@ -538,6 +538,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   trackedAnswer: Schema.optionalKey(TrackedAnswerDraft),
   artifactAnswers: Schema.optionalKey(Schema.Array(ArtifactAnswerContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
+  deletedSentAttachmentIds: Schema.optionalKey(Schema.Array(Schema.String)),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
@@ -680,6 +681,11 @@ export interface ComposerThreadDraftState {
   artifactAnswers: ArtifactAnswerContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
+  /**
+   * In a queued message's edit: the attachments it was sent with that the user deleted. Kept with
+   * the text, because the message on the server still has them after a reload.
+   */
+  deletedSentAttachmentIds?: ReadonlyArray<string> | undefined;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
@@ -963,6 +969,7 @@ interface ComposerDraftStoreState {
   ) => void;
   removePreviewAnnotation: (threadRef: ComposerThreadTarget, annotationId: string) => void;
   setReplyTo: (threadRef: ComposerThreadTarget, response: ResponseContextRecord | null) => void;
+  setDeletedSentAttachments: (threadRef: ComposerThreadTarget, ids: ReadonlyArray<string>) => void;
   addReviewComment: (
     threadRef: ComposerThreadTarget,
     comment: ReviewCommentContext,
@@ -1200,6 +1207,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     trackedAnswer: undefined,
     artifactAnswers: [],
     replyTo: null,
+    deletedSentAttachmentIds: undefined,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
     runtimeMode: null,
@@ -1320,6 +1328,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.trackedAnswer === undefined &&
     draft.artifactAnswers.length === 0 &&
     draft.replyTo === null &&
+    !draft.deletedSentAttachmentIds?.length &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.contextCarry === undefined &&
@@ -2661,6 +2670,9 @@ function normalizePersistedDraftsByThreadId(
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
     const replyTo = isResponseContextRecord(draftCandidate.replyTo) ? draftCandidate.replyTo : null;
+    const deletedSentAttachmentIds = Array.isArray(draftCandidate.deletedSentAttachmentIds)
+      ? draftCandidate.deletedSentAttachmentIds.filter((id) => typeof id === "string")
+      : [];
     const legacyElements =
       "elementContexts" in draftValue && Array.isArray(draftValue.elementContexts)
         ? draftValue.elementContexts
@@ -2783,6 +2795,7 @@ function normalizePersistedDraftsByThreadId(
         : {}),
       ...(artifactAnswers.length > 0 ? { artifactAnswers } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
+      ...(deletedSentAttachmentIds.length > 0 ? { deletedSentAttachmentIds } : {}),
       ...(hasModelData
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
@@ -2986,6 +2999,9 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
+        : {}),
+      ...(draft.deletedSentAttachmentIds?.length
+        ? { deletedSentAttachmentIds: [...draft.deletedSentAttachmentIds] }
         : {}),
       ...(hasModelData
         ? {
@@ -3280,6 +3296,7 @@ function toHydratedThreadDraft(
     trackedAnswer: persistedDraft.trackedAnswer,
     artifactAnswers: persistedDraft.artifactAnswers?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    deletedSentAttachmentIds: persistedDraft.deletedSentAttachmentIds,
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
@@ -4712,6 +4729,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        setDeletedSentAttachments: (threadRef, ids) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => ({
+            draftsByThreadKey: {
+              ...state.draftsByThreadKey,
+              [threadKey]: {
+                ...(state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft()),
+                deletedSentAttachmentIds: ids.length > 0 ? ids : undefined,
+              },
+            },
+          }));
+        },
         removePreviewAnnotation: (threadRef, annotationId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey || !annotationId) return;
@@ -5267,7 +5297,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   null)
                 : to.environmentId;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(source) },
+              {
+                ...destination,
+                ...composerDraftContent(source),
+                deletedSentAttachmentIds: undefined,
+              },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.

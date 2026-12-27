@@ -417,6 +417,8 @@ An image you attach while there is text gets a chip at your cursor, so it sits b
 belongs to. On web and desktop, point at the chip to see the image larger; click or tap it to open it.
 An image without a chip shows as a thumbnail above the text. Deleting the last chip of an image or file
 removes it from the message, and undo brings both back. Cut and paste a chip to move it.
+The mobile app shows every image as a thumbnail as well, whether or not it has a chip; there,
+deleting the chip leaves the image in the message.
 
 Copy text that holds chips and paste it into another draft, in the same thread or another one,
 and the chips come along with what they point to. Images and files are fetched again from the

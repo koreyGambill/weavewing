@@ -165,7 +165,8 @@ last chip removes the image, and undo restores both. Only an edit by the user do
 the text referred to the image just before: an image whose chip is missing for any other reason, as in
 old drafts or replaced text, goes to the shelf and is never dropped. The images a queued message was
 sent with follow the same rule while it is edited (`queuedEditAttachments`), with their own row as the
-shelf.
+shelf. The mobile app does not do this yet: its shelf shows every image, and deleting a chip leaves
+the image.
 
 In the transcript an image chip opens the gallery preview, a video chip opens the media preview,
 and another file chip opens or downloads the file. The gallery still shows every image; file rows
