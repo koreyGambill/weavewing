@@ -55,7 +55,7 @@ type Step =
   /** Messages the user typed, one row each. */
   | { readonly kind: "typed"; readonly text: string; readonly rows: number }
   /** A reply of the thread's first run that arrives only now. */
-  | { readonly kind: "late reply"; readonly text: string }
+  | { readonly kind: "late reply"; readonly text: string; readonly afterCompaction?: true }
   | { readonly kind: "rewound" }
   /** Whether the query for the replay can run. */
   | { readonly kind: "readable"; readonly readable: boolean }
@@ -287,7 +287,14 @@ const runSequence = (
                     step.kind === "typed"
                       ? { ...prompt, ...row, ...startedBy(undefined), text: step.text }
                       : step.kind === "late reply"
-                        ? { ...reply, ...row, text: step.text }
+                        ? {
+                            ...reply,
+                            ...row,
+                            text: step.text,
+                            ...(step.afterCompaction
+                              ? { completedAt: DateTime.add(occurredAt, { days: 1 }) }
+                              : {}),
+                          }
                         : index % 2 === 0
                           ? {
                               ...prompt,
@@ -918,5 +925,29 @@ it.effect.each([
     const replay = turns[1]!;
     assert.lengthOf(replay.match(/Recent words\./g) ?? [], testCase.recent);
     assert.equal(replay.includes("turn-1 Move Tickets"), testCase.addsOlder);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "blank", replies: [{ text: "\u00a0" }, { text: "\u00a0" }] },
+  { name: "unfinished", replies: [{ text: "Still working.", afterCompaction: true as const }] },
+])("keeps the question of a short answer when the reply before it is $name", ({ name, replies }) =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        ...replies.map((reply) => ({ kind: "late reply" as const, ...reply })),
+        YES,
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("Continue."),
+      ],
+      `past-${name}`,
+      { userFirst: true },
+    );
+    assert.include(turns[2]!, "turn-2 yes");
+    assert.include(turns[2]!, REPLIES[1]);
+    assert.notInclude(turns[2]!, "Still working.");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

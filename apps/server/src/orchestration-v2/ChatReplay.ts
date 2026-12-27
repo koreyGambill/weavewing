@@ -116,10 +116,21 @@ export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* 
     page.hasEarlier && firstFromUser >= 0 && (firstReply < 0 || firstFromUser < firstReply)
       ? [rows[firstFromUser]!]
       : [];
-  const answers = [...older, ...cutOff].map(({ item }) => item.id);
-  const replies =
-    answers.length === 0 ? [] : yield* store.getRepliesBefore(thread.id, answers, exclude);
-  const ahead = [...older, ...replies.filter(({ item }) => !inPage.has(item.id))].toSorted(
+  const replies = new Map<TurnItemId, (typeof rows)[number]>();
+  for (let after = [...older, ...cutOff]; after.length > 0;) {
+    const found = yield* store.getRepliesBefore(
+      thread.id,
+      after.map(({ item }) => item.id),
+      exclude,
+    );
+    for (const row of found) if (saidBy("assistant")(row)) replies.set(row.item.id, row);
+    // A reply that is never replayed is no question either, so look before it.
+    after = found.filter(({ item }) => !replies.has(item.id));
+  }
+  const ahead = [
+    ...older,
+    ...[...replies.values()].filter(({ item }) => !inPage.has(item.id)),
+  ].toSorted(
     (left, right) =>
       left.item.ordinal - right.item.ordinal || (left.item.id < right.item.id ? -1 : 1),
   );

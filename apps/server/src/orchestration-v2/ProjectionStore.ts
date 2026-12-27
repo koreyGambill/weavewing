@@ -673,7 +673,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** The last finished reply ahead of each of the items, oldest first. */
+  /** The last finished reply ahead of each of the items, oldest first. The caller judges its text. */
   readonly getRepliesBefore: (
     threadId: ThreadId,
     itemIds: ReadonlyArray<TurnItemId>,
@@ -9684,11 +9684,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND item.ordinal <= later.ordinal
                 AND (item.ordinal < later.ordinal OR item.turn_item_id < later.turn_item_id)
                 AND ${notExcluded(exclude)}
-                AND json_extract(item.payload_json, '$.streaming') IS NOT 1
-                AND json_extract(item.payload_json, '$.textOmitted') IS NOT 1
                 AND COALESCE(json_extract(item.payload_json, '$.phase'), '')
                   NOT IN ('commentary', 'partial_answer')
-                AND trim(json_extract(item.payload_json, '$.text'), char(9, 10, 13, 32)) != ''
               ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1)
             FROM orchestration_v2_projection_turn_items AS later
             WHERE later.turn_item_id IN (SELECT value FROM json_each(${encodeIdList(itemIds)})))`,
