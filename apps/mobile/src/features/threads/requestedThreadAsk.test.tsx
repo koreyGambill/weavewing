@@ -161,7 +161,7 @@ it("gives the way back from an answered request once, and forgets it when the th
         message: { createdBy: "user" },
       })),
     });
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   let leave = visit();
   // Another one that arrived with the answer on its way, or a second question, keeps the user here.
   waiting(["answered", "arrived"], []);
@@ -172,11 +172,11 @@ it("gives the way back from an answered request once, and forgets it when the th
   holding("held");
   expect(wayBack!(answered)).toBeNull();
   holding();
-  expect(wayBack!(answered)).toBe("waiting-list");
+  expect(wayBack!(answered)).toBe("screen");
   expect(wayBack!(answered)).toBeNull();
   leave();
 
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   leave = visit();
   leave();
   leave = visit();
@@ -204,7 +204,7 @@ it("goes back once a held message is sent or removed, unless something else stil
       })),
     });
   };
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Thread />));
   state(["approval"], ["held"]);
@@ -212,6 +212,6 @@ it("goes back once a held message is sent or removed, unless something else stil
   state([], ["held", "second"]);
   expect(wayBack!(held)).toBeNull();
   state([], ["held"]);
-  expect(wayBack!(held)).toBe("waiting-list");
+  expect(wayBack!(held)).toBe("screen");
   act(() => root.unmount());
 });
