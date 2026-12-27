@@ -39,6 +39,10 @@ export interface PoolSlot<S> {
   session: S | null;
   busy: boolean;
   lastUsedAt: number;
+  /** A warm-up still runs in it, for whatever its owner asks next. */
+  warming?: boolean;
+  /** The owner that gets this place once its session has retired. */
+  nextOwner?: ThreadId;
 }
 
 /**
@@ -69,6 +73,15 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
       Effect.ensuring(lock.withPermits(1)(remove(slot)).pipe(Effect.andThen(signalFreed))),
     );
 
+  const startSession = (slot: PoolSlot<S>) =>
+    input.create(slot.ownerThreadId).pipe(
+      Effect.map((session) => {
+        slot.session = session;
+        return slot;
+      }),
+      Effect.onError(() => remove(slot).pipe(Effect.andThen(signalFreed))),
+    );
+
   type Plan =
     | { readonly kind: "use"; readonly slot: PoolSlot<S> }
     | { readonly kind: "start"; readonly slot: PoolSlot<S> }
@@ -78,13 +91,20 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
 
   /**
    * Takes an idle session of the owner, or reserves a slot and starts one; at the pool's size,
-   * the least recently used idle session of another owner makes room. With `unlessPresent`, an
-   * owner that already has any slot gets null instead, which keeps concurrent warm-ups to one.
+   * the least recently used idle session of another owner makes room, one at a time per owner. With
+   * `unlessPresent`, an owner that already has any slot gets null instead, which keeps concurrent warm-ups to one.
    */
   const acquire = Effect.fn("CommentAnswerPool.acquire")(function* (
     ownerThreadId: ThreadId,
     options: { readonly unlessPresent?: boolean } = {},
   ) {
+    const newSlot = (now: number): PoolSlot<S> => ({
+      ownerThreadId,
+      session: null,
+      busy: true,
+      lastUsedAt: now,
+      warming: options.unlessPresent === true,
+    });
     const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(input.waitTimeout);
     for (;;) {
       const waitFor = yield* Ref.get(freed);
@@ -94,12 +114,18 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
         Effect.gen(function* (): Effect.fn.Return<Plan> {
           const all = yield* Ref.get(slots);
           const own = all.filter((slot) => slot.ownerThreadId === ownerThreadId);
-          if (options.unlessPresent === true && own.length > 0) return { kind: "skip" };
+          const promised = all.some((slot) => slot.nextOwner === ownerThreadId);
+          if (options.unlessPresent === true && (own.length > 0 || promised))
+            return { kind: "skip" };
           const idle = own.find((slot) => slot.session !== null && !slot.busy);
           if (idle !== undefined) {
             idle.busy = true;
             return { kind: "use", slot: idle };
           }
+          // A session on its way to this owner serves this request too, unless it takes too long.
+          const coming = own.some((slot) => slot.session === null || slot.warming === true);
+          if (now < deadline && (promised || (all.length >= size && coming)))
+            return { kind: "wait" };
           if (all.length >= size) {
             const evict = all
               .filter((slot) => slot.session !== null && !slot.busy)
@@ -107,9 +133,10 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
             if (evict === undefined) return { kind: "wait" };
             // It stays listed, so it still counts and its owner still has it, until it retires.
             evict.busy = true;
+            evict.nextOwner = ownerThreadId;
             return { kind: "evict", slot: evict };
           }
-          const slot: PoolSlot<S> = { ownerThreadId, session: null, busy: true, lastUsedAt: now };
+          const slot = newSlot(now);
           yield* Ref.set(slots, [...all, slot]);
           return { kind: "start", slot };
         }),
@@ -120,16 +147,24 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
         case "use":
           return plan.slot;
         case "evict": {
-          if (plan.slot.session !== null) yield* retireSlot(plan.slot);
-          break;
+          // The place passes on directly, so nobody else takes it and no second session has to go.
+          const slot = newSlot(now);
+          return yield* (
+            plan.slot.session === null ? Effect.void : input.retire(plan.slot.session)
+          ).pipe(
+            Effect.andThen(
+              lock.withPermits(1)(
+                Ref.update(slots, (all) =>
+                  all.map((candidate) => (candidate === plan.slot ? slot : candidate)),
+                ),
+              ),
+            ),
+            Effect.andThen(startSession(slot)),
+            Effect.onError(() => remove(plan.slot).pipe(Effect.andThen(signalFreed))),
+          );
         }
-        case "start": {
-          const session = yield* input
-            .create(ownerThreadId)
-            .pipe(Effect.onError(() => remove(plan.slot).pipe(Effect.andThen(signalFreed))));
-          plan.slot.session = session;
-          return plan.slot;
-        }
+        case "start":
+          return yield* startSession(plan.slot);
         case "wait": {
           const left = deadline - (yield* Clock.currentTimeMillis);
           if (left <= 0) return yield* new CommentAnswerPoolBusyError();
@@ -154,6 +189,7 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
     const retire = yield* lock.withPermits(1)(
       Effect.gen(function* () {
         slot.lastUsedAt = now;
+        slot.warming = false;
         // A pool whose size setting shrank gives up sessions as they come free.
         if (options.retire || (yield* Ref.get(slots)).length > size) return true;
         slot.busy = false;

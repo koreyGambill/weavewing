@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { workspacePreparationRetryRunIds } from "../../../../../packages/client-runtime/src/state/turnItemPresentation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
@@ -98,6 +99,9 @@ const setUp = Effect.gen(function* () {
       readonly worker?: boolean;
       /** Resolved once the first turn runs a tool, which it never ends. */
       readonly holdFirstTurn?: Deferred.Deferred<void>;
+      readonly wrapProjectionStore?: NonNullable<
+        Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+      >["wrapProjectionStore"];
     } = {},
   ) => {
     const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
@@ -133,6 +137,9 @@ const setUp = Effect.gen(function* () {
         {
           databaseLayer: database,
           runEffectWorker: options.worker === true,
+          ...(options.wrapProjectionStore === undefined
+            ? {}
+            : { wrapProjectionStore: options.wrapProjectionStore }),
           serverSettings: settings,
         },
       ),
@@ -720,6 +727,271 @@ describe("a user's message that a restart kept from the agent", () => {
           yield* promote("seen", updatedAt(yield* read));
           assert.equal((yield* read).runs[1]?.steerWhenReadyRunId, active!.id);
         }).pipe(Effect.provide(server()));
+      }),
+    ),
+  );
+
+  for (const cut of ["before the prompt went out", "before the agent read it"] as const)
+    live(
+      `brings the chat replay after a compaction again when a restart cut the turn ${cut}`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          const settings: Settings = {
+            continueThreadsAfterServerUpdate: true,
+            chatReplayTokens: 5_000,
+          };
+          yield* Effect.gen(function* () {
+            yield* create;
+            yield* send("First");
+            yield* settle;
+            const { runs } = yield* read;
+            const run = runs[0]!;
+            const now = yield* DateTime.now;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("restart-resend:compaction"),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId!,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("restart-resend:compaction"),
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1_000,
+                    status: "completed",
+                    title: null,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    type: "compaction",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                  },
+                },
+              ],
+            });
+          }).pipe(Effect.provide(server({ worker: true, settings })));
+          yield* Effect.gen(function* () {
+            yield* send("Second");
+            yield* cut === "before the agent read it" ? storeRunning({ ordinal: 2 }) : claimStart;
+          }).pipe(Effect.provide(server({ settings })));
+
+          const { runs } = yield* start(settings);
+          yield* Effect.gen(function* () {
+            if (cut === "before the agent read it") {
+              assert.equal(runs[1]!.heldByRestart, "maybe-received");
+              assert.lengthOf(yield* sent, 1);
+              yield* dispatch({
+                type: "queued-run.start",
+                commandId: CommandId.make("restart-resend:send-now-replay"),
+                threadId,
+                runId: runs[1]!.id,
+              });
+              yield* settle;
+            }
+            yield* send("Third");
+            yield* settle;
+          }).pipe(Effect.provide(server({ worker: true, settings })));
+          const prompts = yield* sent;
+          assert.deepEqual(
+            prompts.map((text) => [text.split("\n").at(-1), text.includes("<weave_chat_replay>")]),
+            [
+              ["First", false],
+              ["Second", true],
+              ["Third", false],
+            ],
+          );
+        }),
+      ),
+    );
+
+  live(
+    "leaves the cut turn its reported use once, and starts a turn of its own on Send now",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({
+            nativeTurnRef: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              nativeId: "restart-resend:cut",
+              strength: "strong",
+            },
+            tokenUsage: {
+              usedTokens: 1_030,
+              inputTokens: 1_000,
+              cachedInputTokens: 200,
+              outputTokens: 30,
+              updatedAt: "2026-12-27T00:00:00.000Z",
+            },
+          });
+        }).pipe(Effect.provide(server()));
+        const totals = (projection: Effect.Success<typeof read>) =>
+          projection.providerTurns.map(({ status, turnTokenUsage: usage }) => [
+            status,
+            usage?.usageStatus,
+            usage?.inputTokens,
+            usage?.outputTokens,
+          ]);
+        const cut = ["cancelled", "partial", 1_000, 30] as const;
+
+        const held = yield* start();
+        assert.equal(held.runs[0]!.heldByRestart, "maybe-received");
+        assert.deepEqual(totals(held), [[...cut]]);
+        assert.deepEqual(totals(yield* start()), [[...cut]]);
+
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-now-after-use"),
+            threadId,
+            runId: held.runs[0]!.id,
+          });
+          yield* settle;
+          const after = yield* read;
+          assert.equal(after.runs[0]!.status, "completed");
+          assert.equal(after.providerTurns.length, 2);
+          assert.deepEqual(totals(after)[0], [...cut]);
+        }).pipe(Effect.provide(server({ worker: true })));
+        assert.deepEqual(yield* sent, ["First"]);
+      }),
+    ),
+  );
+
+  live(
+    "offers Retry when a restart cut the workspace setup, and goes out once",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        const prepare = (type: "prepared-run.retry" | "prepared-run.release", id: string) =>
+          Effect.gen(function* () {
+            const run = (yield* read).runs[0]!;
+            return yield* dispatch({
+              type,
+              commandId: CommandId.make(`restart-resend:${id}`),
+              threadId,
+              runId: run.id,
+            });
+          });
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          yield* send("Later", { dispatchMode: { type: "queue_after_active" } });
+        }).pipe(Effect.provide(server()));
+
+        const cut = yield* start();
+        assert.deepEqual(
+          cut.runs.map((run) => [run.userMessageId, run.status, run.queueHeld ?? false]),
+          [
+            [MessageId.make("restart-resend:First"), "failed", false],
+            [MessageId.make("restart-resend:Later"), "queued", true],
+          ],
+        );
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cut.runs, cut.turnItems).has(cut.runs[0]!.id),
+        );
+        // No agent ever ran, so there is no turn that could get totals.
+        assert.deepEqual(cut.providerTurns, []);
+        assert.deepEqual(yield* sent, []);
+
+        // A second restart cuts the retry as well.
+        yield* prepare("prepared-run.retry", "retry-1").pipe(Effect.provide(server()));
+        const cutAgain = yield* start();
+        assert.equal(cutAgain.runs[0]!.status, "failed");
+        assert.isTrue(
+          workspacePreparationRetryRunIds(cutAgain.runs, cutAgain.turnItems).has(
+            cutAgain.runs[0]!.id,
+          ),
+        );
+        assert.deepEqual(yield* sent, []);
+
+        yield* Effect.gen(function* () {
+          yield* prepare("prepared-run.retry", "retry-2");
+          const refused = yield* Effect.exit(prepare("prepared-run.retry", "retry-3"));
+          assert.equal(refused._tag, "Failure");
+          yield* dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("restart-resend:worktree"),
+            threadId,
+            branch: "weave/0123abcd",
+            worktreePath: "/worktrees/restart-resend",
+            workspaceChange: "preparation",
+          });
+          yield* prepare("prepared-run.release", "release");
+          yield* settle;
+        }).pipe(Effect.provide(server({ worker: true })));
+        yield* start();
+        // The test provider cannot resume, so the later message arrives with a handoff before it.
+        assert.deepEqual(
+          (yield* sent).map((text) => text.split("\n").at(-1)),
+          ["First", "Later"],
+        );
+      }),
+    ),
+  );
+
+  live(
+    "waits for Retry when the shutdown is recorded while the finished setup lets it go",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, recover, sent } = yield* setUp;
+        const stopBeforeCommit = yield* Ref.make(false);
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          const run = (yield* read).runs[0]!;
+          yield* Ref.set(stopBeforeCommit, true);
+          const released = yield* Effect.exit(
+            dispatch({
+              type: "prepared-run.release",
+              commandId: CommandId.make("restart-resend:late-release"),
+              threadId,
+              runId: run.id,
+            }),
+          );
+          assert.isFalse(yield* Ref.get(stopBeforeCommit));
+          assert.equal(released._tag, "Failure");
+        }).pipe(
+          Effect.provide(
+            server({
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (...input) =>
+                  store.getThreadRecords(...input).pipe(
+                    Effect.tap(() =>
+                      Effect.gen(function* () {
+                        if (!(yield* Ref.getAndSet(stopBeforeCommit, false))) return;
+                        yield* recover("shutdown").pipe(Effect.provide(server()), Effect.orDie);
+                      }),
+                    ),
+                  ),
+              }),
+            }),
+          ),
+        );
+        const { runs, turnItems } = yield* start();
+        assert.isTrue(workspacePreparationRetryRunIds(runs, turnItems).has(runs[0]!.id));
+        assert.deepEqual(yield* sent, []);
       }),
     ),
   );
@@ -1432,6 +1704,38 @@ describe("a user's message that a restart kept from the agent", () => {
       ),
     );
   }
+
+  live(
+    "stays held when another held message before it is taken back",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* storeRunning({ promptAcknowledged: true });
+          const waits = { dispatchMode: { type: "queue_after_active" } } as const;
+          yield* send("Check it", { ...waits, createdBy: "system", creationSource: "server" });
+          yield* send("And the title?", waits);
+        }).pipe(Effect.provide(server()));
+        const settings = { continueThreadsAfterServerUpdate: false };
+        const [, check, own] = (yield* start(settings)).runs;
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("restart-resend:drop-check"),
+          threadId,
+          runId: check!.id,
+        }).pipe(Effect.provide(server()));
+        const after = yield* start(settings);
+        assert.deepEqual(yield* sent, []);
+        assert.equal(after.runs.find((run) => run.id === check!.id)?.status, "cancelled");
+        assert.deepEqual(
+          after.runs.find((run) => run.id === own!.id),
+          own,
+        );
+      }),
+    ),
+  );
 
   live(
     "never goes out once the user took it back",

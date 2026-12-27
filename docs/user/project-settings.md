@@ -235,7 +235,9 @@ reasoning, internal and agent-sent messages, fresh-session scheduled runs, repli
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a
 fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from.
 
-Replay starts with your two most recent eligible messages, newest first. **Chat replay priority**
+Replay reads the newest 300 messages of the thread. It also finds your own newest 20 however far back
+they lie, so messages between agents cannot push them out. It starts with your two most recent
+eligible messages, newest first. **Chat replay priority**
 then favors either the newest stretch of chat or your older messages over agent replies.
 If one of your messages is too long to fit, replay keeps its beginning and end and says how much is
 missing between them. It does the same for a long question that a short answer of yours depends on.

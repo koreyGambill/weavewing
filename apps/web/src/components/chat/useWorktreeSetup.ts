@@ -98,6 +98,7 @@ export function useWorktreeSetup(input: {
     runStatus: activityRun?.status,
     latest: latestSnapshot,
     held: heldSnapshot,
+    runs: serverProjection?.runs ?? [],
   });
   const worktreeSetup = resolveVisibleWorktreeSetup({
     live: liveSnapshot,

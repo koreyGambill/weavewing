@@ -30,6 +30,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { forkParked } from "../serverActivation.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { readOwnTurnUsage, storedUsage } from "../usage/sessionUsage.ts";
+import { reportedRequest, type RequestUsage, updatesRequest } from "../usage/turnRequests.ts";
 import type { PricedRecord } from "../usage/usagePricing.ts";
 import * as RunHistory from "./RunHistory.ts";
 
@@ -316,14 +317,6 @@ type ProviderTurnEvent = Extract<
   { readonly type: "provider-turn.updated" }
 >;
 
-interface RequestUsage {
-  /** Set from the start of a Claude request, so its later updates carry the same one. */
-  readonly startedBy: string | undefined;
-  readonly input: number;
-  readonly cached: number;
-  readonly output: number;
-}
-
 /**
  * One provider turn's spend. Mid-turn each update carries only the latest request's usage, so the
  * turn keeps one entry per request; the ledger's figures replace them when the turn ends.
@@ -360,17 +353,6 @@ const ledgerSpend = (usage: TurnTokenUsage, model: string) => {
   };
 };
 
-/**
- * Whether a report updates the turn's last request. Codex reports each request once, though at
- * times twice with equal figures; the others report again as the output grows.
- */
-const updatesRequest = (last: RequestUsage, next: RequestUsage, driver: string | undefined) => {
-  if (last.input !== next.input) return false;
-  if (last.startedBy !== undefined && next.startedBy !== undefined)
-    return last.startedBy === next.startedBy;
-  return driver !== "codex" || (last.cached === next.cached && last.output === next.output);
-};
-
 const nextTurnSpend = (
   previous: TurnSpend | undefined,
   turn: Pick<
@@ -388,15 +370,8 @@ const nextTurnSpend = (
   }
   // The ledger is the turn's last word; a snapshot that arrives behind it adds nothing.
   if (previous !== undefined && previous.final !== null) return previous;
-  const snapshot = turn.tokenUsage;
-  // A context-size update without per-request counts is not a request.
-  if (snapshot?.inputTokens === undefined) return previous ?? { model, requests, final: null };
-  const request: RequestUsage = {
-    input: snapshot.inputTokens,
-    cached: snapshot.cachedInputTokens ?? 0,
-    output: snapshot.outputTokens ?? 0,
-    startedBy: snapshot.promptCacheExpiresAt,
-  };
+  const request = reportedRequest(turn.tokenUsage);
+  if (request === null) return previous ?? { model, requests, final: null };
   const last = requests.at(-1);
   return {
     model,

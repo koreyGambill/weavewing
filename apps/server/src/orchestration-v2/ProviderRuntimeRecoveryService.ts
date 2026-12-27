@@ -7,6 +7,7 @@ import {
 import {
   CommandId,
   isProviderNativeSubagentThread,
+  type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -33,11 +34,13 @@ import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { cutOffTurnUsage } from "../usage/turnRequests.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
+import { failedPreparationEvents, findRunPreparation } from "./failedPreparation.ts";
 import { holdLostSteers } from "./lostSteers.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -121,6 +124,24 @@ const continuesRun = (run: OrchestrationV2Run) =>
   run.restartContinuationOfRunId !== undefined ||
   run.manualContinuationOfRunId !== undefined ||
   run.usageLimitContinuationOfRunId !== undefined;
+
+/** Gives a turn that recovery cancels the totals it never got, a native subagent's included. */
+function withCutOffUsage(
+  event: OrchestrationV2DomainEvent,
+  { runs, subagents, earlierRequests }: ProjectionStore.ProjectionRuntimeRecoveryState,
+): OrchestrationV2DomainEvent {
+  if (event.type !== "provider-turn.updated" || event.payload.turnTokenUsage !== undefined)
+    return event;
+  const turnTokenUsage = cutOffTurnUsage(event.payload, earlierRequests?.get(event.payload.id), {
+    model: event.payload.model ?? runs.find((run) => run.id === event.runId)?.modelSelection?.model,
+    hasSubagents: (subagents ?? []).some(
+      (subagent) => subagent.runId === event.runId && subagent.origin === "provider_native",
+    ),
+  });
+  return turnTokenUsage === undefined
+    ? event
+    : { ...event, payload: { ...event.payload, turnTokenUsage } };
+}
 
 function isBackgroundCapableTurnItemType(type: string): boolean {
   return type === "command_execution" || type === "dynamic_tool" || type === "subagent";
@@ -1000,7 +1021,50 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      const preparing = runs.filter((run) => run.status === "preparing");
+      const preparingMessages =
+        preparing.length === 0
+          ? new Map<MessageId, OrchestrationV2ConversationMessage>()
+          : yield* projections
+              .getMessagesById(
+                projection.thread.id,
+                preparing.map((run) => run.userMessageId),
+              )
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({
+                      operation: "read-projections",
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                ),
+              );
       for (const run of runs) {
+        const message = preparingMessages.get(run.userMessageId);
+        const preparation =
+          message !== undefined && isUserPrompt(message)
+            ? findRunPreparation(projection, run)
+            : null;
+        if (preparation !== null) {
+          for (const event of failedPreparationEvents({
+            preparation,
+            turnItems: projection.turnItems,
+            failure: {
+              class: "validation_error",
+              message: `The server ${trigger === "startup" ? "restarted" : "shut down"} while the workspace was being prepared. Your message was not sent.`,
+              code: null,
+              retryable: true,
+            },
+            derive: ids.derive,
+            // EventSink allocates the real position, after the run's existing items.
+            ordinal: 0,
+            now,
+          })) {
+            events.push({ ...event, id: yield* allocateEventId() });
+          }
+          continue;
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1395,7 +1459,7 @@ export const make = Effect.gen(function* () {
             threadId: projection.thread.id,
             commandType: "provider-runtime.reconcile",
             acceptedAt: now,
-            events,
+            events: events.map((event) => withCutOffUsage(event, projection)),
             effects,
             expectedThreadSequence,
             cancelUnsettledEffects: {

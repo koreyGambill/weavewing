@@ -48,6 +48,7 @@ import {
   type ThreadLinkedPullRequest,
   type RunId,
   type WorktreeSetupSnapshot,
+  type OrchestrationV2Run,
 } from "@weave/contracts";
 import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
@@ -288,16 +289,32 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export { resolveVisibleWorktreeSetup } from "@weave/client-runtime/worktree-setup";
 
+const ENDED_SETUP_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
   runStatus: NonNullable<Thread["latestRun"]>["status"] | undefined;
   latest: WorktreeSetupSnapshot | null | undefined;
   held: WorktreeSetupSnapshot | null;
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "workspacePreparation">>;
 }) {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
-  const snapshot = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  const newest = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  // The last update can be missed: the subscription closes when the run ends, and a server that
+  // restarted sends none. The run then says that its setup is over.
+  const preparedRun = input.runs.findLast((run) => run.workspacePreparation !== undefined);
+  const missedEnd =
+    newest?.phase === "running" &&
+    !worktreeSetupAgentStarted(newest) &&
+    preparedRun !== undefined &&
+    ENDED_SETUP_STATUSES.has(preparedRun.status);
+  const snapshot = missedEnd ? null : newest;
   return {
     snapshot,
     isPreparingWorktree:

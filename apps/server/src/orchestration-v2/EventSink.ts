@@ -85,7 +85,7 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
   }
 }
 
-/** A command planned against a running run that ended before the command committed. */
+/** A command planned against a run that left the needed status before the command committed. */
 export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRunNotRunningError>()(
   "EventSinkRunNotRunningError",
   {
@@ -94,7 +94,7 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   },
 ) {
   override get message(): string {
-    return `Run ${this.runId} stopped running before command ${this.commandId} committed.`;
+    return `Run ${this.runId} moved on before command ${this.commandId} committed.`;
   }
 }
 
@@ -318,6 +318,8 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
     /** Fails with EventSinkRunNotRunningError, writing nothing, unless these runs are still running. */
     readonly requireRunsRunning?: ReadonlyArray<RunId>;
+    /** The same for runs whose workspace must still be in preparation. */
+    readonly requireRunsPreparing?: ReadonlyArray<RunId>;
     /** Fails with EventSinkThreadChangedError, writing nothing, once the thread has a later event. */
     readonly expectedThreadSequence?: number;
   }) => Effect.Effect<
@@ -1104,12 +1106,15 @@ const layerBase: Layer.Layer<
             return yield* new EventSinkThreadChangedError(input);
           }
 
-          for (const runId of input.requireRunsRunning ?? []) {
+          for (const [runId, status] of [
+            ...(input.requireRunsRunning ?? []).map((id) => [id, "running"] as const),
+            ...(input.requireRunsPreparing ?? []).map((id) => [id, "preparing"] as const),
+          ]) {
             const rows = yield* sql<{ readonly status: string }>`
               SELECT status FROM orchestration_v2_projection_runs
               WHERE run_id = ${runId} AND thread_id = ${input.threadId}
             `;
-            if (rows[0]?.status !== "running") {
+            if (rows[0]?.status !== status) {
               return yield* new EventSinkRunNotRunningError({ commandId: input.commandId, runId });
             }
           }

@@ -145,6 +145,142 @@ it.effect("starts a new owner's session only after the session it replaces has r
   }),
 );
 
+it.effect("replaces one session for a new owner, however many ask for it at once", () =>
+  Effect.gen(function* () {
+    const retireGate = yield* Deferred.make<void>();
+    const retired: Array<string> = [];
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) => Effect.succeed(ownerThreadId),
+      retire: (session) =>
+        Effect.sync(() => retired.push(session)).pipe(Effect.andThen(Deferred.await(retireGate))),
+    });
+    for (const n of [1, 2])
+      yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+    const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+    yield* Effect.yieldNow;
+    const warmUp = yield* Effect.forkChild(pool.acquire(owner(3), { unlessPresent: true }));
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(retireGate, undefined);
+    assert.equal((yield* Fiber.join(answer))?.ownerThreadId, owner(3));
+    assert.isNull(yield* Fiber.join(warmUp));
+    assert.deepEqual(retired, [owner(1)]);
+    assert.deepEqual(
+      (yield* pool.slots).map((slot) => slot.ownerThreadId),
+      [owner(3), owner(2)],
+    );
+  }),
+);
+
+it.effect.each(["the old session ends", "the new session starts"] as const)(
+  "lets an answer wait for a warm-up's replacement while %s",
+  (moment) =>
+    Effect.gen(function* () {
+      const retireGate = yield* Deferred.make<void>();
+      const startGate = yield* Deferred.make<void>();
+      const starting = yield* Deferred.make<void>();
+      const retired: Array<string> = [];
+      const pool = yield* makeCommentAnswerPool({
+        size: Effect.succeed(2),
+        waitTimeout: "30 seconds",
+        create: (ownerThreadId) =>
+          ownerThreadId === owner(3)
+            ? Deferred.succeed(starting, undefined).pipe(
+                Effect.andThen(Deferred.await(startGate)),
+                Effect.as(ownerThreadId),
+              )
+            : Effect.succeed(ownerThreadId),
+        retire: (session) =>
+          Effect.sync(() => retired.push(session)).pipe(Effect.andThen(Deferred.await(retireGate))),
+      });
+      for (const n of [1, 2])
+        yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+      const warmUp = yield* Effect.forkChild(pool.acquire(owner(3), { unlessPresent: true }));
+      yield* Effect.yieldNow;
+      if (moment === "the new session starts") {
+        yield* Deferred.succeed(retireGate, undefined);
+        yield* Deferred.await(starting);
+      }
+      const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(retireGate, undefined);
+      yield* Deferred.succeed(startGate, undefined);
+      yield* pool.release((yield* Fiber.join(warmUp))!, { retire: false });
+      assert.equal((yield* Fiber.join(answer))?.ownerThreadId, owner(3));
+      assert.deepEqual(retired, [owner(1)]);
+    }),
+);
+
+it.effect("lets an answer wait for a warm-up's first run, but not for ever", () =>
+  Effect.gen(function* () {
+    const retired: Array<string> = [];
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) => Effect.succeed(ownerThreadId),
+      retire: (session) => Effect.sync(() => void retired.push(session)),
+    });
+    for (const n of [1, 2])
+      yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+    // The warm-up has its session and still runs its first turn in it.
+    const warmUp = (yield* pool.acquire(owner(3), { unlessPresent: true }))!;
+    const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+    yield* TestClock.adjust("10 seconds");
+    assert.deepEqual(retired, [owner(1)]);
+    yield* pool.release(warmUp, { retire: false });
+    assert.equal(yield* Fiber.join(answer), warmUp);
+    assert.deepEqual(retired, [owner(1)]);
+
+    // An answer still running is no warm-up, so a second one gets its own session.
+    assert.notEqual(yield* pool.acquire(owner(3)), warmUp);
+    assert.deepEqual(retired, [owner(1), owner(2)]);
+  }),
+);
+
+it.effect("replaces another session when a warm-up takes too long for the answer", () =>
+  Effect.gen(function* () {
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(2),
+      waitTimeout: "30 seconds",
+      create: (ownerThreadId) => Effect.succeed(ownerThreadId),
+      retire: () => Effect.void,
+    });
+    for (const n of [1, 2])
+      yield* pool.release((yield* pool.acquire(owner(n)))!, { retire: false });
+    const warmUp = yield* pool.acquire(owner(3), { unlessPresent: true });
+    const answer = yield* Effect.forkChild(pool.acquire(owner(3)));
+    yield* TestClock.adjust("31 seconds");
+    const slot = yield* Fiber.join(answer);
+    assert.equal(slot?.ownerThreadId, owner(3));
+    assert.notEqual(slot, warmUp);
+  }),
+);
+
+it.effect("gives the place back when the replacing request goes away or cannot start", () =>
+  Effect.gen(function* () {
+    const retiring = yield* Deferred.make<void>();
+    const retireGate = yield* Deferred.make<void>();
+    const pool = yield* makeCommentAnswerPool({
+      size: Effect.succeed(1),
+      waitTimeout: "1 second",
+      create: (ownerThreadId) =>
+        ownerThreadId === owner(9) ? Effect.fail("no provider") : Effect.succeed(ownerThreadId),
+      retire: () =>
+        Deferred.succeed(retiring, undefined).pipe(Effect.andThen(Deferred.await(retireGate))),
+    });
+    yield* pool.release((yield* pool.acquire(owner(1)))!, { retire: false });
+    const gone = yield* Effect.forkChild(pool.acquire(owner(2)));
+    yield* Deferred.await(retiring);
+    yield* Fiber.interrupt(gone);
+    assert.deepEqual(yield* pool.slots, []);
+    yield* Deferred.succeed(retireGate, undefined);
+    yield* pool.release((yield* pool.acquire(owner(1)))!, { retire: false });
+    assert.equal(yield* pool.acquire(owner(9)).pipe(Effect.flip), "no provider");
+    assert.deepEqual(yield* pool.slots, []);
+  }),
+);
+
 it.effect("never runs two sessions for one owner while an evicted session retires", () =>
   Effect.gen(function* () {
     const retiringA = yield* Deferred.make<void>();

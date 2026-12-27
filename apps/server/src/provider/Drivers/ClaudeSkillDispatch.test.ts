@@ -5,7 +5,11 @@ import {
   loneMessageText,
   renderInputMessages,
 } from "../../orchestration-v2/ContextHandoffDelivery.ts";
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  mentionsClaudeSkill,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -13,6 +17,29 @@ const skillMap = (names: Iterable<string>) =>
   new Map<string, ClaudeSkillTarget>([...names].map((name) => [name, { path: skillPath(name) }]));
 
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
+
+describe("mentionsClaudeSkill", () => {
+  it("never misses a prompt that starts a skill", () => {
+    for (const prompt of [
+      "$review",
+      "$review\nfocus on auth",
+      "ok, now $implement all the tickets",
+      "€2spec for this",
+      "Look at it.\n\n$re-release-version\n",
+      "costs $5, then $review",
+    ]) {
+      expect(planClaudeSkillDispatch(prompt, SKILLS)).toBeDefined();
+      expect(mentionsClaudeSkill(prompt)).toBe(true);
+      // The same answer twice: the pattern is global and must not remember its last place.
+      expect(mentionsClaudeSkill(prompt)).toBe(true);
+    }
+  });
+
+  it("lets ordinary prompts pass without a search", () => {
+    for (const prompt of ["", "fix the build", "/compact", "It costs $5 or $10k.", "a$review"])
+      expect(mentionsClaudeSkill(prompt)).toBe(false);
+  });
+});
 
 describe("planClaudeSkillDispatch", () => {
   // regression: #9128 skills picked from the composer did not run

@@ -24,6 +24,12 @@ import {
  */
 export const CHAT_REPLAY_READ_LIMIT = 300;
 
+/**
+ * The user's own newest messages a replay finds, however far back they lie. Messages between agents
+ * can fill the newest rows, and a replay without a word from the user is never sent.
+ */
+export const CHAT_REPLAY_USER_MESSAGES = 20;
+
 const OPEN = "<weave_chat_replay>";
 const CLOSE = "</weave_chat_replay>";
 
@@ -57,7 +63,7 @@ const localItems = (rows: ReadonlyArray<ReplayRow>) =>
 const liveRuns = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>) =>
   runs.filter((run) => run.status !== "rolled_back");
 
-const finishedAt = (item: OrchestrationV2TurnItem) =>
+export const finishedAt = (item: OrchestrationV2TurnItem) =>
   DateTime.toEpochMillis(item.completedAt ?? item.startedAt ?? item.updatedAt);
 
 /** Whether an attempt that still counts already gave the provider this compaction's replay. */

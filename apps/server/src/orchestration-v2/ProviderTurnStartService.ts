@@ -4156,7 +4156,10 @@ export const layer: Layer.Layer<
       const replaySource =
         replayCompaction === undefined || chatReplayDelivered(projection, replayCompaction.id)
           ? undefined
-          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs).pipe(
+          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs, {
+              runOrdinal: run.ordinal,
+              compactedAt: replayCompaction.at,
+            }).pipe(
               Effect.map((source) => ({ ...source, compaction: replayCompaction })),
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to read chat for a replay", { cause }).pipe(
@@ -4508,7 +4511,12 @@ export const layer: Layer.Layer<
             return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
-          replayedCompactionId: replay === null ? undefined : replaySource?.compaction.id,
+          // A compaction with nothing to replay is settled like a delivered one, so that later turns
+          // do not read the chat again.
+          replayedCompactionId:
+            replay !== null || (canReplay && replaySource.nothingFromUser)
+              ? replaySource?.compaction.id
+              : undefined,
           canReplay,
           sideChatContext,
           rewindSummary,

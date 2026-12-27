@@ -6,14 +6,15 @@ import { CONVERSATION_TAB_ID, relatedThreadTabId, type ThreadTileLayout } from "
 export const THREAD_ATTENTION_DURATION_MS = 1000;
 export const THREAD_PANE_ATTENTION_DURATION_MS = 750;
 
-export function isThreadVisible(
+/** The tab that shows the thread in a tile on screen, or null while none does. */
+export function visibleThreadTab(
   thread: ScopedThreadRef,
   route: ScopedThreadRef | null,
   layout: ThreadTileLayout,
   documentVisible: boolean,
   compact = false,
-) {
-  if (!documentVisible || route === null) return false;
+): string | null {
+  if (!documentVisible || route === null) return null;
   const localTab =
     route.environmentId !== thread.environmentId
       ? null
@@ -21,8 +22,10 @@ export function isThreadVisible(
         ? CONVERSATION_TAB_ID
         : `side-chat:${thread.threadId}`;
   const relatedTab = relatedThreadTabId(thread);
-  return visibleTileGroups(layout, compact).some(
-    ({ activeTabId }) => activeTabId === localTab || activeTabId === relatedTab,
+  return (
+    visibleTileGroups(layout, compact).find(
+      ({ activeTabId }) => activeTabId === localTab || activeTabId === relatedTab,
+    )?.activeTabId ?? null
   );
 }
 

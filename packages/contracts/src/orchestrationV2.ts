@@ -1258,7 +1258,10 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   includesSideChatContext: Schema.optional(Schema.Literal(true)),
   /** Exclusive upper bound of the side-chat context selected for this prompt. */
   sideChatContextBefore: Schema.optional(IsoDateTime),
-  /** The compaction whose chat replay the provider accepted in this attempt's prompt. Kept when a later update omits it. */
+  /**
+   * The compaction whose chat replay the provider accepted in this attempt's prompt, or that had no
+   * message of the user's to replay. Kept when a later update omits it.
+   */
   replayedCompactionId: Schema.optional(Schema.String),
   status: Schema.Literals([
     "pending",
@@ -4824,6 +4827,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commentId: CommentId,
     messageId: MessageId,
     outcome: Schema.Literals(["no-verdict", "failed", "waiting", "resumed"]),
+    /** A restart ended the turn: a follow-up that waited for it ends too, so nothing starts by itself. */
+    afterRestart: Schema.optional(Schema.Literal(true)),
   }),
   /** The check's verdict, recorded through `comment_answer`. */
   Schema.Struct({

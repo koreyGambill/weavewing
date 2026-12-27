@@ -91,6 +91,7 @@ import {
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isProviderNativeSubagentThread,
   isStableForkRun,
   type EnvironmentId,
@@ -1202,8 +1203,11 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  // The timeline already shows these with their own actions, and a banner would cover the message.
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null ||
+      serverRuntime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) &&
+    visibleThreadError === serverRuntime?.lastError
       ? null
       : visibleThreadError;
 
