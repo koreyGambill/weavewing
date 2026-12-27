@@ -171,8 +171,6 @@ export function nextClaudeModelLedger(
   current: ClaudeModelLedger | undefined,
   growth: ClaudeLedgerUsage | undefined,
 ): ClaudeModelLedger | undefined {
-  // A result without any use, such as the one of /clear, leaves a fresh ledger at zero.
-  if (current === undefined && previous?.size === 0) return previous;
   if (growth === undefined && previous !== undefined) return undefined;
   if (previous === undefined || current === undefined) return current;
   let cleared: Map<string, ClaudeLedgerEntry> | undefined;

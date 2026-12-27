@@ -244,11 +244,6 @@ describe("billable native turn usage", () => {
     }
   });
 
-  it("keeps counting from zero after a result without any use", () => {
-    const zero = new Map();
-    expect(nextClaudeModelLedger(zero, undefined, undefined)).toBe(zero);
-  });
-
   it("measures Claude's reported cost as ledger growth, unknown when a model reports none", () => {
     const ledger = (sonnetCost: number, haikuCost?: number) =>
       claudeModelLedger({

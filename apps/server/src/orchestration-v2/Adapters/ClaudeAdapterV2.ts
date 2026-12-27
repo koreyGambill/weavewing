@@ -14070,16 +14070,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   if (message.type === "result") {
                     const ledger = claudeModelLedger(message.modelUsage);
-                    const baseline = context.resumedLedger
-                      ? claudeResumedLedgerBaseline(context.modelLedger, ledger, message)
-                      : context.modelLedger;
-                    if (ledger !== undefined) context.resumedLedger = false;
-                    const growth = claudeLedgerDelta(baseline, ledger);
-                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                    context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
-                    const session = message.session_id || context.nativeThreadId;
-                    if (sessionLedgers.get(session)?.owner === context.closed)
-                      keepSessionLedger(session, context);
+                    const session =
+                      clearedNativeSessions.get(context.nativeThreadId) ?? context.nativeThreadId;
+                    if (message.session_id && message.session_id !== session) {
+                      // A late result of the session before /clear counts in another total.
+                    } else if (
+                      ledger === undefined &&
+                      (context.resumedLedger || context.modelLedger?.size === 0)
+                    ) {
+                      // An error or abort before any count. The next result's total includes it.
+                      resultLedgerUsage.set(message, {
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        costUsd: 0,
+                      });
+                    } else {
+                      const baseline = context.resumedLedger
+                        ? claudeResumedLedgerBaseline(context.modelLedger, ledger, message)
+                        : context.modelLedger;
+                      context.resumedLedger = false;
+                      const growth = claudeLedgerDelta(baseline, ledger);
+                      if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                      context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
+                      if (sessionLedgers.get(session)?.owner === context.closed)
+                        keepSessionLedger(session, context);
+                    }
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {

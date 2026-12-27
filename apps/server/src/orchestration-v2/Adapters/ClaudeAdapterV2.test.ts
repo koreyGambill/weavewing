@@ -5735,7 +5735,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         events: typeof harness.events,
         ended: Queue.Dequeue<unknown>,
         ordinal: number,
-        total: ReturnType<typeof session>,
+        total: ReturnType<typeof session> | Record<string, never>,
       ) {
         yield* runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -5809,21 +5809,33 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           modelUsage: session(110, 11, 5.1),
         }),
       );
-      const again = yield* harness.adapter.openSession({
-        threadId: harness.threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-claude-again"),
-        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      const resume = Effect.fnUntraced(function* (
+        ordinal: number,
+        total: ReturnType<typeof session> | Record<string, never>,
+      ) {
+        const runtime = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-claude-${ordinal}`),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => {
+            events.push(event);
+            return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        return yield* turn(harness, runtime, events, ended, ordinal, total);
       });
-      yield* again.events.pipe(
-        Stream.runForEach((event) => {
-          events.push(event);
-          return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
-        }),
-        Effect.forkScoped,
-      );
-      const third = yield* turn(harness, again, events, ended, 5, session(300, 30, 5.75));
+      const third = yield* resume(5, session(300, 30, 5.75));
       assert.equal(third?.reportedCostUsd, 0.25);
+
+      // A process that fails before it counts anything says nothing about the total.
+      const failed = yield* resume(6, {});
+      assert.isUndefined(failed?.reportedCostUsd);
+      const retried = yield* resume(7, session(400, 40, 6));
+      assert.equal(retried?.reportedCostUsd, 0.25);
 
       // A restarted server doesn't know the total, so the turn keeps only its own tokens.
       const restarted = yield* makeWakeHarnessWithOptions();
