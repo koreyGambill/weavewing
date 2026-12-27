@@ -23,7 +23,16 @@ import {
   MessageCircleIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import {
@@ -79,8 +88,13 @@ import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
-import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
+import {
+  addDraftedAnswersToComposer,
+  noticeQueuedAnswers,
+  useQuestionsInComposer,
+} from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { onAnswersSent } from "./sentAnswers";
 import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
@@ -92,6 +106,7 @@ import {
   useSnoozedThreadsSplit,
   useWaitingToolStore,
   waitingToolListsAtom,
+  registerWaitingToolOpenRow,
 } from "./waitingToolState";
 import {
   cappedFlagThreads,
@@ -105,6 +120,7 @@ import {
   type WaitingTab,
   type WaitingRequestRow,
   type WaitingToolRow,
+  rowsAfter,
 } from "./waitingTool.logic";
 
 const TAB_LABELS: Record<WaitingTab, string> = {
@@ -276,6 +292,58 @@ export function WaitingTool({
       at: row.since,
     })),
   );
+
+  const showRow = (row: WaitingToolRow | undefined) => {
+    flushSync(() =>
+      useWaitingToolStore.setState({
+        openKey: row?.key ?? null,
+        openChoice: null,
+        focusThreadKey: null,
+        focusCardKey: row?.key ?? null,
+      }),
+    );
+    const line =
+      row && rootRef.current?.querySelector(`[data-waiting-row="${CSS.escape(row.key)}"]`);
+    // A card whose content was there already has the keyboard; one still loading takes it later.
+    if (!(line instanceof HTMLElement) || useWaitingToolStore.getState().focusCardKey === null)
+      return;
+    line.closest("li")?.scrollIntoView({ block: "nearest" });
+    line.focus({ preventScroll: true });
+  };
+  const readOpenRow = useStableCallback(
+    () => shown.questions.find((row) => row.key === openKey) ?? null,
+  );
+  const showNextAfterSending = useStableCallback(
+    (sentIn: ScopedThreadRef, questionIds: ReadonlySet<string>) => {
+      const open = readOpenRow();
+      const sentKey = scopedThreadKey(sentIn);
+      const isSent = (row: WaitingToolRow) =>
+        row.threadKey === sentKey && questionIds.has(row.itemKey);
+      if (open === null || !isSent(open) || !rootRef.current?.checkVisibility()) return;
+      // The rest of that thread moves to the end of the list, as its agent is at work again.
+      const others = rowsAfter(rows, open.key).filter((row) => !isSent(row));
+      const next = others.find((row) => row.threadKey !== sentKey) ?? others[0];
+      // The composer takes the focus back as it empties, so this comes after it.
+      requestAnimationFrame(() => showRow(next));
+    },
+  );
+  const focusComposerKey = useWaitingToolStore((state) => state.focusComposerKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the answer's composer takes the keyboard only once its own thread is on screen, so an early Enter never sends another thread's draft
+  useEffect(() => {
+    if (focusComposerKey === null || focusComposerKey !== onScreenKey) return;
+    useWaitingToolStore.setState({ focusComposerKey: null });
+    // Its text itself: the area alone would return to its last control, such as Attach.
+    requestWorkspaceFocus({ area: "composer", selector: '[contenteditable="true"]' });
+  }, [focusComposerKey, onScreenKey]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the composer and the side area's outside-click listener sit outside this tree; both ask the mounted tool about its open row
+  useEffect(() => {
+    const stopSent = onAnswersSent(showNextAfterSending);
+    const stopOpenRow = registerWaitingToolOpenRow(() => readOpenRow()?.thread ?? null);
+    return () => {
+      stopSent();
+      stopOpenRow();
+    };
+  }, [showNextAfterSending, readOpenRow]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -862,6 +930,26 @@ function WaitingRowDetail({
   return <WorkspaceRowDetail row={row} detailKeys={detailKeys} />;
 }
 
+/** Gives an opened card's first option or note the keyboard, when its row was opened to be answered. */
+function FocusCardOnOpen({ rowKey }: { readonly rowKey: string }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const wanted = useWaitingToolStore((state) => state.focusCardKey === rowKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves keyboard focus into the card after the commit that loads it
+  useLayoutEffect(() => {
+    const card = anchor.current?.parentElement;
+    if (!wanted || !card) return;
+    useWaitingToolStore.setState({ focusCardKey: null });
+    card.closest("li")?.scrollIntoView({ block: "nearest" });
+    const option =
+      card.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+      card.querySelector<HTMLElement>('[role="radio"], [role="checkbox"]');
+    (option ?? card.querySelector<HTMLElement>("textarea:not(:disabled)"))?.focus({
+      preventScroll: true,
+    });
+  }, [wanted]);
+  return <span ref={anchor} hidden />;
+}
+
 /** What a row's detail reads; its project only places the row in the list. */
 type DetailRow = Omit<WaitingToolRow, "projectId">;
 
@@ -918,6 +1006,7 @@ function WorkspaceRowDetail({
   const frame = (children: ReactNode) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
       {children}
+      {workspace == null ? null : <FocusCardOnOpen rowKey={row.key} />}
     </div>
   );
   const questionSummary =
@@ -942,13 +1031,13 @@ function WorkspaceRowDetail({
         () => revealQuestionInChat(key, row.itemKey),
         `Show ${row.ref} in chat`,
       );
-      const queued = (title: string, announced = false) => {
+      const queued = (title: string, questionIds: ReadonlyArray<string>, announced = false) => {
         // The composer that holds it is that thread's, so show it there.
+        useWaitingToolStore.setState({ focusComposerKey: row.threadKey });
         if (!onScreen) {
           openInThread(row, () => {});
           if (!announced)
-            toastManager.add({
-              type: "success",
+            noticeQueuedAnswers(row.thread, questionIds, {
               title: `${title} in ${row.threadTitle}'s composer`,
               description: "It goes with your next message there.",
             });
@@ -967,7 +1056,13 @@ function WorkspaceRowDetail({
             sentNotes={sentNotes}
             openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
             elsewhereTitle={onScreen ? null : row.threadTitle}
-            onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
+            onQueued={(announced) =>
+              queued(
+                `${design.group.id}'s answers are`,
+                design.questions.map((question) => question.id),
+                announced,
+              )
+            }
             actions={showQuestion}
           />,
         );
@@ -987,7 +1082,7 @@ function WorkspaceRowDetail({
           openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
           sentNotes={sentNotes}
           detailKeys={detailKeys}
-          onQueued={() => queued(`${row.ref}'s answer is`)}
+          onQueued={() => queued(`${row.ref}'s answer is`, [question.id])}
           actions={showQuestion}
         />,
       );

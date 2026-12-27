@@ -417,6 +417,15 @@ const sameRequests = (a: ReadonlyArray<WaitingRequestRow>, b: ReadonlyArray<Wait
     );
   });
 
+/** The rows from the one after `openKey` round to it, so stepping through them visits each once. */
+export function rowsAfter(
+  rows: ReadonlyArray<WaitingToolRow>,
+  openKey: string | null,
+): ReadonlyArray<WaitingToolRow> {
+  const at = rows.findIndex((row) => row.key === openKey) + 1;
+  return [...rows.slice(at), ...rows.slice(0, at)];
+}
+
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
   a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));
 

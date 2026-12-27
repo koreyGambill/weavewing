@@ -63,6 +63,17 @@ export function settleSentAnswers(
   }));
 }
 
+type AnswersSentListener = (threadRef: ScopedThreadRef, questionIds: ReadonlySet<string>) => void;
+const answersSentListeners = new Set<AnswersSentListener>();
+
+/** Calls `listener` as a message leaves with answers to a thread's questions. */
+export function onAnswersSent(listener: AnswersSentListener): () => void {
+  answersSentListeners.add(listener);
+  return () => {
+    answersSentListeners.delete(listener);
+  };
+}
+
 /** Records which drafts a message takes along from its composer; it leaves the others behind. */
 export function markAnswersSent(
   threadRef: ScopedThreadRef,
@@ -88,6 +99,7 @@ export function markAnswersSent(
       leftOut: keepWhere(drafts, (id, version) => next.get(id)?.version !== version),
     };
   });
+  if (sent.size > 0) for (const listener of answersSentListeners) listener(threadRef, sent);
 }
 
 /** Forgets a message that failed or was taken back, so its answers wait again. */

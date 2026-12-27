@@ -209,6 +209,13 @@ export function makeRoomBesideSideArea() {
   else if (state.maximized) state.dispatch({ type: "restore" });
 }
 
+/** Whether the open side area leaves no room to see the chat beside it. */
+export function sideAreaCoversContent(): boolean {
+  if (!useToolSidebarStore.getState().open) return false;
+  const width = document.getElementById("side-area")?.getBoundingClientRect().width ?? 0;
+  return window.innerWidth - width < 240;
+}
+
 /** Moves focus to the side area's title or view picker once it has rendered. */
 export function focusSideArea() {
   requestAnimationFrame(() =>

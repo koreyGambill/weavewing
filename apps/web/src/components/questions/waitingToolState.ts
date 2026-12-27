@@ -17,6 +17,7 @@ import {
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
+import { composerHoldsQuestionResponse } from "./questionComposer";
 import {
   hasWaitingItems,
   sameWaitingLists,
@@ -90,6 +91,10 @@ interface WaitingToolState {
   } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
+  /** The row whose card takes the keyboard once its content is there. */
+  readonly focusCardKey: string | null;
+  /** The thread whose message box takes the keyboard once it is on screen, to send an answer. */
+  readonly focusComposerKey: string | null;
   /** Every-thread lists include snoozed threads' rows; off, they wait until the thread wakes. */
   readonly showSnoozed: boolean;
 }
@@ -100,8 +105,28 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
   openKey: null,
   openChoice: null,
   focusThreadKey: null,
+  focusCardKey: null,
+  focusComposerKey: null,
   showSnoozed: false,
 }));
+
+// The tool registers the thread of its open row while mounted, since only it knows its rows.
+let openRowThread: (() => ScopedThreadRef | null) | null = null;
+
+export function registerWaitingToolOpenRow(read: () => ScopedThreadRef | null): () => void {
+  openRowThread = read;
+  return () => {
+    if (openRowThread === read) openRowThread = null;
+  };
+}
+
+/** Whether a click lands in a composer while the open row's answer waits there to be sent. */
+export function isSendingWaitingAnswer(target: EventTarget | null): boolean {
+  if (!(target instanceof Element) || !target.closest('[data-chat-composer-stack="true"]'))
+    return false;
+  const thread = openRowThread?.() ?? null;
+  return thread !== null && composerHoldsQuestionResponse(thread);
+}
 
 /**
  * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on

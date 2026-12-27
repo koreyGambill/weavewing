@@ -26,7 +26,8 @@ export function useQuestionAnswerShortcut(
       {
         "question.answer": (event) => {
           event.preventDefault();
-          onAnswer();
+          // The answer moves the keyboard on, so a held key would add and send whatever comes next.
+          if (!event.repeat) onAnswer();
         },
       },
       {

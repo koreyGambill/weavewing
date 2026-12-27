@@ -596,6 +596,31 @@ it.each(["radio", "checkbox"] as const)(
   },
 );
 
+it("adds nothing for an answer shortcut that is still held down", async () => {
+  using _composer = emptyComposer();
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard />, { router: false });
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.click(note);
+  const mac = navigator.platform.includes("Mac");
+  const held = new KeyboardEvent("keydown", {
+    key: "Enter",
+    ctrlKey: !mac,
+    metaKey: mac,
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(note.element().dispatchEvent(held)).toBe(false);
+  // Typed after it, by when an answer that was added would have changed the card's button.
+  await userEvent.keyboard("Sure");
+  await expect.element(note).toHaveValue("Sure");
+  expect(queuedAnswers()).toEqual([]);
+
+  await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
 it("leaves the answer shortcut to an input method that is composing", async () => {
   using _composer = emptyComposer();
   // router: false because the card never navigates.
