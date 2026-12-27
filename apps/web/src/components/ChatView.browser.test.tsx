@@ -83,6 +83,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  goOffline,
   hasPendingAssetUrl,
   installFakeEnvironment,
   acknowledgePendingCommand,
@@ -2077,6 +2078,62 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     },
     { timeout: 5_000 },
   );
+});
+
+it("each reply says why it cannot be rewound to, as turns start and end and the connection drops", async () => {
+  const thread = threadWithHistory("rewind-reasons", 2);
+  using _environment = installFakeEnvironment([thread], { rewindToReply: true, httpShell: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const expectReasons = async (...reasons: ReadonlyArray<string>) => {
+    const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
+    await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
+    for (const [reply, reason] of reasons.entries()) {
+      await userEvent.hover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+      await userEvent.unhover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
+    }
+  };
+  const BUSY = "Finish the current turn and queued work before rewinding.";
+  const LAST = "There is no later conversation to move.";
+  const EARLIER = "Rewind to here needs the provider's saved conversation.";
+  const OFFLINE = "Reconnect to this environment to rewind.";
+
+  await expectReasons(EARLIER, LAST);
+
+  const live = runningRun(thread.id, "live-run", 3, "live-user");
+  await act(async () => {
+    await emitThreadEvent(thread.id, { type: "run.created", payload: live });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: userItem(thread.id, live.id, "live-user", 4, "Continue"),
+    });
+  });
+  await expectReasons(BUSY, BUSY);
+
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: assistantItem(thread.id, live.id, "live-assistant", 5, "All done."),
+    });
+    await emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...live, status: "completed", completedAt: live.startedAt },
+    });
+  });
+  // The reply that was the last one now has a later turn behind it.
+  await expectReasons(EARLIER, EARLIER, LAST);
+
+  using _offline = await act(() => goOffline());
+  await expectReasons(OFFLINE, OFFLINE, OFFLINE);
 });
 
 /** A thread whose last question is long enough to fold, with a short answer below it. */

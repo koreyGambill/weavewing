@@ -4,7 +4,7 @@
 // atoms the app reads. See renderScenarios.renders.tsx for the counting rules.
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
-import { NodeId, RuntimeRequestId, TurnItemId, type ThreadId } from "@weave/contracts";
+import { NodeId, RuntimeRequestId, TurnItemId, type RunId, type ThreadId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -63,11 +63,13 @@ const HISTORY_TURNS = 20;
 const STREAM_DELTAS = 30;
 const TYPED_TEXT = "fix the flaky tests!";
 const TERMINAL_UPDATES = 20;
-// The stream scenario leaves a turn on its thread, so it streams into one no other scenario opens.
-const THREADS = ["thread-warm", "thread-a", "thread-b", "thread-live"].map((name) =>
+const TOOL_STEPS = 10;
+// The stream and tool scenarios leave a turn on their thread, so no other scenario opens it.
+const THREADS = ["thread-warm", "thread-a", "thread-b", "thread-live", "thread-tools"].map((name) =>
   threadWithHistory(name, HISTORY_TURNS),
 );
-const [WARM, A, B, LIVE] = THREADS.map((thread) => thread.id) as [
+const [WARM, A, B, LIVE, TOOLS] = THREADS.map((thread) => thread.id) as [
+  ThreadId,
   ThreadId,
   ThreadId,
   ThreadId,
@@ -139,7 +141,7 @@ const QUESTION = {
   ],
 } satisfies FakeThread;
 
-installFakeEnvironment([...THREADS, SIDE_CHAT, QUESTION]);
+installFakeEnvironment([...THREADS, SIDE_CHAT, QUESTION], { rewindToReply: true });
 // Desktop-sized, so the sidebar, composer and right panel lay out as they do in the app.
 await page.viewport(1400, 900);
 // A returning user: the first-run gate would otherwise wait on onboarding evidence.
@@ -297,6 +299,76 @@ it("app-stream-assistant-turn", async () => {
   // Each delta adds a paragraph; finished blocks keep their render.
   expect(counted.components.MarkdownParagraph).toBe(STREAM_DELTAS);
   await report("app-stream-assistant-turn", [counted], { commits: false });
+});
+
+/** A tool call in the running turn: the node and the row the server sends for each change of it. */
+function toolStep(threadId: ThreadId, runId: RunId, step: number, status: "running" | "completed") {
+  const at = DateTime.makeUnsafe("2026-03-18T09:00:00.000Z");
+  const nodeId = NodeId.make(`${runId}-tool-${step}`);
+  const shared = {
+    threadId,
+    runId,
+    status,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    startedAt: at,
+    completedAt: status === "completed" ? at : null,
+  };
+  return [
+    {
+      type: "node.updated",
+      payload: {
+        ...shared,
+        id: nodeId,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "tool_call",
+        countsForRun: false,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+      },
+    },
+    {
+      type: "turn-item.updated",
+      payload: {
+        ...shared,
+        id: TurnItemId.make(nodeId),
+        nodeId,
+        parentItemId: null,
+        ordinal: HISTORY_TURNS * 2 + 1 + step,
+        title: null,
+        updatedAt: at,
+        type: "command_execution",
+        input: `ls ${step}`,
+      },
+    },
+  ] satisfies ReadonlyArray<Parameters<typeof emitThreadEvent>[1]>;
+}
+
+it("app-tool-steps-in-running-turn", async () => {
+  using _clock = frozenClock();
+  await using _app = (await openThread(TOOLS)).screen;
+  const live = runningRun(TOOLS, "tools-run", HISTORY_TURNS + 1, "tools-user");
+  await act(async () => {
+    await emitThreadEvent(TOOLS, { type: "run.created", payload: live });
+    await emitThreadEvent(TOOLS, {
+      type: "turn-item.updated",
+      payload: userItem(TOOLS, live.id, "tools-user", HISTORY_TURNS * 2, "Continue"),
+    });
+  });
+  await expect.element(page.getByText("Continue", { exact: true })).toBeVisible();
+  const counted = await measure(async () => {
+    for (let step = 0; step < TOOL_STEPS; step++)
+      for (const status of ["running", "completed"] as const)
+        for (const event of toolStep(TOOLS, live.id, step, status))
+          await act(() => emitThreadEvent(TOOLS, event));
+  });
+  // The timeline takes in every step; the messages above it keep their render.
+  expect(counted.components.ConversationTimeline).toBeGreaterThanOrEqual(TOOL_STEPS);
+  expect(counted.components.UserTimelineRow).toBeUndefined();
+  expect(counted.components.AssistantTimelineRow).toBeUndefined();
+  await report("app-tool-steps-in-running-turn", [counted], { commits: false });
 });
 
 it("app-terminal-updates-in-other-thread", async () => {
