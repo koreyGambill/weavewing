@@ -723,6 +723,70 @@ describe("a user's message that a restart kept from the agent", () => {
   );
 
   live(
+    "is let out neither by a workspace setup that is tried again nor by an agent",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({});
+        }).pipe(Effect.provide(server()));
+        const held = (yield* start()).runs[0]!;
+        assert.equal(held.heldByRestart, "maybe-received");
+        yield* Effect.gen(function* () {
+          yield* send("Prepare", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          const run = (yield* read).runs.at(-1)!;
+          assert.equal(run.status, "preparing");
+          yield* dispatch({
+            type: "prepared-run.fail",
+            commandId: CommandId.make("restart-resend:prepare-fail"),
+            threadId,
+            runId: run.id,
+            failure: {
+              class: "validation_error",
+              message: "Fetch failed",
+              code: null,
+              retryable: true,
+            },
+          });
+          yield* dispatch({
+            type: "prepared-run.retry",
+            commandId: CommandId.make("restart-resend:prepare-retry"),
+            threadId,
+            runId: run.id,
+          });
+          const promoted = yield* dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("restart-resend:agent-promotes"),
+            threadId,
+            queuedRunId: held.id,
+            targetRunId: run.id,
+          }).pipe(
+            Effect.match({
+              onFailure: userFacingDispatchErrorMessage,
+              onSuccess: () => "accepted",
+            }),
+          );
+          assert.equal(
+            promoted,
+            "The agent may have received this message already, so only the user can send it again.",
+          );
+          assert.deepEqual(
+            (yield* read).runs.find((candidate) => candidate.id === held.id),
+            held,
+          );
+        }).pipe(Effect.provide(server()));
+      }),
+    ),
+  );
+
+  live(
     "goes out once after an orderly shutdown, with its attachment and model",
     scoped(
       Effect.gen(function* () {

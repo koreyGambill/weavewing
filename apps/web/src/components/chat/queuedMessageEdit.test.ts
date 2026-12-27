@@ -10,7 +10,11 @@ import {
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
-import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
+import {
+  prepareQueuedEditAttachments,
+  recoverQueuedMessageEdit,
+  takeBackIntoDraft,
+} from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
@@ -178,5 +182,35 @@ describe("queued message file edits", () => {
     expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
     expect(store.getComposerDraft(editTarget)).toBeNull();
     expect(readAttachmentUpload(file.id)).toBeUndefined();
+  });
+});
+
+describe("taking a waiting message back", () => {
+  const prompt = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadTarget)?.prompt ?? "";
+  const takeBack = () =>
+    takeBackIntoDraft({
+      target: threadTarget,
+      text: "Fix the export",
+      context: undefined,
+      trackedAsks: [],
+    });
+
+  beforeEach(() => {
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+  });
+
+  it("empties the composer again when the server refuses", () => {
+    const undo = takeBack();
+    expect(prompt()).toBe("Fix the export");
+    undo();
+    expect(prompt()).toBe("");
+  });
+
+  it("keeps a draft that the user changed meanwhile", () => {
+    const undo = takeBack();
+    useComposerDraftStore.getState().setPrompt(threadTarget, "Fix the export today");
+    undo();
+    expect(prompt()).toBe("Fix the export today");
   });
 });

@@ -1,10 +1,13 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ProviderCapabilities,
 } from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
 import { resumeReleases } from "@weave/shared/queuedRunOrder";
+
+import * as Schema from "effect/Schema";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
@@ -13,6 +16,8 @@ import {
   squashAtomCommandFailure,
 } from "./runtime.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -82,6 +87,11 @@ export function queuedMessageFailure(result: AtomCommandResult<unknown, unknown>
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : "Try again.";
+}
+
+/** True once the server said no. After a lost connection the message may be gone all the same. */
+export function refusedByServer(result: AtomCommandResult<unknown, unknown>): boolean {
+  return result._tag === "Failure" && isDispatchCommandError(squashAtomCommandFailure(result));
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
