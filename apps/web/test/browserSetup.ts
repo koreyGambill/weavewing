@@ -37,5 +37,12 @@ afterEach(async () => {
     throw new Error(`This test or an earlier one opened a browser tab: ${opened.join(", ")}`);
 });
 
+// Chromium's touch emulation leaves the browser without a mouse for good, so every later file that
+// hovers would fail instead of the one that did it. Fake a finger as composerImagesInText does.
+afterEach(() => {
+  if (!window.matchMedia("(hover: hover)").matches)
+    throw new Error("This test or an earlier one left the browser without a mouse.");
+});
+
 // The app initializes GT at startup; components using its hooks need the same here.
 initializeI18n(() => {});

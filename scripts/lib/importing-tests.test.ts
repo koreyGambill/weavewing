@@ -61,8 +61,13 @@ function withWorkspace(run: (root: string) => void, init = true) {
   }
 }
 
-const select = (root: string, changed: Array<string>, limit = 10) =>
-  importingTests({ root, packageDirs: PACKAGES, changed, limit });
+const select = (
+  root: string,
+  changed: Array<string>,
+  limit = 10,
+  overLimit = 0,
+  alreadyChosen: ReadonlySet<string> = new Set(),
+) => importingTests({ root, packageDirs: PACKAGES, changed, limit, overLimit, alreadyChosen });
 
 describe("importingTests", () => {
   it("selects tests that import a module or its importer, tests beside importers, and the same through entries", () =>
@@ -92,6 +97,29 @@ describe("importingTests", () => {
           { module: "packages/lib/src/index.ts", specifier: "@x/lib", tests: 2 },
         ],
       });
+    }));
+
+  it("adds the tests nearest to a module over the limit, besides those already chosen", () =>
+    withWorkspace((root) => {
+      const chosen = new Set(["packages/lib/src/direct.test.ts"]);
+      const { tests, skipped } = select(root, ["packages/lib/src/leaf.ts"], 1, 2, chosen);
+      expect(tests).toEqual([
+        "apps/app/src/consumer.test.ts",
+        "apps/app/src/entry.test.ts",
+        "apps/app/src/subpath.test.ts",
+        "packages/lib/src/mocked.test.ts",
+        "packages/lib/src/naïve.test.ts",
+      ]);
+      expect(skipped).toEqual([{ module: "packages/lib/src/leaf.ts", tests: 1 }]);
+    }));
+
+  it("prefers a test in the module's folder to one below it, and that to one elsewhere", () =>
+    withWorkspace((root) => {
+      const near = (count: number) =>
+        select(root, ["packages/lib/src/widgets/index.ts"], 0, count).tests;
+      expect(near(3)).not.toContain("packages/lib/src/widgets/deep/deep.test.ts");
+      expect(near(4)).toContain("packages/lib/src/widgets/deep/deep.test.ts");
+      expect(near(4).every((test) => test.startsWith("packages/lib/src/widgets/"))).toBe(true);
     }));
 
   it("keeps the direct tests and names the module when tests of its importers pass the limit", () =>

@@ -24,6 +24,7 @@ import {
   ignoredCheckInputs,
   makeOutputTail,
   runSteps,
+  unfinishedTestFiles,
   splitTests,
   summarizeTypecheck,
   unscannedTests,
@@ -109,6 +110,40 @@ describe("check:changed", () => {
         });
         assert.strictEqual(maxSerial, 1);
       }),
+  );
+
+  it.effect("lets a test step run on while files finish, and names what stands still", () =>
+    Effect.gen(function* () {
+      const lines = ["start a.test.ts", "start b.test.ts"];
+      const step = (name: string, seconds: number, read: () => string): Step<never> => ({
+        name,
+        run: () => Effect.sleep(`${seconds} seconds`).pipe(Effect.as({ ok: true, output: "done" })),
+        progress: { read: Effect.sync(read), stallSeconds: 600, maxSeconds: 3600 },
+      });
+      let files = 0;
+      const fiber = yield* runSteps(
+        [
+          // One file every 5 seconds: long past the other steps' timeout, and past 600 s.
+          step("grows", 1500, () => "end x.test.ts\n".repeat(++files)),
+          step("hangs", 1e6, () => lines.join("\n")),
+          step("endless", 1e6, () => "end x.test.ts\n".repeat(++files)),
+        ],
+        { concurrency: 3, timeoutSeconds: 10 },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("500 seconds");
+      lines.push("end a.test.ts");
+      yield* TestClock.adjust("4000 seconds");
+      const results = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(
+        results.map(({ outcome, time }) => [outcome, time]),
+        [
+          ["pass", "1500.0s"],
+          ["TIMEOUT", "killed: no test file finished for 600s"],
+          ["TIMEOUT", "killed after 3600s"],
+        ],
+      );
+      assert.deepStrictEqual(unfinishedTestFiles(lines.join("\n")), ["b.test.ts"]);
+    }),
   );
 
   it.effect("interrupts a step at its timeout and reports TIMEOUT, apart from FAIL", () =>
@@ -508,6 +543,7 @@ function launcherFixture(committed: Record<string, string> = {}) {
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
     "scripts/lib/importing-tests.ts",
+    "scripts/lib/test-progress-reporter.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -695,12 +731,15 @@ it("tests the importers of a deleted module and names a module with too many", (
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const test = project.calls().find(({ args }) => args[0] === "test");
   expect(test?.args).toContain("packages/example/far/gone.test.ts");
-  expect(test?.args).not.toContain("packages/example/hot/use0.test.ts");
+  // Five of each, not none and not all.
+  const count = (dir: string) =>
+    test?.args.filter((arg) => arg.startsWith(`packages/example/${dir}/`)).length;
+  expect([count("hot"), count("screens")]).toEqual([5, 5]);
   expect(result.stdout).toContain(
-    "31 tests importing packages/example/src/hot.ts skipped: CI runs them",
+    "26 tests importing packages/example/src/hot.ts skipped: CI runs them",
   );
   expect(result.stdout).toContain(
-    "31 more tests one import away from packages/example/src/control.ts skipped: CI runs them",
+    "26 more tests one import away from packages/example/src/control.ts skipped: CI runs them",
   );
 });
 

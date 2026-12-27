@@ -7,9 +7,10 @@
 //     compatibility.ts, so resolver.test.ts runs),
 //   - a test that imports or mocks a module that imports it, and
 //   - the same three for a package entry that re-exports it, such as `@weave/contracts`.
-// A module or entry that would select more than `limit` tests is skipped and
-// reported, because CI's full suites cover it. When only the third edge passes the
-// limit, the first two still count. Known limits: docs/operations/development.md.
+// A module or entry that would select more than `limit` tests adds only the `overLimit`
+// nearest to its folder, and the rest is reported, because CI's full suites cover it.
+// When only the third edge passes the limit, the first two all count.
+// Known limits: docs/operations/development.md.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -112,11 +113,29 @@ const candidates = (
   ];
 };
 
+// By how many folders a test shares with the module, then by how far below them it lies.
+const nearestFirst = (module: string, tests: ReadonlyArray<string>) => {
+  const folders = path.dirname(module).split("/");
+  const distance = (test: string) => {
+    const own = path.dirname(test).split("/");
+    const differs = own.findIndex((folder, index) => folder !== folders[index]);
+    const shared = differs === -1 ? Math.min(own.length, folders.length) : differs;
+    return { shared, below: own.length - shared };
+  };
+  return tests
+    .map((test) => ({ test, ...distance(test) }))
+    .toSorted((a, b) => b.shared - a.shared || a.below - b.below || (a.test < b.test ? -1 : 1))
+    .map(({ test }) => test);
+};
+
 export const importingTests = (input: {
   readonly root: string;
   readonly packageDirs: ReadonlyArray<string>;
   readonly changed: ReadonlyArray<string>;
   readonly limit: number;
+  /** How many tests a module over the limit still adds, besides those chosen for another reason. */
+  readonly overLimit: number;
+  readonly alreadyChosen?: ReadonlySet<string>;
 }) => {
   const { root } = input;
   const exported = packageExports(root, input.packageDirs);
@@ -173,11 +192,11 @@ export const importingTests = (input: {
   };
 
   const tests = new Set<string>();
-  const skipped: Array<{
-    module: string;
-    specifier?: string;
-    tests: number;
-    throughImporters?: true;
+  const overLimit: Array<{
+    readonly module: string;
+    readonly specifier?: string;
+    readonly throughImporters?: true;
+    readonly files: ReadonlyArray<string>;
   }> = [];
   const select = (
     modules: ReadonlyMap<string, ReadonlySet<string>>,
@@ -200,9 +219,10 @@ export const importingTests = (input: {
       }
       const specifier = specifierOf(module);
       const named = { module, ...(specifier ? { specifier } : {}) };
-      if (near.size > input.limit) skipped.push({ ...named, tests: near.size });
+      if (near.size > input.limit) overLimit.push({ ...named, files: [...near] });
       else if (all.size > input.limit) {
-        skipped.push({ ...named, tests: all.size - near.size, throughImporters: true });
+        const files = [...all].filter((test) => !near.has(test));
+        overLimit.push({ ...named, files, throughImporters: true });
       }
       const chosen = all.size <= input.limit ? all : near.size <= input.limit ? near : [];
       for (const test of chosen) tests.add(test);
@@ -216,5 +236,18 @@ export const importingTests = (input: {
     for (const file of importers) if (exported.has(file)) entries.add(file);
   }
   select(importersOf([...entries], true), (entry) => exported.get(entry)![0]);
+  // Filled in last, so that these places go to tests nothing else has chosen.
+  const chosen = (test: string) => tests.has(test) || input.alreadyChosen?.has(test) === true;
+  const picks = overLimit.map(({ module, files }) =>
+    nearestFirst(
+      module,
+      files.filter((test) => !chosen(test)),
+    ).slice(0, input.overLimit),
+  );
+  for (const test of picks.flat()) tests.add(test);
+  const skipped = overLimit.flatMap(({ files, ...named }) => {
+    const left = files.filter((test) => !chosen(test)).length;
+    return left > 0 ? [{ ...named, tests: left }] : [];
+  });
   return { tests: [...tests].sort(), skipped };
 };
