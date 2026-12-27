@@ -4,28 +4,39 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderTurnId,
+  RunAttemptId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2Command,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
 } from "@weave/contracts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import {
+  lacksSteeredMessage,
+  numberedTurnOrigins,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
+import * as EffectOutbox from "../EffectOutbox.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -47,7 +58,29 @@ const attachment = {
   mimeType: "image/png",
   sizeBytes: 1,
 };
+/** Lets agents steer a turn that runs a tool, so that numbered messages join it too. */
+const capabilities = {
+  ...ClaudeProviderCapabilitiesV2,
+  turns: { ...ClaudeProviderCapabilitiesV2.turns, activeSteeringInterruptsTools: false },
+};
 type Settings = NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>;
+
+const settled = Effect.fnUntraced(function* (
+  type: EffectOutbox.OrchestrationEffectRequestV2["type"],
+) {
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  for (const { id } of yield* outbox.listUnsettled({ threadId, effectTypes: [type] }))
+    yield* outbox.awaitSettled(id);
+});
+
+/** The thread also looks idle until a continuation starts and while a checkpoint is handled. */
+const settle = Effect.gen(function* () {
+  yield* settled("provider-runtime.continue");
+  yield* settled("provider-thread.rollback");
+  yield* waitForIdle(threadId);
+  yield* settled("checkpoint.capture");
+  yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+});
 
 /** Servers that run one after another on one database file and share a record of provider prompts. */
 const setUp = Effect.gen(function* () {
@@ -58,7 +91,14 @@ const setUp = Effect.gen(function* () {
   const database = SqlitePersistence.layerFromPath(`${stateDir}/state.sqlite`).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const server = (options: { readonly settings?: Settings; readonly worker?: boolean } = {}) => {
+  const server = (
+    options: {
+      readonly settings?: Settings;
+      readonly worker?: boolean;
+      /** Resolved once the first turn runs a tool, which it never ends. */
+      readonly holdFirstTurn?: Deferred.Deferred<void>;
+    } = {},
+  ) => {
     const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
     const runtime = Layer.merge(
       ProviderReplayHarness.layerWithRegistry(
@@ -74,10 +114,19 @@ const setUp = Effect.gen(function* () {
           makeTestAdapter({
             instanceId: CLAUDE_MODEL_SELECTION.instanceId,
             driver: ProviderDriverKind.make("claudeAgent"),
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities,
             modelSelection: CLAUDE_MODEL_SELECTION,
             responseByRunOrdinal: {},
             capturedTurns: prompts,
+            ...(options.holdFirstTurn === undefined
+              ? {}
+              : {
+                  holdFirstTurn: options.holdFirstTurn,
+                  heldRunningToolCall: {
+                    id: TurnItemId.make("restart-resend:tool"),
+                    toolName: "probe",
+                  },
+                }),
           }),
         ]),
         {
@@ -99,13 +148,19 @@ const setUp = Effect.gen(function* () {
       recovery.reconcile(trigger),
     );
   /** Starts a server after the last one ended, and waits until nothing moves by itself. */
-  const start = (settings?: Settings) =>
-    Effect.gen(function* () {
-      yield* recover("startup");
-      yield* waitForIdle(threadId);
-      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      return yield* read;
-    }).pipe(Effect.provide(server({ worker: true, ...(settings ? { settings } : {}) })));
+  const start = (settings?: Settings) => {
+    const options = settings === undefined ? {} : { settings };
+    // As at a real start, recovery ends before the worker takes anything.
+    return recover("startup").pipe(
+      Effect.provide(server(options)),
+      Effect.andThen(
+        Effect.gen(function* () {
+          yield* settle;
+          return yield* read;
+        }).pipe(Effect.provide(server({ worker: true, ...options }))),
+      ),
+    );
+  };
   return {
     server,
     recover,
@@ -246,6 +301,91 @@ const storeRunning = Effect.fn(function* (
     ],
   });
 });
+
+const agentOrigin = {
+  kind: "thread" as const,
+  event: "message" as const,
+  title: "Helper",
+  threadId: ThreadId.make("thread:restart-resend-helper"),
+  environmentId: EnvironmentId.make("environment:replay"),
+  reply: "not expected" as const,
+};
+
+type Delivery = "never picked up" | "started" | "unread" | "read";
+
+/** Steers a message into the running first turn and leaves its delivery as the crash found it. */
+const steerThenCrash = <E = never>(
+  server: Effect.Success<typeof setUp>["server"],
+  delivery: Delivery,
+  after?: Effect.Effect<
+    void,
+    E,
+    SqlClient.SqlClient | Orchestrator.OrchestratorV2 | EventSink.EventSinkV2
+  >,
+) =>
+  Effect.gen(function* () {
+    const holdFirstTurn = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      yield* create;
+      yield* send("First");
+      yield* Deferred.await(holdFirstTurn);
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.stream({ threadId }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      const targetRunId = (yield* read).runs[0]!.id;
+      const steer = { dispatchMode: { type: "steer_active" as const, targetRunId } };
+      const agent = {
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        origin: agentOrigin,
+      };
+      yield* send("From a helper", { ...steer, ...agent });
+      yield* send("Also the import", steer);
+      yield* send("From a helper again", { ...steer, ...agent });
+      yield* settled("provider-turn.steer");
+    }).pipe(Effect.provide(server({ worker: true, holdFirstTurn })));
+    // The process is gone: put back what only a crash leaves behind.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_provider_sessions
+        SET status = 'ready', payload_json = json_set(payload_json, '$.status', 'ready')`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads
+        SET status = 'active', payload_json = json_set(payload_json, '$.status', 'active')`;
+      if (delivery === "never picked up" || delivery === "started") {
+        yield* sql`UPDATE orchestration_v2_effect_outbox
+          SET status = ${delivery === "started" ? "running" : "pending"},
+            attempt_count = ${delivery === "started" ? 1 : 0}, completed_at = NULL
+          WHERE effect_type = 'provider-turn.steer'
+            AND json_extract(payload_json, '$.messageId') = 'restart-resend:Also the import'`;
+      }
+      if (delivery === "unread") {
+        const item = (yield* read).turnItems.find(
+          (row) => row.type === "user_message" && row.text === "Also the import",
+        )!;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("restart-resend:unread"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...item, status: "pending", completedAt: null },
+            },
+          ],
+        });
+      }
+      if (after !== undefined) yield* after;
+    }).pipe(Effect.provide(server()));
+  });
+
+const inputs = (run: OrchestrationV2Run | undefined) =>
+  run?.inputMessageIds?.map((id) => id.replace("restart-resend:", ""));
 
 const live = (name: string, test: ReturnType<typeof scoped<void, Error>>) =>
   it.live(name, () => test);
@@ -606,10 +746,6 @@ describe("a user's message that a restart kept from the agent", () => {
     scoped(
       Effect.gen(function* () {
         const { server, start, sent } = yield* setUp;
-        const settle = Effect.gen(function* () {
-          yield* waitForIdle(threadId);
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-        });
         yield* create.pipe(
           Effect.andThen(send("First")),
           Effect.andThen(settle),
@@ -654,7 +790,7 @@ describe("a user's message that a restart kept from the agent", () => {
             scopeId: before.scopeId,
             restoreFiles: false,
           });
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          yield* settle;
           const rewound = yield* read;
           assert.isNull(rewound.thread.rollbackFailure ?? null);
           assert.deepEqual(
@@ -735,6 +871,237 @@ describe("a user's message that a restart kept from the agent", () => {
         }).pipe(Effect.provide(server()));
         yield* start();
         assert.deepEqual(yield* sent, []);
+      }),
+    ),
+  );
+});
+
+describe("a message that a restart kept from the turn it was sent into", () => {
+  for (const [delivery, reason] of [
+    ["never picked up", "not-sent"],
+    ["started", "maybe-received"],
+    ["unread", "maybe-received"],
+    ["read", undefined],
+  ] as const) {
+    live(
+      `is ${reason ?? "not held"} when its delivery was ${delivery}, and other messages keep their numbers`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          yield* steerThenCrash(server, delivery);
+          const { runs, messages, turnItems } = yield* start();
+          const held = runs.filter((run) => run.status === "queued");
+          assert.deepEqual(
+            held.map((run) => [String(run.userMessageId), run.heldByRestart]),
+            reason === undefined ? [] : [["restart-resend:Also the import", reason]],
+          );
+          assert.deepEqual(inputs(runs[0]), [
+            "First",
+            "From a helper",
+            ...(reason === undefined ? ["Also the import"] : []),
+            "From a helper again",
+          ]);
+          assert.deepEqual(
+            numberedTurnOrigins(
+              turnInputMessageIds(runs[0]!, runs)!.map((id) =>
+                messages.find((message) => message.id === id)!,
+              ),
+            ).map(({ index, message }) => [index, message.text]),
+            [
+              [1, "From a helper"],
+              [2, "From a helper again"],
+            ],
+          );
+          assert.isFalse(lacksSteeredMessage(runs[0]!, turnItems));
+          // The cut turn goes on first, and the held message waits behind it.
+          const prompts = yield* sent;
+          assert.lengthOf(prompts, 2);
+          assert.include(prompts[1]!, "Continue where you left off");
+        }),
+      ),
+    );
+  }
+
+  live(
+    "stays one held message through more restarts and an agent's message, then goes out once",
+    scoped(
+      Effect.gen(function* () {
+        const { server, recover, start, sent } = yield* setUp;
+        yield* steerThenCrash(server, "never picked up");
+        yield* recover("shutdown").pipe(Effect.provide(server()));
+        yield* start();
+        const held = yield* start();
+        const waiting = held.runs.filter((run) => run.status === "queued");
+        assert.lengthOf(waiting, 1);
+        assert.lengthOf(
+          held.messages.filter((message) => message.text === "Also the import"),
+          1,
+        );
+        yield* Effect.gen(function* () {
+          // A turn that a stopping server interrupted lets ordinary sends release the queue.
+          const last = held.runs[0]!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("restart-resend:interrupted"),
+                type: "run.updated",
+                threadId,
+                runId: last.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...last, status: "interrupted" },
+              },
+            ],
+          });
+          yield* send("Report", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            origin: agentOrigin,
+          });
+          yield* waitForIdle(threadId);
+          assert.notInclude(yield* sent, "Also the import");
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-steer"),
+            threadId,
+            runId: waiting[0]!.id,
+          });
+          yield* waitForIdle(threadId);
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        }).pipe(Effect.provide(server({ worker: true })));
+        const done = yield* start();
+        assert.lengthOf(
+          (yield* sent).filter((text) => text === "Also the import"),
+          1,
+        );
+        assert.equal(done.runs.find((run) => run.id === waiting[0]!.id)?.status, "completed");
+        assert.deepEqual(
+          done.runs.map((run) => run.ordinal),
+          [...new Set(done.runs.map((run) => run.ordinal))].sort((a, b) => a - b),
+        );
+      }),
+    ),
+  );
+
+  live(
+    "is held too when the turn was to start again with it",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* steerThenCrash(
+          server,
+          "never picked up",
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const projection = yield* read;
+            const run = projection.runs[0]!;
+            const attempt = projection.attempts[0]!;
+            const now = yield* DateTime.now;
+            const next = {
+              ...attempt,
+              id: RunAttemptId.make("restart-resend:attempt-2"),
+              attemptOrdinal: 2,
+              reason: "steering_restart" as const,
+              status: "pending" as const,
+              startedAt: null,
+            };
+            const messageId = MessageId.make("restart-resend:Also the import");
+            const scope = { threadId, runId: run.id, occurredAt: now };
+            // What a steering restart commits before the turn starts again.
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  ...scope,
+                  id: EventId.make("restart-resend:superseded"),
+                  type: "run-attempt.updated",
+                  payload: { ...attempt, status: "superseded", completedAt: now },
+                },
+                {
+                  ...scope,
+                  id: EventId.make("restart-resend:next"),
+                  type: "run-attempt.created",
+                  payload: next,
+                },
+                {
+                  ...scope,
+                  id: EventId.make("restart-resend:restarted"),
+                  type: "run.updated",
+                  payload: {
+                    ...run,
+                    status: "starting",
+                    activeAttemptId: next.id,
+                    userMessageId: messageId,
+                    inputMessageIds: [messageId],
+                  },
+                },
+              ],
+            });
+            yield* sql`UPDATE orchestration_v2_effect_outbox
+              SET effect_type = 'provider-turn.restart',
+                payload_json = json_object(
+                  'type', 'provider-turn.restart',
+                  'runId', ${run.id},
+                  'interruptedAttemptId', ${attempt.id},
+                  'providerSessionId', json_extract(payload_json, '$.providerSessionId'),
+                  'providerThreadId', json_extract(payload_json, '$.providerThreadId'),
+                  'providerTurnId', json_extract(payload_json, '$.providerTurnId'))
+              WHERE json_extract(payload_json, '$.messageId') = ${messageId}`;
+          }),
+        );
+        const { runs } = yield* start();
+        assert.deepInclude(runs[0], {
+          status: "cancelled",
+          userMessageId: MessageId.make("restart-resend:First"),
+        });
+        assert.deepEqual(inputs(runs[0]), ["First", "From a helper", "From a helper again"]);
+        assert.deepInclude(runs[1], {
+          status: "queued",
+          userMessageId: MessageId.make("restart-resend:Also the import"),
+          heldByRestart: "not-sent",
+        });
+        assert.deepEqual(yield* sent, ["First"]);
+      }),
+    ),
+  );
+
+  live(
+    "can be sent and rewound without upsetting the turns around it",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start } = yield* setUp;
+        yield* steerThenCrash(server, "started");
+        const held = yield* start();
+        const waiting = held.runs.find((run) => run.status === "queued")!;
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-steer"),
+            threadId,
+            runId: waiting.id,
+          });
+          yield* settle;
+          const done = yield* read;
+          const sentRun = done.runs.find((run) => run.id === waiting.id)!;
+          assert.equal(sentRun.status, "completed");
+          const before = done.checkpoints
+            .filter((checkpoint) => checkpoint.appRunOrdinal! < sentRun.ordinal)
+            .at(-1)!;
+          yield* dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("restart-resend:rewind-steer"),
+            threadId,
+            checkpointId: before.id,
+            scopeId: before.scopeId,
+            restoreFiles: false,
+          });
+          yield* settle;
+          const rewound = yield* read;
+          assert.isNull(rewound.thread.rollbackFailure ?? null);
+          assert.equal(rewound.runs.find((run) => run.id === waiting.id)?.status, "rolled_back");
+          assert.equal(rewound.runs[0]?.status, "cancelled");
+          yield* send("Go on");
+          yield* settle;
+          assert.equal((yield* read).runs.at(-1)?.status, "completed");
+        }).pipe(Effect.provide(server({ worker: true })));
       }),
     ),
   );

@@ -38,6 +38,7 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
+import { holdLostSteers } from "./lostSteers.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -331,6 +332,58 @@ export const make = Effect.gen(function* () {
       return received ? undefined : run;
     },
   );
+
+  /** What the user sent into the ending runs' turns, as far as it may not have arrived. */
+  const readLostSteers = Effect.fn("ProviderRuntimeRecoveryService.readLostSteers")(function* (
+    projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+    ending: ReadonlyArray<OrchestrationV2Run>,
+    now: DateTime.Utc,
+  ) {
+    // Only a turn that was under way can have been steered.
+    const steerable = ending.filter((run) => run.startedAt !== null);
+    if (steerable.length === 0) return { ending, held: [] };
+    const readError = (cause: unknown) =>
+      new ProviderRuntimeRecoveryError({
+        operation: "read-projections",
+        threadId: projection.thread.id,
+        cause,
+      });
+    const { turnItems, providerTurns } = yield* projections
+      .getThreadRecords(projection.thread.id, ["turnItems", "providerTurns"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: steerable.map((run) => run.id),
+        providerTurnAttemptIds: steerable.flatMap((run) =>
+          run.activeAttemptId === null ? [] : [run.activeAttemptId],
+        ),
+      })
+      .pipe(Effect.mapError(readError));
+    const steered = turnItems.flatMap((item) =>
+      item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        ? [item.messageId]
+        : [],
+    );
+    if (steered.length === 0) return { ending, held: [] };
+    return holdLostSteers({
+      ending,
+      lastRunOrdinal: Math.max(...projection.runs.map((run) => run.ordinal)),
+      attempts: projection.attempts,
+      providerTurns,
+      items: turnItems,
+      messages: yield* projections
+        .getMessagesById(projection.thread.id, steered)
+        .pipe(Effect.mapError(readError)),
+      deliveries: yield* outbox
+        .listUnsettled({
+          threadId: projection.thread.id,
+          effectTypes: ["provider-turn.steer", "provider-turn.restart"],
+        })
+        .pipe(Effect.mapError(readError)),
+      isUserPrompt,
+      derive: ids.derive,
+      now,
+    });
+  });
 
   /** Ends the unconfirmed attempt and gives the run a new one, which its next start can use. */
   const withFreshAttempt = (
@@ -800,8 +853,30 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const steers = yield* readLostSteers(projection, runs, now);
+      runs = [...steers.ending];
+      const heldSteerItemIds = new Set(steers.held.map(({ item }) => item.id));
+      for (const { run, attempt, rootNode, message, item } of steers.held) {
+        const scope = {
+          threadId: projection.thread.id,
+          runId: run.id,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+        };
+        events.push(
+          { ...scope, id: yield* allocateEventId(), type: "run.created", payload: run },
+          { ...scope, id: yield* allocateEventId(), type: "run-attempt.created", payload: attempt },
+          { ...scope, id: yield* allocateEventId(), type: "node.updated", payload: rootNode },
+          { ...scope, id: yield* allocateEventId(), type: "message.updated", payload: message },
+          { ...scope, id: yield* allocateEventId(), type: "turn-item.updated", payload: item },
+        );
+      }
+      // Both go before what was already waiting, so the queue gets new positions.
+      const reordered = retryableRuns.length + steers.held.length > 0;
       const heldRuns = [
         ...retryableRuns,
+        ...steers.held.map(({ run }) => run),
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
@@ -809,7 +884,7 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        if (run.queueHeld === true && !reordered) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -829,7 +904,7 @@ export const make = Effect.gen(function* () {
                       ? ("not-sent" as const)
                       : ("maybe-received" as const),
                 }),
-            ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
+            ...(reordered ? { queuePosition: index + 1 } : {}),
           },
         });
       }
@@ -1002,6 +1077,7 @@ export const make = Effect.gen(function* () {
           (candidate) =>
             candidate.runId === run.id &&
             !unsentResumePromptIds.has(candidate.id) &&
+            !heldSteerItemIds.has(candidate.id) &&
             (candidate.nodeId === null || !messageRequestNodeIds.has(candidate.nodeId)) &&
             !isAppOwnedDelegationItem(candidate) &&
             // A link card waits on the user, not the run, and answers by message.

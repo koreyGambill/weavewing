@@ -276,7 +276,8 @@ in the thread's queue. A message that may have reached the agent is held instead
 `/compact` and `/logout`.
 
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-A message says why a restart holds it, and that the agent may have received it if that is not certain.
+So is a message you sent into a running turn, if the agent may not have read it; the turn goes on
+first, and the message waits for you. A message says why a restart holds it, and that the agent may have received it if that is not certain.
 Until you send or remove it, the thread list marks the thread as needing you. **Send now** sends that message only. **Take back** returns it to the composer, which must be empty; a message with
 files can only be sent, edited or removed. A message that you held by stopping the agent is marked
 **Paused, not sent**. Press **Resume** in an empty composer to continue. For
