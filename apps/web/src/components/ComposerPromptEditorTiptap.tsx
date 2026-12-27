@@ -611,6 +611,7 @@ function ComposerContextReferenceNodeView({ node, editor, deleteNode }: NodeView
         <Button
           size="icon-micro"
           variant="ghost-muted"
+          className="self-center"
           contentEditable={false}
           aria-label={`Remove ${label} from the message`}
           onMouseDown={(event) => event.preventDefault()}
