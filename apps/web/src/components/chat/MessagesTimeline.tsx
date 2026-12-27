@@ -1301,6 +1301,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
         scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
     });
   });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the scroll node, which every thread here shares, that it shows another one
+  useLayoutEffect(() => {
+    viewportRef.current?.awaitFirstView(listIdentityKey);
+  }, [listIdentityKey]);
   const loadingRememberedRow = useRememberedRowHistory({
     identity: listIdentityKey,
     position:

@@ -122,6 +122,53 @@ describe("attachTimelineViewport", () => {
     expect(onUserScrollUp).toHaveBeenCalledTimes(3);
   });
 
+  it("hears a gesture only once the reader has seen the thread it is meant for", async () => {
+    await using screen = await render(
+      <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
+        <div data-testid="row" data-timeline-row-id="row" style={{ height: 1200, opacity: 0 }} />
+      </div>,
+      { router: false },
+    );
+    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const row = screen.getByTestId("row").element() as HTMLElement;
+    const viewport = attachTimelineViewport(timeline);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+    const heard = vi.fn();
+    viewport.subscribe(({ source }) => heard(source));
+    const wheel = () => new WheelEvent("wheel", { deltaY: 10 });
+    const turnUntilHeard = () =>
+      vi.waitFor(() => {
+        timeline.dispatchEvent(wheel());
+        expect(heard).toHaveBeenCalledWith("wheel");
+      });
+    const begunBefore = wheel();
+
+    viewport.awaitFirstView("first");
+    timeline.dispatchEvent(wheel());
+    // The thread takes long to show, and nothing of it can be seen yet.
+    await expect.element(screen.getByTestId("row")).toHaveStyle({ opacity: "0" });
+    timeline.dispatchEvent(wheel());
+    expect(heard).not.toHaveBeenCalled();
+    viewport.navigate({ releasesFollow: true });
+    expect(heard.mock.calls).toEqual([["command"]]);
+
+    // Seen is enough, whatever the thread still loads.
+    row.style.opacity = "1";
+    await turnUntilHeard();
+    heard.mockClear();
+    timeline.dispatchEvent(begunBefore);
+    expect(heard).not.toHaveBeenCalled();
+    viewport.awaitFirstView("first");
+    timeline.dispatchEvent(wheel());
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    heard.mockClear();
+    viewport.awaitFirstView("second");
+    timeline.dispatchEvent(wheel());
+    expect(heard).not.toHaveBeenCalled();
+    await turnUntilHeard();
+  });
+
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
     await using screen = await render(
       <div

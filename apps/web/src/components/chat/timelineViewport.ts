@@ -63,6 +63,11 @@ export interface TimelineViewport {
   /** Drops input and rebases scroll measurement across thread and layout changes. */
   readonly resetUserScrollIntent: () => void;
   /**
+   * Another thread shows. A wheel or touch gesture that began before the reader could see it, such
+   * as trackpad momentum, was not meant for it and stays unheard until its first shown frame.
+   */
+  readonly awaitFirstView: (thread: string) => void;
+  /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
    */
@@ -126,7 +131,29 @@ export function attachTimelineViewport(
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+  let inputCountsFrom = 0;
+  let viewFrame: number | undefined;
+  let awaitedThread: string | undefined;
+  const awaitFirstView = (thread: string) => {
+    if (thread === awaitedThread) return;
+    awaitedThread = thread;
+    if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
+    inputCountsFrom = Number.POSITIVE_INFINITY;
+    let shown = false;
+    const look = (now: number) => {
+      viewFrame = undefined;
+      if (shown) {
+        inputCountsFrom = now;
+        return;
+      }
+      const row = scrollNode.querySelector("[data-timeline-row-id]");
+      shown = row === null || row.checkVisibility({ opacityProperty: true });
+      viewFrame = requestAnimationFrame(look);
+    };
+    viewFrame = requestAnimationFrame(look);
+  };
   const handleWheel = (event: WheelEvent) => {
+    if (event.timeStamp < inputCountsFrom) return;
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
     const direction = event.deltaY < 0 ? "up" : "down";
@@ -140,6 +167,7 @@ export function attachTimelineViewport(
     touchY = singleTouchY(event);
   };
   const handleTouchMove = (event: TouchEvent) => {
+    if (event.timeStamp < inputCountsFrom) return;
     emit({ source: "touch" });
     const previous = touchY;
     touchY = singleTouchY(event);
@@ -275,6 +303,7 @@ export function attachTimelineViewport(
       emit({ source: "command", releasesFollow });
     },
     resetUserScrollIntent,
+    awaitFirstView,
     holdProgrammaticScroll: () => {
       resetUserScrollIntent();
       programmaticHolds += 1;
@@ -293,6 +322,7 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
+      if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
       window.removeEventListener("message", handleFrameResize, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerEnd, true);
