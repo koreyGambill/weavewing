@@ -28,6 +28,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { environmentSessionStatesAtom, useEnvironmentsWithScope } from "~/state/session";
 import { isServerNetworkAccessible } from "../ConnectionsSettings.logic";
 import {
+  compactEnvironmentLabels,
   distinctEnvironmentLabel,
   distinctEnvironmentLabels,
 } from "@weave/client-runtime/environment-labels";
@@ -116,6 +117,7 @@ export function useReachModel(): ReachData {
       bootstrap.sharesHostLoopback === true ? [bootstrap.id] : [],
     ),
   );
+  const shortLabels = compactEnvironmentLabels(listed);
   const servers = listed.map((environment, index): ReachServer => {
     const { environmentId, entry, serverConfig } = environment;
     const target = entry.target;
@@ -155,6 +157,7 @@ export function useReachModel(): ReachData {
       input: {
         environmentId,
         label: distinctEnvironmentLabel(environment, listed),
+        shortLabel: shortLabels.get(environmentId),
         onThisComputer: isEnvironmentOnThisComputer(target, isDesktop),
         sharesHostLoopback:
           isDesktop &&

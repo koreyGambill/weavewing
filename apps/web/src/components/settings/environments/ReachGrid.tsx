@@ -106,6 +106,8 @@ export function ReachGrid({
   if (columns.length === 0) return null;
   const activeRow = Math.min(active.row, rows.length - 1);
   const activeColumn = Math.min(active.column, columns.length - 1);
+  // Same-named servers need longer names, so From and To stand above every name, not some.
+  const stacked = columns.some(({ label, shortLabel }) => (shortLabel ?? label) !== label);
   const cell = (row: number, column: number) => ({
     cells,
     position: cellKey(row, column),
@@ -142,6 +144,7 @@ export function ReachGrid({
                     <HeaderButton
                       {...cell(-1, columnIndex)}
                       store={store}
+                      stacked={stacked}
                       party={column}
                       focus={{ kind: "column", id: column.id }}
                       locked={!model.manageable.has(column.id)}
@@ -158,6 +161,7 @@ export function ReachGrid({
                     <HeaderButton
                       {...cell(rowIndex, -1)}
                       store={store}
+                      stacked={stacked}
                       party={row}
                       focus={{ kind: "row", id: row.id }}
                       locked={false}
@@ -167,7 +171,7 @@ export function ReachGrid({
                   {columns.map((column, columnIndex) => {
                     const square = model.squares.get(squareKey(row.id, column.id));
                     return (
-                      <td key={column.id} className="border border-border p-0">
+                      <td key={column.id} className="h-px border border-border p-0">
                         {square ? (
                           <SquareCell
                             {...cell(rowIndex, columnIndex)}
@@ -256,6 +260,7 @@ function gridCellAttributes({ cells, position, tabbable, onActivate }: GridCellP
 
 function HeaderButton({
   store,
+  stacked,
   party,
   focus,
   locked,
@@ -263,6 +268,7 @@ function HeaderButton({
   ...cell
 }: GridCellProps & {
   readonly store: PopupStore;
+  readonly stacked: boolean;
   readonly party: ReachParty;
   readonly focus: Extract<Focus, { readonly kind: "row" | "column" }>;
   readonly locked: boolean;
@@ -279,7 +285,8 @@ function HeaderButton({
       type="button"
       aria-label={`${focus.kind === "column" ? "To" : "From"} ${party.label}${party.kind === "app" ? " (you)" : ""}${unconnected ? ", not connected to this app" : ""}`}
       className={cn(
-        "flex w-full min-w-0 items-center gap-1 px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        // A name that does not fit beside From or To takes the next line, and is cut only there.
+        "flex w-full min-w-0 flex-wrap items-center gap-x-1 px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         focus.kind === "column" ? "justify-center" : "justify-start",
         hot && "bg-primary/15",
       )}
@@ -288,34 +295,46 @@ function HeaderButton({
       }}
       onClick={(event) => store.getState().show(focus, event.currentTarget, true)}
     >
-      <span className="text-2xs tracking-wide text-muted-foreground uppercase">
+      <span
+        className={cn(
+          "text-2xs tracking-wide text-muted-foreground uppercase",
+          stacked && "basis-full",
+          stacked && (focus.kind === "column" ? "text-center" : "text-left"),
+        )}
+      >
         {focus.kind === "column" ? "To" : "From"}
       </span>
-      <PartyName label={party.label} />
-      {party.kind === "app" ? <span className="shrink-0 text-muted-foreground">(you)</span> : null}
+      <span className="flex max-w-full min-w-0 items-center gap-1">
+        <PartyName party={party} />
+        {party.kind === "app" ? (
+          <span className="shrink-0 text-muted-foreground">(you)</span>
+        ) : null}
+        {locked ? (
+          <LockIcon role="img" aria-label="Set on that machine" className="size-3 shrink-0" />
+        ) : null}
+      </span>
       {unconnected ? (
-        <span className="shrink-0 rounded-sm border border-border px-1 text-2xs text-muted-foreground">
+        <span className="max-w-full truncate rounded-sm border border-border px-1 text-2xs text-muted-foreground">
           not connected
         </span>
-      ) : null}
-      {locked ? (
-        <LockIcon role="img" aria-label="Set on that machine" className="size-3 shrink-0" />
       ) : null}
     </button>
   );
 }
 
 /**
- * Names that share a long start, such as two servers on one machine, differ in their last
- * " · " part, so that part stays whole and the start gives way.
+ * A server's short name starts with what tells it from the others. Devices with one name, such as
+ * two browsers, differ in their last " · " part, so the start gives way first.
  */
-function PartyName({ label }: { readonly label: string }) {
-  const split = label.lastIndexOf(" · ");
-  if (split === -1) return <span className="min-w-0 truncate">{label}</span>;
+function PartyName({ party: { label, shortLabel } }: { readonly party: ReachParty }) {
+  const split = shortLabel === undefined ? label.lastIndexOf(" · ") : -1;
+  if (split === -1) return <span className="min-w-0 truncate">{shortLabel ?? label}</span>;
   return (
     <span className="flex min-w-0">
-      <span className="min-w-0 truncate">{label.slice(0, split)}</span>
-      <span className="shrink-0 whitespace-pre text-muted-foreground">{label.slice(split)}</span>
+      <span className="min-w-0 shrink-999 truncate">{label.slice(0, split)}</span>
+      <span className="min-w-0 truncate whitespace-pre text-muted-foreground">
+        {label.slice(split)}
+      </span>
     </span>
   );
 }
@@ -343,7 +362,7 @@ function SquareCell({
       type="button"
       aria-label={squareSentence(square, uncertain)}
       className={cn(
-        "block w-full py-1.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "block size-full py-1.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         state.kind === "no-path" && "bg-muted/60 text-muted-foreground",
         self && "bg-muted text-2xs text-muted-foreground",
         (state.kind === "unknown" || state.kind === "none") && "text-muted-foreground",
