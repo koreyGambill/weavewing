@@ -1,6 +1,8 @@
+import type { OfflineOutboxEntry } from "@weave/client-runtime/state/threads";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { offlineOutboxBannerItem } from "./ComposerOfflineOutbox";
 
 it("lets the offline send button submit an existing thread and blocks resume", async () => {
   const submit = vi.fn();
@@ -36,4 +38,18 @@ it("lets the offline send button submit an existing thread and blocks resume", a
   await expect
     .element(screen.getByRole("button", { name: "Environment disconnected" }))
     .toBeDisabled();
+});
+
+it("names a waiting message's picture instead of showing its address", async () => {
+  const entry = {
+    status: "queued",
+    attempted: false,
+    error: null,
+    input: {
+      commandId: "command",
+      message: { text: "Paint ![door.png](weave-context://v1/image/image_door) blue" },
+    },
+  } as unknown as OfflineOutboxEntry;
+  await using screen = await render(<>{offlineOutboxBannerItem(entry).children}</>);
+  await expect.element(screen.getByText("Paint door.png blue")).toBeInTheDocument();
 });

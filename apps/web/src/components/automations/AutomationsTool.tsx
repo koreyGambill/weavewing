@@ -4,6 +4,7 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { untilLabel } from "@weave/client-runtime/relative-time";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
@@ -520,10 +521,10 @@ function ScheduledMessageRow(props: {
         <ThreadTitle thread={thread}>{props.title}</ThreadTitle>
         <Tooltip>
           <TooltipTrigger render={<span className="truncate text-xs text-muted-foreground" />}>
-            {when} · {task.prompt}
+            {when} · {readableMessageText(task.prompt)}
           </TooltipTrigger>
           <TooltipPopup className="max-w-80 whitespace-pre-wrap">
-            {task.message?.text ?? task.prompt}
+            {readableMessageText(task.message?.text ?? task.prompt)}
           </TooltipPopup>
         </Tooltip>
       </div>

@@ -4,10 +4,9 @@ import { SenderCard } from "./SenderCard";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
+  readableMessageText,
 } from "@weave/shared/composerContextReferences";
 import type {
   ChatAttachment as ContractChatAttachment,
@@ -285,9 +284,7 @@ export function QueuedRunsControl({
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : assistantCitationsToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-              ).trim();
+            : readableMessageText(item.text).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           const sendNowHint = item.switchesProvider
             ? "Starts on its new provider when the current run ends"

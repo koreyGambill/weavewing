@@ -9,6 +9,7 @@ import {
   type MessageFollowUpListInput,
   type MessageFollowUpUpdateInput,
 } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -69,7 +70,7 @@ const encodeAnchor = Schema.encodeEffect(Schema.fromJsonString(SideChatAnchor));
 const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const followUpExcerpt = (text: string) => {
-  const line = text
+  const line = readableMessageText(text)
     .split("\n")
     .map((part) => part.trim())
     .find((part) => part.length > 0);
@@ -101,6 +102,8 @@ const make = Effect.gen(function* () {
       Effect.map((rows) =>
         rows.map(({ anchor, messageCreatedAt, todo, note, remindAt, ...row }): MessageFollowUp => ({
           ...row,
+          // Rows saved before excerpts named their references hold the address.
+          excerpt: followUpExcerpt(row.excerpt),
           todo: todo === 1,
           ...(note === null ? {} : { note }),
           ...(remindAt === null ? {} : { remindAt }),
@@ -182,7 +185,7 @@ const make = Effect.gen(function* () {
             kind: "bookmark",
             bookmarkId: reminder.bookmarkId,
             messageId: MessageId.make(reminder.messageId),
-            ...(reminder.excerpt === "" ? {} : { excerpt: reminder.excerpt }),
+            ...(reminder.excerpt === "" ? {} : { excerpt: followUpExcerpt(reminder.excerpt) }),
           },
           threadId: ThreadId.make(reminder.threadId),
           projectId: ProjectId.make(reminder.projectId),

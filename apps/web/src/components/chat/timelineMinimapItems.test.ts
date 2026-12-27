@@ -97,6 +97,16 @@ describe("deriveTimelineMinimapItems", () => {
       expect(resolveTimelineMinimapPreview(items[0]!)?.userText).toBeNull();
     },
   );
+
+  it("names a picture in a message instead of showing its address", () => {
+    const item = {
+      id: "image",
+      rowIndex: 0,
+      userText: "Paint ![blue-door.png](weave-context://v1/image/image_door) now",
+      assistantText: null,
+    };
+    expect(resolveTimelineMinimapPreview(item)?.userText).toBe("Paint blue-door.png now");
+  });
 });
 
 describe("mergeUnloadedUserTurns", () => {

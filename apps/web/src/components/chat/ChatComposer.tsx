@@ -1101,7 +1101,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const picturesNotAccepted =
-    composerImages.length === 0
+    composerImages.length === 0 &&
+    !queuedAttachments.sent.some(({ attachment }) => attachment.type === "image")
       ? null
       : picturesNotAcceptedMessage(
           multipleModelSelections === null

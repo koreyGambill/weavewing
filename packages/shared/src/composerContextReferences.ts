@@ -23,6 +23,7 @@ import {
 } from "@weave/contracts";
 
 import {
+  assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
 } from "./assistantCitations.ts";
@@ -317,6 +318,16 @@ export function replaceComposerContextReferences(
     cursor = occurrence.end;
   }
   return result + text.slice(cursor);
+}
+
+/** A reference whose address was cut off with the end of a shortened text. */
+const CUT_CONTEXT_LINK = /!?\[([^\]\n]*)\]\((?:weave|t3)-[^)\s]*$/;
+
+/** A message as the user reads it, for plain text: a reference by its name, a quote by its words. */
+export function readableMessageText(text: string): string {
+  return assistantCitationsToPlainText(
+    replaceComposerContextReferences(text, (reference) => reference.label),
+  ).replace(CUT_CONTEXT_LINK, "$1…");
 }
 
 const CONTEXT_ENVELOPE_TAG = "weave_context";

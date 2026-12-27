@@ -225,6 +225,23 @@ it("tells two servers of one name apart in its rows", async () => {
   await expect.element(page.getByText(/local\.example\.test · Workstation/).first()).toBeVisible();
 });
 
+it("names a scheduled message's picture instead of showing its address", async () => {
+  using _now = setup();
+  const text = "Paint ![door.png](weave-context://v1/image/image_door) blue";
+  state.tasks.push(
+    task("Scheduled message", {
+      prompt: text,
+      message: { text, attachments: [] },
+      wake: true,
+      threadId: "thread",
+      schedule: { type: "once", runAt: iso(60) },
+      nextRunAt: iso(60),
+    }),
+  );
+  await using screen = await render(<Host />);
+  await expect.element(screen.getByText(/· Paint door\.png blue$/)).toBeVisible();
+});
+
 it("pauses, runs, edits and deletes a rule from its row", async () => {
   using _now = setup();
   await using screen = await render(
