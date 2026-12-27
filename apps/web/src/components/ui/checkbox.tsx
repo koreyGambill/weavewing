@@ -1,6 +1,7 @@
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
 
 import { cn } from "~/lib/utils";
+import { leaveModifiedEnterAlone } from "./modifiedEnter";
 
 // Base UI pins an unnamed hidden input with `position: fixed` at 0,0, which a transformed ancestor
 // (a virtualised list) resolves far from the control, so a label click that focuses it scrolls the
@@ -21,12 +22,17 @@ type CheckboxVariant = keyof typeof variantClassNames;
 function Checkbox({
   className,
   variant = "default",
+  onKeyDown,
   ...props
 }: CheckboxPrimitive.Root.Props & { variant?: CheckboxVariant }) {
   return (
     <CheckboxPrimitive.Root
       className={cn(rootClassName, variantClassNames[variant], className)}
       data-slot="checkbox"
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        leaveModifiedEnterAlone(event);
+      }}
       {...props}
     >
       {/* Keep an inner gap in the focus outline. Explicit glyph colors resist row icon-muting rules. */}

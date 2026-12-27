@@ -3,17 +3,26 @@ import {
   THREAD_FLAG_ROWS_LIMIT,
   type EnvironmentId,
   type ProjectId,
+  MessageId,
   type ThreadFlag,
   type ThreadQuestion,
   type ThreadWorkspace,
   type ThreadId,
 } from "@weave/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
 import { RegistryContext } from "@effect/atom-react";
@@ -26,12 +35,18 @@ import {
   usePanelThreadScopes,
 } from "../../panelThreadScope";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { startWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { toastManager } from "../ui/toast";
+import { addQuestionAnswersToComposer, noticeQueuedAnswers } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { servePendingQuestionReveal } from "./questionReveal";
+import { markAnswersSent } from "./sentAnswers";
+import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { WaitingTool } from "./WaitingTool";
+import { resolveThreadRouteRef } from "../../threadRoutes";
 import { turnAgeKey } from "../../state/userTurnAges.logic";
-import { focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
+import { focusOpenQuestionCard, focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
 const rowRender = vi.hoisted(() => vi.fn());
@@ -221,10 +236,15 @@ vi.mock(import("./waitingToolState"), async (original) => {
   let lists: WaitingToolLists = {
     requests: [],
     questions: [
-      { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
+      {
+        ...row(designing, "G1", "Settings page layout"),
+        itemKey: "Q6",
+        group: "G1",
+        drafted: true,
+      },
       { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
       { ...row(here, "Q2", "Toast on every retry?"), since: "2026-12-09T11:00:00.000Z" },
-      row(elsewhere, "Q3", "Back off exponentially?"),
+      { ...row(elsewhere, "Q3", "Back off exponentially?"), drafted: true },
       { ...row(elsewhere, "Q4", "Cap the delay?"), itemKey: "Q40" },
     ],
     deferred: [row(here, "Q5", "Log each retry?")],
@@ -266,6 +286,7 @@ function setup() {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
+  useToolSidebarStore.setState({ open: false });
   cards.set([ENV]);
   requestRows.set([]);
   flagRows.set([], []);
@@ -500,6 +521,195 @@ it("answers another thread's question into that thread's composer and opens it t
     [],
   );
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+const send = (thread: typeof here, id: string) =>
+  act(() =>
+    markAnswersSent(thread, MessageId.make(`message-${id}`), {
+      artifactAnswers: [
+        threadQuestionAnswerRecord(thread.threadId, {
+          ...question(id, "Picked"),
+          answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+        })!,
+      ],
+      waitingItems: [],
+    }),
+  );
+const openRow = () => document.querySelector('[data-waiting-row][aria-expanded="true"]');
+
+it("moves on to another thread's question once the open one's answer is sent", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+
+  // An answer that leaves elsewhere moves nothing under the reader.
+  await send(elsewhere, "Q40");
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
+
+  // Q2 is next in the list, but its thread is at work on the answer now.
+  await send(here, "Q1");
+  await vi.waitFor(() => expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /));
+  await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+});
+
+it.each([
+  ["takes the keyboard once its question has loaded", false],
+  ["leaves the keyboard alone when the user has gone on meanwhile", true],
+])("a card opened to be answered %s", async (_name, goesOn) => {
+  setup();
+  const loaded = workspaces.get(here.threadId);
+  workspaces.delete(here.threadId);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  const openKey = "env-1:thread-a:questions:Q1";
+  await act(() => {
+    focusWaitingThread(here, here);
+    focusOpenQuestionCard(here);
+  });
+  await expect.element(screen.getByText("Loading…")).toBeVisible();
+  if (goesOn) await userEvent.keyboard("x");
+  workspaces.set(here.threadId, loaded);
+  await act(() => useWaitingToolStore.setState({ openKey: null, focusThreadKey: null }));
+  await act(() => useWaitingToolStore.setState({ openKey }));
+  const option = screen.getByRole("radio", { name: /^Yes/ });
+  await expect.element(option).toBeVisible();
+  expect(document.activeElement === option.element()).toBe(!goesOn);
+});
+
+it("counts the answers not sent in every listed thread and steps through them, sending nothing", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  const next = screen.getByRole("button", { name: "2 answers not sent. Show the next one" });
+  await expect.element(next).toHaveTextContent("2 not sent");
+  await next.click();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^G1 /);
+  await next.click();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+  expect(screen.router?.state.location.pathname).toBe("/env-1/thread-a");
+
+  // Already in its thread's message box, it only lacks Send, which is there.
+  addQuestionAnswersToComposer(elsewhere, [
+    threadQuestionAnswerRecord(elsewhere.threadId, {
+      ...question("Q3", "Back off exponentially?"),
+      answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+    })!,
+  ]);
+  await next.click();
+  await next.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+  expect(commands).not.toHaveBeenCalled();
+});
+
+it.each([
+  [1, "1 answer not sent. Show the next one", "1 not sent"],
+  [0, "All answers sent", "All sent"],
+])("names %i answers not sent", async (count, name, text) => {
+  const row = (ref: string) => ({ key: ref, itemKey: ref, threadKey: "t", drafted: true });
+  await using screen = await render(
+    <UnsentAnswersFooter
+      rows={Array.from({ length: count }, (_, index) => row(`Q${index}`) as never)}
+      openKey={null}
+      onScreenKey={null}
+      onShow={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name })).toHaveTextContent(text);
+});
+
+it("gives the keyboard to the answer's own message box, never to the thread left behind", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const focusedOn: Array<string | undefined> = [];
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/$environmentId/$threadId",
+        loader: ({ params }) => (params.threadId === "thread-b" ? arrived : undefined),
+        component: () => (
+          <>
+            <div {...workspaceAreaProps("composer", 2)}>
+              <button type="button">Attach files</button>
+              <div
+                role="textbox"
+                aria-label="Reply"
+                contentEditable
+                suppressContentEditableWarning
+                onFocus={() =>
+                  focusedOn.push(
+                    resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {})?.threadId,
+                  )
+                }
+              >
+                Text
+              </div>
+            </div>
+            <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+          </>
+        ),
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/env-1/thread-a"] }),
+  });
+  // router: false because this test's routes carry the thread, as the app's do.
+  await using screen = await render(<RouterProvider router={router as never} />, { router: false });
+  const stopFocus = startWorkspaceFocus();
+  using _focus = { [Symbol.dispose]: stopFocus };
+  // The control the area would return to if only the area were asked for.
+  await screen.getByRole("button", { name: "Attach files" }).click();
+  await screen.getByRole("button", { name: /^Q3 Back off exponentially/ }).click();
+  await screen.getByRole("button", { name: "Add to message", exact: true }).click();
+  await vi.waitFor(() => expect(router.state.status).toBe("pending"));
+  // Still the first thread's message box: a key pressed now must not reach it.
+  await userEvent.hover(screen.getByRole("button", { name: "Attach files" }));
+  expect(focusedOn).toEqual([]);
+
+  await act(() => arrive());
+  await expect.element(screen.getByRole("textbox", { name: "Reply" })).toHaveFocus();
+  expect(focusedOn).toEqual(["thread-b"]);
+});
+
+it("takes the notice about a waiting answer away once it was sent or taken back", () => {
+  setup();
+  using add = vi.spyOn(toastManager, "add");
+  using close = vi.spyOn(toastManager, "close");
+  const record = threadQuestionAnswerRecord(here.threadId, {
+    ...question("Q1", "Keep the retry cap?"),
+    answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+  })!;
+  const notice = {
+    title: "Q1's answer is in Retry toast's composer",
+    description: "Next message.",
+  };
+  addQuestionAnswersToComposer(here, [record]);
+  noticeQueuedAnswers(here, ["Q1"], notice);
+  expect(add).toHaveBeenCalledTimes(1);
+  useComposerDraftStore.getState().setPrompt(here, "More text");
+  expect(close).not.toHaveBeenCalled();
+  useComposerDraftStore.getState().clearComposerContent(here);
+  expect(close).toHaveBeenCalledExactlyOnceWith(add.mock.results[0]!.value);
+
+  // Beside the composer that shows the answer, the open list needs no notice.
+  addQuestionAnswersToComposer(here, [record]);
+  useToolSidebarStore.setState({ open: true, view: "questions" });
+  noticeQueuedAnswers(here, ["Q1"], notice);
+  expect(add).toHaveBeenCalledTimes(1);
 });
 
 it("keeps another thread's open row and tab when it opens that thread", async () => {

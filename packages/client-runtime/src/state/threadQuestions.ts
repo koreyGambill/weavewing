@@ -292,10 +292,16 @@ export function threadQuestionDiscussRecord(
   };
 }
 
+const agentHasAnswer = (question: ThreadQuestion) =>
+  question.state === "answered" &&
+  question.answeredBy === "user" &&
+  question.sentInMessageId !== undefined;
+
 /**
- * A composer's question records brought up to date with a workspace snapshot at least as new as
- * each chip's draft: each follows a newer draft or note, and one whose question closed, was sent
- * or emptied leaves, unless `keepAnswers` keeps answers whose chips show that. Null when unchanged.
+ * A composer's question records brought up to date with a snapshot at least as new as each chip's
+ * draft, or null when unchanged. One whose question closed, was sent or emptied leaves, unless
+ * `keepAnswers` keeps answers whose chips show that. An answer the agent received always leaves:
+ * a browser that ended abruptly can bring back a draft that was sent.
  */
 export function syncComposerQuestionAnswers(
   threadId: string,
@@ -319,7 +325,8 @@ export function syncComposerQuestionAnswers(
       ? threadQuestionAnswerRecord(threadId, question, displayRef)
       : threadQuestionDiscussRecord(threadId, question, displayRef);
     if (fresh === null) {
-      if (options.keepAnswers === true && isQuestionAnswer(record)) return [record];
+      if (options.keepAnswers === true && isQuestionAnswer(record) && !agentHasAnswer(question))
+        return [record];
       changed = true;
       return [];
     }

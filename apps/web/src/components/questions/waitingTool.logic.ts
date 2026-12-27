@@ -59,6 +59,8 @@ export interface WaitingToolRow {
   readonly groupChoices?: string;
   /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
   readonly blocksThread: boolean;
+  /** Question only: your draft on it, or on a choice of its group, has not gone out. */
+  readonly drafted?: true;
   /** A set-aside question only: how it comes back. Absent, it waits for you to reopen it. */
   readonly snooze?: ThreadQuestionSnoozeWake;
   /** Its thread's snooze, as {@link WaitingToolSource.snoozedUntil}; null while not snoozed. */
@@ -152,7 +154,10 @@ export function waitingToolLists(
         readonly since?: string | undefined;
         readonly group?: string | undefined;
         readonly snooze?: ThreadQuestionSnoozeWake | undefined;
-        readonly members?: ReadonlyArray<{ readonly ref: string }> | undefined;
+        readonly drafted?: true | undefined;
+        readonly members?:
+          | ReadonlyArray<{ readonly ref: string; readonly drafted?: true | undefined }>
+          | undefined;
       },
       blocksThread = false,
       setAside = false,
@@ -170,6 +175,9 @@ export function waitingToolLists(
       ...(item.group === undefined ? {} : { group: item.group }),
       ...(item.members === undefined ? {} : { groupChoices: designGroupChoices(item.members) }),
       blocksThread,
+      ...(item.drafted || item.members?.some((member) => member.drafted)
+        ? { drafted: true as const }
+        : {}),
       ...(setAside && item.snooze !== undefined ? { snooze: item.snooze } : {}),
       snoozedUntil: thread.snoozedUntil ?? null,
     });
@@ -397,6 +405,7 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread &&
+  a.drafted === b.drafted &&
   a.snoozedUntil === b.snoozedUntil &&
   a.flagState === b.flagState &&
   a.targetGroupId === b.targetGroupId &&
@@ -416,6 +425,15 @@ const sameRequests = (a: ReadonlyArray<WaitingRequestRow>, b: ReadonlyArray<Wait
       row.request.more === other.request.more
     );
   });
+
+/** The rows from the one after `openKey` round to it, so stepping through them visits each once. */
+export function rowsAfter(
+  rows: ReadonlyArray<WaitingToolRow>,
+  openKey: string | null,
+): ReadonlyArray<WaitingToolRow> {
+  const at = rows.findIndex((row) => row.key === openKey) + 1;
+  return [...rows.slice(at), ...rows.slice(0, at)];
+}
 
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
   a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));

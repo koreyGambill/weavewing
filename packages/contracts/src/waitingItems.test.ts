@@ -231,6 +231,33 @@ describe("questionWaitingItems", () => {
     ]);
   });
 
+  it("marks a pick or note that no message carries yet", () => {
+    const answer = (
+      chosenOptionIds: string[],
+      notes: string,
+      submittedAt: string | null = null,
+    ) => ({
+      answer: { chosenOptionIds, notes, submittedAt },
+    });
+    const rows = questionWaitingItems({
+      questions: [
+        question("Q1", answer(["yes"], "")),
+        question("Q2", { state: "deferred", ...answer([], "Later") }),
+        question("Q3", answer([], "  ")),
+        question("Q4", { ...answer(["yes"], ""), sentInMessageId: message }),
+        question("Q5", { ...answer(["yes"], "Why?"), discussedInMessageId: message }),
+        question("Q6"),
+      ],
+    });
+    expect(rows.filter((row) => row.drafted).map((row) => row.ref)).toEqual(["Q1", "Q2"]);
+    expect(
+      sameWaitingItems(
+        rows,
+        rows.map(({ drafted: _drafted, ...row }) => row),
+      ),
+    ).toBe(false);
+  });
+
   it("names each choice's design group and its title", () => {
     const design = (groupId: string) => ({ design: { groupId, options: [] } });
     const rows = questionWaitingItems({
