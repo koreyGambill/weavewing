@@ -2713,8 +2713,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runIds: wakes.map(({ parentRunId }) => parentRunId),
     });
     if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
-    const owed = runs.flatMap(({ delegatedCompletion }) =>
-      delegatedCompletion?.disposition === "open" && delegatedCompletion.delivery != null
+    const { providerThreads } = yield* projectionStore.getThreadRecords(
+      run.threadId,
+      ["providerThreads"],
+      {
+        providerThreadIds: runs.flatMap(({ providerThreadId }) =>
+          providerThreadId === null ? [] : [providerThreadId],
+        ),
+      },
+    );
+    // A wake without a provider thread is never offered.
+    const owed = runs.flatMap(({ delegatedCompletion, providerThreadId }) =>
+      delegatedCompletion?.disposition === "open" &&
+      delegatedCompletion.delivery != null &&
+      providerThreads.some(({ id }) => id === providerThreadId)
         ? [delegatedCompletion.delivery.messageId]
         : [],
     );
