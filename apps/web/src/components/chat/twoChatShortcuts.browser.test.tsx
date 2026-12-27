@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // Load ChatView before the test timeout starts.
 import "~/components/ChatView";
+import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -22,7 +23,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { dropThreadContext } from "./threadContextDrag";
 
 vi.mock(
@@ -100,6 +101,70 @@ it("opens Send later with Alt+Shift+Enter in the chat being written in", async (
   (document.activeElement as HTMLElement | null)?.blur();
   await userEvent.keyboard("{Alt>}{Shift>}{Enter}{/Shift}{/Alt}");
   await expect.element(menu).not.toBeInTheDocument();
+});
+
+it.each([
+  { opened: "its shortcut", closed: "Escape" },
+  { opened: "its shortcut", closed: "a click outside" },
+  { opened: "its shortcut", closed: "a preset" },
+  { opened: "its shortcut", closed: "a typed time" },
+  { opened: "its shortcut", closed: "a chosen date" },
+  { opened: "its shortcut", closed: "Escape in the date field" },
+  { opened: "Shift+click on Send", closed: "Escape" },
+] as const)(
+  "returns the keyboard to its own chat when Send later, opened with $opened, closes with $closed",
+  async ({ opened, closed }) => {
+    await using chats = await openTwoChats(`send-later-${opened}-${closed}`.replaceAll(/\W/g, "-"));
+    const menu = page.getByRole("menu", { name: "Send later" });
+    const dateField = page.getByLabelText("Send at", { exact: true });
+    for (const editor of [chats.second, chats.main]) {
+      await userEvent.click(editor);
+      await userEvent.keyboard("Ask again");
+      if (opened === "its shortcut")
+        await userEvent.keyboard("{Alt>}{Shift>}{Enter}{/Shift}{/Alt}");
+      else
+        editor
+          .closest("form")!
+          .querySelector('button[type="submit"]')!
+          .dispatchEvent(
+            new MouseEvent("click", { shiftKey: true, bubbles: true, cancelable: true }),
+          );
+      await expect.element(menu).toBeVisible();
+      if (closed === "a click outside")
+        await userEvent.click(document.documentElement, { position: { x: 700, y: 8 } });
+      else if (closed === "a preset") await userEvent.keyboard("{ArrowDown}{Enter}");
+      else if (closed === "a typed time") await userEvent.keyboard("45m{Enter}");
+      else if (closed === "Escape") await userEvent.keyboard("{Escape}");
+      else {
+        await userEvent.keyboard("{ArrowDown}{End}{Enter}");
+        await expect.element(dateField).toHaveFocus();
+        if (closed === "a chosen date") {
+          await userEvent.fill(dateField, "2099-01-01T09:00");
+          await userEvent.keyboard("{Enter}");
+        } else await userEvent.keyboard("{Escape}");
+      }
+      await expect.element(menu).not.toBeInTheDocument();
+      await expect.poll(() => document.activeElement).toBe(editor);
+    }
+  },
+);
+
+it("opens Send later from the command palette in the active chat", async () => {
+  await using chats = await openTwoChats("send-later-palette");
+  const menu = page.getByRole("menu", { name: "Send later" });
+  for (const editor of [chats.main, chats.second]) {
+    await userEvent.click(editor);
+    await userEvent.keyboard("Ask again");
+    act(() => dispatchCommandPalette({ _tag: "SetOpen", open: true }));
+    await expect.poll(() => document.activeElement?.tagName).toBe("INPUT");
+    await userEvent.keyboard(">Send later");
+    await expect.element(page.getByRole("option", { name: "Send later" }).first()).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(menu).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(editor);
+  }
 });
 
 it.each(["main", "second"] as const)(

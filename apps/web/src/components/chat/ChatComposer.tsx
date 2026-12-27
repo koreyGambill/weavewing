@@ -2650,12 +2650,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       },
     );
-    const stopAction = registerMenuAction("composer.sendLater", () => openSendLaterStable());
+    const stopAction = registerMenuAction(
+      "composer.sendLater",
+      () => messageBoxPaneKey(document.activeElement) === paneKey && openSendLaterStable(),
+    );
     return () => {
       stopShortcut();
       stopAction();
     };
-  }, [backgroundThread, isSendBusy, onSendLater, openSendLaterStable]);
+  }, [backgroundThread, isSendBusy, onSendLater, openSendLaterStable, paneKey]);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     if (event.shiftKey && openSendLater()) return;
