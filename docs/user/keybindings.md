@@ -16,6 +16,7 @@ command's only shortcut off, set its When condition to `false`.
 The default leader is **Ctrl+A** on every platform. Press **A** within 200 ms of
 pressing **Ctrl**, release the chord, then press a key below within 1.5 seconds.
 A sign on the focused tile shows while the leader waits for that key.
+In a text field, a key that has no action below is typed as usual and ends the wait.
 Press Escape to cancel. To use Select All or send Ctrl+A to a terminal, hold
 **Ctrl** for more than 200 ms before pressing **A**. Pressing **Ctrl+A** again
 while the leader is active also passes the chord through.
