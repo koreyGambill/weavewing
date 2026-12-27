@@ -40,6 +40,7 @@ type QuestionRow =
  */
 export function ThreadQuestionsSheet(props: {
   readonly threadRef: QuestionThreadRef;
+  readonly threadTitle: string;
   readonly workspaceRoot: string | null;
   readonly composerActionsDisabled: boolean;
   /** The question the queue opens on; its first open question otherwise. */
@@ -76,6 +77,7 @@ export function ThreadQuestionsSheet(props: {
       <Sheet title="Questions" fullHeight open={!sent} onClose={props.onClose}>
         <ThreadQuestionQueue
           threadRef={props.threadRef}
+          threadTitle={props.threadTitle}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
           {...(props.startQuestionId === undefined

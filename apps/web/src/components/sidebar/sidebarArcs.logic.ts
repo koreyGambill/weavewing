@@ -1,14 +1,9 @@
-import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
-import {
-  threadRequest,
-  threadWaitingAttention,
-  waitingCards,
-} from "@weave/client-runtime/waiting-attention";
+import { threadWaitingAsk, threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
@@ -817,22 +812,10 @@ export function sidebarThreadNeed(
 ): SidebarNeed | null {
   if (!threadNeedsUser(thread, waitingCardsEnabled)) return null;
   const attention = threadWaitingAttention(thread, waitingCardsEnabled);
-  const [first] = waitingCardsEnabled
-    ? collapseWaitingGroups(
-        (thread.waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
-      )
-    : [];
-  const request = threadRequest(thread);
-  if (request !== null) {
-    return {
-      tone: request.kind === "approval" ? "approve" : "ask",
-      text: request.text,
-      more: request.more + waitingCards(attention),
-    };
-  }
-  if (first !== undefined) {
-    const covered = first.members?.length ?? 1;
-    return { tone: "ask", text: first.title, more: Math.max(0, attention.total - covered) };
+  const ask = threadWaitingAsk(thread, waitingCardsEnabled);
+  if (ask !== null) {
+    const { request, text, more } = ask;
+    return { tone: request === "approval" ? "approve" : "ask", text, more };
   }
   if (attention.total > 0) {
     const { questions, tasks, answers } = attention;

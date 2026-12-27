@@ -2231,6 +2231,7 @@ function ThreadDetailBody(
                     props.questionsSheetOpen !== true ? null : (
                       <ThreadQuestionsSheet
                         threadRef={props.selectedThreadDetailRef}
+                        threadTitle={props.selectedThread.title}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
                         {...(props.questionsSheetStartId == null

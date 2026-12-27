@@ -57,6 +57,8 @@ export function ThreadQuestionQueue(props: {
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
   readonly onRevealCorrectionSource?: () => void;
+  /** The chat the questions are from, for a place that does not already show it. */
+  readonly threadTitle?: string;
   /** Opens the questions the queue leaves out, such as a list of every question. */
   readonly onShowOthers?: () => void;
 }) {
@@ -127,49 +129,53 @@ export function ThreadQuestionQueue(props: {
         ? null
         : `${position + 1} of ${stepIds.length}`;
   const header = (
-    <View
-      className="flex-row items-center border-b border-border bg-sheet px-2"
-      style={{ paddingTop: barOverlap }}
-    >
-      {props.onShowOthers !== undefined && others > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Answered and deferred (${others})`}
-          accessibilityHint="Shows the list of questions"
-          onPress={props.onShowOthers}
-          disabled={sending}
-          className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
-        >
-          <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
-        </Pressable>
-      ) : null}
-      <View
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
-        className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
-      >
-        {title === null ? null : (
-          <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
-        )}
-        {progressParts.length > 0 ? (
-          <Text className="font-sans text-xs tabular-nums text-foreground-muted">
-            {progressParts.join(" · ")}
-          </Text>
+    <View className="border-b border-border bg-sheet" style={{ paddingTop: barOverlap }}>
+      {props.threadTitle === undefined ? null : (
+        <Text className="px-4 pt-1 font-sans text-sm text-foreground-secondary" numberOfLines={2}>
+          {props.threadTitle}
+        </Text>
+      )}
+      <View className="flex-row items-center px-2">
+        {props.onShowOthers !== undefined && others > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Answered and deferred (${others})`}
+            accessibilityHint="Shows the list of questions"
+            onPress={props.onShowOthers}
+            disabled={sending}
+            className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
+          >
+            <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
+          </Pressable>
         ) : null}
+        <View
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
+          className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
+        >
+          {title === null ? null : (
+            <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
+          )}
+          {progressParts.length > 0 ? (
+            <Text className="font-sans text-xs tabular-nums text-foreground-muted">
+              {progressParts.join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+        <StepButton
+          symbol="chevron.left"
+          label="Previous question"
+          disabled={previousStep === null || sending}
+          onPress={() => goTo(previousStep)}
+        />
+        <StepButton
+          symbol="chevron.right"
+          label={nextStep === "review" ? "Review answers" : "Next question"}
+          disabled={nextStep === null || sending}
+          onPress={() => goTo(nextStep)}
+        />
       </View>
-      <StepButton
-        symbol="chevron.left"
-        label="Previous question"
-        disabled={previousStep === null || sending}
-        onPress={() => goTo(previousStep)}
-      />
-      <StepButton
-        symbol="chevron.right"
-        label={nextStep === "review" ? "Review answers" : "Next question"}
-        disabled={nextStep === null || sending}
-        onPress={() => goTo(nextStep)}
-      />
     </View>
   );
 

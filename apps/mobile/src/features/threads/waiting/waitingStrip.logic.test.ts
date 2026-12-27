@@ -379,6 +379,41 @@ describe("waitingThreadRows", () => {
     ]);
   });
 
+  it("says the most urgent thing a thread waits for, in at most 20 words", () => {
+    const item = (key: string, title: string, fields: object = {}) => ({
+      kind: "question" as const,
+      ref: key,
+      key,
+      title,
+      state: "open" as const,
+      ...fields,
+    });
+    const long = Array.from({ length: 25 }, (_, index) => `word${index + 1}`).join(" ");
+    const asks = waitingThreadRows(
+      [
+        shell("several", {
+          waitingCounts: counts({ question: 2, task: 1 }),
+          waiting: [item("Q1", "Sent", { sent: true }), item("Q2", "Keep it?"), item("Q3", "Go?")],
+        }),
+        shell("long", { waitingCounts: counts({ question: 1 }), waiting: [item("Q1", long)] }),
+        shell("stopped", {
+          hasPendingApprovals: true,
+          source: { pendingRuntimeRequest: { kind: "command", action: "npm test" } },
+          waitingCounts: counts({ question: 1 }),
+          waiting: [item("Q1", "Keep it?")],
+        }),
+        shell("wordless", { waitingCounts: counts({ answer: 1 }) }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    expect(Object.fromEntries(asks.map((row) => [row.title, [row.stopped, row.ask]]))).toEqual({
+      "Thread several": [false, { text: "Keep it?", more: 2 }],
+      "Thread long": [false, { text: `${long.split(" ").slice(0, 20).join(" ")}…`, more: 0 }],
+      "Thread stopped": [true, { text: "Approve: npm test", more: 1 }],
+      "Thread wordless": [false, undefined],
+    });
+  });
+
   it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {
     const rows = waitingThreadRows(
       [
