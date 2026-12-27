@@ -1,3 +1,4 @@
+import { compactEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -141,9 +142,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const filtering = search.trim() !== "" || status !== "all";
   const finishedExpanded = showFinished || search.trim() !== "";
   const multipleEnvironments = connected.length > 1;
-  const environmentLabels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
+  const environmentLabels = compactEnvironmentLabels(environments);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the tool or its side panel, including after focus fell back to the page.
   useEffect(() => {
