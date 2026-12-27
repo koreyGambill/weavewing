@@ -37,24 +37,26 @@ describe("settleListScroll", () => {
 });
 
 describe("startTimelinePositionRestore", () => {
-  it("ends only once a correction the list held back has landed and been checked", async () => {
+  /** A list that guessed the remembered row at 3000 and holds every later request back. */
+  function restoreInHoldingList() {
     vi.useFakeTimers();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
       setTimeout(() => callback(0), 16),
     );
-    let resized: () => void = () => {};
+    const content = {};
+    let height = 0;
+    let deliver: (entries: ReadonlyArray<unknown>) => void = () => {};
     vi.stubGlobal(
       "ResizeObserver",
       class {
         constructor(callback: (entries: ReadonlyArray<unknown>) => void) {
-          resized = () => callback([{ target: content, contentRect: { width: 1, height: 1 } }]);
+          deliver = callback;
         }
         observe() {}
         unobserve() {}
         disconnect() {}
       },
     );
-    const content = {};
     const element = {
       scrollTop: 0,
       scrollHeight: 10_000,
@@ -62,17 +64,20 @@ describe("startTimelinePositionRestore", () => {
       firstElementChild: content,
       getBoundingClientRect: () => ({ top: 0 }),
     };
-    // The list guessed the row at 3000, and its first measurement says 5000.
-    let rowTop = 3_000;
-    let held: (() => void) | undefined;
-    let holding = true;
+    const fake = { rowTop: 3_000, holding: true, requests: [] as number[] };
+    let held: { readonly land: () => void; readonly drop: () => void } | undefined;
+    const release = () => {
+      const request = held;
+      held = undefined;
+      request?.land();
+    };
     const list = {
       getScrollableNode: () => element,
       getState: () => ({
         data: [{ id: "row" }],
         indexByKey: () => 0,
         elementAtIndex: () => ({
-          getBoundingClientRect: () => ({ top: rowTop - element.scrollTop }),
+          getBoundingClientRect: () => ({ top: fake.rowTop - element.scrollTop }),
         }),
       }),
       scrollToIndex: async () => {
@@ -80,22 +85,34 @@ describe("startTimelinePositionRestore", () => {
       },
       scrollToOffset: ({ offset }: { offset: number }) =>
         new Promise<void>((resolve) => {
-          const land = () => {
-            element.scrollTop = offset;
-            resolve();
+          fake.requests.push(offset);
+          held?.drop();
+          held = {
+            land: () => {
+              element.scrollTop = offset;
+              resolve();
+            },
+            drop: resolve,
           };
-          if (holding) held = land;
-          else land();
+          if (!fake.holding) release();
         }),
+      cancelScroll: () => {
+        held?.drop();
+        held = undefined;
+      },
     };
+    let navigate = () => {};
     const viewport = {
       scrollNode: element,
       navigate: () => {},
       holdProgrammaticScroll: () => () => {},
-      subscribe: () => () => {},
+      subscribe: (listener: () => void) => {
+        navigate = listener;
+        return () => {};
+      },
     };
     const onPositioned = vi.fn();
-    startTimelinePositionRestore({
+    const cleanUp = startTimelinePositionRestore({
       list: list as unknown as LegendListRef,
       viewport: viewport as unknown as TimelineViewport,
       listIdentityKey: "thread",
@@ -105,22 +122,62 @@ describe("startTimelinePositionRestore", () => {
       releaseForFind: false,
       onPositioned,
     });
-    rowTop = 5_000;
-    resized();
-    // More measurements put the row back where it stands, while the list still holds the request.
-    rowTop = 3_000;
-    await vi.advanceTimersByTimeAsync(200);
-    expect(held).toBeDefined();
-    expect(onPositioned).not.toHaveBeenCalled();
+    return {
+      element,
+      fake,
+      onPositioned,
+      release,
+      cleanUp,
+      navigate: () => navigate(),
+      measure: (rowTop: number) => {
+        fake.rowTop = rowTop;
+        height += 1;
+        deliver([{ target: content, contentRect: { width: 1, height } }]);
+      },
+      [Symbol.dispose]: () => {
+        cleanUp();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      },
+    };
+  }
 
-    holding = false;
-    held!();
-    expect(element.scrollTop).toBe(5_000);
+  it("ends only once a correction the list held back has landed and been checked", async () => {
+    using restore = restoreInHoldingList();
+    restore.measure(5_000);
+    // The row is back where it stands, while the list still holds the request.
+    restore.measure(3_000);
     await vi.advanceTimersByTimeAsync(200);
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    expect(restore.fake.requests).toEqual([5_000]);
+    expect(restore.onPositioned).not.toHaveBeenCalled();
 
-    expect(element.scrollTop).toBe(3_000);
-    expect(onPositioned).toHaveBeenCalledWith("thread");
+    restore.fake.holding = false;
+    restore.release();
+    expect(restore.element.scrollTop).toBe(5_000);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(restore.element.scrollTop).toBe(3_000);
+    expect(restore.onPositioned).toHaveBeenCalledWith("thread");
   });
+
+  it("asks a list that holds a correction back only once for the same place", () => {
+    using restore = restoreInHoldingList();
+    for (let measurement = 0; measurement < 12; measurement++) restore.measure(5_000);
+    expect(restore.fake.requests).toEqual([5_000]);
+    restore.measure(6_000);
+    expect(restore.fake.requests).toEqual([5_000, 6_000]);
+  });
+
+  it.each(["the reader moves", "another thread shows"])(
+    "drops a correction the list held back once %s",
+    async (reason) => {
+      using restore = restoreInHoldingList();
+      restore.measure(5_000);
+      if (reason === "the reader moves") restore.navigate();
+      else restore.cleanUp();
+      restore.element.scrollTop = 1_200;
+      restore.release();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(restore.element.scrollTop).toBe(1_200);
+    },
+  );
 });

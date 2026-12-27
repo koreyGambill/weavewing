@@ -51,22 +51,34 @@ const LANDINGS_MAX = 10;
  * shown, and the list builds no rows for a place it only passes through.
  */
 function landBeforePaint(
-  list: Pick<LegendListRef, "scrollToOffset">,
+  list: Pick<LegendListRef, "scrollToOffset" | "cancelScroll">,
   element: HTMLElement,
   target: (element: HTMLElement) => number | undefined,
 ): { readonly latest: () => Promise<void> | undefined; readonly stop: () => void } {
   let landings = 0;
   let latest: Promise<void> | undefined;
+  let queuedOffset: number | undefined;
   const land = () => {
     const offset = target(element);
     if (offset === undefined || Math.abs(element.scrollTop - offset) <= 1) return;
+    // Asking for the same place again would only restart the list's wait.
+    if (offset === queuedOffset) return;
     landings += 1;
     if (landings > LANDINGS_MAX) return;
     const from = element.scrollTop;
-    latest = list.scrollToOffset({ offset, animated: false });
-    // Rows this landing mounts are measured by now, still ahead of the paint. The list can also
-    // hold a landing back while new rows settle, and asking again would not hurry it.
-    if (element.scrollTop !== from) queueMicrotask(land);
+    const landed = list.scrollToOffset({ offset, animated: false });
+    latest = landed;
+    if (element.scrollTop !== from) {
+      queuedOffset = undefined;
+      // Rows this landing mounts are measured by now, still ahead of the paint.
+      queueMicrotask(land);
+      return;
+    }
+    // The list holds a landing back while new rows settle.
+    queuedOffset = offset;
+    void landed.then(() => {
+      if (latest === landed) queuedOffset = undefined;
+    });
   };
   const content = element.firstElementChild;
   const unobserve = content ? observeResize(content, land) : undefined;
@@ -75,6 +87,8 @@ function landBeforePaint(
     stop: () => {
       landings = LANDINGS_MAX;
       unobserve?.();
+      if (queuedOffset !== undefined) list.cancelScroll();
+      queuedOffset = undefined;
     },
   };
 }
@@ -154,7 +168,8 @@ export function startTimelinePositionRestore({
   const unsubscribe = viewport.subscribe(() => {
     if (cancelled) return;
     stop();
-    void list.scrollToOffset({ offset: viewport.scrollNode.scrollTop, animated: false });
+    // A new request could be held back too, and land after the reader has moved on.
+    list.cancelScroll();
     onPositioned(listIdentityKey);
   });
   const finish = () => {

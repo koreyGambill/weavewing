@@ -1824,20 +1824,21 @@ describe("MessagesTimeline messages", () => {
       viewport,
       painted,
       /**
-       * How far each frame has scrolled into the saved row, and its largest gap, from the first
-       * frame without the thread before. A frame that shows no row at all has no number.
+       * How far each frame has scrolled into the saved row, its largest gap, and whether it still
+       * mixes in the thread before, from the first frame that shows the thread. A frame without the
+       * saved row has no number.
        */
       shown: () => {
-        const isBefore = ({ tops }: PaintedRows) =>
-          [...tops.keys()].some((id) => id.startsWith("entry-first-"));
-        return painted.frames
-          .slice(painted.frames.findLastIndex(isBefore) + 1)
-          .map(({ tops, gap }) => ({
-            above: Math.round(
-              viewport.getBoundingClientRect().top - (tops.get(saved) ?? Number.NaN),
-            ),
-            filled: gap <= 60,
-          }));
+        const shows = ({ tops }: PaintedRows, id: string) =>
+          [...tops.keys()].some((row) => row.startsWith(`entry-${id}-`));
+        const first = painted.frames.findIndex((frame) => shows(frame, "other"));
+        return painted.frames.slice(first === -1 ? painted.frames.length : first).map((frame) => ({
+          above: Math.round(
+            viewport.getBoundingClientRect().top - (frame.tops.get(saved) ?? Number.NaN),
+          ),
+          filled: frame.gap <= 60,
+          mixed: shows(frame, "first"),
+        }));
       },
       [Symbol.asyncDispose]: async () => {
         painted[Symbol.dispose]();
@@ -1857,7 +1858,7 @@ describe("MessagesTimeline messages", () => {
       await thread.painted.next(12);
       const shown = thread.shown();
       expect(shown.length).toBeGreaterThan(5);
-      expect(shown).toEqual(shown.map(() => ({ above: 10, filled: true })));
+      expect(shown).toEqual(shown.map(() => ({ above: 10, filled: true, mixed: false })));
     },
   );
 
