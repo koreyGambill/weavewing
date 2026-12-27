@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import { bringChatForward } from "../../lib/sideChatPane";
 import { toastManager } from "../ui/toast";
 import { questionReferenceElementId } from "./questionReferences";
 
@@ -197,6 +198,7 @@ export function revealItemReference(
       description: "Select Load earlier at the top of the chat, then try again.",
     });
   };
+  bringChatForward(threadRef);
   const current = listeners.get(threadKey);
   if (current === undefined || current.size === 0) {
     pending.set(threadKey, { target, notFound });

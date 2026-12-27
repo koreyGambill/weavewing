@@ -32,7 +32,10 @@ import {
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
-import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import {
+  RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY,
+  type ThreadPanelPresentation,
+} from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 import type { ArcSection } from "./components/initiative/arcSection";
 import type { ContextTab, ViewId, ViewTab } from "./components/ToolSidebar.logic";
@@ -1886,10 +1889,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-      merge: (persisted, current) => ({
-        ...current,
-        ...migratePersistedRightPanelState(persisted),
-      }),
+      merge: (persisted, current) => {
+        const restored = migratePersistedRightPanelState(persisted);
+        const showsOneTile =
+          typeof window !== "undefined" &&
+          window.matchMedia?.(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
+        return {
+          ...current,
+          ...restored,
+          ...(showsOneTile
+            ? {
+                byThreadKey: Object.fromEntries(
+                  Object.entries(restored.byThreadKey).map(([threadKey, state]) => [
+                    threadKey,
+                    withChatInFront(state),
+                  ]),
+                ),
+              }
+            : {}),
+        };
+      },
     },
   ),
 );
@@ -1972,6 +1991,32 @@ export function selectSelectedRightPanelSurface(
 }
 
 const derivedTileLayouts = new WeakMap<ThreadRightPanelState, ThreadTileLayout>();
+
+/** Where one tile covers the others, a chat remembered beside the main one starts behind it. */
+function withChatInFront(state: ThreadRightPanelState): ThreadRightPanelState {
+  const layout =
+    state.tileLayout ??
+    syncTileLayout(
+      undefined,
+      [],
+      state.surfaces.map((surface) => surface.id),
+      state.activeSurfaceId,
+      state.isOpen,
+    );
+  const groups = getTileGroups(layout);
+  const front = groups.find((group) => group.id === layout.focusedGroupId)?.activeTabId;
+  const inFront = state.surfaces.find((surface) => surface.id === front)?.kind;
+  const chat = groups.find((group) => group.tabs.includes(CONVERSATION_TAB_ID));
+  if (!chat || (inFront !== "related-thread" && inFront !== "side-chat")) return state;
+  return {
+    ...state,
+    tileLayout: reduceTileAction(layout, {
+      type: "activate",
+      groupId: chat.id,
+      tabId: CONVERSATION_TAB_ID,
+    }),
+  };
+}
 
 export function selectThreadTileLayout(
   byThreadKey: Record<string, ThreadRightPanelState>,
