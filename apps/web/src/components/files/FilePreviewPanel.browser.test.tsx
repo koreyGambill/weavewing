@@ -591,47 +591,60 @@ describe("source file focus", () => {
     await expect.element(screen.getByRole("heading", { name: "Find this heading" })).toBeVisible();
   });
 
-  it("focuses the editor when a file row is clicked or activated with Enter", async () => {
-    using _settings = setup();
-    localStorage.setItem("weave.fileExplorerOpen", "true");
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    await getSyntaxHighlighterPromise("typescript");
-    state.file = {
-      relativePath: "server.ts",
-      contents: "const server = 1;\n",
-      byteLength: 18,
-      truncated: false,
-    };
-    await using screen = await render(
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
-        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
-      </div>,
-    );
-    using _focus = {
-      [Symbol.dispose]: startWorkspaceFocus(),
-    };
-    const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-    // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
-    await expect
-      .element(screen.getByRole("separator", { name: "Resize file explorer" }))
-      .toHaveAttribute("aria-valuemax", "560");
-    const folderRow = screen.getByRole("treeitem", { name: "src" });
-    const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
+  it.each([
+    { where: "the side panel", area: workspaceAreaProps("panel", 1, "Workspace panel") },
+    // A tile belongs to no workspace area.
+    { where: "a tile", area: { "data-tile-content": "" } },
+  ])(
+    "focuses the editor when a file row is clicked or activated with Enter in $where",
+    async ({ area }) => {
+      using _settings = setup();
+      localStorage.setItem("weave.fileExplorerOpen", "true");
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      state.file = {
+        relativePath: "server.ts",
+        contents: "const server = 1;\n",
+        byteLength: 18,
+        truncated: false,
+      };
+      await using screen = await render(
+        <>
+          <div hidden>
+            <div data-file-content-focus data-file-path="server.ts" tabIndex={-1} />
+          </div>
+          <div {...area} style={{ width: 900 }}>
+            <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
+          </div>
+        </>,
+      );
+      using _focus = {
+        [Symbol.dispose]: startWorkspaceFocus(),
+      };
+      const editorHasFocus = () =>
+        expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
+      await expect
+        .element(screen.getByRole("separator", { name: "Resize file explorer" }))
+        .toHaveAttribute("aria-valuemax", "560");
+      const folderRow = screen.getByRole("treeitem", { name: "src" });
+      const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
 
-    (folderRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(document.activeElement).toBe(folderRow.element());
+      (folderRow.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      expect(document.activeElement).toBe(folderRow.element());
 
-    await userEvent.click(fileRow);
-    await vi.waitFor(editorHasFocus);
+      await userEvent.click(fileRow);
+      await vi.waitFor(editorHasFocus);
 
-    (fileRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(editorHasFocus);
-  });
+      (fileRow.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(editorHasFocus);
+    },
+  );
 });
 
 describe("source file scroll", () => {

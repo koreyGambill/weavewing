@@ -130,7 +130,7 @@ import { FilesRootBar } from "./FilesRootBar";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { latestRequest, resolveFilesRoot, workspacePathOf } from "./filesRoot";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import { breadcrumbPathOf, joinHostPath, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -1574,7 +1574,11 @@ export default function FilePreviewPanel({
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
-    requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
+    const file = workspacePathOf(rootedTree ? joinHostPath(treeRoot, path) : path, cwd);
+    requestWorkspaceFocus({
+      area: "document",
+      selector: `[data-file-content-focus][data-file-path="${CSS.escape(file)}"]`,
+    });
   };
   const rendered = isMermaid
     ? renderMermaid
@@ -1796,6 +1800,8 @@ export default function FilePreviewPanel({
       data-file-find-scope=""
       tabIndex={canFindFile ? -1 : undefined}
       data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
+      data-file-content-focus={canFindFile && !mayOpenEditor ? "" : undefined}
+      data-file-path={canFindFile && !mayOpenEditor ? (relativePath ?? undefined) : undefined}
       onClick={(event) => {
         // The editor's find Close button focuses the editor; rest where Escape leaves it instead.
         // Read-only find stays open on that button and keeps focus on its scrollable view.
