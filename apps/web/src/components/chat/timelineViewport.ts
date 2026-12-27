@@ -67,6 +67,8 @@ export interface TimelineViewport {
    * as trackpad momentum, was not meant for it and stays unheard until its first shown frame.
    */
   readonly awaitFirstView: (thread: string) => void;
+  /** Whether the reader can have seen the thread, in whatever place, since `awaitFirstView`. */
+  readonly hasBeenSeen: () => boolean;
   /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
@@ -84,6 +86,8 @@ const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,vide
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
+// A thread in a hidden pane never shows. Past this it hears everything again.
+const FIRST_VIEW_MAX_FRAMES = 120;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -139,10 +143,12 @@ export function attachTimelineViewport(
     awaitedThread = thread;
     if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
     inputCountsFrom = Number.POSITIVE_INFINITY;
+    let frames = 0;
     let shown = false;
     const look = (now: number) => {
       viewFrame = undefined;
-      if (shown) {
+      frames += 1;
+      if (shown || frames > FIRST_VIEW_MAX_FRAMES) {
         inputCountsFrom = now;
         return;
       }
@@ -304,6 +310,7 @@ export function attachTimelineViewport(
     },
     resetUserScrollIntent,
     awaitFirstView,
+    hasBeenSeen: () => inputCountsFrom !== Number.POSITIVE_INFINITY,
     holdProgrammaticScroll: () => {
       resetUserScrollIntent();
       programmaticHolds += 1;

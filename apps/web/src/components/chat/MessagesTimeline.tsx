@@ -1316,6 +1316,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef,
     onAbandoned: setPositionedThreadKey,
   });
+  // Where an interrupted restore stopped, which is no place the reader chose.
+  const unseenPlaceRef = useRef<{ readonly identity: string; readonly scrollTop: number } | null>(
+    null,
+  );
   const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
@@ -1336,6 +1340,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
       onPositioned: setPositionedThreadKey,
+      onLeftUnseen: (identity, scrollTop) => {
+        unseenPlaceRef.current = { identity, scrollTop };
+      },
     });
   }, [
     citationRequest,
@@ -1526,6 +1533,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
     let remembered = true;
+    const unseen = unseenPlaceRef.current;
+    if (unseen?.identity === listIdentityKey) {
+      if (listRef.current?.getScrollableNode()?.scrollTop === unseen.scrollTop) {
+        return { isAtEnd, remembered };
+      }
+      unseenPlaceRef.current = null;
+    }
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);
@@ -1889,6 +1903,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         )
       : null;
     viewportRef.current = viewport;
+    viewport?.awaitFirstView(listIdentityKey);
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
     const stopDisclosureNavigation = viewport?.subscribe(() => {

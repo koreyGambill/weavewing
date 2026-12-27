@@ -122,51 +122,96 @@ describe("attachTimelineViewport", () => {
     expect(onUserScrollUp).toHaveBeenCalledTimes(3);
   });
 
-  it("hears a gesture only once the reader has seen the thread it is meant for", async () => {
-    await using screen = await render(
-      <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
-        <div data-testid="row" data-timeline-row-id="row" style={{ height: 1200, opacity: 0 }} />
-      </div>,
-      { router: false },
-    );
-    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
-    const row = screen.getByTestId("row").element() as HTMLElement;
-    const viewport = attachTimelineViewport(timeline);
-    using _viewport = { [Symbol.dispose]: viewport.dispose };
-    const heard = vi.fn();
-    viewport.subscribe(({ source }) => heard(source));
-    const wheel = () => new WheelEvent("wheel", { deltaY: 10 });
-    const turnUntilHeard = () =>
-      vi.waitFor(() => {
-        timeline.dispatchEvent(wheel());
-        expect(heard).toHaveBeenCalledWith("wheel");
-      });
-    const begunBefore = wheel();
+  describe.each([
+    { gesture: "wheel", move: () => new WheelEvent("wheel", { deltaY: 10 }) },
+    { gesture: "touch", move: () => new TouchEvent("touchmove") },
+  ])("a $gesture gesture", ({ gesture, move }) => {
+    async function renderThread(row: "hidden" | "shown" | "none") {
+      const screen = await render(
+        <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
+          {row !== "none" && (
+            <div
+              data-testid="row"
+              data-timeline-row-id="row"
+              style={{ height: 1200, opacity: row === "hidden" ? 0 : 1 }}
+            />
+          )}
+        </div>,
+        { router: false },
+      );
+      const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+      const viewport = attachTimelineViewport(timeline);
+      const heard = vi.fn();
+      viewport.subscribe(({ source }) => heard(source));
+      return {
+        screen,
+        viewport,
+        heard,
+        send: (event = move()) => timeline.dispatchEvent(event),
+        sendUntilHeard: () =>
+          vi.waitFor(
+            () => {
+              timeline.dispatchEvent(move());
+              expect(heard).toHaveBeenCalledWith(gesture);
+            },
+            { timeout: 5_000 },
+          ),
+        [Symbol.asyncDispose]: async () => {
+          viewport.dispose();
+          await screen[Symbol.asyncDispose]();
+        },
+      };
+    }
 
-    viewport.awaitFirstView("first");
-    timeline.dispatchEvent(wheel());
-    // The thread takes long to show, and nothing of it can be seen yet.
-    await expect.element(screen.getByTestId("row")).toHaveStyle({ opacity: "0" });
-    timeline.dispatchEvent(wheel());
-    expect(heard).not.toHaveBeenCalled();
-    viewport.navigate({ releasesFollow: true });
-    expect(heard.mock.calls).toEqual([["command"]]);
+    it("is heard once the reader has seen the thread, whatever it still loads", async () => {
+      await using thread = await renderThread("hidden");
+      const begunBefore = move();
+      thread.viewport.awaitFirstView("first");
+      thread.send();
+      expect(thread.viewport.hasBeenSeen()).toBe(false);
+      await expect.element(thread.screen.getByTestId("row")).toHaveStyle({ opacity: "0" });
+      thread.send();
+      expect(thread.heard).not.toHaveBeenCalled();
+      thread.viewport.navigate({ releasesFollow: true });
+      expect(thread.heard.mock.calls).toEqual([["command"]]);
 
-    // Seen is enough, whatever the thread still loads.
-    row.style.opacity = "1";
-    await turnUntilHeard();
-    heard.mockClear();
-    timeline.dispatchEvent(begunBefore);
-    expect(heard).not.toHaveBeenCalled();
-    viewport.awaitFirstView("first");
-    timeline.dispatchEvent(wheel());
-    expect(heard).toHaveBeenCalledTimes(1);
+      (thread.screen.getByTestId("row").element() as HTMLElement).style.opacity = "1";
+      await thread.sendUntilHeard();
+      expect(thread.viewport.hasBeenSeen()).toBe(true);
+      thread.heard.mockClear();
+      thread.send(begunBefore);
+      expect(thread.heard).not.toHaveBeenCalled();
+      thread.viewport.awaitFirstView("first");
+      thread.send();
+      expect(thread.heard).toHaveBeenCalledTimes(1);
 
-    heard.mockClear();
-    viewport.awaitFirstView("second");
-    timeline.dispatchEvent(wheel());
-    expect(heard).not.toHaveBeenCalled();
-    await turnUntilHeard();
+      thread.heard.mockClear();
+      thread.viewport.awaitFirstView("second");
+      thread.send();
+      expect(thread.heard).not.toHaveBeenCalled();
+      await thread.sendUntilHeard();
+    });
+
+    it.each([
+      { state: "is empty or failed to load", row: "none" },
+      { state: "never shows, as in a hidden pane", row: "hidden" },
+    ] as const)("is heard again in a thread that $state", async ({ row }) => {
+      await using thread = await renderThread(row);
+      thread.viewport.awaitFirstView("first");
+      thread.send();
+      expect(thread.heard).not.toHaveBeenCalled();
+      await thread.sendUntilHeard();
+    });
+
+    it("is heard in a chat while the one beside it has not been seen", async () => {
+      await using beside = await renderThread("shown");
+      await using main = await renderThread("shown");
+      main.viewport.awaitFirstView("main");
+      beside.send();
+      main.send();
+      expect(beside.heard).toHaveBeenCalledWith(gesture);
+      expect(main.heard).not.toHaveBeenCalled();
+    });
   });
 
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {

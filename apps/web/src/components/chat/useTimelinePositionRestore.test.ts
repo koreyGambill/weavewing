@@ -64,7 +64,7 @@ describe("startTimelinePositionRestore", () => {
       firstElementChild: content,
       getBoundingClientRect: () => ({ top: 0 }),
     };
-    const fake = { rowTop: 3_000, holding: true, requests: [] as number[] };
+    const fake = { rowTop: 3_000, holding: true, seen: false, requests: [] as number[] };
     let held: { readonly land: () => void; readonly drop: () => void } | undefined;
     const release = () => {
       const request = held;
@@ -107,12 +107,14 @@ describe("startTimelinePositionRestore", () => {
       scrollNode: element,
       navigate: () => {},
       holdProgrammaticScroll: () => () => {},
+      hasBeenSeen: () => fake.seen,
       subscribe: (listener: () => void) => {
         navigate = listener;
         return () => {};
       },
     };
     const onPositioned = vi.fn();
+    const onLeftUnseen = vi.fn();
     const cleanUp = startTimelinePositionRestore({
       list: list as unknown as LegendListRef,
       viewport: viewport as unknown as TimelineViewport,
@@ -122,11 +124,13 @@ describe("startTimelinePositionRestore", () => {
       citationPending: false,
       releaseForFind: false,
       onPositioned,
+      onLeftUnseen,
     });
     return {
       element,
       fake,
       onPositioned,
+      onLeftUnseen,
       release,
       cleanUp,
       navigate: () => navigate(),
@@ -167,6 +171,20 @@ describe("startTimelinePositionRestore", () => {
     restore.measure(6_000);
     expect(restore.fake.requests).toEqual([5_000, 6_000]);
   });
+
+  it.each([
+    { seen: false, reports: [["thread", 3_000]] },
+    { seen: true, reports: [] },
+  ])(
+    "says where it stopped only if the thread was not seen yet: seen $seen",
+    ({ seen, reports }) => {
+      using restore = restoreInHoldingList();
+      restore.fake.seen = seen;
+      restore.navigate();
+      expect(restore.onLeftUnseen.mock.calls).toEqual(reports);
+      expect(restore.onPositioned).toHaveBeenCalledWith("thread");
+    },
+  );
 
   it.each([
     { what: "its first jump", when: "the reader moves" },

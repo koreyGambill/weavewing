@@ -1957,6 +1957,65 @@ describe("MessagesTimeline messages", () => {
     },
   );
 
+  it.each([
+    { left: "in its middle", atEnd: false, kept: { rowId: "entry-other-11", offsetWithinRow: 10 } },
+    { left: "at its end", atEnd: true, kept: undefined },
+  ])(
+    "does not take where it stopped for the place of a thread left $left that was never shown",
+    async ({ atEnd, kept }) => {
+      await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900, {
+        atEnd,
+        // A press ends the restore at once, here before the thread is painted.
+        onShow: (viewport) =>
+          viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })),
+      });
+      const { viewport } = thread;
+      await thread.painted.next(12);
+      const place = () => readTimelinePosition(thread.key);
+      if (kept) expect(place()).toMatchObject(kept);
+      else expect(place()).toBeUndefined();
+
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 200, bubbles: true }));
+      viewport.scrollTop += 200;
+      const chosen = viewport.scrollTop;
+      await vi.waitFor(() => expect(place()).toMatchObject({ scrollOffset: chosen }));
+    },
+  );
+
+  it("hears a scroll in a thread shorter than the window, also when it was empty first", async () => {
+    setup();
+    const base = baseProps();
+    const heard = vi.fn();
+    const timeline = (thread: string, timelineEntries: Entry[]) => (
+      <MessagesTimeline
+        {...base}
+        routeThreadKey={thread}
+        timelineEntries={timelineEntries}
+        onViewportAttach={(viewport) => viewport.subscribe(({ source }) => heard(source))}
+      />
+    );
+    const short = (id: string) => [message("Short", {}, id)];
+    const scrollUntilHeard = () =>
+      vi.waitFor(() => {
+        base.listRef
+          .current!.getScrollableNode()!
+          .dispatchEvent(new WheelEvent("wheel", { deltaY: 10, bubbles: true }));
+        expect(heard).toHaveBeenCalledWith("wheel");
+      });
+    await using screen = await renderElement(timeline("environment-local:a", short("a")));
+    await screen.rerender(timeline("environment-local:b", short("b")));
+    await scrollUntilHeard();
+
+    await screen.rerender(timeline("environment-local:c", []));
+    expect(base.listRef.current).toBeNull();
+    heard.mockClear();
+    const begunBefore = new WheelEvent("wheel", { deltaY: 10, bubbles: true });
+    await screen.rerender(timeline("environment-local:c", short("c")));
+    base.listRef.current!.getScrollableNode()!.dispatchEvent(begunBefore);
+    expect(heard).not.toHaveBeenCalledWith("wheel");
+    await scrollUntilHeard();
+  });
+
   it("leaves a thread to a reader who scrolls while it is still finding its place", async () => {
     await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900);
     const { viewport } = thread;

@@ -109,6 +109,7 @@ export function startTimelinePositionRestore({
   citationPending,
   releaseForFind,
   onPositioned,
+  onLeftUnseen,
 }: {
   readonly list: LegendListRef;
   readonly viewport: TimelineViewport;
@@ -124,6 +125,8 @@ export function startTimelinePositionRestore({
    */
   readonly releaseForFind: boolean;
   readonly onPositioned: (identity: string) => void;
+  /** The restore ended at `scrollTop` before the reader could see the thread in its place. */
+  readonly onLeftUnseen: (identity: string, scrollTop: number) => void;
 }): () => void {
   if (citationPending) {
     // The citation scroll owns positioning once the list has mounted.
@@ -166,6 +169,7 @@ export function startTimelinePositionRestore({
   const unsubscribe = viewport.subscribe(() => {
     if (cancelled) return;
     abandon();
+    if (!viewport.hasBeenSeen()) onLeftUnseen(listIdentityKey, viewport.scrollNode.scrollTop);
     onPositioned(listIdentityKey);
   });
   const finish = () => {
