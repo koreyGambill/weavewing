@@ -731,6 +731,88 @@ describe("a user's message that a restart kept from the agent", () => {
     ),
   );
 
+  for (const cut of ["before the prompt went out", "before the agent read it"] as const)
+    live(
+      `brings the chat replay after a compaction again when a restart cut the turn ${cut}`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          const settings: Settings = {
+            continueThreadsAfterServerUpdate: true,
+            chatReplayTokens: 5_000,
+          };
+          yield* Effect.gen(function* () {
+            yield* create;
+            yield* send("First");
+            yield* settle;
+            const { runs } = yield* read;
+            const run = runs[0]!;
+            const now = yield* DateTime.now;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("restart-resend:compaction"),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId!,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("restart-resend:compaction"),
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1_000,
+                    status: "completed",
+                    title: null,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    type: "compaction",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                  },
+                },
+              ],
+            });
+          }).pipe(Effect.provide(server({ worker: true, settings })));
+          yield* Effect.gen(function* () {
+            yield* send("Second");
+            yield* cut === "before the agent read it" ? storeRunning({ ordinal: 2 }) : claimStart;
+          }).pipe(Effect.provide(server({ settings })));
+
+          const { runs } = yield* start(settings);
+          yield* Effect.gen(function* () {
+            if (cut === "before the agent read it") {
+              assert.equal(runs[1]!.heldByRestart, "maybe-received");
+              assert.lengthOf(yield* sent, 1);
+              yield* dispatch({
+                type: "queued-run.start",
+                commandId: CommandId.make("restart-resend:send-now-replay"),
+                threadId,
+                runId: runs[1]!.id,
+              });
+              yield* settle;
+            }
+            yield* send("Third");
+            yield* settle;
+          }).pipe(Effect.provide(server({ worker: true, settings })));
+          const prompts = yield* sent;
+          assert.deepEqual(
+            prompts.map((text) => [text.split("\n").at(-1), text.includes("<weave_chat_replay>")]),
+            [
+              ["First", false],
+              ["Second", true],
+              ["Third", false],
+            ],
+          );
+        }),
+      ),
+    );
+
   live(
     "leaves the cut turn its reported use once, and starts a turn of its own on Send now",
     scoped(
@@ -761,12 +843,12 @@ describe("a user's message that a restart kept from the agent", () => {
             usage?.inputTokens,
             usage?.outputTokens,
           ]);
-        const cut = ["cancelled", "partial", 1_000, 30];
+        const cut = ["cancelled", "partial", 1_000, 30] as const;
 
         const held = yield* start();
         assert.equal(held.runs[0]!.heldByRestart, "maybe-received");
-        assert.deepEqual(totals(held), [cut]);
-        assert.deepEqual(totals(yield* start()), [cut]);
+        assert.deepEqual(totals(held), [[...cut]]);
+        assert.deepEqual(totals(yield* start()), [[...cut]]);
 
         yield* Effect.gen(function* () {
           yield* dispatch({
@@ -779,7 +861,7 @@ describe("a user's message that a restart kept from the agent", () => {
           const after = yield* read;
           assert.equal(after.runs[0]!.status, "completed");
           assert.equal(after.providerTurns.length, 2);
-          assert.deepEqual(totals(after)[0], cut);
+          assert.deepEqual(totals(after)[0], [...cut]);
         }).pipe(Effect.provide(server({ worker: true })));
         assert.deepEqual(yield* sent, ["First"]);
       }),
