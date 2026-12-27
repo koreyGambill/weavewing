@@ -139,6 +139,7 @@ import Animated, {
   FadeInDown,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
@@ -1556,6 +1557,32 @@ function ThreadDetailBody(
       ),
     [userInputCoverageApplies],
   );
+  // With the keyboard open, a tall question card leaves no room for the control below the header.
+  const [floatingControlHasRoom, setFloatingControlHasRoom] = useState(true);
+  useAnimatedReaction(
+    () => {
+      const keyboardLift = keyboardStickyEnabled
+        ? Math.max(0, -keyboardTranslation.value - composerKeyboardOffset)
+        : 0;
+      const spaceAboveCard =
+        screenAreaHeight -
+        navigationHeaderHeight -
+        keyboardLift -
+        contentInsetEndAdjustment.value -
+        floatingControlLift.value;
+      return !userInputCoverageApplies || spaceAboveCard >= FLOATING_WORKING_CONTROL_COVERAGE;
+    },
+    (hasRoom, previous) => {
+      if (hasRoom !== previous) runOnJS(setFloatingControlHasRoom)(hasRoom);
+    },
+    [
+      composerKeyboardOffset,
+      keyboardStickyEnabled,
+      navigationHeaderHeight,
+      screenAreaHeight,
+      userInputCoverageApplies,
+    ],
+  );
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
@@ -2073,53 +2100,55 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
-                  <FloatingWorkingControl
-                    colorScheme={isDarkMode ? "dark" : "light"}
-                    status={floatingStatus}
-                    extensionStatus={
-                      floatingStatus !== null &&
-                      (floatingStatus.kind === "working" ||
-                        floatingStatus.kind === "compacting" ||
-                        floatingStatus.kind === "background" ||
-                        floatingStatus.kind === "goal" ||
-                        floatingStatus.kind === "lifecycle")
-                        ? extensionStatus
-                        : null
-                    }
-                    lift={floatingControlLift}
-                    devicePreview={
-                      devicePreviews.length > 0
-                        ? { count: devicePreviews.length, onPress: openDevicePreview }
-                        : null
-                    }
-                    browserPreview={
-                      browserTabs.tabs.length > 0
-                        ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
-                        : null
-                    }
-                    showScrollToEnd={showScrollToEndButton}
-                    onScrollToEnd={handleScrollToEnd}
-                    onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
-                    previousPrompt={
-                      previousPrompt.available
-                        ? {
-                            mode: previousPrompt.mode,
-                            onPress: previousPrompt.goToPrevious,
-                            onShowList: previousPrompt.openList,
-                          }
-                        : null
-                    }
-                    agents={floatingAgents}
-                    onOpenAgents={openAgents}
-                    queuedCount={queuedCount}
-                    onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                  />
+                  {floatingControlHasRoom ? (
+                    <FloatingWorkingControl
+                      colorScheme={isDarkMode ? "dark" : "light"}
+                      status={floatingStatus}
+                      extensionStatus={
+                        floatingStatus !== null &&
+                        (floatingStatus.kind === "working" ||
+                          floatingStatus.kind === "compacting" ||
+                          floatingStatus.kind === "background" ||
+                          floatingStatus.kind === "goal" ||
+                          floatingStatus.kind === "lifecycle")
+                          ? extensionStatus
+                          : null
+                      }
+                      lift={floatingControlLift}
+                      devicePreview={
+                        devicePreviews.length > 0
+                          ? { count: devicePreviews.length, onPress: openDevicePreview }
+                          : null
+                      }
+                      browserPreview={
+                        browserTabs.tabs.length > 0
+                          ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
+                          : null
+                      }
+                      showScrollToEnd={showScrollToEndButton}
+                      onScrollToEnd={handleScrollToEnd}
+                      onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
+                      previousPrompt={
+                        previousPrompt.available
+                          ? {
+                              mode: previousPrompt.mode,
+                              onPress: previousPrompt.goToPrevious,
+                              onShowList: previousPrompt.openList,
+                            }
+                          : null
+                      }
+                      agents={floatingAgents}
+                      onOpenAgents={openAgents}
+                      queuedCount={queuedCount}
+                      onOpenQueue={() => {
+                        Keyboard.dismiss();
+                        navigation.navigate("ThreadQueue", {
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        });
+                      }}
+                    />
+                  ) : null}
                   <ComposerPanels
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}
