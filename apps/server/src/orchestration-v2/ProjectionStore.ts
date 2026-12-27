@@ -1,4 +1,8 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import {
+  REVIEW_ANSWER_EVENT,
+  UNKNOWN_SENDER_EVENT,
+} from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
 import type { ProjectThreadAwarenessV2Input } from "@weave/shared/agentAwareness";
@@ -633,14 +637,21 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
-  /** The newest `limit` rows of `getTimelinePage`'s replay view, found without the whole thread. */
+  /**
+   * The newest `limit` rows of `getTimelinePage`'s replay view, found without the whole thread.
+   * Ahead of them come those of the user's `userLimit` newest rows that lie further back, each with
+   * the reply before it, which may be the question it answers.
+   */
   readonly getNewestReplayRows: (
     threadId: ThreadId,
     limit: number,
+    userLimit: number,
   ) => Effect.Effect<
     {
       readonly items: ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>;
       readonly hasEarlier: boolean;
+      /** Whether the user has older rows than the ones in `items`. */
+      readonly hasEarlierFromUser: boolean;
     },
     ProjectionStoreV2Error
   >;
@@ -9507,10 +9518,85 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
+    /** Rows that can hold the user's words. The replay itself decides which of them do. */
+    const mayBeFromUser = sql`(
+      (json_extract(item.payload_json, '$.createdBy') = 'user'
+        AND COALESCE(json_extract(item.payload_json, '$.origin.kind'), 'user') = 'user'
+        AND json_extract(item.payload_json, '$.senderThreadId') IS NULL
+        AND json_extract(item.payload_json, '$.linkedSender') IS NULL
+        AND json_extract(item.payload_json, '$.scheduledTaskId') IS NULL
+        AND json_extract(item.payload_json, '$.delegatedCompletion') IS NULL
+        AND json_extract(item.payload_json, '$.workflowScript') IS NOT 1)
+      OR (json_extract(item.payload_json, '$.origin.kind') = 'system'
+        AND json_extract(item.payload_json, '$.origin.event')
+          IN (${REVIEW_ANSWER_EVENT}, ${UNKNOWN_SENDER_EVENT})))`;
+
+    /** The user's newest visible replay rows, oldest first, and up to one more than `limit`. */
+    const readNewestUserRows = (
+      threadId: ThreadId,
+      runs: ProjectionRecords<"runs">["runs"],
+      isVisible: (item: TimelineIndexItem) => boolean,
+      limit: number,
+      hiddenRows: number,
+    ) => {
+      const newest = (type: string, matches: Statement.Fragment) => sql`
+        SELECT * FROM (
+          SELECT item.rowid FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = ${threadId} AND item.type = ${sql.literal(`'${type}'`)}
+            AND ${matches}
+          ORDER BY item.ordinal DESC, item.turn_item_id DESC
+          LIMIT ${limit + 1 + hiddenRows})`;
+      return readTimelineWindow(
+        threadId,
+        runs,
+        false,
+        sql`AND item.rowid IN (${newest("user_message", mayBeFromUser)}
+          UNION ALL ${newest("approval_request", declinedRequest)})`,
+        undefined,
+        true,
+      ).pipe(Effect.map((rows) => rows.filter(isVisible).slice(-(limit + 1))));
+    };
+
+    /** The finished reply ahead of each row, where there is one. */
+    const readRepliesBefore = (
+      threadId: ThreadId,
+      runs: ProjectionRecords<"runs">["runs"],
+      rows: ReadonlyArray<TimelineIndexItem>,
+    ) => {
+      const rolledBack = runs.flatMap((run) =>
+        run.status === "rolled_back" ? [String(run.id)] : [],
+      );
+      return readTimelineWindow(
+        threadId,
+        runs,
+        false,
+        sql`AND item.rowid IN (
+          SELECT (
+            SELECT reply.rowid FROM orchestration_v2_projection_turn_items AS reply
+              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+            WHERE reply.thread_id = ${threadId}
+              AND reply.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+              AND reply.type = 'assistant_message' AND reply.status = 'completed'
+              AND reply.ordinal <= later.ordinal
+              AND (reply.ordinal < later.ordinal OR reply.turn_item_id < later.turn_item_id)
+              AND (reply.run_id IS NULL
+                OR reply.run_id NOT IN (SELECT value FROM json_each(${encodeIdList(rolledBack)})))
+              AND COALESCE(json_extract(reply.payload_json, '$.phase'), '')
+                NOT IN ('commentary', 'partial_answer')
+              AND trim(json_extract(reply.payload_json, '$.text')) != ''
+            ORDER BY reply.ordinal DESC, reply.turn_item_id DESC LIMIT 1)
+          FROM orchestration_v2_projection_turn_items AS later
+          WHERE later.turn_item_id IN (
+            SELECT value FROM json_each(${encodeIdList(rows.map((row) => row.id))})))`,
+        undefined,
+        true,
+      );
+    };
+
     const getNewestReplayRows: ProjectionStoreV2Shape["getNewestReplayRows"] = Effect.fn(
       "ProjectionStore.getNewestReplayRows",
     )(
-      function* (threadId, limit) {
+      function* (threadId, limit, userLimit) {
         const own = yield* sql.withTransaction(
           Effect.gen(function* () {
             const { thread, runs, attempts } = yield* getThreadRecords(threadId, [
@@ -9536,10 +9622,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )).filter(isVisible);
             // Rows of the fork's source could fill the page, and which ones it shows takes the index.
             if (newest.length <= limit && inheritedRunFork(thread) !== null) return null;
-            const page = newest.slice(-limit).map(localTimelineRow);
+            const page = newest.slice(-limit);
+            const hasEarlier = newest.length > limit;
+            const fromUser = hasEarlier
+              ? yield* readNewestUserRows(
+                  threadId,
+                  runs,
+                  isVisible,
+                  userLimit,
+                  hiddenMessages.length,
+                )
+              : [];
+            const wanted = fromUser.slice(-userLimit);
+            const inPage = new Set(page.map((row) => row.id));
+            const older = wanted.filter((row) => !inPage.has(row.id));
+            // The page can begin with a short answer whose question it cuts off.
+            const answers = wanted.filter((row) => !inPage.has(row.id) || row.id === page[0]?.id);
+            const replies =
+              answers.length === 0 ? [] : yield* readRepliesBefore(threadId, runs, answers);
+            const before = [...older, ...replies].toSorted(
+              (left, right) => left.ordinal - right.ordinal || (left.id < right.id ? -1 : 1),
+            );
             return {
-              items: yield* readTimelinePayloads(threadId, page),
-              hasEarlier: newest.length > limit,
+              items: yield* readTimelinePayloads(
+                threadId,
+                [...before, ...page].map(localTimelineRow),
+              ),
+              hasEarlier,
+              hasEarlierFromUser: fromUser.length > userLimit,
             };
           }),
         );
@@ -9549,7 +9659,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           beforePosition: Number.POSITIVE_INFINITY,
           limit,
         });
-        return { items: items.map(({ position: _position, ...row }) => row), hasEarlier };
+        // This page holds every row of the thread itself, so only the fork's source has older ones.
+        return {
+          items: items.map(({ position: _position, ...row }) => row),
+          hasEarlier,
+          hasEarlierFromUser: false,
+        };
       },
       (effect, threadId) =>
         effect.pipe(

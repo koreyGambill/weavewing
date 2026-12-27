@@ -15,19 +15,25 @@ import {
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Tracer from "effect/Tracer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
+import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const threadId = ThreadId.make("thread:chat-replay");
 
 type Step =
@@ -37,8 +43,15 @@ type Step =
       readonly refuse?: boolean;
       /** Who starts the turn; the user unless set. A wake is the provider's own turn. */
       readonly from?: "agent" | "schedule" | "wake";
+      /** Sends the turn to the thread's second provider. */
+      readonly toCodex?: true;
     }
   | { readonly kind: "compact"; readonly afterTokenCount?: number }
+  /** Messages other agents sent and the replies to them, one row each. */
+  | { readonly kind: "agents"; readonly rows: number }
+  | { readonly kind: "rewound" }
+  /** Whether the query for the replay can run. */
+  | { readonly kind: "readable"; readonly readable: boolean }
   /** What Stop and Send leaves of the last run: a new root node and opening message. */
   | { readonly kind: "restarted" };
 
@@ -101,6 +114,8 @@ const runSequence = (
     readonly userFirst?: boolean;
     /** Acknowledges prompts, except these runs', which end before the provider reads them. */
     readonly unreadRunOrdinals?: ReadonlySet<number>;
+    /** Collects the name of every span. */
+    readonly spans?: Array<string>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -139,11 +154,34 @@ const runSequence = (
           : {}),
         ...(options.maxPromptChars === undefined ? {} : { maxPromptChars: options.maxPromptChars }),
       }),
+      makeTestAdapter({
+        instanceId: CODEX_MODEL_SELECTION.instanceId,
+        driver: CODEX_DRIVER,
+        capabilities: CodexProviderCapabilitiesV2,
+        modelSelection: CODEX_MODEL_SELECTION,
+        responseByRunOrdinal: options.replies ?? REPLIES,
+        capturedTurns,
+        nativeThreadGeneration,
+      }),
     ]);
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const eventSink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const [{ sql: conversationIndex }] = (yield* sql<{ readonly sql: string }>`
+        SELECT sql FROM sqlite_master
+        WHERE name = 'orchestration_v2_projection_turn_items_conversation_idx'`) as [
+        { readonly sql: string },
+      ];
+      const latest = Effect.gen(function* () {
+        const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+        return {
+          run: runs.findLast((run) => run.status !== "rolled_back")!,
+          turnItems,
+          nextOrdinal: Math.max(999, ...turnItems.map((item) => item.ordinal)) + 1,
+        };
+      });
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
@@ -181,20 +219,77 @@ const runSequence = (
           });
           continue;
         }
+        if (step.kind === "readable") {
+          // The replay's query names this index, so without it only that query fails.
+          yield* step.readable
+            ? sql.unsafe(conversationIndex)
+            : sql`DROP INDEX orchestration_v2_projection_turn_items_conversation_idx`;
+          continue;
+        }
+        if (step.kind === "rewound") {
+          const { run } = yield* latest;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("event:chat-replay:rewound"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...run, status: "rolled_back" },
+              },
+            ],
+          });
+          continue;
+        }
+        if (step.kind === "agents") {
+          const { run, turnItems, nextOrdinal } = yield* latest;
+          const occurredAt = yield* DateTime.now;
+          const prompt = turnItems.find((item) => item.type === "user_message")!;
+          const reply = turnItems.find((item) => item.type === "assistant_message")!;
+          yield* eventSink.write({
+            events: Array.from({ length: step.rows }, (_, index) => {
+              const ordinal = nextOrdinal + index;
+              const row = {
+                id: TurnItemId.make(`item:chat-replay:agents:${ordinal}`),
+                messageId: MessageId.make(`message:chat-replay:agents:${ordinal}`),
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                ordinal,
+                startedAt: occurredAt,
+                completedAt: occurredAt,
+                updatedAt: occurredAt,
+              };
+              return {
+                id: EventId.make(`event:chat-replay:agents:${ordinal}`),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId!,
+                occurredAt,
+                payload:
+                  index % 2 === 0
+                    ? { ...prompt, ...row, ...startedBy("agent"), text: `Helper report ${ordinal}` }
+                    : { ...reply, ...row, text: `Noted ${ordinal}` },
+              };
+            }),
+          });
+          continue;
+        }
         if (step.kind === "compact") {
-          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          const { run, nextOrdinal } = yield* latest;
           const compactedAt = yield* DateTime.now;
           yield* eventSink.write({
             events: [
               {
-                id: EventId.make("event:chat-replay:compaction"),
+                id: EventId.make(`event:chat-replay:compaction:${nextOrdinal}`),
                 type: "turn-item.updated",
                 threadId,
                 runId: run.id,
                 nodeId: run.rootNodeId!,
                 occurredAt: compactedAt,
                 payload: {
-                  id: TurnItemId.make("item:chat-replay:compaction"),
+                  id: TurnItemId.make(`item:chat-replay:compaction:${nextOrdinal}`),
                   threadId,
                   runId: run.id,
                   nodeId: run.rootNodeId,
@@ -202,14 +297,17 @@ const runSequence = (
                   providerTurnId: null,
                   nativeItemRef: null,
                   parentItemId: null,
-                  ordinal: 1_000,
+                  ordinal: nextOrdinal,
                   status: "completed",
                   title: null,
                   startedAt: compactedAt,
                   completedAt: compactedAt,
                   updatedAt: compactedAt,
                   type: "compaction",
-                  driver: CLAUDE_DRIVER,
+                  driver:
+                    run.providerInstanceId === CODEX_MODEL_SELECTION.instanceId
+                      ? CODEX_DRIVER
+                      : CLAUDE_DRIVER,
                   ...(step.afterTokenCount === undefined
                     ? {}
                     : { afterTokenCount: step.afterTokenCount }),
@@ -229,7 +327,7 @@ const runSequence = (
           messageId: MessageId.make(`message:chat-replay:${ordinal}`),
           text: step.text,
           attachments: [],
-          modelSelection: CLAUDE_MODEL_SELECTION,
+          modelSelection: step.toCodex ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION,
           dispatchMode: { type: "queue_after_active" },
         });
         yield* worker.drain();
@@ -255,31 +353,48 @@ const runSequence = (
       }
     }).pipe(
       Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          {
-            name: `chat-replay-${name}`,
-            runtimePolicyOverride: {
-              cwd,
-              approvalPolicy: "never",
-              sandboxPolicy: { type: "dangerFullAccess" },
+        // The harness keeps its database in this same layer, so the test can reach it.
+        Layer.merge(
+          SqlitePersistence.layerMemory,
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: `chat-replay-${name}`,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "dangerFullAccess" },
+              },
             },
-          },
-          layerRegistry,
-          {
-            serverSettings: {
-              chatReplayTokens,
-              ...(options.maxPromptChars === undefined &&
-              options.nativeRetry === undefined &&
-              options.userFirst !== true
-                ? {}
-                : { chatReplayPriority: "user_first" }),
+            layerRegistry,
+            {
+              serverSettings: {
+                chatReplayTokens,
+                ...(options.maxPromptChars === undefined &&
+                options.nativeRetry === undefined &&
+                options.userFirst !== true
+                  ? {}
+                  : { chatReplayPriority: "user_first" }),
+              },
             },
-          },
+          ),
         ),
       ),
     );
     return (yield* Ref.get(capturedTurns)).map((turn) => turn.text);
-  });
+  }).pipe((sequenceRun) =>
+    options.spans === undefined
+      ? sequenceRun
+      : sequenceRun.pipe(
+          Effect.withTracer(
+            Tracer.make({
+              span(span) {
+                options.spans!.push(span.name);
+                return new Tracer.NativeSpan(span);
+              },
+            }),
+          ),
+        ),
+  );
 
 it.effect("replays the chat before a compaction once, on the next turn", () =>
   Effect.gen(function* () {
@@ -523,5 +638,156 @@ it.effect("keeps the replay for the next prompt after a /goal control turn", () 
     assert.include(turns[3]!, "<weave_chat_replay>");
     assert.include(turns[3]!, REPLIES[2]);
     assert.notInclude(turns[4]!, "<weave_chat_replay>");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const send = (text: string, more: Partial<Extract<Step, { kind: "send" }>> = {}): Step => ({
+  kind: "send",
+  text,
+  ...more,
+});
+const isReplay = (turn: string) => turn.includes("<weave_chat_replay>");
+const [FIRST, YES] = SEQUENCE.slice(0, 2) as [Step, Step];
+
+// The newest 300 rows end just before the user's last message, on it, and long after it.
+it.effect.each([298, 299, 700])(
+  "replays the user's messages and the question they answer from before %i rows of other agents",
+  (rows) =>
+    Effect.gen(function* () {
+      const turns = yield* runSequence(
+        5_000,
+        [
+          FIRST,
+          YES,
+          { kind: "agents", rows },
+          { kind: "compact" },
+          send("The helper is done.", { from: "agent" }),
+          send("Continue."),
+        ],
+        `far-back-${rows}`,
+        { userFirst: true },
+      );
+      assert.deepEqual(turns.map(isReplay), [false, false, true, false]);
+      const order = ["turn-1 Move Tickets", REPLIES[1], "turn-2 yes"].map((text) =>
+        turns[2]!.indexOf(text),
+      );
+      assert.notInclude(order, -1);
+      assert.deepEqual(
+        order,
+        order.toSorted((a, b) => a - b),
+      );
+      assert.notInclude(turns[2]!, "Helper report");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("replays the user's messages again after a second compaction", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        YES,
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("turn-3 Leave the shortcut."),
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("Continue."),
+        send("Continue."),
+      ],
+      "two-compactions",
+      { userFirst: true },
+    );
+    assert.deepEqual(turns.map(isReplay), [false, false, true, true, false]);
+    for (const text of ["turn-1 Move Tickets", "turn-2 yes", "turn-3 Leave the shortcut."])
+      assert.include(turns[3]!, text);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("never brings back a rewound message from far back", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        YES,
+        { kind: "rewound" },
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("Continue."),
+      ],
+      "rewound",
+      { userFirst: true },
+    );
+    assert.include(turns[2]!, "turn-1 Move Tickets");
+    assert.notInclude(turns[2]!, "turn-2 yes");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("replays what the user said to both providers after a switch", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        send("turn-2 Use the new menu.", { toCodex: true }),
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("Continue.", { toCodex: true }),
+        send("Continue.", { toCodex: true }),
+      ],
+      "switched",
+      { userFirst: true },
+    );
+    assert.deepEqual(turns.map(isReplay), [false, false, true, false]);
+    assert.include(turns[2]!, "turn-1 Move Tickets");
+    assert.include(turns[2]!, "turn-2 Use the new menu.");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("looks once for the user's messages in a thread that has none", () =>
+  Effect.gen(function* () {
+    const spans: Array<string> = [];
+    const fromAgent = { from: "agent" } as const;
+    const turns = yield* runSequence(
+      5_000,
+      [
+        send("Task for you.", fromAgent),
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("News.", fromAgent),
+        send("More news.", fromAgent),
+        send("Last news.", fromAgent),
+      ],
+      "no-user",
+      { userFirst: true, spans },
+    );
+    assert.deepEqual(turns.map(isReplay), [false, false, false, false]);
+    assert.lengthOf(
+      spans.filter((name) => name === "readChatReplaySource"),
+      1,
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the replay for the next prompt when the chat could not be read", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        YES,
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        { kind: "readable", readable: false },
+        send("Continue."),
+        { kind: "readable", readable: true },
+        send("Continue."),
+      ],
+      "unreadable",
+      { userFirst: true },
+    );
+    assert.deepEqual(turns.map(isReplay), [false, false, false, true]);
+    assert.include(turns[3]!, "turn-1 Move Tickets");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

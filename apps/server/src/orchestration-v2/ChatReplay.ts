@@ -8,13 +8,17 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { CHAT_REPLAY_READ_LIMIT, chatReplayPreview } from "./chatReplayDelivery.ts";
+import {
+  CHAT_REPLAY_READ_LIMIT,
+  CHAT_REPLAY_USER_READ_LIMIT,
+  chatReplayPreview,
+} from "./chatReplayDelivery.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import { ProjectionStoreV2, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 /**
- * The thread's newest messages, oldest first, and the boundary before which none belongs to the
- * current conversation. Preview and delivery read both here so they agree on what is eligible.
+ * The thread's newest messages and the user's own, oldest first, and the boundary before which none
+ * belongs to the current conversation. Preview and delivery read both here so they agree on what is eligible.
  */
 export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* (
   store: Pick<ProjectionStoreV2Shape, "getNewestReplayRows" | "getMessagesById">,
@@ -24,7 +28,11 @@ export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* 
       Pick<OrchestrationV2ThreadProjection["runs"][number], "id">
   >,
 ) {
-  const page = yield* store.getNewestReplayRows(thread.id, CHAT_REPLAY_READ_LIMIT);
+  const page = yield* store.getNewestReplayRows(
+    thread.id,
+    CHAT_REPLAY_READ_LIMIT,
+    CHAT_REPLAY_USER_READ_LIMIT,
+  );
   const freshRuns = runs.filter((run) => run.freshContext === true);
   const prompts = yield* store.getMessagesById(
     thread.id,
@@ -50,7 +58,12 @@ export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* 
   const rows = page.items.filter(
     ({ item }) => item.runId === null || !scheduledRunIds.has(item.runId),
   );
-  return { rows, hasEarlier: page.hasEarlier, fromRunOrdinal };
+  return {
+    rows,
+    hasEarlier: page.hasEarlier,
+    hasEarlierFromUser: page.hasEarlierFromUser,
+    fromRunOrdinal,
+  };
 });
 
 export class ChatReplay extends Context.Service<

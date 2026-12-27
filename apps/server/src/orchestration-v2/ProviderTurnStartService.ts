@@ -151,6 +151,7 @@ import {
   chatReplayDelivered,
   chatReplayForTurn,
   chatReplayFreshUsage,
+  nothingToReplay,
 } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -4494,6 +4495,17 @@ export const layer: Layer.Layer<
                     }),
                 priority: replaySettings.priority,
               });
+        // A compaction with nothing to replay is settled like a delivered one, so that later turns
+        // do not read the chat again.
+        const replaySettled =
+          replay !== null ||
+          (canReplay &&
+            nothingToReplay({
+              ...replaySource,
+              runs: projection.runs,
+              run,
+              compactedAt: replaySource.compaction.at,
+            }));
         const context = replay === null ? baseContext : assemble(replay.context, upkeepNote);
         return {
           context,
@@ -4508,7 +4520,7 @@ export const layer: Layer.Layer<
             return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
-          replayedCompactionId: replay === null ? undefined : replaySource?.compaction.id,
+          replayedCompactionId: replaySettled ? replaySource?.compaction.id : undefined,
           canReplay,
           sideChatContext,
           rewindSummary,
