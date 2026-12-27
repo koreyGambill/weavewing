@@ -142,6 +142,8 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
       );
       run.add(span("ws.rpc.projects.subscribeSecret", 5));
       run.add(span("secret", 5));
+      run.add(span("orchestrationV2.providerTurnStart.start", 5));
+      run.add(span("readChatReplaySource", 5));
       run.add(span("ws.rpc.vcs.pull", 5, {}, "Interrupted"));
       run.add(span("ws.rpc.vcs.pull", Number.NaN));
       yield* run.stop;
@@ -151,6 +153,8 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
       expect(day?.actions).toEqual({
         "Files and branches": { 17: 1 },
         "Send a message": { 17: 1 },
+        "Start the agent's turn": { 17: 1 },
+        "Start a turn: read the chat to replay": { 17: 1 },
       });
     }),
   );
