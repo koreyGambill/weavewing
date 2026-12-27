@@ -1,6 +1,7 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
+import { useLibraryFileHistory } from "./library/libraryFileHistory";
 import {
   DndContext,
   KeyboardSensor,
@@ -324,6 +325,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const routePath = useRouterState({ select: (state) => state.matches.at(-1)?.pathname });
   const router = useRouter();
   useArcHistory();
+  useLibraryFileHistory();
   const seenRoute = useRef({ threadKey: routeThreadKey, path: routePath });
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The route's thread, and the thread the side area follows there: a focused side chat's, say.

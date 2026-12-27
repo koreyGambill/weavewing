@@ -146,6 +146,7 @@ interface TimelineFollowInput {
   readonly legendListRef: RefObject<LegendListRef | null>;
   readonly composerTimelineInset: number;
   readonly routeThreadKey: string;
+  readonly scrollPositionKey?: string | undefined;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
   readonly serverProjection: ThreadStructure | null;
@@ -168,6 +169,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     legendListRef,
     composerTimelineInset,
     routeThreadKey,
+    scrollPositionKey,
     activeThreadKey,
     isServerThread,
     serverProjection,
@@ -180,13 +182,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>({
     threadKey: activeThreadKey,
-    followEnd: true,
+    followEnd:
+      scrollPositionKey === undefined || readTimelinePosition(scrollPositionKey)?.atEnd !== false,
   });
   let visit = visitState;
   if (visit.threadKey !== activeThreadKey) {
     visit = {
       threadKey: activeThreadKey,
-      followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+      followEnd: readTimelinePosition(scrollPositionKey ?? routeThreadKey)?.atEnd !== false,
     };
     setVisit(visit);
   }
