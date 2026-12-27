@@ -386,6 +386,8 @@ export interface ThreadDetailScreenProps {
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
+  /** Follow-ups on their way into the queue, which the server does not list yet. */
+  readonly joiningQueueCount?: number;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: WeaveServerConfig | null;
@@ -633,7 +635,8 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount =
+    useThreadQueuedCount(props.selectedThreadDetailRef) + (props.joiningQueueCount ?? 0);
   const restartHoldThreadRef =
     props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
   const queuedCount = useNoticeReplacesQueueButton({

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isCompactionCommandMessage } from "@weave/contracts";
+import { isCompactionCommandMessage, type MessageId } from "@weave/contracts";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { threadHasCaughtUpTo } from "@weave/client-runtime/state/threads";
@@ -92,6 +92,31 @@ export function useGroupedThreadFeed(
 ) {
   const [groupFeed] = useState(createThreadFeedGrouping);
   return groupFeed(feed, { workflowOpeningMessageId, setupAnchorIndex });
+}
+
+/**
+ * Splits off the messages on their way into the queue behind the running turn. The queue counts
+ * them from the start, since a row in the chat would vanish into it a moment later. One that
+ * cannot go out now stays in the chat, where the user can edit it.
+ */
+export function splitMessagesJoiningQueue<Message extends QueuedThreadMessage>(
+  messages: ReadonlyArray<Message>,
+  thread: {
+    readonly turnActive: boolean;
+    readonly connected: boolean;
+    readonly retryingMessageIds: Readonly<Partial<Record<MessageId, true>>>;
+  },
+): { readonly joining: ReadonlyArray<Message>; readonly inChat: ReadonlyArray<Message> } {
+  const joins = (message: Message) =>
+    thread.turnActive &&
+    thread.connected &&
+    message.creation === undefined &&
+    (message.dispatchMode === undefined || message.dispatchMode === "queue") &&
+    !thread.retryingMessageIds[message.messageId];
+  return {
+    joining: messages.filter(joins),
+    inChat: messages.filter((message) => !joins(message)),
+  };
 }
 
 export function appendPendingThreadMessages(
