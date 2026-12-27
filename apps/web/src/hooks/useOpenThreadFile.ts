@@ -1,6 +1,7 @@
 import { AuthFilesystemReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
+import { createContext } from "react";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import { fileMetadataPath } from "~/hooks/useFileMetadata";
@@ -18,6 +19,9 @@ export type ThreadFile = {
   readonly path: string;
   readonly range?: FileLineReveal | undefined;
 };
+
+export const BesideThreadFileOpener = createContext<((file: ThreadFile) => void) | null>(null);
+export const ARCHIVED_THREAD_FILE_MESSAGE = "Open the file after unarchiving the source thread.";
 
 export function showThreadFile({ source, path, range }: ThreadFile) {
   useRightPanelStore
@@ -44,6 +48,7 @@ export async function threadFileUnavailable({ source, path }: ThreadFile): Promi
     return "This connection cannot read files on the source computer.";
   const thread = await sourceThread(source);
   if (!thread || thread.deletedAt !== null) return "The source thread is unavailable.";
+  if (thread.archivedAt !== null) return ARCHIVED_THREAD_FILE_MESSAGE;
   const project = readProject({ environmentId: source.environmentId, projectId: thread.projectId });
   if (!project) return "The source workspace is unavailable.";
   const targetPath = fileMetadataPath(path, thread.worktreePath ?? project.workspaceRoot);

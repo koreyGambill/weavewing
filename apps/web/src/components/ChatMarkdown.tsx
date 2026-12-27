@@ -171,6 +171,7 @@ import { verifyRelativeFileLink } from "@weave/client-runtime/workspace-basename
 import { resolvePullRequestPreviewTarget } from "@weave/client-runtime/change-request-links";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { BesideThreadFileOpener, showThreadFile } from "~/hooks/useOpenThreadFile";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -717,6 +718,7 @@ function useChatMarkdownState({
     );
   };
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
+  const openBesideFile = use(BesideThreadFileOpener);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
@@ -825,9 +827,8 @@ function useChatMarkdownState({
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
-    useRightPanelStore
-      .getState()
-      .openFile(threadRef, panelPath, fileLinkMeta, getClientSettings().linkTileDestination);
+    const file = { source: threadRef, path: panelPath, range: fileLinkMeta };
+    (openBesideFile ?? showThreadFile)(file);
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,

@@ -1804,6 +1804,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
+  const besideScrollPositionKey =
+    relatedWorkspace === null
+      ? undefined
+      : JSON.stringify([scopedThreadKey(relatedWorkspace), displayedTimelineKey]);
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);
@@ -2357,6 +2361,7 @@ export default function ChatView(props: ChatViewProps) {
     legendListRef,
     composerTimelineInset,
     routeThreadKey,
+    scrollPositionKey: besideScrollPositionKey,
     activeThreadKey,
     isServerThread,
     serverProjection,
@@ -4158,6 +4163,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
+                  scrollPositionKey={besideScrollPositionKey}
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.
