@@ -5,6 +5,8 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@weave/client-runtime/state/models";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { createNotificationAlertGate } from "@weave/client-runtime/state/notifications";
 import { isShownUnderParent } from "@weave/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -35,8 +37,8 @@ import { environmentSummaries } from "../state/presentation";
 import { OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
-import { environmentThreadShells } from "../state/threads";
-import { type AttentionCard, unseenAttentionCards } from "../attentionCardInView";
+import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
+import { type AttentionCard, attentionCardSeen } from "../attentionCardInView";
 import { visibleThreadTab, showThreadAttention } from "../threadAttention";
 import { cacheFightPresentation, dismissCacheFight, showCacheFight } from "../cacheFight";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
@@ -75,18 +77,17 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: SidebarThreadStatus;
+  /** It needed something else right before, which may still be open. */
+  readonly afterOther: boolean;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
-/** The card in the thread's own chat for what it needs; a helper's request has none there. */
-function attentionCardOf({ raw, status, thread }: NotificationState): AttentionCard | null {
-  const request = raw.pendingRuntimeRequest;
-  if (status === "approval" || status === "input")
-    return request === null ? null : `${status}:${request.id}`;
-  const runId = thread.latestRun?.runId;
-  return runId === undefined ? null : `failure:${runId}`;
-}
+/**
+ * How long a chat may take to draw a card and scroll to it before its notice comes anyway. The
+ * thread list hears of a request first; in the running app its card followed after up to 2.6 seconds.
+ */
+const CARD_WAIT_MS = 3_000;
 
 interface WatchedEnvironment {
   unsubscribe: () => void;
@@ -196,11 +197,7 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const {
-      notificationMode: mode,
-      inAppNotificationsEnabled,
-      threadGlyphAlertsEnabled,
-    } = getClientSettings();
+    const { notificationMode: mode, threadGlyphAlertsEnabled } = getClientSettings();
     const active = activeThread();
     const route =
       active.environmentId && active.threadId
@@ -224,11 +221,11 @@ export function startThreadNotifications(
         presentation: visible ? "pane" : "overlay",
       });
     }
-    // Kept, so a next turn that starts meanwhile does not hide what this one asked.
     const startedAt = Date.parse(thread.latestRun?.startedAt ?? "");
-    const askedNow = (current: NotificationState) =>
-      askedSince(current.raw.waiting, Number.isFinite(startedAt) ? startedAt : null);
-    const asked = kind === "completion" ? (askedNow(state)[0] ?? null) : null;
+    const asked =
+      kind === "completion"
+        ? askedSince(state.raw.waiting, Number.isFinite(startedAt) ? startedAt : null)
+        : null;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(asked === null ? kind : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -239,40 +236,91 @@ export function startThreadNotifications(
       return openEnvironmentId === environmentId && openThreadId === thread.id;
     };
     const finished = kind === "completion" && asked === null;
-    const deliver = (item: WaitingItemSummary | null) =>
+    const deliver = () =>
       deliverNotice({
         environmentId,
         state,
         kind,
-        asked: item,
+        asked,
         mode,
         inView: finished ? visible : isOpen(),
       });
-    const requestCard = asked === null ? attentionCardOf(state) : null;
-    if (
-      finished ||
-      shownInTab === null ||
-      (asked === null && requestCard === null) ||
-      isOpen() ||
-      !inAppNotificationsEnabled ||
-      !documentVisible ||
-      !document.hasFocus()
-    )
-      return deliver(asked);
-    // The user is looking at this thread's tile, so the cards say it all, if every one is seen.
-    const stillOpen = (): ReadonlyArray<{
-      readonly card: AttentionCard;
-      readonly item: WaitingItemSummary | null;
-    }> => {
+    const looking = () =>
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      getClientSettings().inAppNotificationsEnabled;
+    const card = finished || shownInTab === null || isOpen() ? null : soleCard(state, asked);
+    if (card === null || shownInTab === null || !looking()) return deliver();
+    // The thread needs one thing only, in a tile the user looks at, so its card may say it all.
+    const until = performance.now() + CARD_WAIT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer);
       const latest = watched.get(environmentId)?.previous.get(thread.id);
-      if (latest === undefined) return [];
-      if (requestCard !== null)
-        return latest.attention === state.attention ? [{ card: requestCard, item: null }] : [];
-      return askedNow(latest).map((item) => ({ card: `${item.kind}:${item.ref}` as const, item }));
+      const open = latest !== undefined && stillOpen(latest, state, asked);
+      const alone = open && looking() && soleCard(latest, asked) === card;
+      if (alone && !attentionCardSeen(shownInTab, card) && performance.now() < until) {
+        timer = setTimeout(look, 50);
+        return;
+      }
+      window.removeEventListener("blur", look);
+      document.removeEventListener("visibilitychange", look);
+      if (open && !(alone && attentionCardSeen(shownInTab, card))) deliver();
     };
-    void unseenAttentionCards(shownInTab, stillOpen).then(([unseen]) => {
-      if (unseen !== undefined) deliver(unseen.item);
-    });
+    window.addEventListener("blur", look);
+    document.addEventListener("visibilitychange", look);
+    look();
+  };
+
+  /** Every request the thread's open chat knows of; its list entry names only one. */
+  const pendingRequestIds = ({ thread }: NotificationState) =>
+    registry
+      .get(
+        environmentThreadDetails.quietThreadAtom(scopeThreadRef(thread.environmentId, thread.id)),
+      )
+      ?.projection.runtimeRequests.flatMap(({ id, status }) => (status === "pending" ? [id] : []));
+
+  /** The card of what the thread needs, if that is the only thing it needs from the user. */
+  const soleCard = (
+    state: NotificationState,
+    asked: WaitingItemSummary | null,
+  ): AttentionCard | null => {
+    const { raw, status, thread, attention } = state;
+    const others = pendingRequestIds(state) ?? [];
+    const { total } = threadWaitingAttention(thread, true);
+    if (asked !== null)
+      return attention === null && total === 1 && others.length === 0
+        ? `${asked.kind}:${asked.ref}`
+        : null;
+    if (state.afterOther) return null;
+    if (status === "failed" || status === "limited") {
+      const runId = thread.latestRun?.runId;
+      return total === 0 && others.length === 0 && runId !== undefined ? `failure:${runId}` : null;
+    }
+    const id = raw.pendingRuntimeRequest?.id;
+    return (status === "approval" || status === "input") &&
+      id !== undefined &&
+      total === 1 &&
+      others.every((other) => other === id)
+      ? `${status}:${id}`
+      : null;
+  };
+
+  /** Whether what `state` announced still waits. When nothing says that it ended, it does. */
+  const stillOpen = (
+    latest: NotificationState,
+    state: NotificationState,
+    asked: WaitingItemSummary | null,
+  ): boolean => {
+    if (asked !== null)
+      return (
+        latest.raw.waiting?.some(
+          (item) => item.key === asked.key && item.state === "open" && item.sent !== true,
+        ) === true
+      );
+    if (latest.attention === state.attention) return true;
+    if (state.requestId === null || latest.attention === null) return false;
+    return pendingRequestIds(latest)?.some((id) => id === state.requestId) ?? true;
   };
 
   const deliverNotice = (notice: {
@@ -506,6 +554,10 @@ export function startThreadNotifications(
         thread,
         status,
         attention,
+        afterOther:
+          prior?.attention === attention
+            ? prior.afterOther
+            : prior !== undefined && prior.attention !== null,
         requestId,
         settled,
         completedAt: settled ? completedAt : null,

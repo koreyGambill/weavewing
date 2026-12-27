@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   fight: vi.fn(),
   toast: vi.fn(),
   closeToast: vi.fn(),
+  /** The pending requests the open chat knows of; undefined while it has not loaded. */
+  pendingRequests: undefined as ReadonlyArray<string> | undefined,
   shells: null as unknown as { set: (id: string, value: unknown) => void },
   navigate: vi.fn(),
   sound: vi.fn(),
@@ -82,6 +84,19 @@ vi.mock(import("../state/threads"), async (original) => {
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
+    },
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      quietThreadAtom: (() =>
+        Atom.make(() =>
+          state.pendingRequests === undefined
+            ? null
+            : {
+                projection: {
+                  runtimeRequests: state.pendingRequests.map((id) => ({ id, status: "pending" })),
+                },
+              },
+        ).pipe(Atom.setIdleTTL(0))) as never,
     },
   };
 });
@@ -226,6 +241,11 @@ function toV2ThreadShell(
     latestRunId: latestTurn.turnId,
     cacheOutcome: input.cacheOutcome,
     waiting: input.waiting,
+    waitingCounts: input.waiting && {
+      question: input.waiting.filter(({ kind }) => kind === "question").length,
+      task: input.waiting.filter(({ kind }) => kind === "task").length,
+      qa: 0,
+    },
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -284,6 +304,7 @@ function setup() {
   state.inApp = false;
   state.glyphAlerts = false;
   state.cacheFightEnabled = false;
+  state.pendingRequests = undefined;
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
@@ -802,15 +823,55 @@ it("shows no late notice for a request that was replaced or answered meanwhile",
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
   using _timers = fakeTimers();
+  state.pendingRequests = ["request-1"];
   state.shells.set("one", shell({ hasPendingApprovals: true }));
   await vi.advanceTimersByTimeAsync(500);
+  expect(state.toast).not.toHaveBeenCalled();
+  state.pendingRequests = ["request-2"];
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  // Whether the first still waits is not certain at once, so the second is told without a wait.
+  expect(state.toast).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(5_000);
   expect(state.toast).toHaveBeenCalledOnce();
+  state.shells.set("one", shell());
+  state.pendingRequests = ["request-3"];
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-3" }));
   await vi.advanceTimersByTimeAsync(500);
   state.shells.set("one", shell());
   await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledOnce();
+});
+
+it("tells about two approvals although the second one is seen, each once", async () => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using shown = showTile("");
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  using _timers = fakeTimers();
+  state.pendingRequests = ["request-1"];
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.advanceTimersByTimeAsync(500);
+  shown.tile.innerHTML = needs[1]!.card.replace("request-1", "request-2");
+  state.pendingRequests = ["request-1", "request-2"];
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  // The first one is on top again once the second is answered.
+  state.pendingRequests = ["request-1"];
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledTimes(2);
+});
+
+it("tells at once when the chat knows of a second approval from the start", async () => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using _shown = showTile(needs[1]!.card);
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.pendingRequests = ["request-0", "request-1"];
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
   expect(state.toast).toHaveBeenCalledOnce();
 });
 
@@ -831,29 +892,54 @@ it("does not take the card of an older request for this one", async () => {
 });
 
 const second = { ...askedQuestion.waiting[0]!, ref: "Q2", key: "Q2", title: "And the size?" };
-it.each([
-  { name: "the first is seen", waiting: [askedQuestion.waiting[0]!, second] },
-  { name: "the first is answered meanwhile", waiting: [second] },
-])("tells about a second question below the fold when $name", async ({ waiting }) => {
+const both = { ...askedQuestion, waiting: [askedQuestion.waiting[0]!, second] };
+const questionCards =
+  '<div data-attention-card="question:Q1" style="height: 80px">Question</div>' +
+  '<div data-attention-card="question:Q2" style="height: 80px">Size</div>';
+
+it("tells at once about a turn that asked two questions, even with both in view", async () => {
   await using app = setupLooking();
   using _placed = placeNotificationThread();
-  using shown = showTile(
-    '<div data-attention-card="question:Q1" style="height: 80px">Question</div>' +
-      '<div data-attention-card="question:Q2" style="height: 80px; margin-top: 400px">Size</div>',
-  );
+  using _shown = showTile(questionCards);
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell(both));
+  expect(state.toast).toHaveBeenCalledOnce();
+});
+
+it("announces one question once when another turn asks a second one meanwhile", async () => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using _shown = showTile("");
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
   using _timers = fakeTimers();
-  state.shells.set(
-    "one",
-    shell({ ...askedQuestion, waiting: [askedQuestion.waiting[0]!, second] }),
-  );
-  state.shells.set("one", shell({ ...askedQuestion, waiting }));
-  expect(shown.tile.isConnected).toBe(true);
-  await vi.advanceTimersByTimeAsync(5_000);
+  state.shells.set("one", shell(askedQuestion));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(state.toast).not.toHaveBeenCalled();
+  state.shells.set("one", shell(both));
+  await vi.advanceTimersByTimeAsync(100);
   expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ description: "Test thread: And the size?" }),
+    expect.objectContaining({ description: "Test thread: Which copy should I use?" }),
   );
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { cut: "at the bottom", card: "margin-top: 124px; height: 80px" },
+  { cut: "at the side", card: "width: 304px; height: 80px" },
+])("does not count a card cut off $cut by a few pixels", async ({ card }) => {
+  await using app = setupLooking();
+  using _placed = placeNotificationThread();
+  using shown = showTile(`<div data-attention-card="approval:request-1" style="${card}">A</div>`);
+  shown.tile.style.scrollbarWidth = "none";
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  using _timers = fakeTimers();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(state.toast).toHaveBeenCalledOnce();
 });
 
 it.each(["blur", "hide"] as const)(
