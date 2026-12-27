@@ -702,7 +702,8 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
       });
     yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
       (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
-      VALUES ('turn:0', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 0, 'completed', ${usage(1000, 500, 0.4)}),
+      VALUES ('turn:0', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 0, 'completed', ${usage(1000, 500, 0.5)}),
+             ('turn:3', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 3, 'completed', ${usage(1000, 300, 0.7)}),
              ('turn:1', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 1, 'completed', ${usage(1000, 200)}),
              ('turn:2', ${threadId}, 'pt:1', 'node:root', 'attempt:2', 2, 'completed', ${usage(9000, 9000)})`;
     const layer = ScheduledTaskService.layer.pipe(
@@ -783,11 +784,11 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
         status: "quiet",
         trigger: { type: "agent", summary: "Run by an agent" },
         threadId,
-        tokens: 1000 + 500 + 1000 + 200,
-        // Only the first turn has a price from its provider; the second one is estimated.
+        tokens: 1000 + 500 + 1000 + 200 + 1000 + 300,
+        // Only the first turn keeps its provider's price; the last one has a rate of its own.
         costUsd: 0.5,
         otherTokens: 300 + 100,
-        otherCostUsdEstimate: 0.2 + 0.1,
+        otherCostUsdEstimate: 0.1 + 0.2 + 0.3,
         error: null,
       });
       assert.isNotNull(runs[0]?.endedAt);
