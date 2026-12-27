@@ -841,7 +841,7 @@ const file = {
   file: new File(["notes"], "notes.txt", { type: "text/plain" }),
 } satisfies ComposerFileAttachment;
 
-it("takes a question's answer chip out of the message with its remove button", async () => {
+it("takes an answer chip out of the message with its remove button, unless the composer is locked", async () => {
   const reference = artifactAnswerReference({
     version: 1,
     kind: "artifact-answer",
@@ -863,9 +863,14 @@ it("takes a question's answer chip out of the message with its remove button", a
     [],
     onChange,
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: "Remove Q1: Which database? from the message" }),
-  );
+  const remove = screen.getByRole("button", {
+    name: "Remove Q1: Which database? from the message",
+  });
+  screen.editor.setEditable(false, false);
+  await userEvent.click(remove);
+  expect(onChange).not.toHaveBeenCalled();
+  screen.editor.setEditable(true, false);
+  await userEvent.click(remove);
   const [value, , , , contextIds] = onChange.mock.lastCall!;
   expect(value.trim()).toBe("Go ahead");
   expect([...contextIds]).toEqual([]);
@@ -908,6 +913,7 @@ describe("composer context undo lifetime", () => {
         onChange: (value, _cursor, _expandedCursor, _adjacent, contextIds) => {
           const changes = reconcileAttachmentContextReferences({
             referencedContextIds: new Set(contextIds),
+            removedContextIds: new Set(),
             files: draft.files,
             images: [],
             previewAnnotations: [],

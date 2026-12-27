@@ -414,10 +414,12 @@ Type `@` and part of a model or provider name, such as `@opus`, to name that mod
 agent, for example when delegating. It does not change the thread's model. Join words with
 `:`, `/` or `-`, as in `@opus:opencode`.
 
-Images keep their thumbnail shelf above the text and also get a chip at your cursor, so you can
-say exactly which image you mean. Deleting an image chip leaves the image on the shelf; removing
-the thumbnail asks first when the image is still mentioned in your text, then removes both. Files
-exist only as chips: deleting a file's last chip removes the file from the message.
+An image you attach while there is text gets a chip at your cursor, so it sits beside the words it
+belongs to. On web and desktop, point at the chip to see the image larger; click or tap it to open it.
+An image without a chip shows as a thumbnail above the text. Deleting the last chip of an image or file
+removes it from the message, and undo brings both back. Cut and paste a chip to move it.
+The mobile app shows every image as a thumbnail as well, whether or not it has a chip; there,
+deleting the chip leaves the image in the message.
 
 Copy text that holds chips and paste it into another draft, in the same thread or another one,
 and the chips come along with what they point to. Images and files are fetched again from the

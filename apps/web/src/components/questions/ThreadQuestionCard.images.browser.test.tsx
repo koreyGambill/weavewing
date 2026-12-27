@@ -113,7 +113,13 @@ function ComposerWithChips(props: { readonly onExpandImage: (imageId: string) =>
   const records = useComposerArtifactAnswers(threadRef);
   const images = useComposerThreadDraft(threadRef).images;
   const chipImages = useComposerQuestionNoteImages(threadRef);
-  const { standaloneComposerImages } = useComposerImageGroups(threadRef, images, [], chipImages);
+  const { standaloneComposerImages } = useComposerImageGroups(
+    threadRef,
+    images,
+    [],
+    chipImages,
+    new Set(),
+  );
   return (
     <ComposerContextActionsContext
       value={{
