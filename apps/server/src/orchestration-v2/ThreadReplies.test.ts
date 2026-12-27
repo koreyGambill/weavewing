@@ -67,6 +67,7 @@ interface World {
   targetDelegatedElsewhere?: boolean;
   answerText?: string;
   priorAnswers?: readonly string[];
+  askedByUser?: boolean;
   crashAfterReplyCommit?: boolean;
   peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   /** The turn's input messages from other threads, numbered in this order. */
@@ -120,6 +121,7 @@ const threadsFor = (
                   runId: world.messageRunId,
                   role: "user",
                   text: "do it",
+                  createdBy: world.askedByUser === true ? "user" : "agent",
                   ...(world.numbered?.includes(id)
                     ? {
                         origin: {
@@ -749,6 +751,30 @@ describe("ThreadReplies", () => {
         { message_id: ThreadReplies.replyMessageId(request.messageId) },
       ]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect.each([
+    { askedByUser: false, outcome: "failed", text: "may not have received the message" },
+    { askedByUser: true, outcome: "completed", text: "Done: shipped it." },
+  ])(
+    "answers $outcome when a restart holds the request (asked by the user: $askedByUser)",
+    ({ askedByUser, outcome, text }) =>
+      Effect.gen(function* () {
+        const sent = run("run:replies:steered", "completed");
+        const world: World = {
+          waits: [{ ends: sent }],
+          messageRunId: sent.id,
+          targetDeleted: false,
+          runs: [{ ...sent, status: "queued", queueHeld: true, heldByRestart: "maybe-received" }],
+          askedByUser,
+        };
+        yield* admit;
+        const reply = yield* serve(world, (replies, delivered) =>
+          replies.start().pipe(Effect.andThen(Deferred.await(delivered))),
+        );
+        expect(reply.notification?.outcome).toBe(outcome);
+        expect(reply.text).toContain(text);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
   it.effect("tells the sender when the thread is deleted before it replies", () =>

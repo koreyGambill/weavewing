@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
@@ -2349,6 +2350,100 @@ it.effect("replies from the turn that reads a steer its failed turn had declined
         ),
       ),
     );
+  }),
+);
+
+it.effect("leaves a declined steer waiting once a restart holds it", () =>
+  Effect.gen(function* () {
+    const steerEntered = yield* Deferred.make<void>();
+    const decline = yield* Deferred.make<void>();
+    const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "steering-held-by-restart",
+      false,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      (turn) =>
+        Deferred.succeed(steerEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(decline)),
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId: turn.providerTurnId,
+              }),
+            ),
+          ),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const messageId = MessageId.make("message:steer");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        commandId: CommandId.make("steer"),
+        threadId,
+        messageId,
+        text: "report",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: started[0]!.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const delivering = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(steerEntered);
+      // What the next server's recovery stores while this one still sends.
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const message = before.messages.find((row) => row.id === messageId)!;
+      const runId = RunId.make("run:held");
+      const now = yield* DateTime.now;
+      const scope = { threadId, runId, occurredAt: now };
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            ...scope,
+            id: EventId.make("held:run"),
+            type: "run.created",
+            payload: {
+              ...before.runs[0]!,
+              id: runId,
+              ordinal: 2,
+              userMessageId: messageId,
+              inputMessageIds: [messageId],
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              queueHeld: true,
+              heldByRestart: "maybe-received",
+              startedAt: null,
+            },
+          },
+          {
+            ...scope,
+            id: EventId.make("held:message"),
+            type: "message.updated",
+            payload: { ...message, runId, nodeId: null, updatedAt: now },
+          },
+        ],
+      });
+      yield* Deferred.succeed(decline, undefined);
+      yield* Fiber.join(delivering);
+      yield* worker.drain();
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        after.runs.map((run) => [run.id, run.queueHeld]),
+        [
+          [started[0]!.runId, undefined],
+          [runId, true],
+        ],
+      );
+      assert.equal(after.messages.find((row) => row.id === messageId)?.runId, runId);
+    }).pipe(Effect.provide(layer));
   }),
 );
 
