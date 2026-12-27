@@ -170,7 +170,9 @@ const ownsLimits = (sql: SqlClient.SqlClient) => sql`(r.status <> 'queued'
 
 /**
  * Joins message `m`, the one run `r` began with. A message sent into a running turn that restarts
- * the turn takes the first one's place in the run, but the run is still the one it was.
+ * the turn takes the first one's place in the run, but the run is still the one it was. Such a
+ * message is known by its item, not its time: one that waited can be older than the run. A notice's
+ * item doesn't say, so a message that starts a run of its own goes before one.
  */
 const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
   SELECT first.message_id FROM orchestration_v2_projection_run_attempts restart
@@ -178,7 +180,16 @@ const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
     ON first.run_id = restart.run_id AND first.role = 'user'
   WHERE restart.run_id = r.run_id
     AND json_extract(restart.payload_json, '$.reason') = 'steering_restart'
-  ORDER BY first.created_at, first.rowid LIMIT 1
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items item
+      INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+      WHERE item.thread_id = first.thread_id
+        AND json_extract(item.payload_json, '$.messageId') = first.message_id
+        AND item.type IN ('user_message', 'assistant_message') AND json_valid(item.payload_json)
+        AND json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer'))
+  ORDER BY json_extract(first.payload_json, '$.createdBy') = 'user'
+      OR json_extract(first.payload_json, '$.scheduledTaskId') IS NOT NULL DESC,
+    first.created_at, first.rowid LIMIT 1
 ), json_extract(r.payload_json, '$.userMessageId'))`;
 
 /** The run whose limits `attemptId`'s run shares, or without one the thread's latest run. */
