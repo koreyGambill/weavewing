@@ -3,7 +3,10 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@weave/client-runtime/state/models";
+import type { WorkStatus } from "@weave/client-runtime/work-status";
 import { ASK_THREADS_MAX, type ScopedThreadRef } from "@weave/contracts";
+
+import { resolveThreadStatusPill } from "./Sidebar.logic";
 
 /**
  * What a message does to a thread: a working one takes it along or reads it next, one that waits
@@ -65,6 +68,26 @@ export function askSummary(effects: ReadonlyArray<AskEffect>): {
     text: `${cost}${waking === 0 ? " Reading it may still take a turn each." : later} When the replies arrive, the agent in this thread uses a turn as well. Replies that take over five minutes come later and start another.`,
     sendable: true,
   };
+}
+
+/**
+ * Why a thread that still owes a reply does not get to it by itself, with the thread list's symbols.
+ * `null` as the thread means that the list no longer has it.
+ */
+export function replyHindrance(
+  thread: EnvironmentThreadShell | null,
+  activity: Parameters<typeof resolveThreadStatusPill>[0]["activity"],
+): { readonly label: string; readonly status: WorkStatus } | null {
+  if (thread === null) return { label: "Archived or deleted", status: "dropped" };
+  const pill = resolveThreadStatusPill({ thread, activity });
+  if (pill?.status === "needs you") return pill;
+  // Still at it, or its message waits for a turn that goes on.
+  if (pill !== null && pill.status !== "new reply") return null;
+  // The list calms a failure down once it was opened, but the reply is still missing.
+  if (thread.latestRun?.status === "failed") return { label: "Failed", status: "needs you" };
+  return thread.latestRun?.status === "cancelled" || thread.latestRun?.status === "interrupted"
+    ? { label: "Stopped", status: "dropped" }
+    : null;
 }
 
 /** Why nothing more can be sent once the collecting thread is closed, and where replies are. */

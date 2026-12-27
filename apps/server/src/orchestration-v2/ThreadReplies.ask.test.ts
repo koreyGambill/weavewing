@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
+import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -175,7 +176,11 @@ const threadsFor = (world: World, sql: SqlClient.SqlClient) =>
           turnItems:
             world.held.get(threadId) === "stop"
               ? [{ type: "run_interrupt_request", runId: "run:before" }]
-              : [],
+              : world.written.flatMap((event) =>
+                  event.type === "turn-item.updated" && event.threadId === threadId
+                    ? [event.payload]
+                    : [],
+                ),
           providerTurns: [],
         }),
       )) as never,
@@ -499,13 +504,33 @@ describe("a question to several threads", () => {
           yield* replies.askThreads(input);
           world.refuses = undefined;
           yield* replies.askThreads({ ...input, threadIds: [builder] });
+          // The notice itself must not start a turn or reach the agent.
+          expect(yield* Queue.size(world.delivered)).toBe(0);
+          yield* world.end(tester);
+          yield* world.end(builder);
+          yield* Queue.take(world.delivered);
         }),
       );
-      const notices = world.written.flatMap((event) =>
-        event.type === "turn-item.updated" && event.payload.type === "system_notice"
-          ? [event.payload]
-          : [],
-      );
+      const [last] = world.written.slice(-1);
+      expect(last).toMatchObject({
+        payload: {
+          askedThreads: {
+            text: "Are you done?",
+            threads: [
+              { threadId: tester, replied: true },
+              { threadId: builder, replied: true },
+            ],
+          },
+        },
+      });
+      expect(historicalMessage((last as { payload: never }).payload, null)).toBeNull();
+      const notices = world.written
+        .slice(0, 2)
+        .flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "system_notice"
+            ? [event.payload]
+            : [],
+        );
       expect(notices.map(({ threadId, askedThreads }) => [threadId, askedThreads])).toEqual([
         [
           lead,
@@ -530,7 +555,7 @@ describe("a question to several threads", () => {
       expect(new Set(notices.map(({ id }) => id)).size).toBe(1);
       // Without a run it would stand above the first message.
       expect(notices.map(({ runId }) => runId)).toEqual(["run:before", "run:before"]);
-      expect(new Set(world.written.map(({ id }) => id)).size).toBe(2);
+      expect(new Set(world.written.map(({ id }) => id)).size).toBe(world.written.length);
       expect(notices[1]!.message).toBe(
         'Sent to "tester", "builder". The replies arrive here.\n\nAre you done?',
       );

@@ -7,9 +7,12 @@ import { use, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
+import { useThreadActivity } from "../../state/threadStandings";
+import { replyHindrance } from "../askThreads.logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import {
   answeredThreadIds,
   type CollectedReplies,
@@ -71,15 +74,38 @@ function useAnsweredThreadIds(ask: string): ReadonlyArray<string> {
   ).split("\n");
 }
 
+function ThreadHindrance(props: { readonly threadId: ThreadId }) {
+  const ctx = use(TimelineRowCtx);
+  const shell = useQuietThreadShell(scopeThreadRef(ctx.activeThreadEnvironmentId, props.threadId));
+  const activity = useThreadActivity(shell);
+  const hindrance = replyHindrance(shell, activity);
+  return hindrance === null ? null : (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-xs",
+        workStatusTextClass(hindrance.status),
+      )}
+    >
+      <WorkStatusMark status={hindrance.status} size="xs" decorative />
+      {hindrance.label}
+    </span>
+  );
+}
+
 function ThreadLinks(props: {
   readonly label: string;
   readonly threads: CollectedReplies["waitingFor"];
+  /** Says on each name why that thread does not get to its reply by itself. */
+  readonly showHindrance?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
       <span>{props.label}</span>
       {props.threads.map(({ threadId, title }) => (
-        <ReplyThreadLink key={threadId} threadId={threadId} title={title} />
+        <span key={threadId} className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+          <ReplyThreadLink threadId={threadId} title={title} />
+          {props.showHindrance ? <ThreadHindrance threadId={threadId} /> : null}
+        </span>
       ))}
     </div>
   );
@@ -91,6 +117,8 @@ function SeveralThreadsRow(props: {
   readonly summary: string;
   readonly createdAt: string;
   readonly startsOpen: boolean;
+  /** Lets the dialog that sent the question find its row. */
+  readonly askedThreads?: string;
   readonly onToggle: ((collapsed: boolean) => void) | undefined;
   readonly children: (open: boolean) => ReactNode;
 }) {
@@ -104,6 +132,7 @@ function SeveralThreadsRow(props: {
     <WorkLogRow
       data-work-entry-id={props.id}
       data-v2-item-type={props.itemType}
+      data-asked-threads={props.askedThreads}
       role="button"
       tabIndex={0}
       aria-expanded={open}
@@ -214,16 +243,16 @@ export function AskedThreadsRow(props: {
   readonly createdAt: string;
   readonly onToggle: ((collapsed: boolean) => void) | undefined;
 }) {
-  const { ask, text, threads } = props.asked;
+  const { text, threads } = props.asked;
   const ctx = use(TimelineRowCtx);
-  const answered = useAnsweredThreadIds(ask);
-  const missing = threads.filter(({ threadId }) => !answered.includes(threadId));
+  const missing = threads.filter(({ replied }) => replied !== true);
   return (
     <SeveralThreadsRow
       {...props}
       itemType="system_notice"
       summary={`Sent to ${threads.length} ${threads.length === 1 ? "thread" : "threads"}`}
       startsOpen={isShortText(text)}
+      askedThreads={props.asked.ask}
     >
       {(open) => (
         <>
@@ -242,7 +271,7 @@ export function AskedThreadsRow(props: {
             <span className="min-w-0 truncate text-muted-foreground">{firstLine(text)}</span>
           )}
           {missing.length > 0 ? (
-            <ThreadLinks label="Replies arrive here. Waiting for" threads={missing} />
+            <ThreadLinks label="Replies arrive here. Waiting for" threads={missing} showHindrance />
           ) : (
             <ThreadLinks label="Sent to" threads={threads} />
           )}

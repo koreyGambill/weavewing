@@ -2420,7 +2420,14 @@ export const OrchestrationV2AskedThreads = Schema.Struct({
   /** The `ask` of the `thread_replies` notifications that answer it. */
   ask: Schema.String,
   text: Schema.String,
-  threads: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      /** Its reply, or why there is none, was passed on. */
+      replied: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 export type OrchestrationV2AskedThreads = typeof OrchestrationV2AskedThreads.Type;
 

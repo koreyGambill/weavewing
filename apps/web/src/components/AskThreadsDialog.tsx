@@ -56,6 +56,28 @@ export function AskThreadsDialogHost() {
   return request === null ? null : <AskThreadsDialog request={request} />;
 }
 
+/** How long the notice may take to reach the chat after the server confirmed the message. */
+const ROW_WAIT_MS = 600;
+
+/** Whether the notice for this message shows up in a chat on screen. */
+async function askedRowInView(requestId: string): Promise<boolean> {
+  const row = `[data-asked-threads$="${CSS.escape(encodeURIComponent(`user:${requestId}`))}"]`;
+  const until = performance.now() + ROW_WAIT_MS;
+  while (performance.now() < until) {
+    const element = document.querySelector(row);
+    if (element !== null)
+      return new Promise((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          resolve(entry?.isIntersecting === true);
+        });
+        observer.observe(element);
+      });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
 function AskThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
   readonly checked: boolean;
@@ -149,19 +171,6 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
     }
     const { sentThreadIds, failedThreadIds } = result.value;
     const failed = recipients.filter((thread) => failedThreadIds.includes(thread.id));
-    toastManager.add(
-      failed.length === 0
-        ? {
-            type: "success",
-            title: `Sent to ${sentThreadIds.length} ${sentThreadIds.length === 1 ? "thread" : "threads"}`,
-            description: `Their replies arrive in "${collectorTitle}".`,
-          }
-        : {
-            type: "error",
-            title: `Sent to ${sentThreadIds.length} of ${recipients.length} threads`,
-            description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}. You can try again.`,
-          },
-    );
     useThreadSelectionStore
       .getState()
       .removeFromSelection(
@@ -169,7 +178,22 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
           scopedThreadKey(scopeThreadRef(collector.environmentId, threadId)),
         ),
       );
-    if (failed.length === 0) return close();
+    if (failed.length === 0) {
+      close();
+      // The asking thread shows the same, so say it only to someone who does not see that.
+      if (await askedRowInView(requestId)) return;
+      toastManager.add({
+        type: "success",
+        title: `Sent to ${sentThreadIds.length} ${sentThreadIds.length === 1 ? "thread" : "threads"}`,
+        description: `Their replies arrive in "${collectorTitle}".`,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: `Sent to ${sentThreadIds.length} of ${recipients.length} threads`,
+      description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}. You can try again.`,
+    });
     setSent((earlier) => [...earlier, ...sentThreadIds]);
     setChosen(new Set(failedThreadIds));
   };

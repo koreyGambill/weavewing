@@ -532,6 +532,82 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * Shows in the asking thread what the user sent, to whom, and who has replied. Later tries and
+   * replies update the same notice. The state is stored on it, so it stays true after a restart or
+   * when the user rewinds past the replies.
+   */
+  const showAsked = Effect.fn("ThreadReplies.showAsked")(
+    function* (
+      collection: string,
+      collector: ThreadId,
+      update: { readonly text?: string; readonly replied?: ReadonlySet<string> },
+    ) {
+      const id = TurnItemId.make(`thread-ask:${collection}`);
+      const { runs, turnItems } = yield* threads.getThreadRecords(
+        collector,
+        ["runs", "turnItems"],
+        { turnItemTypes: ["system_notice"] },
+      );
+      const shown = turnItems.find((item) => item.id === id);
+      const text =
+        (shown?.type === "system_notice" ? shown.askedThreads?.text : undefined) ?? update.text;
+      const requests = yield* collectedRequests(collection, collector);
+      if (text === undefined || requests.length === 0) return;
+      const asked = yield* Effect.forEach(requests, ({ targetThreadId: threadId, delivered }) =>
+        threads.getThreadShell(threadId).pipe(
+          Effect.map((shell) => ({
+            threadId,
+            title: shownTitle(shell?.title),
+            ...(delivered || update.replied?.has(threadId) ? { replied: true } : {}),
+          })),
+        ),
+      );
+      // An entry without a run is placed before the first message.
+      const runId = shown === undefined ? (latestExecutedRun(runs)?.id ?? null) : shown.runId;
+      const now = yield* DateTime.now;
+      const sequence = yield* sink.latestSequence({ threadId: collector });
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${id}:${sequence}`),
+            type: "turn-item.updated",
+            threadId: collector,
+            ...(runId === null ? {} : { runId }),
+            occurredAt: now,
+            payload: {
+              id,
+              threadId: collector,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              // The event sink allocates the real position, after the run's existing items.
+              ordinal: 0,
+              status: "completed",
+              title: "Message to several threads",
+              startedAt: DateTime.makeUnsafe(requests[0]!.askedAt),
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              level: "info",
+              message: `Sent to ${asked.map(({ title }) => quotedText(title)).join(", ")}. The replies arrive here.\n\n${text}`,
+              askedThreads: { ask: collection, text, threads: asked },
+            },
+          },
+        ],
+      });
+    },
+    // The messages are out, so a missing notice must not read as a failed send.
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not show a message to several threads in the asking thread", {
+        cause,
+      }),
+    ),
+  );
+
+  /**
    * Passes on the collected replies that are in, `request`'s among them. With `whole`, only when
    * no other is due. The stored requests say which belong together, so it makes no difference
    * whether they were sent at once, by a later try, or before a restart.
@@ -554,6 +630,11 @@ const make = Effect.gen(function* () {
           AND json_extract(message.payload_json, '$.notification.source.ask') = ${collection}
       `).map((row) => row.thread_id),
     );
+    // Before the requests are marked, so a stop in between repeats it.
+    const showReplied = (replied: ReadonlySet<string>) =>
+      askedByUser(collection) ? showAsked(collection, collector, { replied }) : Effect.void;
+    if (requests.some((stored) => !stored.delivered && reported.has(stored.targetThreadId)))
+      yield* showReplied(reported);
     const due: Array<ThreadReplyRequest> = [];
     for (const { delivered, ...stored } of requests) {
       if (delivered) continue;
@@ -616,6 +697,7 @@ const make = Effect.gen(function* () {
       createdBy: "agent",
       creationSource: "server",
     });
+    yield* showReplied(new Set([...reported, ...batch.map(({ stored }) => stored.targetThreadId)]));
     yield* Effect.forEach(batch, ({ stored }) => markDelivered(stored), { discard: true });
     return "done" as const;
   }, collecting.withPermits(1));
@@ -1068,66 +1150,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  /**
-   * Shows in the asking thread what was sent and to whom, before any reply is in. A second try for
-   * the threads that were missed updates the same notice.
-   */
-  const showAsked = Effect.fn("ThreadReplies.showAsked")(
-    function* (collection: string, input: OrchestrationV2AskThreadsInput) {
-      const requests = yield* collectedRequests(collection, input.threadId);
-      if (requests.length === 0) return;
-      const asked = yield* Effect.forEach(requests, ({ targetThreadId: threadId }) =>
-        threads
-          .getThreadShell(threadId)
-          .pipe(Effect.map((shell) => ({ threadId, title: shownTitle(shell?.title) }))),
-      );
-      const { runs } = yield* threads.getThreadRecords(input.threadId, ["runs"]);
-      // An entry without a run is placed before the first message.
-      const runId = latestExecutedRun(runs)?.id ?? null;
-      const now = yield* DateTime.now;
-      const id = `thread-ask:${collection}`;
-      const sequence = yield* sink.latestSequence({ threadId: input.threadId });
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make(`${id}:${sequence}`),
-            type: "turn-item.updated",
-            threadId: input.threadId,
-            ...(runId === null ? {} : { runId }),
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(id),
-              threadId: input.threadId,
-              runId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // The event sink allocates the real position, after the run's existing items.
-              ordinal: 0,
-              status: "completed",
-              title: "Message to several threads",
-              startedAt: DateTime.makeUnsafe(requests[0]!.askedAt),
-              completedAt: now,
-              updatedAt: now,
-              type: "system_notice",
-              level: "info",
-              message: `Sent to ${asked.map(({ title }) => quotedText(title)).join(", ")}. The replies arrive here.\n\n${input.text}`,
-              askedThreads: { ask: collection, text: input.text, threads: asked },
-            },
-          },
-        ],
-      });
-    },
-    // The messages are out, so a missing notice must not read as a failed send.
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not show a message to several threads in the asking thread", {
-        cause,
-      }),
-    ),
-  );
-
   const askThreads: ThreadReplies["Service"]["askThreads"] = Effect.fn("ThreadReplies.askThreads")(
     function* (input) {
       const collector = yield* threads
@@ -1171,9 +1193,9 @@ const make = Effect.gen(function* () {
       ).pipe(
         // After the last send, so an early reply still waits for the others.
         Effect.ensuring(
-          showAsked(collection, input).pipe(
-            Effect.andThen(followCollection({ collection, collector: input.threadId })),
-          ),
+          collecting
+            .withPermits(1)(showAsked(collection, input.threadId, input))
+            .pipe(Effect.andThen(followCollection({ collection, collector: input.threadId }))),
         ),
       );
       return {
