@@ -430,15 +430,20 @@ export function submittedCorrectionRef(
     return chain.prior[0]?.id;
 }
 
-const CHIP_TITLE_MAX = 28;
+/** How many characters of the question and of the answer a chip shows. */
+export interface QuestionChipRoom {
+  readonly question: number;
+  readonly answer: number;
+}
+const CHIP_ROOM: QuestionChipRoom = { question: 28, answer: 28 };
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
-function chipText(text: string): string {
+function chipText(text: string, max: number): string {
   const title = text.replace(/\s+/g, " ").trim();
-  if (title.length <= CHIP_TITLE_MAX) return title;
-  const cut = title.slice(0, CHIP_TITLE_MAX);
+  if (title.length <= max) return title;
+  const cut = title.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  const kept = space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut;
+  const kept = space > max / 2 ? cut.slice(0, space) : cut;
   return `${kept.replace(/[\s,;:·]+$/u, "")}…`;
 }
 
@@ -452,14 +457,18 @@ export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
   ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
 ): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${ref} · ${chipText(record.question)}`;
+  const head = `${ref} · ${chipText(record.question, room.question)}`;
   const hasNote = (notes: string) => notes.trim() !== "";
   if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
   if (answer === null || answer.status === "unknown") {
     if (record.choice.trim() !== "")
-      return { text: `${head} · ${chipText(record.choice)}`, note: hasNote(record.note) };
+      return {
+        text: `${head} · ${chipText(record.choice, room.answer)}`,
+        note: hasNote(record.note),
+      };
     return hasNote(record.note)
       ? { text: `${head} · note only`, note: false }
       : { text: head, note: false };
@@ -473,7 +482,7 @@ export function threadQuestionChipLabel(
   const picks = question.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
     return {
-      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "))}`,
+      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "), room.answer)}`,
       note: hasNote(notes),
     };
   return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };

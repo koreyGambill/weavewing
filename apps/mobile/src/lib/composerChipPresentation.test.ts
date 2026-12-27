@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { contextChipAccent, contextChipPresentation } from "./composerChipPresentation";
+import {
+  threadQuestionAnswerRecord,
+  threadQuestionDiscussRecord,
+} from "@weave/client-runtime/state/thread-questions";
+import type { ThreadQuestion } from "@weave/contracts";
+
+import {
+  contextChipAccent,
+  contextChipPresentation,
+  contextRecordChipLabel,
+} from "./composerChipPresentation";
 import {
   flattenThemeColor,
   getMobileThemeVariables,
@@ -124,5 +134,37 @@ describe("contextChipPresentation", () => {
       accent: "#7f8793",
       icon: "message-circle",
     });
+  });
+});
+
+describe("a question's chip", () => {
+  const question = (chosenOptionIds: string[], notes = "") =>
+    ({
+      id: "Q14",
+      prompt: "Who may reset a sign-in for somebody else?",
+      options: [
+        { id: "a", label: "Alex", description: "" },
+        { id: "b", label: "Sam, while on call at the weekend", description: "" },
+      ],
+      state: "open",
+      answer: { chosenOptionIds, notes, submittedAt: null },
+    }) as unknown as ThreadQuestion;
+  const label = (chosenOptionIds: string[], notes?: string) =>
+    contextRecordChipLabel(threadQuestionAnswerRecord("t1", question(chosenOptionIds, notes))!);
+
+  it("says what the user answered, and shortens the question before the answer", () => {
+    expect(label(["a"])).toBe("Q14 · Who may reset a… · Alex");
+    expect(label(["b"], "Not on Mondays")).toBe(
+      "Q14 · Who may reset a… · Sam, while on call at… · note",
+    );
+    expect(label([], "Ask Kim")).toBe("Q14 · Who may reset a… · note only");
+    expect(contextRecordChipLabel(undefined)).toBeNull();
+  });
+
+  it("tells an answer from a discussion by its glyph", () => {
+    const answer = threadQuestionAnswerRecord("t1", question(["a"]))!;
+    const discussion = threadQuestionDiscussRecord("t1", question([], "Why?"))!;
+    expect(contextChipPresentation(answer.kind, answer).icon).toBe("circle-question-mark");
+    expect(contextChipPresentation(discussion.kind, discussion).icon).toBe("message-circle");
   });
 });

@@ -95,7 +95,9 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
   formatComposerContextReference,
+  sanitizeComposerContextLabel,
 } from "@weave/shared/composerContextReferences";
+import { contextRecordChipLabel } from "../../lib/composerChipPresentation";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { useThreadShownTiming } from "../../lib/phoneTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
@@ -3054,7 +3056,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     const record = context?.records.find((entry) => entry.contextId === ref.contextId);
     const label =
       record?.kind === "artifact-answer" && "questionId" in record && isThreadQuestionRecord(record)
-        ? record.label
+        ? sanitizeComposerContextLabel(contextRecordChipLabel(record) ?? record.label, ref.kind)
         : ref.label;
     return `[${label}${record ? "" : " (unavailable)"}](weave-context://v1/${ref.kind}/${ref.contextId})`;
   });

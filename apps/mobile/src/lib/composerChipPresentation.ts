@@ -1,6 +1,11 @@
+import {
+  isThreadQuestionRecord,
+  threadQuestionChipLabel,
+} from "@weave/client-runtime/state/thread-questions";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 import { imageMimeType } from "@weave/shared/image";
 import { videoMimeType } from "@weave/shared/video";
+import { THREAD_QUESTION_COMMENTS_ARTIFACT_ID, type ComposerContextRecord } from "@weave/contracts";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -34,8 +39,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
     icon: "mouse-pointer-click",
   },
   "review-comment": { accent: "#8a70dd", icon: "message-circle" },
-  // An answer to an agent question, or a comment on one; it reads like a review comment.
-  "artifact-answer": { accent: "#8a70dd", icon: "message-circle" },
+  // An answer to an agent question; a discussion of one keeps the review comment's glyph.
+  "artifact-answer": { accent: "#8a70dd", icon: "circle-question-mark" },
   "pull-request": {
     accent: "#7079e4",
     icon: "git-pull-request-arrow",
@@ -97,6 +102,17 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
   icon: "circle-dashed",
 };
 
+/** A phone line holds less than the web's chip, and the answer matters more than the question. */
+const QUESTION_CHIP_ROOM = { question: 16, answer: 24 };
+
+/** What a chip says for its record, where that is more than its stored label: a question's answer. */
+export function contextRecordChipLabel(record: ComposerContextRecord | undefined): string | null {
+  if (record?.kind !== "artifact-answer" || !("questionId" in record)) return null;
+  if (!isThreadQuestionRecord(record)) return null;
+  const label = threadQuestionChipLabel(record, null, undefined, QUESTION_CHIP_ROOM);
+  return label === null ? null : `${label.text}${label.note ? " · note" : ""}`;
+}
+
 export function composerChipSizeSuffix(record?: {
   readonly kind?: string;
   readonly sizeBytes?: number;
@@ -119,6 +135,7 @@ export function contextChipPresentation(
     readonly name?: string;
     readonly mimeType?: string;
     readonly sectionId?: string;
+    readonly artifactId?: string;
     readonly pullRequest?: {
       readonly state?: string;
       readonly isDraft?: boolean;
@@ -148,6 +165,11 @@ export function contextChipPresentation(
       return PULL_REQUEST_CHIP_PRESENTATIONS[state as keyof typeof PULL_REQUEST_CHIP_PRESENTATIONS];
     }
   }
+  if (
+    presentationKind === "artifact-answer" &&
+    record?.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID
+  )
+    return CONTEXT_CHIP_PRESENTATIONS["review-comment"];
   return Object.hasOwn(CONTEXT_CHIP_PRESENTATIONS, presentationKind)
     ? CONTEXT_CHIP_PRESENTATIONS[presentationKind as keyof typeof CONTEXT_CHIP_PRESENTATIONS]
     : UNAVAILABLE_CONTEXT_CHIP_PRESENTATION;
