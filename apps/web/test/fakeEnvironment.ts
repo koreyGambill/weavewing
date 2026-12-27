@@ -253,6 +253,9 @@ export interface FakeThread {
       | "tags"
       | "settledOverride"
       | "latestRunCompletedAt"
+      | "lastError"
+      | "lastErrorClass"
+      | "lastErrorCode"
     >
   >;
   /** Set on a thread deleted earlier, which the server still serves. */
