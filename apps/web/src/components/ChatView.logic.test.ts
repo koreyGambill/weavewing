@@ -325,11 +325,14 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       makeThread({ latestRun: completedTurn, runtime: readySession }),
       { sentMessageId },
     );
-    const acknowledged = (...ids: ReadonlyArray<MessageId>) =>
+    const acknowledged = (
+      ids: ReadonlyArray<MessageId>,
+      completedAt = "2026-03-29T00:09:00.000Z",
+    ) =>
       hasServerAcknowledgedLocalDispatch({
         localDispatch,
         phase: "ready",
-        latestRun: { ...completedTurn, completedAt: "2026-03-29T00:09:00.000Z" },
+        latestRun: { ...completedTurn, completedAt },
         messages: ids.map((id) => ({ id })) as unknown as ThreadStructure["messages"],
         runtime: { ...readySession, updatedAt: "2026-03-29T00:09:00.000Z" },
         hasPendingApproval: false,
@@ -337,8 +340,11 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
         threadError: null,
       });
 
-    expect(acknowledged(MessageId.make("message-before"))).toBe(false);
-    expect(acknowledged(MessageId.make("message-before"), sentMessageId)).toBe(true);
+    const before = MessageId.make("message-before");
+    expect(acknowledged([before])).toBe(false);
+    expect(acknowledged([before, sentMessageId])).toBe(true);
+    // An answer that finished while the connection was down can be too long to load its message.
+    expect(acknowledged([before], "9999-01-01T00:00:00.000Z")).toBe(true);
   });
 
   it("waits for the matching running turn before acknowledging", () => {

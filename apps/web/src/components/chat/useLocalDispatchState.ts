@@ -5,6 +5,7 @@ import { type ComposerSubmissionIntent } from "../../composer-logic";
 import { type SessionPhase, type Thread } from "../../types";
 import {
   createLocalDispatchSnapshot,
+  hasSentMessageArrived,
   hasServerAcknowledgedLocalDispatch,
   type LocalDispatchSnapshot,
 } from "../ChatView.logic";
@@ -21,6 +22,12 @@ export function useLocalDispatchState(input: {
   threadError: string | null | undefined;
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
+  if (
+    localDispatch?.sentMessageArrived === false &&
+    input.messages &&
+    hasSentMessageArrived(localDispatch, input.messages, input.activeLatestRun)
+  )
+    setLocalDispatch({ ...localDispatch, sentMessageArrived: true });
 
   const resetLocalDispatch = () => {
     setLocalDispatch(null);

@@ -973,6 +973,8 @@ export interface LocalDispatchSnapshot {
   latestUserMessageId: ChatMessage["id"] | null;
   /** The message this dispatch sends, when it sends one. */
   sentMessageId: ChatMessage["id"] | null;
+  /** Kept, because a later load of a long thread leaves out older messages. */
+  sentMessageArrived: boolean;
   latestRunId: RunId | null;
   latestRunRequestedAt: string | null;
   latestRunStartedAt: string | null;
@@ -1004,6 +1006,7 @@ export function createLocalDispatchSnapshot(
     submissionIntent: options?.submissionIntent ?? "foreground",
     latestUserMessageId: options?.latestUserMessageId ?? null,
     sentMessageId: options?.sentMessageId ?? null,
+    sentMessageArrived: false,
     latestRunId: latestRun?.runId ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
@@ -1064,6 +1067,20 @@ export function hasCompactableConversation(input: {
   );
 }
 
+/** True once the server holds the sent message, even when the loaded thread leaves it out. */
+export function hasSentMessageArrived(
+  { sentMessageArrived, sentMessageId, startedAt }: LocalDispatchSnapshot,
+  messages: ThreadStructure["messages"],
+  latestRun: Thread["latestRun"] | null,
+): boolean {
+  if (sentMessageArrived) return true;
+  if (sentMessageId === null) return false;
+  return (
+    messages.some((message) => message.id === sentMessageId) ||
+    (latestRun?.completedAt ?? "") > startedAt
+  );
+}
+
 export function hasServerAcknowledgedLocalDispatch(input: {
   localDispatch: LocalDispatchSnapshot | null;
   phase: SessionPhase;
@@ -1118,9 +1135,8 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   }
 
   // Late news of an earlier run, such as a removed queued message, says nothing about this one.
-  const { sentMessageId } = input.localDispatch;
-  if (sentMessageId !== null && input.messages)
-    return input.messages.some((message) => message.id === sentMessageId);
+  if (input.localDispatch.sentMessageId !== null && input.messages)
+    return hasSentMessageArrived(input.localDispatch, input.messages, latestRun);
 
   return (
     latestRunChanged ||
