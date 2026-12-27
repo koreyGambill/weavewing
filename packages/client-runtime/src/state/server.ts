@@ -1381,12 +1381,20 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  /** What the last usage Refresh made of the price list. The count tells two Refreshes apart. */
+  const usagePriceRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make({ count: 0, failed: false }).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:usage-price-refresh:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
       // Only changed prices should trigger another transcript scan. Settings
       // snapshots can recreate the same mapping in a different property order.
-      return JSON.stringify(
+      return JSON.stringify([
+        get(usagePriceRefreshAtom(environmentId)).count,
         Object.keys(overrides)
           .sort()
           .map((model) => {
@@ -1399,7 +1407,7 @@ export function createServerEnvironmentAtoms<R, E>(
               price.cacheWriteCostPerMillionTokens,
             ];
           }),
-      );
+      ]);
     }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
   );
   const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -1565,6 +1573,7 @@ export function createServerEnvironmentAtoms<R, E>(
     settingsValueAtom,
     hiddenThreadTagsAtom,
     usageModelFilterAtom,
+    usagePriceRefreshAtom,
     providersValueAtom,
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
@@ -1752,11 +1761,13 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-cost",
       tag: WS_METHODS.serverGetThreadCost,
       staleTimeMs: 60_000,
+      refreshTrigger: ({ environmentId }) => usagePricesAtom(environmentId),
     }),
     appSpend: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:app-spend",
       tag: WS_METHODS.serverGetAppSpend,
       staleTimeMs: 60_000,
+      refreshTrigger: ({ environmentId }) => usagePricesAtom(environmentId),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
