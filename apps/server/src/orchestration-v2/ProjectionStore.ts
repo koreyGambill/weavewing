@@ -615,6 +615,17 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
+  /** The newest `limit` rows of `getTimelinePage`'s replay view, found without the whole thread. */
+  readonly getNewestReplayRows: (
+    threadId: ThreadId,
+    limit: number,
+  ) => Effect.Effect<
+    {
+      readonly items: ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>;
+      readonly hasEarlier: boolean;
+    },
+    ProjectionStoreV2Error
+  >;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /**
    * The user-authored input message of the thread's current run, or null: the only message an
@@ -9114,6 +9125,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    /** The types the replay view can show; of approval requests, only the declined ones. */
+    const REPLAY_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+      "user_message",
+      "assistant_message",
+      "proposed_plan",
+      "approval_request",
+    ]);
     const declinedRequest = sql`item.type = 'approval_request'
       AND json_extract(item.payload_json, '$.declinedByUser') = 1`;
     const inMessagesView = (view: ProjectionTimelinePageOptions["view"]) => {
@@ -9240,6 +9258,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }
     });
 
+    /** Reads and decodes the items of timeline rows, in their order. */
+    const readTimelinePayloads = Effect.fn("ProjectionStore.readTimelinePayloads")(function* (
+      threadId: ThreadId,
+      page: ReadonlyArray<TimelineIndexRow>,
+    ) {
+      const sources = yield* encodeTimelineSources(
+        page
+          .filter((row) => row.synthetic === undefined)
+          .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+      );
+      const payloads = yield* sql<{
+        thread_id: string;
+        turn_item_id: string;
+        payload_json: string;
+      }>`
+    SELECT item.thread_id, item.turn_item_id, item.payload_json
+    FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
+    ON item.thread_id = json_extract(wanted.value, '$.threadId')
+      AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+      const byIdentity = new Map(
+        payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+      );
+      return yield* Effect.forEach(page, (row) =>
+        Effect.gen(function* () {
+          if (row.synthetic !== undefined)
+            return {
+              sourceThreadId: row.sourceThreadId,
+              sourceItemId: row.sourceItemId,
+              visibility: row.visibility,
+              item: row.synthetic,
+            };
+          const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+          if (payload === undefined)
+            return yield* new ProjectionStoreReadError({
+              threadId,
+              cause: "Timeline item disappeared during snapshot",
+            });
+          const item = yield* decodeTurnItemPayload(payload).pipe(
+            Effect.mapError(
+              (cause) => new ProjectionStoreReadError({ threadId: row.sourceThreadId, cause }),
+            ),
+          );
+          return {
+            sourceThreadId: row.sourceThreadId,
+            sourceItemId: row.sourceItemId,
+            visibility: row.visibility,
+            item,
+          };
+        }),
+      );
+    });
+
     const getTimelinePage: ProjectionStoreV2Shape["getTimelinePage"] = (threadId, options) =>
       sql
         .withTransaction(
@@ -9319,54 +9389,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             });
             const { page, totalItems, hasMore, hasEarlier } =
               local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
-            const sources = yield* encodeTimelineSources(
-              page
-                .filter((row) => row.synthetic === undefined)
-                .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-            );
-            const payloads = yield* sql<{
-              thread_id: string;
-              turn_item_id: string;
-              payload_json: string;
-            }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
-          FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
-          ON item.thread_id = json_extract(wanted.value, '$.threadId')
-            AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
-            const byIdentity = new Map(
-              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
-            );
-            const items = yield* Effect.forEach(page, (row) =>
-              Effect.gen(function* () {
-                if (row.synthetic !== undefined)
-                  return {
-                    position: row.position,
-                    sourceThreadId: row.sourceThreadId,
-                    sourceItemId: row.sourceItemId,
-                    visibility: row.visibility,
-                    item: row.synthetic,
-                  };
-                const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
-                if (payload === undefined)
-                  return yield* new ProjectionStoreReadError({
-                    threadId,
-                    cause: "Timeline item disappeared during snapshot",
-                  });
-                const item = yield* decodeTurnItemPayload(payload).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProjectionStoreReadError({ threadId: row.sourceThreadId, cause }),
-                  ),
-                );
-                return {
-                  position: row.position,
-                  sourceThreadId: row.sourceThreadId,
-                  sourceItemId: row.sourceItemId,
-                  visibility: row.visibility,
-                  item,
-                };
-              }),
-            );
+            const items = (yield* readTimelinePayloads(threadId, page)).map((row, index) => ({
+              ...row,
+              position: page[index]!.position,
+            }));
             return { items, totalItems, hasMore, hasEarlier };
           }),
         )
@@ -9377,6 +9403,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : new ProjectionStoreReadError({ threadId, cause }),
           ),
         );
+
+    const getNewestReplayRows: ProjectionStoreV2Shape["getNewestReplayRows"] = Effect.fn(
+      "ProjectionStore.getNewestReplayRows",
+    )(
+      function* (threadId, limit) {
+        const own = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const { thread, runs, attempts } = yield* getThreadRecords(threadId, [
+              "runs",
+              "attempts",
+            ]);
+            const { isVisible, hidden } = yield* readHiddenTimelineRows(threadId, runs, attempts);
+            const hiddenMessages = hidden.filter(({ type }) => REPLAY_TYPES.has(type));
+            const newest = (yield* readTimelineWindow(
+              threadId,
+              runs,
+              false,
+              sql`AND item.rowid IN (
+                SELECT item.rowid FROM orchestration_v2_projection_turn_items AS item
+                  INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                WHERE item.thread_id = ${threadId}
+                  AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                  AND ${inMessagesView("replay")}
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC
+                LIMIT ${limit + 1 + hiddenMessages.length})`,
+            )).filter(isVisible);
+            // Rows of the fork's source could fill the page, and which ones it shows takes the index.
+            if (newest.length <= limit && inheritedRunFork(thread) !== null) return null;
+            const page = newest.slice(-limit).map(localTimelineRow);
+            return {
+              items: yield* readTimelinePayloads(threadId, page),
+              hasEarlier: newest.length > limit,
+            };
+          }),
+        );
+        if (own !== null) return own;
+        const { items, hasEarlier } = yield* getTimelinePage(threadId, {
+          view: "replay",
+          beforePosition: Number.POSITIVE_INFINITY,
+          limit,
+        });
+        return { items: items.map(({ position: _position, ...row }) => row), hasEarlier };
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
+              ? cause
+              : new ProjectionStoreReadError({ threadId, cause }),
+          ),
+        ),
+    );
 
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
@@ -11420,6 +11498,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadSnapshot: readOnReader(getThreadSnapshot),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
       getTimelinePage: readOnReader(getTimelinePage),
+      getNewestReplayRows: readOnReader(getNewestReplayRows),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),
       searchThreadStream,

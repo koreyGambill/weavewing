@@ -7048,6 +7048,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       let windowReads = 0;
       let foldedGroups = 0;
+      let inheritedRows = 0;
+      let forkSource:
+        | { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId }
+        | undefined;
 
       for (let round = 0; round < 5; round += 1) {
         const threadId = ThreadId.make(`thread:window-equivalence:${round}`);
@@ -7393,7 +7397,56 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const { read, page } of requests)
           assert.deepEqual(yield* read.pipe(Effect.withTracer(tracer)), page);
         assert.notInclude(spans, "ProjectionStore.readTimelineWindow");
+
+        // The newest replay rows are the page's, also in a fork, which reads the whole index only
+        // when rows of its source could belong to them.
+        for (const forkedFrom of [null, forkSource]) {
+          if (forkedFrom === undefined) continue;
+          const forked = {
+            ...created,
+            payload: {
+              ...created.payload,
+              forkedFrom,
+              lineage: {
+                ...created.payload.lineage,
+                ...(forkedFrom === null
+                  ? {}
+                  : { parentThreadId: forkedFrom.threadId, relationshipToParent: "fork" as const }),
+              },
+            },
+          };
+          const replay = (limit: number) =>
+            timeline({ view: "replay", beforePosition: Number.POSITIVE_INFINITY, limit });
+          yield* projectionStore.apply(forked);
+          const all = (yield* replay(10_000)).items;
+          const own = all.filter((row) => row.visibility === "local").length;
+          assert.isAbove(own, 20);
+          if (forkedFrom !== null) inheritedRows += all.length - own;
+          for (const limit of [1, 20, own - 1, own, own + 1, 10_000]) {
+            yield* projectionStore.apply(forked);
+            spans.length = 0;
+            const rows = yield* projectionStore
+              .getNewestReplayRows(threadId, limit)
+              .pipe(Effect.withTracer(tracer));
+            assert.equal(
+              spans.includes("ProjectionStore.readTimelineIndex"),
+              forkedFrom !== null && limit >= own,
+              `limit ${limit} of ${own}`,
+            );
+            const page = yield* replay(limit);
+            assert.deepEqual(rows, {
+              items: page.items.map(({ position: _position, ...row }) => row),
+              hasEarlier: page.hasEarlier,
+            });
+          }
+        }
+        forkSource = {
+          type: "run",
+          threadId,
+          runId: RunId.make(`run:window-equivalence:${round}:${runs.length}`),
+        };
       }
+      assert.isAbove(inheritedRows, 20);
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
     }),
