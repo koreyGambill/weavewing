@@ -238,9 +238,9 @@ it("warm up", async () => {
   await using _app = screen;
   await document.fonts.ready;
   await quiet();
-  await toggleDiff("open")();
+  await openDiff();
   await quiet();
-  await toggleDiff("close")();
+  await closeDiff(WARM)();
   await quiet();
   await openSettings(router, "/settings/general")();
   await openSettings(router, "/settings/appearance")();
@@ -467,19 +467,23 @@ it("app-open-thread-from-draft", async () => {
   await report("app-open-thread-from-draft", [counted], { commits: false });
 });
 
-// Through the diff.toggle shortcut, the same handler as the header's diff button.
-const toggleDiff = (to: "open" | "close") => async () => {
+// Opened through the shortcut, which only opens; closed in the store, as its tab's button does.
+const diffScope = page.getByRole("button", { name: /^Diff scope:/ });
+const openDiff = async () => {
   await userEvent.keyboard("{Control>}d{/Control}");
-  const diff = page.getByRole("group", { name: "Diff layout" });
-  if (to === "open") await expect.element(diff).toBeVisible();
-  else await expect.element(diff).not.toBeInTheDocument();
+  await expect.element(diffScope).toBeVisible();
+};
+const closeDiff = (threadId: ThreadId) => async () => {
+  const thread = scopeThreadRef(ENVIRONMENT_ID, threadId);
+  await act(() => useRightPanelStore.getState().closeSurface(thread, "diff"));
+  await expect.element(diffScope).not.toBeInTheDocument();
 };
 
 it("app-toggle-diff-panel", async () => {
   using _clock = frozenClock();
   await using _app = (await openThread(A)).screen;
-  const open = await measure(toggleDiff("open"));
-  const close = await measure(toggleDiff("close"));
+  const open = await measure(openDiff);
+  const close = await measure(closeDiff(A));
   await report("app-toggle-diff-panel", [open, close]);
 });
 
