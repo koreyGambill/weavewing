@@ -7,6 +7,8 @@ import {
   deriveMessagesTimelineRowsWithState,
   type StableMessagesTimelineRowsState,
   type MessagesTimelineRow,
+  timelineWaitingReferences,
+  type TimelineWaitingReferences,
 } from "./MessagesTimeline.logic";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 
@@ -75,4 +77,13 @@ export function useStableRows(
   );
   setState({ identity, source: rows, stable });
   return stable.result;
+}
+
+export function useWaitingReferences(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): TimelineWaitingReferences["value"] {
+  const [previous, setPrevious] = useState<TimelineWaitingReferences | null>(null);
+  const references = timelineWaitingReferences(rows, previous);
+  if (references !== previous) setPrevious(references);
+  return references.value;
 }

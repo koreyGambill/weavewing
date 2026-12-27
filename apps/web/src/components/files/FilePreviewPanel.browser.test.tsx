@@ -1,4 +1,3 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
@@ -6,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { isMacPlatform } from "~/lib/utils";
 import {
   createWorkspaceFocusController,
@@ -87,7 +87,7 @@ vi.mock(import("~/remoteOpen"), async (original) => ({
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
-  useTheme: () => ({ resolvedTheme: "dark" }) as never,
+  useRenderedAppearance: () => "dark",
 }));
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
@@ -319,7 +319,7 @@ it("waits for the environment platform before offering a Vim command", async () 
 describe("source file focus", () => {
   it.each([false, true])("preserves a disk reload with mixed line endings=%s", async (mixed) => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -356,7 +356,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
@@ -401,7 +401,7 @@ describe("source file focus", () => {
     async ({ canWrite, maximized, closeButton }) => {
       using _settings = setup();
       state.canWrite = canWrite;
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+      await getSyntaxHighlighterPromise("markdown");
       const style = document.createElement("style");
       style.textContent = appCss;
       document.head.append(style);
@@ -565,7 +565,7 @@ describe("source file focus", () => {
 
   it("opens find and replace from a rendered file without changing the saved preview preference", async () => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    await getSyntaxHighlighterPromise("markdown");
     await using screen = await render(markdownPreview(false, "# Find this heading\n"));
     const find = screen.getByRole("button", { name: "Find in file", exact: true });
     await expect.element(find).toBeVisible();
@@ -598,7 +598,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     state.file = {
       relativePath: "server.ts",
       contents: "const server = 1;\n",
@@ -641,7 +641,7 @@ describe("source file scroll", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };

@@ -26,10 +26,8 @@ import { Tabs } from "@base-ui/react/tabs";
 import { Atom } from "effect/reactivity";
 
 import { useAssetUrlIssuer, useAssetUrlState } from "../../assets/assetUrls";
-import { getClientSettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { environmentConnected, useEnvironments } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
@@ -46,6 +44,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { LibraryFileLink } from "./LibraryFileLink";
 import {
   holdLibraryRows,
   type LibraryShow,
@@ -511,20 +510,7 @@ function LibraryRow({
         return;
       }
       default:
-        // A path belongs to its own thread's workspace, so another thread's file opens there.
-        if (
-          entry.threadId === threadRef.threadId &&
-          entry.environmentId === threadRef.environmentId
-        )
-          useRightPanelStore
-            .getState()
-            .openFile(
-              threadRef,
-              entry.target!,
-              entry.range,
-              getClientSettings().linkTileDestination,
-            );
-        else showThread();
+        return;
     }
   };
   const elapsed = formatElapsedDurationLabel(entry.at, minuteTickMs(nowMinute));
@@ -550,6 +536,17 @@ function LibraryRow({
               </ExternalToolLink>
             )}
           </div>
+        ) : entry.kind === "file" && entry.target !== undefined ? (
+          <LibraryFileLink
+            source={thread}
+            path={entry.target}
+            range={entry.range}
+            messageId={entry.messageId}
+            rowId={libraryRowId(entry)}
+            className="block w-full truncate text-left text-sm leading-5 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          >
+            {entry.title}
+          </LibraryFileLink>
         ) : (
           <button
             type="button"

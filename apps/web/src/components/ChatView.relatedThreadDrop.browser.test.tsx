@@ -1,8 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import type { ScopedThreadRef } from "@weave/contracts";
+import { type ScopedThreadRef, WS_METHODS } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -10,8 +11,10 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { startPaletteThreadDrag } from "~/components/CommandPalette.drag";
+import { readTimelinePosition } from "~/components/chat/timelineScrollAnchoring";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import appCss from "~/index.css?inline";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -22,6 +25,7 @@ import { showThreadAttention } from "~/threadAttention";
 import { getTileGroups } from "~/threadTileLayout";
 import {
   ENVIRONMENT_ID,
+  answerRpc,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -72,7 +76,7 @@ function startDrag(thread: ScopedThreadRef, title: string, to: () => { x: number
   };
 }
 
-async function renderThread(threadId: string) {
+async function renderThread(threadId: string, withStyles = false) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -82,7 +86,17 @@ async function renderThread(threadId: string) {
   );
   await router.load();
   // AppRoot brings its own router.
-  const app = await render(<AppRoot router={router} />, { router: false });
+  const app = await render(
+    withStyles ? (
+      <div style={{ height: 800 }}>
+        <style>{appCss}</style>
+        <AppRoot router={router} />
+      </div>
+    ) : (
+      <AppRoot router={router} />
+    ),
+    { router: false },
+  );
   return { router, app };
 }
 
@@ -255,6 +269,125 @@ it("switches to an embedded main chat's own workspace and returns to the host's 
   );
   expect(useComposerDraftStore.getState().getComposerDraft(hostRef)?.prompt).toBe("host draft");
   expect(useComposerDraftStore.getState().getComposerDraft(otherRef)?.prompt).toBe("other draft");
+});
+
+it("opens a beside chat's file and restores both conversations on Back", async () => {
+  await page.viewport(1400, 900);
+  const host = threadWithHistory("file-host", 22);
+  const other = threadWithHistory("file-beside", 22);
+  const source = {
+    ...other,
+    items: other.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: `${item.text}\n\n[Beside note](./beside-note.txt)` }
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([host, source]);
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [{ kind: "file" as const }] }),
+  );
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, host.id);
+  const sourceRef = scopeThreadRef(ENVIRONMENT_ID, source.id);
+  const sourceTab = `related-thread:${scopedThreadKey(sourceRef)}`;
+  using _panels = {
+    [Symbol.dispose]: () => {
+      useRightPanelStore.getState().removeThread(hostRef);
+      useRightPanelStore.getState().removeThread(sourceRef);
+    },
+  };
+  useComposerDraftStore.getState().setPrompt(hostRef, "draft in Main chat");
+  useComposerDraftStore.getState().setPrompt(sourceRef, "draft in beside chat");
+  const { router, app } = await renderThread(host.id, true);
+  await using _app = app;
+  const main = () =>
+    document.querySelector<HTMLElement>('[data-chat-column="route"] .messages-timeline-scroll')!;
+  await expect.element(page.getByText("Answer 21 for file-host.", { exact: false })).toBeVisible();
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .openRelatedThread(hostRef, sourceRef, "thread", source.title, "tile-2"),
+  );
+  const beside = () =>
+    document.querySelector<HTMLElement>(
+      `[data-tile-content="${CSS.escape(sourceTab)}"] .messages-timeline-scroll`,
+    )!;
+  await expect
+    .element(page.getByText("Answer 21 for file-beside.", { exact: false }))
+    .toBeVisible();
+  await vi.waitFor(() => {
+    expect(main()?.clientHeight ?? 0, "Main chat viewport height").toBeGreaterThan(0);
+    expect(beside()?.clientHeight ?? 0, "Beside chat viewport height").toBeGreaterThan(0);
+    expect(main().scrollTop, "Main chat starts at the end").toBeGreaterThan(500);
+    expect(beside().scrollTop, "Beside chat starts at the end").toBeGreaterThan(500);
+  });
+  const moveUp = async (viewport: HTMLElement, key: string) => {
+    await act(() => viewport.focus({ preventScroll: true }));
+    await userEvent.keyboard("{PageUp}");
+    await vi.waitFor(() => {
+      expect(readTimelinePosition(key)).toMatchObject({ atEnd: false });
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(
+        100,
+      );
+    });
+  };
+  const besidePositionKey = JSON.stringify([scopedThreadKey(hostRef), scopedThreadKey(sourceRef)]);
+  await moveUp(main(), scopedThreadKey(hostRef));
+  await moveUp(beside(), besidePositionKey);
+  const visibleLink = () => {
+    const bounds = beside().getBoundingClientRect();
+    return [...beside().querySelectorAll('a[href$="beside-note.txt"]')].find((link) => {
+      const rect = link.getBoundingClientRect();
+      return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    });
+  };
+  await vi.waitFor(() => expect(visibleLink()).toBeDefined());
+  const visiblePosition = (viewport: HTMLElement) => {
+    const top = viewport.getBoundingClientRect().top;
+    const rows = [...viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
+      .map((row) => ({ id: row.dataset.timelineRowId!, rect: row.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.bottom > top + 24 && rect.height > 0)
+      .sort((left, right) => left.rect.top - right.rect.top);
+    const row = rows[0]!;
+    return { id: row.id, offset: row.rect.top - top };
+  };
+  let saved: ReadonlyArray<ReturnType<typeof visiblePosition>> = [];
+  const layout = selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, hostRef);
+  const link = visibleLink()!;
+  // PageUp glides, so only the click itself tells where the reader left both chats.
+  link.addEventListener(
+    "click",
+    () => {
+      saved = [visiblePosition(main()), visiblePosition(beside())];
+    },
+    { capture: true, once: true },
+  );
+  await userEvent.click(page.elementLocator(link));
+  await expect
+    .element(page.getByRole("tab", { name: "beside-note.txt", exact: true }))
+    .toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${source.id}`);
+
+  await act(() => router.history.back());
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.id}`);
+    for (const [index, viewport] of [main(), beside()].entries()) {
+      const previous = saved[index]!;
+      const row = viewport.querySelector(`[data-timeline-row-id="${CSS.escape(previous.id)}"]`);
+      expect(row, previous.id).not.toBeNull();
+      const offset = row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(Math.abs(offset - previous.offset), previous.id).toBeLessThan(8);
+    }
+  });
+  expect(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, hostRef)).toEqual(
+    layout,
+  );
+  expect(useComposerDraftStore.getState().getComposerDraft(hostRef)?.prompt).toBe(
+    "draft in Main chat",
+  );
+  expect(useComposerDraftStore.getState().getComposerDraft(sourceRef)?.prompt).toBe(
+    "draft in beside chat",
+  );
 });
 
 it("switches to the parent's workspace for another thread's tab-based side chat", async () => {

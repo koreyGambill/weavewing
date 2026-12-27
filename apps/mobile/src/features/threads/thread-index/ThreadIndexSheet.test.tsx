@@ -156,6 +156,7 @@ vi.mock("../../../state/thread-index", () => ({
 vi.mock("../../../state/thread-checklist", () => ({
   useThreadChecklistRead: () => harness.tickets,
 }));
+vi.mock("../../../state/threads", () => ({ environmentThreadDetails: {} }));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 vi.mock("../waiting/AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact view {props.artifactId}</p>,

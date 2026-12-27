@@ -1117,6 +1117,20 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("names on an approval the call it asks for", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("approval/requested", { ...approval(nativeId), itemId: "shell-item" });
+      const asked = yield* harness.takeEvent(
+        "turn_item.updated",
+        (event) => event.turnItem.type === "approval_request",
+      );
+      assert.strictEqual(asked.turnItem.nativeItemRef?.nativeId, "shell-item");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("keeps the user's decision when Muse settles before acknowledging it", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();

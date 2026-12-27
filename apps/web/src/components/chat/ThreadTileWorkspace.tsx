@@ -1,3 +1,4 @@
+import { TileAppearanceContext, type TileAppearance } from "~/hooks/tileAppearance";
 import { OutgoingConversationCheck } from "../../threadHandoff";
 import { tileGutter, useComfyTileSpacing } from "./tileSpacing";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,6 +22,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -120,6 +122,7 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import {
   BUILT_IN_THEMES,
+  contextChipVariables,
   environmentThemeDefinitionsAtom,
   getThemeColorsForMode,
   getThemeColorVariable,
@@ -409,6 +412,25 @@ function TileMenuIconAction({
     >
       {children}
     </MenuItem>
+  );
+}
+
+function TileContent({
+  appearance,
+  children,
+  style,
+  ...props
+}: ComponentProps<"div"> & { readonly appearance: TileAppearance | undefined }) {
+  const colors = appearance?.colors;
+  const scheme = appearance?.scheme;
+  const value = colors && scheme ? { colors, scheme } : null;
+  const chipVariables = colors
+    ? { "--context-chip-message": "initial", ...contextChipVariables(colors) }
+    : undefined;
+  return (
+    <div {...props} style={chipVariables ? { ...style, ...chipVariables } : style}>
+      <TileAppearanceContext value={value}>{children}</TileAppearanceContext>
+    </div>
   );
 }
 
@@ -764,11 +786,13 @@ export function ThreadTileWorkspace(props: {
       if (!theme) return [];
       const matchingColors = getThemeColorsForMode(theme, resolvedTheme);
       const colors = matchingColors ?? theme.colors;
+      const scheme = matchingColors ? resolvedTheme : theme.appearance;
       return [
         [
           group.id,
           {
             id: theme.id,
+            contentAppearance: { colors, scheme },
             terminalPalette: [
               colors.terminalBackground,
               colors.terminalForeground,
@@ -782,7 +806,7 @@ export function ThreadTileWorkspace(props: {
                   value,
                 ]),
               ),
-              colorScheme: matchingColors ? resolvedTheme : theme.appearance,
+              colorScheme: scheme,
               "--workspace-tile-surface": colors.canvas,
               "--tile-group-accent": colors.focus,
             } as CSSProperties,
@@ -3230,8 +3254,9 @@ export function ThreadTileWorkspace(props: {
                 (dragging !== null || resizing || gestureResize !== null)
               );
             return (
-              <div
+              <TileContent
                 key={tabId}
+                appearance={appearance?.contentAppearance}
                 data-tile-theme={appearance?.id}
                 data-tile-terminal-palette={appearance?.terminalPalette ?? ""}
                 data-tile-content={tabId}
@@ -3299,7 +3324,7 @@ export function ThreadTileWorkspace(props: {
                         layout.focusedGroupId === group?.id,
                       )
                     : null}
-              </div>
+              </TileContent>
             );
           })}
           {geometry.splits.map((line) => {

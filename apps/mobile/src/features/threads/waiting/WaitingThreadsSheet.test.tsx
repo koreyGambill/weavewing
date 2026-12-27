@@ -125,7 +125,7 @@ const asking = (key: string, ref: WaitingThreadRow["ref"], questions = 2): Waiti
   ref,
   title: `Asks ${key}`,
   attention: { request: null, questions, tasks: 0, answers: 0, total: questions },
-  requestText: null,
+  stopped: false,
   flagged: 0,
   snoozedUntil: null,
 });
@@ -138,7 +138,8 @@ describe("a thread with open questions", () => {
       {
         ...asking("b", there),
         attention: { request: "approval", questions: 2, tasks: 0, answers: 0, total: 3 },
-        requestText: "Approve: npm test",
+        ask: { text: "Approve: npm test", more: 2 },
+        stopped: true,
       },
     ];
     const { container, unmount } = await render();
@@ -146,7 +147,35 @@ describe("a thread with open questions", () => {
       await act(async () => rowButton(container, "Asks a")?.click());
       expect(harness.openThread).toHaveBeenLastCalledWith(here, questionsAsk);
       await act(async () => rowButton(container, "Asks b")?.click());
-      expect(harness.openThread).toHaveBeenLastCalledWith(there, undefined);
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens on its chat, with the way back, when a restart holds its message", async () => {
+    harness.rows = [
+      {
+        ...asking("held", there),
+        attention: { request: "held", questions: 2, tasks: 0, answers: 0, total: 3 },
+        ask: { text: "Not sent", more: 2 },
+        stopped: true,
+      },
+    ];
+    const { container, unmount } = await render();
+    try {
+      const row = rowButton(container, "Asks held");
+      expect(row?.getAttribute("aria-label")).toBe(
+        "Asks held: Not sent. 3 waiting on you: 1 message held by a restart, 2 questions",
+      );
+      await act(async () => row?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
     } finally {
       await unmount();
     }
@@ -193,14 +222,14 @@ describe("a thread with open questions", () => {
   });
 });
 
-it("names each row's machine while more than one machine is enabled", async () => {
+it("names each row's machine while the rows are from more than one", async () => {
   harness.rows = [
     {
       key: "a",
       ref: here,
       title: "Fix login",
       attention: attention(1),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -209,7 +238,7 @@ it("names each row's machine while more than one machine is enabled", async () =
       ref: there,
       title: "Ship docs",
       attention: attention(2),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -220,8 +249,8 @@ it("names each row's machine while more than one machine is enabled", async () =
   ]);
   const { container, unmount } = await render();
   try {
-    expect(container.textContent).toContain("Laptop · 1 task");
-    expect(container.textContent).toContain("Desktop · 2 tasks");
+    expect(container.textContent).toContain("1 task · Laptop");
+    expect(container.textContent).toContain("2 tasks · Desktop");
     expect(rowButton(container, "Ship docs")?.getAttribute("aria-label")).toBe(
       "Ship docs on Desktop: 2 waiting on you: 2 tasks",
     );
@@ -230,14 +259,18 @@ it("names each row's machine while more than one machine is enabled", async () =
   }
 });
 
-it("leaves machine names out with one machine", async () => {
+it("leaves out a machine name that every row shares", async () => {
+  harness.machines = new Map([
+    [here.environmentId, "Laptop"],
+    [there.environmentId, "Desktop"],
+  ]);
   harness.rows = [
     {
       key: "b",
       ref: there,
       title: "Ship docs",
       attention: attention(2),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -259,7 +292,7 @@ it("says an offline machine's threads show their last known counts", async () =>
       ref: there,
       title: "Ship docs",
       attention: attention(2),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -274,6 +307,22 @@ it("says an offline machine's threads show their last known counts", async () =>
   }
 });
 
+it("says what a thread asks and how much more waits there", async () => {
+  harness.rows = [
+    { ...asking("a", here, 7), ask: { text: "Keep the old table?", more: 6 } },
+    { ...asking("b", elsewhere, 1), ask: { text: "Which mark?", more: 0 } },
+  ];
+  const { container, unmount } = await render();
+  try {
+    const text = (label: string) =>
+      [...rowButton(container, label)!.querySelectorAll("span")].map((span) => span.textContent);
+    expect(text("Asks a")).toEqual(["7", "Asks a", "Keep the old table?", "and 6 more"]);
+    expect(text("Asks b")).toEqual(["1", "Asks b", "Which mark?"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("opens the thread a row names", async () => {
   harness.rows = [
     {
@@ -281,7 +330,7 @@ it("opens the thread a row names", async () => {
       ref: here,
       title: "Fix login",
       attention: attention(1),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -290,7 +339,7 @@ it("opens the thread a row names", async () => {
       ref: there,
       title: "Ship docs",
       attention: attention(2),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -322,7 +371,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: here,
         title: "Fix login",
         attention: attention(1),
-        requestText: null,
+        stopped: false,
         flagged: 0,
         snoozedUntil: null,
       },
@@ -331,7 +380,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: there,
         title: "Ship docs",
         attention: attention(2),
-        requestText: null,
+        stopped: false,
         flagged: 0,
         snoozedUntil: null,
       },
@@ -340,7 +389,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
-        requestText: null,
+        stopped: false,
         flagged: 0,
         snoozedUntil: LATER,
       },
@@ -370,7 +419,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
-        requestText: null,
+        stopped: false,
         flagged: 0,
         snoozedUntil: "2026-12-01T01:00:00Z",
       },
@@ -396,7 +445,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: here,
         title: "Reply to Ryan",
         attention: attention(0),
-        requestText: null,
+        stopped: false,
         flagged: 1,
         snoozedUntil: null,
       },
@@ -424,7 +473,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
-        requestText: null,
+        stopped: false,
         flagged: 0,
         snoozedUntil: LATER,
       },
@@ -459,7 +508,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
       ref: here,
       title: "Fix login",
       attention: attention(1),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -468,7 +517,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
       ref: elsewhere,
       title: "Dozing",
       attention: attention(4),
-      requestText: null,
+      stopped: false,
       flagged: 0,
       snoozedUntil: LATER,
     },

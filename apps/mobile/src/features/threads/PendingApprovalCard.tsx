@@ -17,13 +17,14 @@ import {
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { useLargeText } from "../../components/ui/useLargeText";
 import { cn } from "../../lib/cn";
 import type { PendingApproval } from "../../lib/threadActivity";
 import { useChatFormField } from "./chatFormField";
@@ -38,6 +39,8 @@ export interface PendingApprovalCardProps {
   readonly respondingApprovalId: RuntimeRequestId | null;
   /** A `Failure` result means the answer was refused, so a Discuss note is kept for another try. */
   readonly onRespond: ApprovalResponder;
+  /** Where the answers end, measured from the top of the card. */
+  readonly onAnswersLayout?: (end: number) => void;
   /** Tells the screen the Discuss box holds the keyboard, as other cards' inputs do. */
   readonly onInputFocusChange?: (focused: boolean) => void;
 }
@@ -94,6 +97,7 @@ export function ApprovalStatusChip({
  */
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { approval } = props;
+  const largeText = useLargeText();
   const kind = APPROVAL_KIND_COPY[approval.requestKind];
   const { approve, decline, prominent, menu } = approvalAnswers(approval);
   const warnings = [approve, decline, ...prominent, ...menu].flatMap((option) =>
@@ -106,6 +110,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [discussNote, setDiscussNote] = useState<string | null>(null);
   const form = useChatFormField(answerable && discussNote !== null);
+  const measureAnswers = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
+    props.onAnswersLayout?.(layout.y + layout.height);
   const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
     if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
   };
@@ -127,13 +133,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       accessibilityLabel={props.source ? `${kind.label} from ${props.source}` : kind.label}
       className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
     >
-      <View className="flex-row items-center gap-2">
+      <View className={cn("flex-row items-center gap-2", largeText && "flex-wrap")}>
         <SymbolView
           name={KIND_ICONS[approval.requestKind]}
           size={16}
           tintColorClassName="accent-icon-muted"
         />
-        <Text accessibilityRole="header" className="min-w-0 flex-1 font-weave-bold text-sm">
+        <Text
+          accessibilityRole="header"
+          className={cn("min-w-0 font-weave-bold text-sm", largeText ? "grow basis-4/5" : "flex-1")}
+        >
           <Text className="text-foreground">{kind.label}</Text>
           {props.source ? (
             <Text className="font-sans text-foreground-muted"> · {props.source}</Text>
@@ -200,7 +209,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </Text>
       ) : null}
       {answerable && discussNote !== null ? (
-        <View className="gap-2">
+        <View className="gap-2" onLayout={measureAnswers}>
           <TextInput
             accessibilityLabel={`What to ask about this ${kind.detailLabel.toLowerCase()}`}
             placeholder="What do you want to know? (optional)"
@@ -246,7 +255,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </View>
         </View>
       ) : answerable ? (
-        <View className="flex-row flex-wrap items-center gap-2">
+        <View className="flex-row flex-wrap items-center gap-2" onLayout={measureAnswers}>
           {approve ? optionButton(approve, true) : null}
           {approval.supportsDiscuss ? (
             <Button

@@ -1714,6 +1714,8 @@ export function useComposerSend(input: ComposerSendInput) {
       setSetupQueueSendThreadKey(activeThreadKey);
     } else {
       beginLocalDispatch({
+        // With several models each message goes to a thread of its own.
+        sentMessageId: multipleModelSelections === null ? messageIdForSend : null,
         preparingWorktree: multipleModelSelections !== null || Boolean(baseBranchForWorktree),
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread

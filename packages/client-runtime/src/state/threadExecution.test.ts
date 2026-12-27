@@ -27,6 +27,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
+import { resolveThreadWorkingStartedAt, resolveTurnWorkingStartedAt } from "./models.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 import {
   canResumeThread,
@@ -38,6 +39,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  finishedRunTimes,
   formatModelSelectionEffort,
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
@@ -237,6 +239,81 @@ describe("thread execution presentation", () => {
       deriveThreadRuntime({ ...v2Projection, runs: [run("prompt", 1, "running")] })
         ?.activityStartedAt,
     ).toBe("2026-07-28T10:00:00.000Z");
+  });
+
+  describe("the time under a turn at work", () => {
+    const at = (time: string) => DateTime.makeUnsafe(`2026-07-28T${time}.000Z`);
+    const written = at("08:00:00");
+    const sentOff = at("10:00:00");
+    const started = at("10:00:02");
+    /** A run whose message was written at eight and sent off at ten, before and after it starts. */
+    const times = (
+      fields: Partial<ReturnType<typeof run>> & { readonly workStartedAt?: DateTime.Utc },
+    ) =>
+      [null, started].map((startedAt) => {
+        const working = {
+          ...run("working", 2, startedAt === null ? "starting" : "running"),
+          requestedAt: written,
+          ...fields,
+          startedAt,
+        };
+        const projection = {
+          ...v2Projection,
+          runs: [run("before", 1, "completed"), working],
+          turnItems: [
+            {
+              ...turnItemBase(working.id),
+              id: TurnItemId.make("working-message"),
+              type: "user_message" as const,
+              messageId: working.userMessageId,
+              text: "Go on",
+              attachments: [],
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "queued_turn" as const,
+              startedAt: sentOff,
+            },
+          ],
+        };
+        const input = {
+          latestRun: deriveThreadActivityRun(projection),
+          runtime: deriveThreadRuntime(projection),
+        };
+        return {
+          turn: resolveTurnWorkingStartedAt(input)?.slice(11, 19),
+          list: resolveThreadWorkingStartedAt(input)?.slice(11, 19),
+        };
+      });
+    const chainStart = at("09:30:00");
+
+    it.each([
+      ["an ordinary message", { requestedAt: sentOff }, "10:00:00", "10:00:02"],
+      ["a queued or held message", { workStartedAt: sentOff }, "10:00:00", "10:00:00"],
+      // A helper's report, an automation or a background task goes on with earlier work.
+      ["a turn right after another", { workStartedAt: chainStart }, "09:30:00", "09:30:00"],
+    ] as const)(
+      "counts %s from its own start, and the list from its work's",
+      (_name, fields, listBefore, listAfter) => {
+        expect(times(fields)).toEqual([
+          { turn: "10:00:00", list: listBefore },
+          { turn: "10:00:02", list: listAfter },
+        ]);
+      },
+    );
+
+    it("never counts from when a message was written, on a server that does not stamp it", () => {
+      expect(times({}).map(({ turn }) => turn)).toEqual(["10:00:00", "10:00:02"]);
+    });
+
+    it("ends with the time it showed", () => {
+      const ended = {
+        ...run("working", 2, "completed"),
+        startedAt: started,
+        completedAt: at("10:00:08"),
+        workStartedAt: chainStart,
+      };
+      expect(finishedRunTimes([ended]).get(ended.id)?.startedAt.slice(11, 19)).toBe("10:00:02");
+    });
   });
 
   it("keeps a subscription limit visible while later messages stay queued", () => {

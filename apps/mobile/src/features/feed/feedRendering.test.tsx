@@ -265,6 +265,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
           canUpdate: false,
         },
       ]}
+      offline={[]}
       onClose={() => {}}
       onLegacy={() => {}}
     />,
@@ -302,6 +303,7 @@ it("keeps the read-only timeline visible without write controls or a read dispat
       root.render(
         <FeedSheet
           environments={[{ ...environment, channels: channelList, canManage }]}
+          offline={[]}
           onClose={() => {}}
           onLegacy={() => {}}
         />,
@@ -356,6 +358,7 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
             canUpdate: false,
           },
         ]}
+        offline={[]}
         onClose={() => {}}
         onLegacy={() => {}}
       />,
@@ -721,6 +724,25 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   registry.dispose();
 });
 
+it("names an unreachable computer instead of asking to connect one", () => {
+  const html = renderToStaticMarkup(
+    <FeedSheet
+      environments={[]}
+      offline={[
+        {
+          environmentId: EnvironmentId.make("acme"),
+          label: "acme",
+          lastKnown: { urgent: 1, important: 0, unread: 0, legacyUnread: 0 },
+        },
+      ]}
+      onClose={() => {}}
+      onLegacy={() => {}}
+    />,
+  );
+  expect(html).toContain("1 urgent alert was waiting when the connection was lost.");
+  expect(html).not.toContain("Connect to an environment");
+});
+
 it("shows unread alerts from legacy connections beside the Feed channels", () => {
   const environmentId = EnvironmentId.make("legacy-environment");
   const html = renderToStaticMarkup(
@@ -737,6 +759,7 @@ it("shows unread alerts from legacy connections beside the Feed channels", () =>
           canUpdate: false,
         },
       ]}
+      offline={[]}
       onClose={() => {}}
       onLegacy={() => {}}
     />,

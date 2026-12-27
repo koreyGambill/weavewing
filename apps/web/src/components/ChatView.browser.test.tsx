@@ -83,6 +83,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  goOffline,
   hasPendingAssetUrl,
   installFakeEnvironment,
   acknowledgePendingCommand,
@@ -2079,6 +2080,62 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   );
 });
 
+it("each reply says why it cannot be rewound to, as turns start and end and the connection drops", async () => {
+  const thread = threadWithHistory("rewind-reasons", 2);
+  using _environment = installFakeEnvironment([thread], { rewindToReply: true, httpShell: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const expectReasons = async (...reasons: ReadonlyArray<string>) => {
+    const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
+    await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
+    for (const [reply, reason] of reasons.entries()) {
+      await userEvent.hover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+      await userEvent.unhover(buttons.nth(reply));
+      await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
+    }
+  };
+  const BUSY = "Finish the current turn and queued work before rewinding.";
+  const LAST = "There is no later conversation to move.";
+  const EARLIER = "Rewind to here needs the provider's saved conversation.";
+  const OFFLINE = "Reconnect to this environment to rewind.";
+
+  await expectReasons(EARLIER, LAST);
+
+  const live = runningRun(thread.id, "live-run", 3, "live-user");
+  await act(async () => {
+    await emitThreadEvent(thread.id, { type: "run.created", payload: live });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: userItem(thread.id, live.id, "live-user", 4, "Continue"),
+    });
+  });
+  await expectReasons(BUSY, BUSY);
+
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: assistantItem(thread.id, live.id, "live-assistant", 5, "All done."),
+    });
+    await emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...live, status: "completed", completedAt: live.startedAt },
+    });
+  });
+  // The reply that was the last one now has a later turn behind it.
+  await expectReasons(EARLIER, EARLIER, LAST);
+
+  using _offline = await act(() => goOffline());
+  await expectReasons(OFFLINE, OFFLINE, OFFLINE);
+});
+
 /** A thread whose last question is long enough to fold, with a short answer below it. */
 function threadEndingInLongMessage(name: string) {
   const history = threadWithHistory(name, 6);
@@ -2231,32 +2288,37 @@ it("follows an answer that outgrows the view right after the message was sent", 
   await grow(80);
 });
 
+/** Where each frame shows a row, from the first that has it; null for a frame that has lost it. */
+function recordRow(matches: (row: Element) => boolean) {
+  const tops: Array<number | null> = [];
+  let recording = true;
+  const record = () => {
+    if (!recording) return;
+    const shown = [...document.querySelectorAll("[data-timeline-row-id]")].findLast(matches);
+    if (shown) tops.push(Math.round(shown.getBoundingClientRect().top));
+    else if (tops.length > 0) tops.push(null);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the row; the tests wait on the record
+    requestAnimationFrame(record);
+  };
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the row; the tests wait on the record
+  requestAnimationFrame(record);
+  return {
+    tops,
+    more: async () => {
+      const enough = tops.length + 8;
+      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
+    },
+    [Symbol.dispose]: () => void (recording = false),
+  };
+}
+
 it("keeps a sent message in every frame until its answer starts", async () => {
   const thread = threadWithHistory("stays", 6);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   await using _app = await openTimelineAtEnd([thread]);
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("Next question");
-  // Every frame from the first that shows the message in the chat.
-  const tops: Array<number | null> = [];
-  let recording = true;
-  using _recorder = { [Symbol.dispose]: () => void (recording = false) };
-  const record = () => {
-    if (!recording) return;
-    const shown = [...document.querySelectorAll("[data-timeline-row-id]")].findLast((row) =>
-      row.textContent?.includes("Next question"),
-    );
-    if (shown) tops.push(Math.round(shown.getBoundingClientRect().top));
-    else if (tops.length > 0) tops.push(null);
-    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the message; the test waits on the record
-    requestAnimationFrame(record);
-  };
-  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the message; the test waits on the record
-  requestAnimationFrame(record);
-  const recordMore = async () => {
-    const enough = tops.length + 8;
-    await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
-  };
+  using frames = recordRow((row) => row.textContent?.includes("Next question") === true);
   await userEvent.keyboard("{Enter}");
   const sent = await vi.waitFor(() => {
     const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
@@ -2264,13 +2326,13 @@ it("keeps a sent message in every frame until its answer starts", async () => {
     return command.messageId;
   });
   await expect.element(page.getByText("Next question", { exact: true })).toBeInViewport();
-  await recordMore();
+  await frames.more();
   // The server writes the run, the message and its row one after another, each its own event.
   const run = runningRun(thread.id, `${thread.id}-new`, 7, sent);
   await act(() =>
     emitThreadEvent(thread.id, { type: "run.created", payload: { ...run, status: "starting" } }),
   );
-  await recordMore();
+  await frames.more();
   const row = userItem(thread.id, run.id, sent, 99, "Next question");
   await act(() =>
     emitThreadEvent(thread.id, {
@@ -2291,15 +2353,44 @@ it("keeps a sent message in every frame until its answer starts", async () => {
       },
     }),
   );
-  await recordMore();
+  await frames.more();
   await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload: row }));
-  await recordMore();
-  expect(tops).not.toContain(null);
+  await frames.more();
+  expect(frames.tops).not.toContain(null);
   // Following the end only ever moves it up.
-  expect(tops).toEqual(tops.toSorted((a, b) => b! - a!));
+  expect(frames.tops).toEqual(frames.tops.toSorted((a, b) => b! - a!));
   await expect
     .poll(() => page.getByText("Next question", { exact: true }).elements().length)
     .toBe(1);
+});
+
+it("keeps the working line while late news of the previous turn arrives", async () => {
+  const thread = threadWithHistory("late-news", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  using frames = recordRow(
+    (row) => row.getAttribute("data-timeline-row-id") === "working-indicator-row",
+  );
+  await userEvent.keyboard("Next question{Enter}");
+  const sent = await vi.waitFor(() => {
+    const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+    if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+    return command.messageId;
+  });
+  await frames.more();
+  // Such as a removed queued message or the rest of a thread that was still loading.
+  const previous = thread.runs.at(-1)!;
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...previous, completedAt: DateTime.add(previous.completedAt!, { seconds: 5 }) },
+    }),
+  );
+  await frames.more();
+  await startAnswer(thread.id, sent);
+  await frames.more();
+  expect(frames.tops).not.toContain(null);
 });
 
 it("opening a comment at the end still follows the next answer", async () => {

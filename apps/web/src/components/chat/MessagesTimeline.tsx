@@ -114,7 +114,6 @@ import {
   resolveTimelineMinimapHitStripWidth,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
-  timelineWaitingReferences,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
   timelineRowHoldsApproval,
@@ -215,16 +214,24 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
-import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import {
+  useStableHandoffRuns,
+  useIncrementalTimelineRows,
+  useStableRows,
+  useWaitingReferences,
+} from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 import { openQuestionCard, openWaitingTile } from "../questions/openThreadQuestions";
 
-function timelineListStateFor(identity: string): {
+function timelineListStateFor(
+  identity: string,
+  positionKey: string,
+): {
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   readonly workGroupViewState: WorkGroupViewState;
 } {
-  const rememberedPosition = readTimelinePosition(identity);
+  const rememberedPosition = readTimelinePosition(positionKey);
   return {
     identity,
     rememberedPosition,
@@ -373,6 +380,7 @@ interface MessagesTimelineProps {
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
   displayThreadKey?: string;
+  scrollPositionKey?: string | undefined;
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
@@ -523,6 +531,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnDiffSummaries,
   routeThreadKey,
   displayThreadKey,
+  scrollPositionKey,
   announceTurnStatus = true,
   onOpenToolDiff,
   onOpenTurnDiff,
@@ -569,11 +578,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRevealBookmark,
 }: MessagesTimelineProps) {
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const positionKey = scrollPositionKey ?? listIdentityKey;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
   const [listState, setListState] = useState(() => ({
-    ...timelineListStateFor(listIdentityKey),
+    ...timelineListStateFor(listIdentityKey, positionKey),
     findOpenAtOpening: findOpen,
   }));
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
@@ -602,7 +612,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedAttemptIds = expandedAttemptIds;
   const identityChanged = listState.identity !== listIdentityKey;
   const { rememberedPosition, workGroupViewState } = identityChanged
-    ? timelineListStateFor(listIdentityKey)
+    ? timelineListStateFor(listIdentityKey, positionKey)
     : listState;
   if (identityChanged) {
     setPlayingAudioRows(new Map());
@@ -1073,6 +1083,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         mathEnabled,
       )
     : visibleRows;
+  const waitingReferences = useWaitingReferences(rows);
   // A list read before its questions loaded is a different list, so their first placement on
   // opening a thread is not taken for a move.
   useRecordRelocatedRows(
@@ -1523,8 +1534,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             workGroupState: workGroupViewState,
           },
         };
-        lastRememberedRef.current = { data: rows, threadKey: listIdentityKey, position: measured };
-        rememberTimelinePosition(listIdentityKey, measured, followingEnd);
+        lastRememberedRef.current = { data: rows, threadKey: positionKey, position: measured };
+        rememberTimelinePosition(positionKey, measured, followingEnd);
       }
     }
     return isAtEnd;
@@ -1730,7 +1741,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
-    waitingReferences: timelineWaitingReferences(rows),
+    waitingReferences,
   };
   const compactionAwaitingRow =
     isCompacting &&

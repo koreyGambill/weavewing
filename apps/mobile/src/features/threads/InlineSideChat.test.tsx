@@ -109,6 +109,7 @@ vi.mock("./chatFormField", () => ({
   useChatFormField: () => ({ field: harness.formField, actions: {} }),
 }));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: ({ children, className }: Children) => <div className={className}>{children}</div>,
   Pressable: (props: {
     children?: ReactNode;

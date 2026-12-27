@@ -127,6 +127,7 @@ async function renderSheet(onClose = () => {}, startQuestionId?: string) {
   await act(async () => {
     root.render(
       <ThreadQuestionsSheet
+        threadTitle="Fix the shop"
         threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
         workspaceRoot={null}
         composerActionsDisabled={false}

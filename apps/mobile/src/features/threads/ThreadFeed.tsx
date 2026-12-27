@@ -378,6 +378,8 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
+  /** A message the feed does not show yet is held, waiting or being sent. */
+  readonly hasUnfinishedRun?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -3971,6 +3973,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  // Opening at the end starts over with every new row, so an answer already streaming in would
+  // hide a chat's first message until it pauses. A chat that is loaded and empty needs no opening.
+  const [emptyListKey, setEmptyListKey] = useState<string | null>(null);
+  if (
+    groupedFeed.length === 0 &&
+    props.contentPresentation.kind === "ready" &&
+    emptyListKey !== feedThreadKey
+  )
+    setEmptyListKey(feedThreadKey);
   useThreadShownTiming(feedThreadKey, groupedFeed.length > 0 && !settling);
   const historyPrefetch = useThreadHistoryPrefetch({
     threadKey: feedThreadKey,
@@ -4514,7 +4525,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollToOverflowEnabled
             estimatedItemSize={180}
             alignItemsAtEnd
-            initialScrollAtEnd
+            initialScrollAtEnd={emptyListKey !== feedThreadKey}
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               handleMetricsChange();
@@ -4595,6 +4606,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
+        !props.hasUnfinishedRun &&
         props.contentPresentation.kind === "ready" ? (
           <View
             pointerEvents="none"

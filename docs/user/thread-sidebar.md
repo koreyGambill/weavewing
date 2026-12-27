@@ -368,6 +368,9 @@ machine. **Mark all read** applies to the selected machines where you have write
 access and the loaded posts allow the read position to advance. Acknowledgment
 is a separate action.
 
+While a computer is offline, the phone app's Feed button keeps the color of its last known alerts, and
+**Feed** says how many were waiting when the connection was lost. To read them, reconnect.
+
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
@@ -433,7 +436,8 @@ Choose **Show snoozed threads** to see them sooner.
 
 On mobile, a thread with open questions opens at the first one. When you send your answers or
 close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
-the thread so you can send it. With only one thread waiting, **Waiting on you** opens its questions directly.
+the thread so you can send it. After you approve or decline a request, you're back at the list too, unless
+the agent waits for something else in that thread. With only one thread waiting, **Waiting on you** opens its questions directly.
 
 ### Throughput
 
