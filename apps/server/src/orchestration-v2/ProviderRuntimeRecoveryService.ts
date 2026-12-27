@@ -1259,6 +1259,7 @@ export const make = Effect.gen(function* () {
             },
           ]
         : projection.thread.lineage?.relationshipToParent === "subagent" &&
+            !isProviderNativeSubagentThread(projection.thread) &&
             !backgroundWorkHoldsCompletion(endedJobs)
           ? [
               // A job kept a finished helper open. The restart ended it, or the wait that follows a
