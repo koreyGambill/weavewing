@@ -53,7 +53,7 @@ import {
   submitCodexFeedback,
   type CodexFeedbackSubmission,
 } from "@weave/client-runtime/state/threads";
-import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
+import { resolveTurnWorkingStartedAt } from "@weave/client-runtime/state/models";
 import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
@@ -612,7 +612,7 @@ export function useThreadComposerState(input: {
       return null;
     }
     return (
-      resolveThreadWorkingStartedAt({
+      resolveTurnWorkingStartedAt({
         latestRun: selectedThreadActivityRun,
         runtime: selectedThreadRuntime,
       }) ?? runlessWorkStartedAt
