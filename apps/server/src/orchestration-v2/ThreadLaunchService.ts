@@ -259,7 +259,11 @@ export class ThreadLaunchService extends Context.Service<
       | Orchestrator.OrchestratorV2Error
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
-    readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /** `acceptedSequence` is where the command that asks for the preparation was stored. */
+    readonly prepareRun: (
+      input: ThreadLaunchPreparationInput,
+      acceptedSequence: number,
+    ) => Effect.Effect<void>;
   }
 >()("weave/orchestration-v2/ThreadLaunchService") {}
 
@@ -296,8 +300,7 @@ const make = Effect.gen(function* () {
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
   const preparationScope = yield* Scope.make("sequential");
-  /** The preparations under way, by the command that owns each. */
-  const scheduledLaunches = yield* Ref.make<ReadonlyMap<CommandId, RunId | null>>(new Map());
+  const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -1163,20 +1166,43 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const reservePreparation = (commandId: CommandId, runId: RunId | null = null) =>
+  const reservePreparation = (commandId: CommandId) =>
     Ref.modify(scheduledLaunches, (scheduled) => {
       if (scheduled.has(commandId)) return [false, scheduled] as const;
-      const next = new Map(scheduled);
-      next.set(commandId, runId);
+      const next = new Set(scheduled);
+      next.add(commandId);
       return [true, next] as const;
     });
 
   const releasePreparation = (commandId: CommandId) =>
     Ref.update(scheduledLaunches, (scheduled) => {
-      const next = new Map(scheduled);
+      const next = new Set(scheduled);
       next.delete(commandId);
       return next;
     });
+
+  /** A command that arrives again must not prepare the run beside the Retry that came after it. */
+  const preparationReopened = Effect.fn("ThreadLaunchService.preparationReopened")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    acceptedSequence: number,
+  ) {
+    const latest = yield* threads.getThreadEventSequence(threadId);
+    if (latest <= acceptedSequence) return false;
+    const reopened = yield* threads
+      .streamStoredEventsFrom({ threadId, afterSequence: acceptedSequence })
+      .pipe(
+        Stream.takeUntil(({ sequence }) => sequence >= latest),
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === "preparing",
+        ),
+        Stream.runHead,
+      );
+    return Option.isSome(reopened);
+  });
 
   const schedulePreparation = Effect.fn("ThreadLaunchService.schedulePreparation")(function* (
     input: PreparationInput,
@@ -1503,7 +1529,12 @@ const make = Effect.gen(function* () {
                     .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
             if (
               current !== null &&
-              !current.runs.some((run) => run.id === runId && run.status === "preparing")
+              runId !== null &&
+              (!current.runs.some((run) => run.id === runId && run.status === "preparing") ||
+                (messageSequence !== undefined &&
+                  (yield* preparationReopened(threadId, runId, messageSequence).pipe(
+                    Effect.mapError(mapError(input, "update-thread", threadId)),
+                  ))))
             ) {
               return yield* releasePreparation(input.commandId);
             }
@@ -1551,19 +1582,26 @@ const make = Effect.gen(function* () {
 
   const prepareRun: ThreadLaunchService["Service"]["prepareRun"] = Effect.fn(
     "ThreadLaunchService.prepareRun",
-  )(function* (input) {
+  )(function* (input, acceptedSequence) {
+    if (!(yield* reservePreparation(input.commandId))) return;
     const scheduled = yield* Effect.gen(function* () {
       const { thread, runs } = yield* threads.getThreadRecords(input.threadId, ["runs"], {
         runIds: [input.runId],
       });
       const run = runs.find((candidate) => candidate.id === input.runId);
       const workspacePreparation = run?.workspacePreparation;
-      if (run?.status !== "preparing" || workspacePreparation === undefined) return;
-      if (!(yield* reservePreparation(input.commandId, input.runId))) return;
-      yield* scheduleRunPreparation(input, thread, run, workspacePreparation).pipe(
-        Effect.onError(() => releasePreparation(input.commandId)),
-      );
-    }).pipe(Effect.exit);
+      if (
+        run?.status !== "preparing" ||
+        workspacePreparation === undefined ||
+        (yield* preparationReopened(input.threadId, input.runId, acceptedSequence))
+      ) {
+        return yield* releasePreparation(input.commandId);
+      }
+      yield* scheduleRunPreparation(input, thread, run, workspacePreparation);
+    }).pipe(
+      Effect.onError(() => releasePreparation(input.commandId)),
+      Effect.exit,
+    );
     if (Exit.isFailure(scheduled)) {
       yield* failPreparedRun(input, input.threadId, input.runId, Cause.squash(scheduled.cause));
     }
@@ -1578,13 +1616,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       runId: input.runId,
     });
-    // An older retry that arrives again must not prepare the run beside the newer one.
-    const superseded =
-      dispatched.replayed === true &&
-      [...(yield* Ref.get(scheduledLaunches))].some(
-        ([commandId, runId]) => runId === input.runId && commandId !== input.commandId,
-      );
-    if (!superseded) yield* prepareRun(input);
+    yield* prepareRun(input, dispatched.sequence);
     return dispatched;
   });
 

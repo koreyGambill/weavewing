@@ -1,4 +1,4 @@
-import { CommentId, GroupId } from "@weave/contracts";
+import { CommentId, GroupId, type OrchestrationV2Run } from "@weave/contracts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -141,6 +141,9 @@ interface HarnessOptions {
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
   readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
   readonly createWorktree?: GitWorkflow.GitWorkflowService["Service"]["createWorktree"];
+  readonly wrapProjectionStore?: NonNullable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  >["wrapProjectionStore"];
   readonly fetchWorktreeBaseCommit?: GitWorkflow.GitWorkflowService["Service"]["fetchWorktreeBaseCommit"];
   readonly remoteExists?: GitWorkflow.GitWorkflowService["Service"]["remoteExists"];
   readonly hasCommit?: GitWorkflow.GitWorkflowService["Service"]["hasCommit"];
@@ -167,7 +170,13 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      ...(options.wrapProjectionStore === undefined
+        ? {}
+        : { wrapProjectionStore: options.wrapProjectionStore }),
+    },
   );
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
@@ -1700,7 +1709,7 @@ it.effect(
         name: "child",
       };
       const commandId = CommandId.make("command:xwing-delegate");
-      yield* threads.dispatch({
+      const requested = yield* threads.dispatch({
         type: "delegated_task.request",
         commandId,
         parentThreadId: parent.threadId,
@@ -1722,7 +1731,10 @@ it.effect(
       const task = (yield* threads.getThreadProjection(parent.threadId)).subagents[0]!;
       const childThreadId = task.childThreadId!;
       const childRun = (yield* threads.getThreadProjection(childThreadId)).runs[0]!;
-      yield* launches.prepareRun({ commandId, threadId: childThreadId, runId: childRun.id });
+      yield* launches.prepareRun(
+        { commandId, threadId: childThreadId, runId: childRun.id },
+        requested.sequence,
+      );
       const child = yield* preparationSettled(childThreadId);
       assert.equal(child.runs[0]?.status, "starting");
       assert.equal(child.thread.worktreePath, checkout.checkoutPath);
@@ -3668,70 +3680,79 @@ it.effect("prepares anew beside the branch and folder that a cut setup left behi
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("an older retry that arrives again does not prepare beside the newer one", () =>
-  Effect.gen(function* () {
-    const thirdFetch = yield* Deferred.make<void>();
-    const allowFetch = yield* Deferred.make<void>();
-    let fetches = 0;
-    const harness = makeHarness({
-      fetchWorktreeBaseCommit: () =>
-        Effect.suspend(() => {
-          fetches += 1;
-          return fetches < 3
-            ? Effect.fail(
-                new GitCommandError({
-                  operation: "GitVcsDriver.fetchRemote",
-                  command: "git",
-                  cwd: project.workspaceRoot,
-                  detail: "Git could not reach the remote.",
-                  exitCode: 128,
-                }),
-              )
-            : Deferred.succeed(thirdFetch, undefined).pipe(
-                Effect.andThen(Deferred.await(allowFetch)),
-                Effect.as({ commitSha: "remote-main-sha", remoteRefName: "origin/main" }),
-              );
-        }),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const { threadId, projection } = yield* launches.launch(
-        launchInput({
-          command: "command:launch:old-retry",
-          thread: "thread:launch:old-retry",
-          message: "First message",
-          workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
-        }),
+it.effect("commands that arrive again do not prepare a run beside its newest retry", () => {
+  let fetches = 0;
+  // Runs once the newest retry is accepted and before it schedules anything.
+  let onAccepted: Effect.Effect<void> | null = null;
+  const harness = makeHarness({
+    wrapProjectionStore: (store) => ({
+      ...store,
+      getThreadRecords: (...input) =>
+        store.getThreadRecords(...input).pipe(
+          Effect.tap((records) => {
+            const runs =
+              "runs" in records ? (records.runs as ReadonlyArray<OrchestrationV2Run>) : [];
+            if (onAccepted === null || runs[0]?.status !== "preparing") return Effect.void;
+            const arriveAgain = onAccepted;
+            onAccepted = null;
+            return arriveAgain;
+          }),
+        ),
+    }),
+    fetchWorktreeBaseCommit: () =>
+      Effect.suspend(() => {
+        fetches += 1;
+        return fetches < 3
+          ? Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.fetchRemote",
+                command: "git",
+                cwd: project.workspaceRoot,
+                detail: "Git could not reach the remote.",
+                exitCode: 128,
+              }),
+            )
+          : Effect.succeed({ commitSha: "remote-main-sha", remoteRefName: "origin/main" });
+      }),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launch = launches.launch(
+      launchInput({
+        command: "command:launch:arrives-again",
+        thread: "thread:launch:arrives-again",
+        message: "First message",
+        workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+      }),
+    );
+    const { threadId, projection } = yield* launch;
+    const runId = projection.runs[0]!.id;
+    const reached = (status: "failed" | "starting", times: number) =>
+      threads.streamStoredEventsFrom({ threadId }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "run.updated" && event.payload.status === status,
+        ),
+        Stream.take(times),
+        Stream.runDrain,
       );
-      const runId = projection.runs[0]!.id;
-      const reached = (status: "failed" | "starting", times: number) =>
-        threads.streamStoredEventsFrom({ threadId }).pipe(
-          Stream.filter(
-            ({ event }) => event.type === "run.updated" && event.payload.status === status,
-          ),
-          Stream.take(times),
-          Stream.runDrain,
-        );
-      const retry = (id: string) =>
-        launches.retryPreparation({
-          commandId: CommandId.make(`command:launch:old-retry:${id}`),
-          threadId,
-          runId,
-        });
-      yield* reached("failed", 1);
-      yield* retry("older");
-      yield* reached("failed", 2);
-      yield* retry("newer");
-      yield* Deferred.await(thirdFetch);
-      yield* retry("older");
-      yield* Deferred.succeed(allowFetch, undefined);
-      yield* reached("starting", 1);
-      assert.equal(fetches, 3);
-      assert.equal(harness.createWorktree.mock.calls.length, 1);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
+    const retry = (id: string) =>
+      launches.retryPreparation({
+        commandId: CommandId.make(`command:launch:arrives-again:${id}`),
+        threadId,
+        runId,
+      });
+    yield* reached("failed", 1);
+    yield* retry("older");
+    yield* reached("failed", 2);
+    onAccepted = Effect.all([retry("older"), launch], { discard: true }).pipe(Effect.orDie);
+    yield* retry("newest");
+    yield* reached("starting", 1);
+    assert.isNull(onAccepted);
+    assert.equal(fetches, 3);
+    assert.equal(harness.createWorktree.mock.calls.length, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("cancels tracked setup before provider work is released", () =>
   Effect.gen(function* () {
