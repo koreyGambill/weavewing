@@ -64,8 +64,10 @@ where the row is. To choose the main arc, right-click the thread or choose **Als
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
-An arc is always one line: its name in color, with no symbol before it, so a symbol there always means
-a thread. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
+An arc is always one line: its name in color, with only an arrow before it, so a symbol there always
+means a thread. Choose the name to open the arc beside your thread, and the arrow to fold or unfold its
+threads. With the keyboard, Enter on the name opens the arc, and the left and right arrow keys fold and
+unfold it. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
 has none. Before the ring, a mark shows when something in the arc needs you or is blocked, with a
 number when it is more than one question or goal. A closed arc also shows its threads' symbols where its name
 leaves room. Point at the arc to read its progress, what is asked and why something is blocked.
