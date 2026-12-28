@@ -136,7 +136,11 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     const helper = NodeChildProcess.spawn(command, args, {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       serialization: "advanced",
-      env: ELECTRON_RUN_AS_NODE === undefined ? {} : { ELECTRON_RUN_AS_NODE },
+      env: {
+        // Node would let the buffers of finished commands pile up to about 80 MB; so it stays below 40.
+        NODE_OPTIONS: "--max-semi-space-size=1",
+        ...(ELECTRON_RUN_AS_NODE === undefined ? {} : { ELECTRON_RUN_AS_NODE }),
+      },
     });
     this.helper = helper;
     const worker = new SpawnWorker.SpawnWorker(this, {

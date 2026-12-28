@@ -157,6 +157,15 @@ describe.runIf(linux)("GitStarter", () => {
     expect(error).toMatchObject({ code: "ENOENT", syscall: "spawn /nowhere/git" });
   });
 
+  it("keeps the server's environment out of the helper", async () => {
+    vi.stubEnv("GIT_STARTER_TEST", "secret");
+    vi.stubEnv("ELECTRON_RUN_AS_NODE", undefined);
+    const { helper } = await start();
+    expect(NodeFS.readFileSync(`/proc/${helper.pid}/environ`, "utf8")).toBe(
+      "NODE_OPTIONS=--max-semi-space-size=1\0",
+    );
+  });
+
   it("gives Git what the server gives it when a command leaves its options open", async () => {
     const { starter, helper } = await start();
     const native = new GitStarter();
