@@ -695,6 +695,24 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           } else { Remove-Item -LiteralPath $config.backupRootWindows -Recurse -Force }
         } catch { $details.backupRecoveryError = $_.Exception.Message; Save-UpdateStatus $details.status }
       }
+      # Cleanup happens after the verified receipt. A cleanup failure cannot undo a healthy install.
+      if ($details.status -eq 'verified') {
+        try {
+          $details.backupCleanup = Probe-Update 'retire-backups'
+          if ($details.wslBackup.databaseBackup) {
+            $details.wslBackup.databaseBackup.summary = 'The update was verified and the Linux backup was removed.'
+          }
+        } catch { $details.warning = "$($details.warning) Linux backup cleanup failed: $($_.Exception.Message)".Trim() }
+        if ($details.windowsBackup) {
+          try {
+            Assert-UpdateRollback
+            $saved = Join-Path $rollback 'backup-windows'
+            if (Test-Path -LiteralPath $saved) { Remove-Item -LiteralPath $saved -Recurse -Force -ErrorAction Stop }
+            $details.windowsBackup | Add-Member -NotePropertyName retired -NotePropertyValue $true -Force
+          } catch { $details.warning = "$($details.warning) Windows backup cleanup failed: $($_.Exception.Message)".Trim() }
+        }
+        try { Save-UpdateStatus $details.status } catch { Add-Content -LiteralPath $log -Value $_ -ErrorAction SilentlyContinue }
+      }
       if ($config.notifyThread) {
         # Quote-UpdateArgument refuses double quotes and newlines.
         function Format-UpdateNotice($text) {

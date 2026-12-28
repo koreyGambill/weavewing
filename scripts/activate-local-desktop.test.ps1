@@ -605,6 +605,14 @@ else {
         Assert ((Get-Content (Join-Path $install '.weavewing-local-update.json') -Raw | ConvertFrom-Json).clientCommit -eq 'client-head') 'Runtime receipt lost client provenance'
       }
     }
+    if ($receipt.status -eq 'verified') {
+      Assert ($calls.operations -contains 'retire-backups') 'Verified install kept the Linux backup'
+      if (-not $runtimeOnly) {
+        Assert (-not (Test-Path (Join-Path $rollback 'backup-windows'))) 'Verified install kept Windows state'
+      }
+    } else {
+      Assert ($calls.operations -notcontains 'retire-backups') 'Unverified install retired its backups'
+    }
     Write-Host "PASS case: activation-$case"
   }
   $fixture = Join-Path $root 'prepare-only-runtime'
@@ -731,6 +739,18 @@ lock.close();
     }
     Assert ($ledgerResult.databaseBackup.reason -eq $expectedReason) "Wrong database-copy reason: $ledgerCase"
     Assert ((Test-Path (Join-Path $ledgerRoot 'backup-wsl/statev2.sqlite')) -eq $shouldCopy) "Database snapshot disagrees with receipt: $ledgerCase"
+    if ($ledgerCase -in @('matching-db','older-db','digest-mismatch')) {
+      $resources = Join-Path $ledgerRoot 'resources'
+      New-Item -ItemType Directory -Path $resources | Out-Null
+      Copy-Item $installedArchive (Join-Path $resources 'app.asar')
+      @{ shellCommit = 'installed-commit'; shellHash = $(if ($ledgerCase -eq 'digest-mismatch') { 'wrong' } else { $installedDigest }) } | ConvertTo-Json | Set-Content (Join-Path $ledgerRoot '.weavewing-local-update.json')
+      $winConfig = Join-Path $ledgerRoot 'windows-worker.json'
+      @{ install = $ledgerRoot; windowsUserdata = $ledgerUserdata; windowsBackupRoot = $ledgerRoot; windowsDatabaseBackup = $ledgerConfig.databaseBackup } | ConvertTo-Json -Depth 5 | Set-Content $winConfig
+      $windowsResult = & $NodeExecutable $WorkerPath --worker backup-windows $winConfig | ConvertFrom-Json
+      Assert ($LASTEXITCODE -eq 0 -and $windowsResult.databaseBackup.ran -eq $shouldCopy) "Windows backup mismatch: $ledgerCase"
+      Assert ($windowsResult.databaseBackup.reason -eq $expectedReason) "Wrong Windows backup reason: $ledgerCase"
+      Write-Host "PASS case: windows-ledger-$ledgerCase"
+    }
     Write-Host "PASS case: live-ledger-$ledgerCase"
   }
   & $NodeExecutable $ledgerScript (Join-Path $userdata 'ledger.sqlite') $WorkerPath 'matching-db'

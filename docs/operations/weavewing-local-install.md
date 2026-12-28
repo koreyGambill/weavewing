@@ -51,8 +51,8 @@ live in the maintainer's private notes. See
    additive classification. It copies the large WSL database when a migration absent from the live
    ledger is destructive, or history, classification or provenance cannot be verified. Changed
    historical migrations, startup helpers and the migration engine also require a copy. Additive
-   migrations preserve the schema and data the previous build needs, so they make a fresh copy only
-   when the newest one is over 24 hours old or none exists. See
+   migrations preserve the schema and data the previous build needs. They and unchanged
+   migrations skip the database copy even if there is no earlier backup. See
    [Database backups](#database-backups). Older builds warn about unknown newer migration IDs and reuse the database during rollback.
    Small state files such as settings, secrets, environment identity and thread workspaces are always
    backed up. Full updates also back up Windows state.
@@ -101,20 +101,24 @@ Each update has a folder `<commit>-<id>/backup-wsl` under
 `~/.local/share/weavewing-update-backups/`. A finished copy of the Linux database is
 `statev2.sqlite` in there.
 
-- The newest two copies stay, together with the current update's folder. Anything in that directory
-  whose name is not a commit is not the updater's, and it never removes or counts it. The same goes for
-  copies kept elsewhere, such as `~/.local/share/weavewing-builds/database-backups/`.
-- The copy is made while Weavewing still runs, before the desktop closes. It delays the restart, but
-  the desktop is not closed for longer.
-- An update that does not depend on its copy first checks the free space, on the Linux disk and on the
-  Windows disk that holds it, because WSL's disk is a file that grows on Windows. Activation reads that
-  disk from the distribution's `BasePath` in the registry. If it can't, it checks the disk of the
-  install instead, and the receipt says so. The copy needs the size of the database plus 2 GB. While
-  the new copy is made, a third one exists.
-- With too little space, or when that copy fails, the update goes on without it. The receipt and the
-  thread message then carry a warning. An update that needs its copy stops before anything closes.
-- `wslBackup.databaseBackup.summary` in `receipt.json` says whether a new copy was made, and names
-  the time and path of the copies that exist.
+- WSL and Windows evaluate their own migration ledgers. A full update compares the Windows
+  database against the installed shell revision. A runtime-only update leaves Windows data alone.
+- Only a destructive or uncertain change requires a database copy. The updater checks space
+  for a required WSL copy on Linux and on the Windows volume holding the distribution. If
+  the volume is unknown, it checks the installation volume instead. A required copy that
+  cannot finish stops activation before the app closes.
+- A replacement snapshot is written separately. Until it succeeds, the previous copy remains
+  recoverable. The updater then keeps only the replacement. Without a replacement, it removes
+  expired WSL copies at the next backup step and retains at most one less than a day old.
+- After a verified activation the updater retires its WSL state snapshots and the full update’s
+  Windows state copy. It leaves the previous application available for rollback. Check the
+  receipt for cleanup warnings. Failed and incomplete updates can leave recovery state.
+  There is no background timer. If no further update runs, check failed attempts manually
+  within a day. Resolve recovery before removing the last needed snapshot.
+- Do not make a second manual migration copy when the updater already protects the change.
+  The updater does not manage manual files in `weavewing-builds/database-backups`.
+  An activation prepared before this change still uses its packaged worker. Prepare again
+  to pick up the new policy.
 
 ### Gotchas
 
@@ -157,11 +161,16 @@ To install it on the Mac:
    (`osascript -e 'tell application id "dev.wingstack.weavewing.desktop" to quit'`;
    a build older than that bundle id runs as `dev.weavewing.desktop`) and wait
    for its processes to exit.
-3. Back up `~/.weave/userdata` and the old app.
+3. Check pending migrations before replacing the app. Only snapshot data at risk, including
+   the database if changes are destructive or uncertain. Keep one private recovery copy per
+   item. Avoid duplicating a snapshot already made for the same change. Keep the previous
+   app available for rollback.
 4. `hdiutil attach -nobrowse -readonly`, `ditto` the app into `/Applications`,
    detach.
 5. `xattr -dr com.apple.quarantine`, `codesign --verify --deep --strict`, then
    `open`.
+6. Verify the app, existing threads and settings, then remove the recovery copy. Resolve
+   any failed rollout and retire the backup within a day. This Mac procedure is manual.
 
 The first launch after a signature or identity change waits on a Keychain
 prompt the maintainer must approve at the Mac; over ssh it looks like a hang.

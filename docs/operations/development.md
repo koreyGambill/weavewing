@@ -534,11 +534,11 @@ is destructive, or when migration history, classification or runtime provenance 
 Additive migrations preserve data and schema the previous build needs. Drops, renames, incompatible
 types and rewrites of existing data require a destructive classification. Older unreviewed migrations
 are classified conservatively. Changed historical migrations, startup helpers or the migration engine
-also require a copy. Other updates copy it only when the newest copy is over 24 hours old or missing;
-see [Database backups](./weavewing-local-install.md#database-backups). Older builds tolerate unknown newer migration IDs
+also require a copy. Other updates skip the database copy even if there is no previous snapshot.
+See [Database backups](./weavewing-local-install.md#database-backups). Older builds tolerate unknown newer migration IDs
 and warn about them. Rollback then reuses the migrated database.
 Small state files, including settings, keybindings, secrets, environment identity and thread workspaces,
-are always backed up. Windows state still gets a complete backup on full updates. Activation does no
+are always backed up. Full updates assess the Windows database separately using its own ledger and the installed shell. Activation does no
 build or archive smoke test. The Windows activation detaches so the calling thread can survive the
 restart. End the turn after launching it. Omitting `--prepare-only` prepares and then activates in
 one invocation. The old `--check-only` and `--dry-run` flags are removed.
@@ -589,8 +589,9 @@ read-only connection, then copy settings, secrets and thread workspaces. WAL wri
 during the snapshot. Each snapshot helper has a four-minute deadline and removes partial output on
 failure. It excludes `server-owner.sqlite`, the live ownership lock. Activation keeps the WSL snapshot
 on the Linux disk under `~/.local/share/weavewing-update-backups/<commit>-<attempt>` (writing it through
-`/mnt/c` is too slow) and keeps the newest two database copies there. The rollback directory keeps
-only the latest Windows snapshot.
+`/mnt/c` is too slow) and retains at most one completed database copy after replacement.
+A verified activation retires the state backups. Inspect any cleanup warning or failed attempt
+within a day. No timer runs after the updater exits.
 Keep logs and receipts separate from private state.
 It carries over the install's launchers, closes the main window gracefully, waits for the WSL server
 to exit, swaps the app and relaunches `Weavewing.exe` with the `set "NAME=VALUE"` variables from
@@ -626,7 +627,7 @@ Staging requires payload bytes plus 20 GiB free; this local reserve does not gua
 govern other activity. Preparation uses its own marked sibling `.<install-name>-prepared-<id>` slot.
 Space or copy failure preserves the previous payload. Private state, evidence, unowned slots,
 and running candidates are refused. Activation keeps one marked `.<install-name>-local-update-rollback`
-directory containing the previous app and state snapshots, replacing only its own older rollback.
+directory containing the previous app, replacing only its own older rollback.
 Check `receipt.json` and `activation.log` in the output directory after restart. Every PowerShell mode
 records exceptions as `failed` with an error message, including setup failures. The detached driver's
 output also points to `detached.stderr` for startup diagnostics.

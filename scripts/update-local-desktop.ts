@@ -206,17 +206,19 @@ async function liveDatabaseBackupDecision(
     installedRuntimeArchive?: string;
   },
   database: string,
+  windows = false,
 ) {
   const prepared = config.databaseBackup;
   if (!prepared || !["migration-set-unchanged", "migration-set-changed"].includes(prepared.reason))
     return prepared;
   try {
     const receipt = JSON.parse(NodeFS.readFileSync(config.installedReceipt!, "utf8"));
+    const digest = windows ? receipt.shellHash : receipt.digest;
     if (
       !prepared.installedCommit ||
-      receipt.commit !== prepared.installedCommit ||
-      !receipt.digest ||
-      receipt.digest !== fileDigest(config.installedRuntimeArchive!)
+      (windows ? receipt.shellCommit : receipt.commit) !== prepared.installedCommit ||
+      !digest ||
+      digest !== fileDigest(config.installedRuntimeArchive!)
     )
       throw new Error("Installed runtime provenance changed");
   } catch {
@@ -303,7 +305,7 @@ export async function writeLocalUpdateWorker(repo: string, output: string) {
 }
 
 const MAX_BACKUP_AGE_MS = 24 * 60 * 60 * 1000;
-const KEPT_DATABASE_BACKUPS = 2;
+
 // The running apps need room to keep writing while and after the copy is made.
 const FREE_SPACE_RESERVE_BYTES = 2 * 1024 ** 3;
 
@@ -313,7 +315,8 @@ type DatabaseBackup = { directory: string; path: string; createdAt: number };
 function ownBackupDirectories(root: string) {
   return NodeFS.readdirSync(root)
     .filter((entry) => /^[0-9a-f]{40}(?:-[0-9a-f-]{36})?$/.test(entry))
-    .map((entry) => NodePath.join(root, entry));
+    .map((entry) => NodePath.join(root, entry))
+    .filter((directory) => NodeFS.lstatSync(directory).isDirectory());
 }
 
 /** Complete database copies, newest first. */
@@ -327,11 +330,22 @@ function databaseBackups(root: string): DatabaseBackup[] {
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
-function pruneBackups(root: string, current: string) {
-  const kept = databaseBackups(root).slice(0, KEPT_DATABASE_BACKUPS);
-  const keep = new Set([current, ...kept.map(({ directory }) => directory)]);
-  for (const directory of ownBackupDirectories(root))
-    if (!keep.has(directory)) NodeFS.rmSync(directory, { recursive: true, force: true });
+function pruneBackups(root: string, current?: string) {
+  const copies = databaseBackups(root);
+  const newest = copies.find((item) => item.directory === current) ?? copies[0];
+  const kept =
+    current &&
+    newest &&
+    (newest.directory === current || Date.now() - newest.createdAt < MAX_BACKUP_AGE_MS)
+      ? [newest]
+      : [];
+  for (const directory of ownBackupDirectories(root)) {
+    if (directory === current || directory === kept[0]?.directory) continue;
+    const snapshot = NodePath.join(directory, "backup-wsl");
+    if (!NodeFS.lstatSync(snapshot, { throwIfNoEntry: false })?.isDirectory()) continue;
+    NodeFS.rmSync(snapshot, { recursive: true });
+    if (NodeFS.readdirSync(directory).length === 0) NodeFS.rmdirSync(directory);
+  }
   return kept;
 }
 
@@ -363,57 +377,43 @@ function missingSpace(database: string, disks: readonly Disk[]) {
     : undefined;
 }
 
-type DatabaseCopy = {
-  copy: boolean;
-  reason: string;
-  /** The update goes on without this copy, because its migrations do not depend on it. */
-  optional?: boolean;
-  problem?: string;
-  space?: string;
-};
+type DatabaseCopy = { copy: boolean; reason: string; space?: string };
 
 function planDatabaseCopy(
   decision: { required: boolean; reason: string } | undefined,
-  newest: DatabaseBackup | undefined,
   database: string,
-  linuxDirectory: string,
+  linuxDirectory?: string,
   windows?: WindowsDisk,
 ): DatabaseCopy {
   if (!NodeFS.existsSync(database)) return { copy: false, reason: "database-missing" };
   if (
-    decision?.required !== false ||
-    !["migration-set-unchanged", "additive-migrations-only"].includes(decision.reason)
+    decision?.required === false &&
+    ["migration-set-unchanged", "additive-migrations-only"].includes(decision.reason)
   )
-    return { copy: true, reason: decision?.reason ?? "migration-status-unknown" };
-  const age = newest ? Date.now() - newest.createdAt : undefined;
-  if (age !== undefined && age >= 0 && age < MAX_BACKUP_AGE_MS)
     return { copy: false, reason: decision.reason };
-  const space = describeSpaceCheck(windows);
-  // WSL's disk is a growing file on a Windows disk, which can fill up long before Linux sees it.
-  const problem = missingSpace(database, [
-    linuxDisk(linuxDirectory),
-    ...(windows ? [{ name: `Windows disk ${windows.drive}`, freeBytes: windows.freeBytes }] : []),
-  ]);
-  if (problem) return { copy: false, reason: "not-enough-space", problem, space };
+  if (linuxDirectory) {
+    const problem = missingSpace(database, [
+      linuxDisk(linuxDirectory),
+      ...(windows ? [{ name: `Windows disk ${windows.drive}`, freeBytes: windows.freeBytes }] : []),
+    ]);
+    if (problem) throw new Error(`Required migration backup cannot fit: ${problem}.`);
+  }
   return {
-    space,
     copy: true,
-    optional: true,
-    reason: newest ? "newest-backup-over-24-hours-old" : "no-earlier-backup",
+    reason: decision?.reason ?? "migration-status-unknown",
+    ...(linuxDirectory ? { space: describeSpaceCheck(windows) } : {}),
   };
 }
 
 function describeDatabaseBackup(
-  result: { ran: boolean; reason: string; problem?: string; space?: string },
+  result: { ran: boolean; reason: string; space?: string },
   kept: readonly DatabaseBackup[],
 ) {
   const made = result.ran
     ? "A new copy of the Linux database was made."
-    : result.problem
-      ? `No new copy of the Linux database was made: ${result.problem}.`
-      : result.reason === "database-missing"
-        ? "There is no Linux database to copy."
-        : "No new copy of the Linux database was made, because the newest one is less than 24 hours old.";
+    : result.reason === "database-missing"
+      ? "There is no Linux database to copy."
+      : "No new copy of the Linux database was made, because this update has no destructive migration.";
   const copies = kept.map(
     ({ path, createdAt }, index) =>
       `${index === 0 ? "Newest" : "Older"} copy: ${new Date(createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC, ${path}.`,
@@ -423,51 +423,37 @@ function describeDatabaseBackup(
     ...(copies.length ? copies : ["No copy exists."]),
     ...(result.space ? [result.space] : []),
   ].join(" ");
-  return { ...result, summary, ...(result.problem ? { warning: summary } : {}) };
+  return { ...result, summary };
 }
 
 async function backupState(
   source: string,
   destination: string,
   timeout = 240_000,
-  plan: DatabaseCopy = planDatabaseCopy(
-    undefined,
-    undefined,
-    NodePath.join(source, "statev2.sqlite"),
-    source,
-  ),
+  plan: DatabaseCopy,
 ) {
   NodeFS.mkdirSync(destination, { mode: 0o700 });
   try {
     let ran = false;
-    let { reason, problem } = plan;
+    const { reason } = plan;
     if (plan.copy) {
       const copy = NodePath.join(destination, "statev2.sqlite");
       // Only a finished copy gets the name that counts as a backup.
       const partial = `${copy}.partial`;
-      try {
-        await run(
-          process.execPath,
-          [
-            NodeURL.fileURLToPath(import.meta.url),
-            "--snapshot",
-            NodePath.join(source, "statev2.sqlite"),
-            partial,
-            helperReceiptDirectory!,
-          ],
-          { stdio: "pipe", timeout },
-        );
-        NodeFS.chmodSync(partial, 0o600);
-        NodeFS.renameSync(partial, copy);
-        ran = true;
-      } catch (error) {
-        if (!plan.optional) throw error;
-        for (const file of [partial, `${partial}-journal`]) NodeFS.rmSync(file, { force: true });
-        reason = "copy-failed";
-        // The notice about the update refuses quotes and line breaks.
-        const detail = String(error).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 200);
-        problem = `the copy failed (${detail})`;
-      }
+      await run(
+        process.execPath,
+        [
+          NodeURL.fileURLToPath(import.meta.url),
+          "--snapshot",
+          NodePath.join(source, "statev2.sqlite"),
+          partial,
+          helperReceiptDirectory!,
+        ],
+        { stdio: "pipe", timeout },
+      );
+      NodeFS.chmodSync(partial, 0o600);
+      NodeFS.renameSync(partial, copy);
+      ran = true;
     }
     for (const name of stateFiles) {
       const file = NodePath.join(source, name);
@@ -483,7 +469,6 @@ async function backupState(
       databaseBackup: {
         ran,
         reason,
-        ...(problem ? { problem } : {}),
         ...(plan.space ? { space: plan.space } : {}),
       },
     };
@@ -1081,6 +1066,16 @@ async function worker(mode: string, configFile: string, extra: string[]) {
       extra[1] === "descriptor-only",
     );
   }
+  if (mode === "retire-backups") {
+    const parent = NodePath.dirname(config.wslBackupRoot);
+    if (
+      parent !== NodePath.join(NodeOS.homedir(), ".local/share/weavewing-update-backups") ||
+      !ownBackupDirectories(parent).includes(config.wslBackupRoot)
+    )
+      throw new Error("Unrecognized update backup directory");
+    pruneBackups(parent);
+    return { retired: true };
+  }
   if (mode === "backup") {
     // WSL state stays on the Linux disk: writing it through /mnt/c timed out at 240 s for 3 GB.
     const destination = NodePath.join(config.wslBackupRoot, "backup-wsl");
@@ -1093,7 +1088,6 @@ async function worker(mode: string, configFile: string, extra: string[]) {
       config.backupTimeoutMs,
       planDatabaseCopy(
         await liveDatabaseBackupDecision(config, database),
-        databaseBackups(parent)[0],
         database,
         parent,
         config.windowsDisk ?? undefined,
@@ -1102,12 +1096,25 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     const kept = pruneBackups(parent, config.wslBackupRoot);
     return { ...result, databaseBackup: describeDatabaseBackup(result.databaseBackup, kept) };
   }
-  if (mode === "backup-windows")
+  if (mode === "backup-windows") {
+    const source = config.windowsUserdata ?? defaultWindowsUserdata();
+    const database = NodePath.join(source, "statev2.sqlite");
+    const decision = await liveDatabaseBackupDecision(
+      {
+        databaseBackup: config.windowsDatabaseBackup,
+        installedReceipt: NodePath.join(config.install, ".weavewing-local-update.json"),
+        installedRuntimeArchive: NodePath.join(config.install, "resources/app.asar"),
+      },
+      database,
+      true,
+    );
     return backupState(
-      config.windowsUserdata ?? defaultWindowsUserdata(),
+      source,
       NodePath.join(config.windowsBackupRoot, "backup-windows"),
       config.backupTimeoutMs,
+      planDatabaseCopy(decision, database),
     );
+  }
   if (mode === "install-runtime") {
     await run("bash", [NodePath.join(config.output, "runtime-install.sh")], {
       stdio: "pipe",
@@ -1782,6 +1789,10 @@ async function main() {
         installed.commit,
         await git("rev-parse", "HEAD"),
       ),
+      windowsDatabaseBackup:
+        updatePath === "full"
+          ? await databaseBackupDecision(git, installed.shellCommit, await git("rev-parse", "HEAD"))
+          : undefined,
       shellCommit: updatePath === "full" ? await git("rev-parse", "HEAD") : installed.shellCommit,
       clientCommit: await git("rev-parse", "HEAD"),
       clientAssetsDirectory: "resources/client",

@@ -781,12 +781,24 @@ function backupFixture() {
     "CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (1, 'Initial')",
   );
   db.close();
-  const backups = NodePath.join(root, "backups");
-  NodeFS.mkdirSync(backups);
+  const backups = NodePath.join(root, ".local/share/weavewing-update-backups");
+  NodeFS.mkdirSync(backups, { recursive: true });
   let updates = 0;
   return {
     database,
     backups,
+    retire() {
+      return NodeChildProcess.spawnSync(
+        process.execPath,
+        [
+          NodePath.join(root, "worker.mjs"),
+          "--worker",
+          "retire-backups",
+          NodePath.join(root, "config.json"),
+        ],
+        { encoding: "utf8", env: { ...process.env, HOME: root } },
+      );
+    },
     /** An earlier update's folder, holding a database copy of the given age unless it has none. */
     earlier(digit: string, hours?: number) {
       const directory = NodePath.join(backups, digit.repeat(40), "backup-wsl");
@@ -879,7 +891,7 @@ it.each([
     expect(result.status, result.stderr).toBe(0);
     expect(result.receipt).toMatchObject({ ran, reason });
     expect(exists(result.copy)).toBe(ran);
-    expect(exists(recent)).toBe(true);
+    expect(exists(recent)).toBe(!ran);
   },
 );
 
@@ -894,85 +906,60 @@ it("keeps the last database copy through updates that make none, and says where 
   expect(exists(settings)).toBe(true);
   const at = NodeFS.statSync(last).mtime.toISOString().slice(0, 16).replace("T", " ");
   expect(receipt.summary).toBe(
-    `No new copy of the Linux database was made, because the newest one is less than 24 hours old. Newest copy: ${at} UTC, ${last}.`,
+    `No new copy of the Linux database was made, because this update has no destructive migration. Newest copy: ${at} UTC, ${last}.`,
   );
   expect(receipt.warning).toBeUndefined();
 });
 
-it.each([
-  ["no copy exists", undefined, "no-earlier-backup"],
-  ["the newest copy is older than a day", 25, "newest-backup-over-24-hours-old"],
-])("makes a fresh copy for additive migrations when %s", (_, hours, reason) => {
+it.each(["additive", "none"] as const)("never refreshes a database snapshot for %s", (pending) => {
   using fixture = backupFixture();
-  const earlier = fixture.earlier("a", hours);
-  const result = fixture.backUp("additive");
-  expect(result.receipt).toMatchObject({ ran: true, reason });
-  expect(result.receipt.summary).toContain(
-    "A new copy of the Linux database was made. Newest copy:",
-  );
-  expect(result.receipt.summary.includes(`Older copy:`)).toBe(hours !== undefined);
-  expect(exists(earlier)).toBe(hours !== undefined);
-  const db = new NodeSqlite.DatabaseSync(result.copy, { readOnly: true });
-  expect(db.prepare("SELECT name FROM effect_sql_migrations").all()).toEqual([{ name: "Initial" }]);
-  db.close();
+  const expired = fixture.earlier("a", 25);
+  for (let run = 0; run < 2; run++) {
+    const result = fixture.backUp(pending);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.receipt.ran).toBe(false);
+    expect(exists(result.copy)).toBe(false);
+    expect(exists(expired)).toBe(false);
+    expect(exists(result.settings)).toBe(true);
+    expect(result.receipt.warning).toBeUndefined();
+  }
 });
 
-it("keeps the newest two database copies and leaves folders it did not make alone", () => {
+it("keeps only the completed replacement and leaves folders it did not make alone", () => {
   using fixture = backupFixture();
   const oldest = fixture.earlier("a", 72);
   const newer = fixture.earlier("b", 48);
+  const unrelated = NodePath.join(fixture.backups, "b".repeat(40), "operator-note");
+  NodeFS.writeFileSync(unrelated, "keep");
   const foreign = NodePath.join(fixture.backups, "database-backups/statev2.sqlite");
   NodeFS.mkdirSync(NodePath.dirname(foreign));
   NodeFS.writeFileSync(foreign, "made by hand");
   const result = fixture.backUp("destructive");
-  expect([oldest, newer, result.copy, foreign].map(exists)).toEqual([false, true, true, true]);
-  expect(result.receipt.summary).toContain(newer);
+  expect([oldest, newer, result.copy, foreign].map(exists)).toEqual([false, false, true, true]);
+  expect(result.receipt.summary).not.toContain(newer);
   expect(result.receipt.summary).not.toContain("database-backups");
+  const db = new NodeSqlite.DatabaseSync(result.copy, { readOnly: true });
+  expect(db.prepare("SELECT name FROM effect_sql_migrations").all()).toEqual([{ name: "Initial" }]);
+  db.close();
+  const retired = fixture.retire();
+  expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("keep");
+  expect(retired.status, retired.stderr).toBe(0);
+  expect([result.copy, result.settings, foreign].map(exists)).toEqual([false, false, true]);
 });
 
-it("updates without a fresh copy when the disk is too full, and warns", () => {
+it("blocks a required snapshot on low space and skips safe updates", () => {
   using fixture = backupFixture();
-  const old = fixture.earlier("a", 48);
-  // Sparse, so it only claims more room than any test machine has.
-  NodeFS.truncateSync(fixture.database, 15 * 1024 ** 4);
-  const result = fixture.backUp("additive");
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.receipt).toMatchObject({ ran: false, reason: "not-enough-space" });
-  expect(result.receipt.warning).toMatch(
-    /^No new copy of the Linux database was made: the Linux disk has [\d.]+ GB free and a copy needs [\d.]+ GB\. Newest copy: /,
-  );
-  expect(exists(old)).toBe(true);
-  expect(exists(result.settings)).toBe(true);
+  const windowsDisk = { drive: "D:", freeBytes: 1024 ** 3, holdsLinux: true };
+  const safe = fixture.backUp("additive", { windowsDisk });
+  expect(safe.receipt).toMatchObject({ ran: false, reason: "additive-migrations-only" });
+  const blocked = fixture.backUp("destructive", { windowsDisk });
+  expect(blocked.status).not.toBe(0);
+  expect(blocked.stderr).toContain("Windows disk D:");
+  expect(exists(blocked.copy)).toBe(false);
 });
 
-it.each([
-  [true, "which holds it"],
-  [false, "because the disk that holds Linux could not be found"],
-])("checks the Windows disk below Linux too (found: %s)", (holdsLinux, why) => {
+it("retains the last good snapshot when a required replacement fails", () => {
   using fixture = backupFixture();
-  const check = `Free space was checked on the Linux disk and on Windows disk D:, ${why}.`;
-  const full = { drive: "D:", freeBytes: 1024 ** 3, holdsLinux };
-  const refused = fixture.backUp("additive", { windowsDisk: full });
-  expect(refused.receipt).toMatchObject({ ran: false, reason: "not-enough-space" });
-  expect(refused.receipt.warning).toBe(
-    `No new copy of the Linux database was made: Windows disk D: has 1.0 GB free and a copy needs 2.0 GB. No copy exists. ${check}`,
-  );
-  const roomy = { ...full, freeBytes: 1024 ** 4 };
-  const made = fixture.backUp("additive", { windowsDisk: roomy });
-  expect(made.receipt.ran).toBe(true);
-  expect(made.receipt.summary).toContain(check);
-});
-
-it("goes on when an additive update's copy fails, but never without a copy it needs", () => {
-  using fixture = backupFixture();
-  const additive = fixture.backUp("additive", { backupTimeoutMs: 1 });
-  expect(additive.status, additive.stderr).toBe(0);
-  expect(additive.receipt).toMatchObject({ ran: false, reason: "copy-failed" });
-  expect(additive.receipt.warning).toMatch(
-    /the copy failed \(.*timed out.*\)\. No copy exists\. Free space/,
-  );
-  expect(NodeFS.readdirSync(NodePath.dirname(additive.copy))).toEqual(["settings.json"]);
-
   const old = fixture.earlier("a", 48);
   expect(fixture.backUp("destructive", { backupTimeoutMs: 1 }).status).not.toBe(0);
   expect(exists(old)).toBe(true);
