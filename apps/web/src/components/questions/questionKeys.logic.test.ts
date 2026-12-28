@@ -1,7 +1,7 @@
 import type { ThreadQuestion } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { questionPanelKeyAction } from "./questionKeys.logic";
+import { placeInOrder, questionPanelKeyAction } from "./questionKeys.logic";
 
 const question = (
   id: string,
@@ -83,5 +83,22 @@ describe("question keys", () => {
     expect(questionPanelKeyAction({ key: "1", order: closed, selectedId: "Q8" })).toBeNull();
     // It no longer waits, so there is nothing to defer.
     expect(questionPanelKeyAction({ key: "n", order: closed, selectedId: "Q7" })).toBeNull();
+  });
+});
+
+describe("the place in the list", () => {
+  const place = { key: "Q2", order: ["Q1", "Q2", "Q3", "Q4"] };
+
+  it.each([
+    ["starts at the first row", ["Q1", "Q2"], null, "Q1", "Q1"],
+    ["goes on from a row that is still listed", ["Q1", "Q2", "Q3"], place, "Q3", "Q1"],
+    ["goes on beside a row that left", ["Q1", "Q3", "Q4"], place, "Q3", "Q1"],
+    ["skips followers that left too", ["Q1", "Q4"], place, "Q4", "Q1"],
+    ["ends where nothing follows", ["Q1"], place, null, "Q1"],
+    ["starts over in another list", ["T1", "T2"], place, "T1", "T1"],
+    ["finds nothing in an empty list", [], place, null, null],
+  ] as const)("%s", (_, order, from, down, up) => {
+    expect(placeInOrder(order, from, 1)).toBe(down);
+    expect(placeInOrder(order, from, -1)).toBe(up);
   });
 });

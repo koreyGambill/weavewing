@@ -7,18 +7,20 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/** Where the user dismissed a question; Undo reopens it without starting a turn. */
+/** Where the user dismissed or snoozed a question; Undo reopens it without starting a turn. */
 export function QuestionDismissedTimelineRow({
   threadRef,
   questionId,
   questionRef,
   title,
+  snoozed = false,
   onReopened,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly questionId: string;
   readonly questionRef: string;
   readonly title: string;
+  readonly snoozed?: boolean;
   readonly onReopened?: () => void;
 }) {
   const canAct = useAtomValue(threadQuestionUpdate.permissionAtom(threadRef.environmentId));
@@ -36,7 +38,7 @@ export function QuestionDismissedTimelineRow({
   return (
     <p className="flex min-w-0 items-center justify-center gap-1.5 px-1 text-xs text-muted-foreground">
       <span className="min-w-0 truncate">
-        You dismissed {questionRef} · {title}
+        {snoozed ? `${questionRef} snoozed` : `You dismissed ${questionRef}`} · {title}
       </span>
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>

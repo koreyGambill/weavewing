@@ -567,6 +567,128 @@ it("moves on to another thread's question once the open one's answer is sent", a
   await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
 });
 
+/** Takes the options away from a question, so only its text answers it. */
+function askForText(thread: typeof here, id: string) {
+  const workspace = workspaces.get(thread.threadId) as ThreadWorkspace;
+  workspaces.set(thread.threadId, {
+    ...workspace,
+    questions: workspace.questions.map((entry) =>
+      entry.id === id ? { ...entry, options: [], recommendedOptionIds: [], answer: null } : entry,
+    ),
+  });
+}
+
+const deferrals = () =>
+  commands.mock.calls.filter(([input]) => (input as { state?: string }).state === "deferred");
+
+/** Closes the open card and waits for its note, as an unsaved one would show in the next test. */
+async function closeSaved(thread: typeof here, id: string) {
+  await userEvent.keyboard("{Escape}");
+  const writer = questionDraftWriter(`${thread.environmentId}:${thread.threadId}`);
+  await vi.waitFor(() => expect(writer.state(id).unsaved).toBeNull());
+}
+
+function renderList() {
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+}
+
+it.each(["AWNING20", "summer jackets, no 3"])(
+  "opens the next question without options in its text field, so %j is its answer",
+  async (answer) => {
+    setup();
+    askForText(elsewhere, "Q3");
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+    await send(here, "Q1");
+    const field = screen.getByRole("textbox", { name: "Note for Q3" });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard(answer);
+    await expect.element(field).toHaveValue(answer);
+    expect(deferrals()).toEqual([]);
+    expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+    await closeSaved(elsewhere, "Q3");
+  },
+);
+
+it("takes the keyboard along with J and K, and leaves letters in a text field alone", async () => {
+  setup();
+  askForText(here, "Q2");
+  await using screen = await renderList();
+  await screen.getByRole("button", { name: /^Q3 Back off/ }).click();
+
+  await userEvent.keyboard("k");
+  const field = screen.getByRole("textbox", { name: "Note for Q2" });
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("jkn1");
+  await expect.element(field).toHaveValue("jkn1");
+
+  // Escape leaves the field, and the list goes on from there.
+  await userEvent.keyboard("{Escape}k");
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
+  await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveFocus();
+});
+
+it("says that N snoozed the question, offers Undo and keeps the place in the list", async () => {
+  setup();
+  await using screen = await renderList();
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await userEvent.keyboard("jn");
+  await vi.waitFor(() =>
+    expect(deferrals()).toEqual([[{ threadId: here.threadId, id: "Q2", state: "deferred" }]]),
+  );
+  await act(() => closedRows.set(["Q2"]));
+  const notice = screen.getByRole("status").filter({ hasText: "Q2 snoozed" });
+  await expect.element(notice).toBeVisible();
+
+  await userEvent.keyboard("j");
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+
+  commands.mockClear();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  expect(commands).toHaveBeenCalledWith({ threadId: here.threadId, id: "Q2", state: "open" });
+  await act(() => closedRows.set([]));
+  await expect.element(notice).not.toBeInTheDocument();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q2 /);
+});
+
+it.each(["not yet", "No", "keep both", "just the first", "why?"])(
+  "types %j into the open question's note, whatever its first letter means to the panel",
+  async (words) => {
+    setup();
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+    await act(() => (screen.getByRole("radio", { name: /^Yes/ }).element() as HTMLElement).focus());
+    await userEvent.keyboard(words);
+    const field = screen.getByRole("textbox", { name: "Note for Q1" });
+    await expect.element(field).toHaveValue(words);
+    expect(deferrals()).toEqual([]);
+    expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
+    await closeSaved(here, "Q1");
+  },
+);
+
+it("types into the note from the card's other controls, where N snoozes nothing", async () => {
+  setup();
+  askForText(here, "Q1");
+  await using screen = await renderList();
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await act(() => (screen.getByRole("checkbox").element() as HTMLElement).focus());
+  await userEvent.keyboard("n");
+  const field = screen.getByRole("textbox", { name: "Note for Q1" });
+  await expect.element(field).toHaveFocus();
+  await expect.element(field).toHaveValue("n");
+  expect(deferrals()).toEqual([]);
+  await closeSaved(here, "Q1");
+});
+
 it("offers Undo where the dismissed question stood, and Undo opens it again to be answered", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
