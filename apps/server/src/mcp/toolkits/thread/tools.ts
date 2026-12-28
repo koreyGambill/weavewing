@@ -15,6 +15,9 @@ import {
   OrchestrationV2ThreadTransferCommand,
   MonitoringFindingId,
   MonitoringFinding,
+  ChannelIncident,
+  ChannelIncidentUpdate,
+  IncidentNeed,
   ChannelPost,
   ChannelPostInput,
   ChannelPostsInput,
@@ -329,7 +332,11 @@ const NotifyTool = Tool.make("weave_notify", {
       description: "Thread it opens. Default: this thread.",
     }),
     dedupeKey: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).annotate({
-      description: "Same key within a day updates one item. Default: thread and title.",
+      description:
+        "Same key within a day, or while its urgent alert is open, updates one item. Default: thread and title.",
+    }),
+    need: Schema.optional(IncidentNeed).annotate({
+      description: "What the user has to do, in a few words such as 'Store the new password'.",
     }),
   }),
   success: Schema.Struct({
@@ -353,6 +360,7 @@ const {
   outcome: channelOutcome,
   importance: _alertImportance,
   dedupeKey: alertDedupeKey,
+  need: alertNeed,
   ...channelReportFields
 } = ChannelPostInput.fields;
 const ChannelPostTool = Tool.make("weave_channel_post", {
@@ -361,6 +369,7 @@ const ChannelPostTool = Tool.make("weave_channel_post", {
   parameters: Schema.Struct({
     name: channelName,
     outcome: channelOutcome,
+    need: alertNeed,
     ...channelReportFields,
     html: Schema.optionalKey(
       Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000)).annotate({
@@ -405,14 +414,66 @@ const ChannelAnswerTool = Tool.make("weave_channel_answer", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+/** What a sender hears that said "it's over" while nothing was open. */
+export const IgnoredAlert = Schema.Struct({ ignored: Schema.Literal(true) });
+
+const AlertUpdateTool = Tool.make("weave_alert_update", {
+  description:
+    "Say how an open urgent alert stands. The app shows it across every screen and names the thread that is on it. Before you work on an alert, take it on with takeOn; then add news as the situation changes. weave_channel_read alerts gives channelId and postId.",
+  parameters: Schema.Struct({
+    ...ChannelIncidentUpdate.fields,
+    takeOn: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Put this thread on the alert. Refused while another agent works on it.",
+      }),
+    ),
+    title: ChannelIncidentUpdate.fields.title,
+    body: Schema.optionalKey(
+      ChannelIncidentUpdate.fields.body.schema.annotate({
+        description: "How it stands now, in one or two plain sentences.",
+      }),
+    ),
+    need: Schema.optionalKey(
+      Schema.NullOr(IncidentNeed).annotate({
+        description:
+          "What only the user can do, in a few words such as 'Store the new password'. It calls them, so leave it out otherwise. null once it is done.",
+      }),
+    ),
+    resolved: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "The problem is over, and you checked that it is.",
+      }),
+    ),
+  }),
+  success: ChannelIncident,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    NotificationService.NotificationService,
+  ],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const ChannelAlertTool = Tool.make("weave_channel_alert", {
-  description: "Post a P0 or P1 alert from an authenticated outside client.",
+  description:
+    "Post a P0 or P1 alert from an authenticated outside client. A P0 stays open until you say that it is over: call again with the same dedupeKey and resolved.",
   parameters: Schema.Struct({
     ...channelReportFields,
     dedupeKey: alertDedupeKey,
     importance: NotificationImportance,
+    need: alertNeed,
+    resolved: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "The problem is over. Needs dedupeKey. Without an open alert for that key nothing happens, so it is safe after every good run.",
+      }),
+    ),
   }),
-  success: ChannelPost,
+  success: Schema.Union([ChannelPost, IgnoredAlert]),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
@@ -490,6 +551,7 @@ export const ThreadToolkit = Toolkit.make(
   ChannelPostTool,
   ChannelAnswerTool,
   ChannelAlertTool,
+  AlertUpdateTool,
   ChannelReadTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,

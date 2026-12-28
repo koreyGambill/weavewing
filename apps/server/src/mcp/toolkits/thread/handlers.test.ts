@@ -543,6 +543,73 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       author: { kind: "system", id: "Fixture CLI" },
       alert: { importance: "urgent" },
     });
+    // Only this environment's own agents act on an alert, and only one at a time.
+    const { channelId: alertsId, id: alertId } = outsideAlert.structuredContent as {
+      channelId: string;
+      id: number;
+    };
+    const act = (args: Record<string, unknown>, threadId = callerId) =>
+      server
+        .callTool({
+          name: "weave_alert_update",
+          arguments: { channelId: alertsId, postId: alertId, ...args },
+        })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, scope(true, threadId)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    for (const [thread, reason] of [
+      ["linked-work", "act on this environment's alerts"],
+      ["linked-full", "started from outside this machine"],
+      ["notify-muted", "turn notifications off"],
+    ] as const) {
+      const refused = yield* act({ takeOn: true }, ThreadId.make(thread));
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain(reason);
+    }
+    const byProgram = yield* Effect.flip(
+      outsideCall("full-access", "weave_alert_update", {
+        channelId: alertsId,
+        postId: alertId,
+        takeOn: true,
+      }),
+    );
+    expect(byProgram.message).toContain("not found");
+    expect(JSON.stringify((yield* act({ resolved: true })).content)).toContain("Take it on first");
+    expect((yield* act({ takeOn: true })).structuredContent).toMatchObject({
+      workerThreadId: callerId,
+      endedAt: null,
+    });
+    expect(
+      JSON.stringify((yield* act({ takeOn: true }, ThreadId.make("notify-target"))).content),
+    ).toContain("still working");
+    expect(
+      (yield* act({ body: "Reading the logs.", need: "Store the password" })).structuredContent,
+    ).toMatchObject({ summary: "Reading the logs.", need: "Store the password" });
+
+    const over = (sessionId: string) =>
+      server
+        .callTool({
+          name: "weave_channel_alert",
+          arguments: {
+            title: "Automation works again",
+            importance: "urgent",
+            dedupeKey: "automation",
+            resolved: true,
+          },
+        })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope(false),
+            client: { sessionId, label: "Fixture CLI", access: "full-access" },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect((yield* over("other-session")).structuredContent).toEqual({ ignored: true });
+    expect((yield* over("private-session")).structuredContent).toMatchObject({ id: alertId });
+    expect((yield* over("private-session")).structuredContent).toEqual({ ignored: true });
+    expect(JSON.stringify((yield* act({ body: "More" })).content)).toContain("no open incident");
+
     const quietReport = yield* server
       .callTool({
         name: "weave_channel_post",
