@@ -477,6 +477,13 @@ export interface ComposerDraft {
   readonly sideChatRefresh?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** A channel message sent from here whose arrival nobody confirmed; a repeat names its id. */
+  readonly feedRequest?: FeedRequest;
+}
+
+export interface FeedRequest {
+  readonly id: string;
+  readonly texts: ReadonlyArray<string>;
 }
 
 export interface ComposerDraftProject {
@@ -552,6 +559,9 @@ const ComposerDraftSchema = Schema.Struct({
   sideChatRefresh: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  feedRequest: Schema.optional(
+    Schema.Struct({ id: Schema.String, texts: Schema.Array(Schema.String) }),
+  ),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -732,7 +742,8 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.freshContext !== true &&
     draft.contextCarry === undefined &&
     draft.sideChatRefresh !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    draft.feedRequest === undefined
   );
 }
 
@@ -1671,6 +1682,18 @@ export function updateComposerDraftSettings(
   });
 }
 
+/** Stores the channel message on its way from this draft, or forgets it. */
+export function setComposerDraftFeedRequest(draftKey: string, request: FeedRequest | null): void {
+  updateComposerDrafts((current) => {
+    const { feedRequest: _previous, ...draft } = normalizeDraft(current[draftKey]);
+    return withComposerDraft(
+      current,
+      draftKey,
+      request === null ? draft : { ...draft, feedRequest: request },
+    );
+  });
+}
+
 /** Lets the thread's access level show again once the server answered this pick. */
 export function releaseComposerDraftRuntimeMode(draftKey: string, runtimeMode: RuntimeMode): void {
   updateComposerDrafts((current) => {
@@ -1965,7 +1988,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.freshContext === b.freshContext &&
     a.contextCarry === b.contextCarry &&
     a.sideChatRefresh === b.sideChatRefresh &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.feedRequest === b.feedRequest
   );
 }
 

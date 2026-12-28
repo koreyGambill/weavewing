@@ -31,6 +31,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
+import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { FeedPostPage } from "./FeedPostPage";
@@ -58,6 +59,8 @@ interface TimelineProps {
   canManage: boolean;
   /** False while its computer is away: what was loaded stays readable. */
   connected: boolean;
+  /** The channel was deleted while something was being written in it. */
+  gone: boolean;
   /** What stands over the channel: a post with its answers, by its id, or a new post. */
   page: FeedPage | null;
   onPage: (page: FeedPage | null) => void;
@@ -136,6 +139,7 @@ function TimelineList({
   environmentId,
   canManage,
   connected,
+  gone,
   page,
   onPage,
   onThread,
@@ -275,7 +279,13 @@ function TimelineList({
     setListVersion((previous) => previous + 1);
     registry.refresh(headAtom);
   }, [headAtom, onPage, registry]);
-  const openPost = settledPosts.find((post) => post.id === page);
+  const openPost = useOpenPost({
+    environmentId,
+    channelId: channel.id,
+    postId: typeof page === "number" ? page : null,
+    loaded: settledPosts.find((post) => post.id === page),
+  });
+  const shownPost = openPost.post;
   // The list clears the translucent iOS header with padding, which it counts when it opens at its
   // end; with an automatic inset the last post ended below the pinned controls.
   return (
@@ -420,35 +430,36 @@ function TimelineList({
               channel={channel}
               environmentId={environmentId}
               connected={connected}
-              posts={head?.posts ?? []}
+              gone={gone}
               onSent={sentPost}
             />
-          ) : openPost === undefined ? (
+          ) : shownPost === undefined ? (
             <Text
               className="px-4 text-foreground-secondary"
               style={{ paddingTop: barOverlap + 12 }}
             >
-              {AsyncResult.isInitial(headResult) ? "Loading the post…" : "This post is gone."}
+              {openPost.gone ? "This post was deleted." : "Loading the post…"}
             </Text>
           ) : (
             <FeedPostPage
-              key={openPost.id}
-              post={openPost}
+              key={shownPost.id}
+              post={shownPost}
               channel={channel}
               environmentId={environmentId}
               canManage={canManage}
               connected={connected}
+              gone={gone || openPost.gone}
               now={now}
               onSent={refresh}
             >
               <PostCard
-                post={openPost}
+                post={shownPost}
                 channel={channel}
                 environmentId={environmentId}
-                canManage={canManage}
+                canManage={canManage && !gone && !openPost.gone}
                 now={now}
                 full
-                action={(value) => act(openPost, value)}
+                action={(value) => act(shownPost, value)}
                 onThread={onThread}
               />
             </FeedPostPage>
@@ -457,6 +468,31 @@ function TimelineList({
       )}
     </View>
   );
+}
+
+/**
+ * The open post as it is now. When the loaded pages no longer hold it, the server says whether it
+ * was deleted; until then, and after, it stays as it was last seen.
+ */
+function useOpenPost(input: {
+  readonly environmentId: EnvironmentId;
+  readonly channelId: Channel["id"];
+  readonly postId: number | null;
+  readonly loaded: ChannelPost | undefined;
+}) {
+  const { environmentId, channelId, postId, loaded } = input;
+  const [seen, setSeen] = useState(loaded);
+  if (loaded !== undefined && loaded !== seen) setSeen(loaded);
+  const lookup = useEnvironmentQuery(
+    postId === null || loaded !== undefined
+      ? null
+      : feedPosts({ environmentId, input: { channelId, postId } }),
+  );
+  const found = lookup.data?.posts.find((post) => post.id === postId);
+  return {
+    post: loaded ?? found ?? (seen?.id === postId ? seen : undefined),
+    gone: loaded === undefined && found === undefined && lookup.successResult !== null,
+  };
 }
 
 /** Says why messages wait for the thread that listens here, and offers the way on. */

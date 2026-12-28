@@ -1,12 +1,7 @@
-import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
-import {
-  MAX_CHANNEL_BODY_BYTES,
-  type Channel,
-  type ChannelPost,
-  type EnvironmentId,
-} from "@weave/contracts";
-import { useEffect } from "react";
+import { MAX_CHANNEL_BODY_BYTES, type Channel, type EnvironmentId } from "@weave/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useEffect, useRef } from "react";
 import { AccessibilityInfo, ScrollView, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,17 +10,19 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedPublish } from "../../state/feed";
-import { setComposerDraftText, useComposerDraft } from "../../state/use-composer-drafts";
 import { FeedReachLine } from "./FeedReachLine";
 import { FeedSendingNotice, sendUnlessUnsure } from "./FeedSendingNotice";
 import {
+  feedPostDeleted,
   feedPostDraftKeys,
-  feedSendingAtom,
   sendFeedDrafts,
-  settleFeedSending,
+  typeFeedDraft,
+  useFeedDraft,
 } from "./feedSending";
+import { useFeedWriting } from "./useFeedWriting";
 
 const MAX_TITLE_LENGTH = 120;
 const bodyEncoder = new TextEncoder();
@@ -35,14 +32,14 @@ export function FeedWritePage({
   channel,
   environmentId,
   connected,
-  posts,
+  gone,
   onSent,
 }: {
   readonly channel: Channel;
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
-  /** The channel's newest posts, newest first. */
-  readonly posts: readonly ChannelPost[];
+  /** The channel was deleted while its post was being written. */
+  readonly gone: boolean;
   readonly onSent: () => void;
 }) {
   const barOverlap = useBarOverlap();
@@ -50,45 +47,50 @@ export function FeedWritePage({
   const typing = useSoftKeyboardShowing();
   const draftKeys = feedPostDraftKeys(environmentId, channel.id);
   const [titleKey, bodyKey] = draftKeys;
-  const title = useComposerDraft(titleKey).text;
-  const body = useComposerDraft(bodyKey).text;
-  const sending = useAtomValue(feedSendingAtom(titleKey));
+  const knowsRepeats = useFeedWriting(environmentId);
+  const {
+    texts: [title = "", body = ""],
+    sending,
+  } = useFeedDraft(draftKeys, { connected, knowsRepeats });
   const busy = sending?.status === "sending";
   const tooLong = bodyEncoder.encode(body).byteLength > MAX_CHANNEL_BODY_BYTES;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a post whose connection was lost may show up among the server's posts later; its stored draft is cleared then
+  const open = useRef(false);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a send can end after this page closed, and must not close the one opened since
   useEffect(() => {
-    if (sending?.status !== "unknown") return;
-    const [sentTitle = "", sentBody = ""] = sending.texts;
-    const arrived = posts.some(
-      (post) =>
-        post.id > sending.after &&
-        post.author.kind === "user" &&
-        post.title === sentTitle.trim() &&
-        post.body === sentBody,
-    );
-    if (!arrived) return;
-    settleFeedSending([titleKey, bodyKey], sending.texts);
-    onSent();
-  }, [bodyKey, onSent, posts, sending, titleKey]);
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const send = () =>
     void sendFeedDrafts({
       draftKeys,
       connected,
-      after: posts[0]?.id ?? 0,
-      send: ([sentTitle = "", sentBody = ""]) =>
-        runAtomCommand(
+      knowsRepeats,
+      send: async ([sentTitle = "", sentBody = ""], requestId) => {
+        const result = await runAtomCommand(
           appAtomRegistry,
           feedPublish,
           {
             environmentId,
-            input: { name: channel.name, title: sentTitle.trim(), body: sentBody },
+            input: {
+              // Servers that do not know the id yet go by the name.
+              name: channel.name,
+              channelId: channel.id,
+              title: sentTitle.trim(),
+              body: sentBody,
+              requestId,
+            },
           },
           { reportFailure: false },
-        ),
+        );
+        // Only a repeat can be told so: it had arrived, and was deleted since.
+        return feedPostDeleted(result) ? AsyncResult.success(undefined) : result;
+      },
     }).then((sent) => {
       if (!sent) return;
       AccessibilityInfo.announceForAccessibility("Post sent");
-      onSent();
+      if (open.current) onSent();
     });
   return (
     <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1 bg-sheet">
@@ -108,7 +110,7 @@ export function FeedWritePage({
           accessibilityLabel="Title"
           placeholder="Title"
           value={title}
-          onChangeText={(value) => setComposerDraftText(titleKey, value)}
+          onChangeText={(value) => typeFeedDraft(draftKeys, titleKey, value)}
         />
         <AppTextInput
           multiline
@@ -118,33 +120,51 @@ export function FeedWritePage({
           accessibilityLabel="Text"
           placeholder="Text, if the title does not say it all"
           value={body}
-          onChangeText={(value) => setComposerDraftText(bodyKey, value)}
+          onChangeText={(value) => typeFeedDraft(draftKeys, bodyKey, value)}
           className="min-h-32"
         />
-        <FeedReachLine
-          environmentId={environmentId}
-          channel={channel}
-          text={`${title}\n\n${body}`}
-        />
+        {gone ? null : (
+          <FeedReachLine
+            environmentId={environmentId}
+            channel={channel}
+            text={`${title}\n\n${body}`}
+          />
+        )}
         {tooLong ? (
           <Text className="text-danger-foreground" accessibilityLiveRegion="polite">
             The text is too long. It can hold 16 KB.
           </Text>
         ) : null}
-        <FeedSendingNotice sending={sending} connected={connected} noun="post" />
+        {gone ? (
+          <Text className="text-sm text-foreground" accessibilityLiveRegion="polite">
+            This channel was deleted, so your post can’t be sent. You can copy it.
+          </Text>
+        ) : (
+          <FeedSendingNotice sending={sending} noun="post" />
+        )}
       </ScrollView>
       <View
         className="border-t border-border bg-sheet px-4 pt-3"
         style={{ paddingBottom: typing ? 12 : Math.max(insets.bottom, 12) }}
       >
-        <Button
-          label="Send post"
-          tone="primary"
-          fullWidth
-          loading={busy}
-          disabled={title.trim() === "" || tooLong}
-          onPress={() => sendUnlessUnsure(sending, "post", send)}
-        />
+        {gone ? (
+          <Button
+            label="Copy post"
+            tone="primary"
+            fullWidth
+            disabled={title === "" && body === ""}
+            onPress={() => copyTextWithHaptic([title, body].filter(Boolean).join("\n\n"))}
+          />
+        ) : (
+          <Button
+            label="Send post"
+            tone="primary"
+            fullWidth
+            loading={busy}
+            disabled={title.trim() === "" || tooLong}
+            onPress={() => sendUnlessUnsure(sending, "post", send)}
+          />
+        )}
       </View>
     </KeyboardAvoidingView>
   );

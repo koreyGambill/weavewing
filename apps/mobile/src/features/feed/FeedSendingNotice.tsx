@@ -3,45 +3,44 @@ import { Alert } from "react-native";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import type { FeedSending } from "./feedSending";
 
+const noticeText = (sending: Exclude<FeedSending, { status: "sending" }>, noun: string) => {
+  switch (sending.status) {
+    case "offline":
+      return "Not sent, because the computer is not connected. Your text is kept here.";
+    case "refused":
+      return sending.message;
+    case "unknown":
+      return sending.safe
+        ? `The connection was lost while sending, and your text is kept here. Send it again: if your ${noun} arrived the first time, it will not appear twice.`
+        : `The connection was lost while sending, so your ${noun} may have arrived. Your text is kept here.`;
+  }
+};
+
 /** What became of the last try to send, while it has not arrived. */
 export function FeedSendingNotice({
   sending,
-  connected,
   noun,
 }: {
   readonly sending: FeedSending | null;
-  readonly connected: boolean;
   readonly noun: "answer" | "post";
 }) {
   if (sending === null || sending.status === "sending") return null;
-  // Once the computer is back, there is nothing left to say but Send.
-  if (sending.status === "offline" && connected) return null;
-  return (
-    <ErrorBanner
-      message={
-        sending.status === "offline"
-          ? "Not sent, because the computer is not connected. Your text is kept here."
-          : sending.status === "refused"
-            ? sending.message
-            : `The connection was lost while sending, so your ${noun} may have arrived. Your text is kept here.`
-      }
-    />
-  );
+  return <ErrorBanner message={noticeText(sending, noun)} />;
 }
 
-/** Sends at once, or asks first when the last try may already have arrived. */
+/** Sends at once, or asks first when it could arrive a second time. */
 export function sendUnlessUnsure(
   sending: FeedSending | null,
   noun: "answer" | "post",
   send: () => void,
 ) {
-  if (sending?.status !== "unknown") return send();
+  if (sending?.status !== "unknown" || sending.safe) return send();
   Alert.alert(
-    `Send this ${noun} again?`,
-    `The first try may have arrived. Look for it above before you send it a second time.`,
+    `Send this ${noun}?`,
+    `An earlier try may have arrived. Look in the channel first, so that it does not stand there twice.`,
     [
       { text: "Cancel", style: "cancel" },
-      { text: "Send again", onPress: send },
+      { text: "Send", onPress: send },
     ],
   );
 }

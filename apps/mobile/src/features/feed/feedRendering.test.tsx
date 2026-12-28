@@ -19,6 +19,7 @@ import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 
@@ -286,25 +287,42 @@ vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   runAtomCommand: vi.fn(),
 }));
+vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
 vi.mock("../../state/use-composer-drafts", async () => {
   const { useAtomValue } = await import("@effect/atom-react");
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("../../state/atom-registry");
-  const draft = Atom.family((_key: string) => Atom.make("").pipe(Atom.keepAlive));
+  type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
+  const draft = Atom.family((_key: string) => Atom.make<Draft>({ text: "" }).pipe(Atom.keepAlive));
+  const read = (key: string) => appAtomRegistry.get(draft(key));
   return {
-    getComposerDraftSnapshot: (key: string) => ({ text: appAtomRegistry.get(draft(key)) }),
-    setComposerDraftText: (key: string, text: string) => appAtomRegistry.set(draft(key), text),
-    useComposerDraft: (key: string) => ({ text: useAtomValue(draft(key)) }),
+    getComposerDraftSnapshot: read,
+    setComposerDraftText: (key: string, text: string) =>
+      appAtomRegistry.set(draft(key), { ...read(key), text }),
+    setComposerDraftFeedRequest: (key: string, request: Draft["feedRequest"] | null) =>
+      appAtomRegistry.set(draft(key), {
+        text: read(key).text,
+        ...(request ? { feedRequest: request } : {}),
+      }),
+    flushComposerDrafts: async () => {},
+    useComposerDraft: (key: string | null) => useAtomValue(draft(key ?? "")),
   };
 });
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
   const queries = Atom.family((key: string) =>
     Atom.make(() => {
-      const { channelId, before } = JSON.parse(key) as {
+      const { channelId, before, postId } = JSON.parse(key) as {
         channelId: Channel["id"];
         before?: number;
+        postId?: number;
       };
+      if (postId !== undefined)
+        return AsyncResult.success({
+          posts: (server.get(undefined)?.posts ?? []).filter(({ id }) => id === postId),
+          nextCursor: null,
+        });
       if (failedQueries.has(before)) return AsyncResult.fail(new Error("Offline"));
       return AsyncResult.success(
         server.get(before) ?? {
@@ -357,6 +375,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   const timeline = renderToStaticMarkup(
     <FeedTimeline
       connected
+      gone={false}
       page={null}
       onPage={() => {}}
       channel={channel}
@@ -528,6 +547,7 @@ it.each([
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
+            gone={false}
             page={null}
             onPage={() => {}}
             channel={{ ...alertChannel, readThroughPostId: alertPost.id }}
@@ -566,6 +586,7 @@ it("offers the existing snooze durations before dispatching the selected one", a
     root.render(
       <FeedTimeline
         connected
+        gone={false}
         page={null}
         onPage={() => {}}
         channel={{ ...alertChannel, readThroughPostId: post.id }}
@@ -614,6 +635,7 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
+          gone={false}
           page={null}
           onPage={() => {}}
           channel={alertChannel}
@@ -647,6 +669,7 @@ it("shows a folded report's count and last time in its post line", () => {
     <RegistryContext.Provider value={registry}>
       <FeedTimeline
         connected
+        gone={false}
         page={null}
         onPage={() => {}}
         channel={channel}
@@ -672,6 +695,7 @@ it("says older pages may hold snoozed alerts when the loaded ones have none", as
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
+          gone={false}
           page={null}
           onPage={() => {}}
           channel={alertChannel}
@@ -707,6 +731,7 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
+            gone={false}
             page={null}
             onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
@@ -788,6 +813,7 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
+            gone={false}
             page={null}
             onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
@@ -952,6 +978,7 @@ it("names the post and the channel in their delete confirmations", async () => {
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
+          gone={false}
           page={null}
           onPage={() => {}}
           channel={channel}
@@ -995,6 +1022,7 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
+            gone={false}
             page={null}
             onPage={() => {}}
             channel={shown}
@@ -1037,7 +1065,7 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
   registry.dispose();
 });
 
-it("answers a post, keeps the text through a lost connection and clears it once the answer shows", async () => {
+it("answers a post, and keeps the text through a lost connection, a like answer and the post's deletion", async () => {
   const environmentId = EnvironmentId.make("test-environment");
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -1107,28 +1135,34 @@ it("answers a post, keeps the text through a lost connection and clears it once 
       type: "channel.post-action",
       channelId: channel.id,
       postId: post.id,
-      action: { type: "reply", body: "Forty left?" },
+      action: { type: "reply", body: "Forty left?", requestId: "request-1" },
     },
   });
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("may have arrived");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("connection was lost");
 
   // The computer goes away: the post, its answers and the text stay.
   await render("away", 1);
   expect(field().value).toBe("Forty left?");
   expect(container.innerHTML).toContain('data-markdown="First answer"');
 
-  // A second try asks first, so one tap never sends it twice.
-  vi.mocked(runAtomCommand).mockClear();
-  await act(async () => button("Send answer").click());
-  expect(runAtomCommand).not.toHaveBeenCalled();
-
+  // The same words from another device are no proof that this send arrived.
   server.set(undefined, {
     posts: [{ ...post, replies: [reply, { ...reply, id: 2, body: "Forty left?" }] }],
     nextCursor: null,
   });
   await render("here", 2);
-  expect(field().value).toBe("");
-  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(field().value).toBe("Forty left?");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("not appear twice");
+
+  // Another device deletes the post: the text stays, to read and to copy.
+  server.set(undefined, { posts: [], nextCursor: null });
+  await render("here", 3);
+  expect(field().value).toBe("Forty left?");
+  expect(container.textContent).toContain("This post was deleted, so your answer can’t be sent.");
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+  expect(button("Send answer")).toBeUndefined();
+  await act(async () => button("Copy your answer").click());
+  expect(copyTextWithHaptic).toHaveBeenCalledWith("Forty left?");
   await act(async () => root.unmount());
 });
 
@@ -1196,11 +1230,53 @@ it("writes a new post that survives closing the page, and refuses to queue it wi
   await act(async () => button("Send post").click());
   expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
     environmentId,
-    input: { name: channel.name, title: "How much is left?", body: "For food" },
+    input: {
+      name: channel.name,
+      channelId: channel.id,
+      title: "How much is left?",
+      body: "For food",
+      requestId: "request-1",
+    },
   });
   expect(field("Title")).toBeNull();
   await act(async () => button("New post in").click());
   expect(field("Title").value).toBe("");
+
+  // A slow send ends after its page closed: the page opened since stays.
+  let finish = () => {};
+  vi.mocked(runAtomCommand).mockImplementation((async () => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return AsyncResult.success({});
+  }) as never);
+  await type("Title", "And rent?");
+  await act(async () => button("Send post").click());
+  await act(async () => button("Header back").click());
+  await act(async () => button("Answer").click());
+  await act(async () => finish());
+  expect(container.querySelector('[aria-label="Answer Post **title**"]')).not.toBeNull();
+
+  // The channel is deleted while a post is written in it.
+  await act(async () => button("Header back").click());
+  await act(async () => button("New post in").click());
+  await type("Title", "Too late");
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <FeedSheet
+          environments={[{ ...environment, channels: AsyncResult.success([]) }]}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  expect(field("Title").value).toBe("Too late");
+  expect(container.textContent).toContain("This channel was deleted");
+  await act(async () => button("Copy post").click());
+  expect(copyTextWithHaptic).toHaveBeenLastCalledWith("Too late");
+  await act(async () => button("Header back").click());
+  expect(field("Title")).toBeNull();
   await act(async () => root.unmount());
 });
 
@@ -1216,6 +1292,7 @@ it("runs what an open menu showed, or nothing when the post no longer offers it"
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
+            gone={false}
             page={null}
             onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: post.id }}

@@ -63,9 +63,11 @@ export function FeedSheet(props: {
   if (live && (live.channel !== kept?.channel || live.environment !== kept.environment))
     setKept(live);
   const away = environment === undefined || !AsyncResult.isSuccess(environment.channels);
+  // One deleted while something is written in it stays too, so the text can be copied.
+  const gone = !live && !away && page !== null;
   const shown =
     live ??
-    (away &&
+    ((away || gone) &&
     kept?.channel.id === selection?.channelId &&
     kept?.environment.environmentId === selection?.environmentId
       ? kept
@@ -159,6 +161,7 @@ export function FeedSheet(props: {
           environmentId={shown.environment.environmentId}
           canManage={shown.environment.canManage}
           connected={environment !== undefined}
+          gone={gone}
           page={page}
           onPage={setPage}
           onThread={(thread) => leave(() => props.onClose(thread))}

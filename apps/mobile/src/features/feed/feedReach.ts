@@ -26,6 +26,8 @@ export function feedReach(input: {
   /** The owner's name in feeds, or empty. */
   readonly feedName: string;
   readonly text: string;
+  /** Whether the server wakes a thread for the user's answer under a post that thread wrote. */
+  readonly answersWakeListener: boolean;
   /** The post it answers; absent for a new post. */
   readonly answerTo?: ChannelPost | undefined;
 }): FeedReach {
@@ -60,7 +62,10 @@ export function feedReach(input: {
       answer: answerTo !== undefined,
       addressed: addressesFeedName(input.text, feedName),
       followsUp: !own ? null : answersAddressed ? "addressed" : "any",
-      answersListener: answerTo?.author.kind === "agent" && answerTo.author.id === threadId,
+      answersListener:
+        input.answersWakeListener &&
+        answerTo?.author.kind === "agent" &&
+        answerTo.author.id === threadId,
     });
     if (hears) return { kind: "wakes", threadId };
     if (otherwise.kind === "automation") return otherwise;
@@ -88,3 +93,23 @@ export function feedReachText(reach: FeedReach, thread: string | undefined): str
       return `This starts the automation ${reach.title}.`;
   }
 }
+
+/**
+ * Added when the listening thread is paused: any message of the user's ends that, so it then gets
+ * what others left for it, also from a message that does not reach it itself.
+ */
+export const feedReleaseText = (thread: string | undefined) =>
+  `It also ends the pause of ${thread ?? "the listening thread"}, which then gets the messages that waited for it.`;
+
+/** The thread that listens in the channel, or null. */
+export const feedListenerThread = (
+  channelId: Channel["id"],
+  tasks: ReadonlyArray<ScheduledTaskSummary>,
+): ThreadId | null =>
+  tasks.find(
+    ({ schedule, threadId }) =>
+      threadId !== null &&
+      schedule?.type === "event" &&
+      schedule.channelId === channelId &&
+      schedule.listen !== undefined,
+  )?.threadId ?? null;

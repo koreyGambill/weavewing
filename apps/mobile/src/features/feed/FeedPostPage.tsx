@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import {
   MAX_CHANNEL_REPLIES,
@@ -7,7 +6,7 @@ import {
   type ChannelReply,
   type EnvironmentId,
 } from "@weave/contracts";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { AccessibilityInfo, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,21 +17,17 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useLargeText } from "../../components/ui/useLargeText";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { cn } from "../../lib/cn";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedDispatch } from "../../state/feed";
-import { setComposerDraftText, useComposerDraft } from "../../state/use-composer-drafts";
 import { FeedAuthorName } from "./FeedAuthorName";
 import { FeedPostBody } from "./FeedPostBody";
 import { FeedWoke } from "./FeedWoke";
 import { FeedReachLine } from "./FeedReachLine";
 import { FeedSendingNotice, sendUnlessUnsure } from "./FeedSendingNotice";
 import { feedAnswerTime } from "./feedLabels";
-import {
-  feedAnswerDraftKey,
-  feedSendingAtom,
-  sendFeedDrafts,
-  settleFeedSending,
-} from "./feedSending";
+import { feedAnswerDraftKey, sendFeedDrafts, typeFeedDraft, useFeedDraft } from "./feedSending";
+import { useFeedWriting } from "./useFeedWriting";
 
 const MAX_ANSWER_LENGTH = 4_000;
 const NO_REPLIES: readonly ChannelReply[] = [];
@@ -44,6 +39,7 @@ export function FeedPostPage({
   environmentId,
   canManage,
   connected,
+  gone,
   now,
   onSent,
   children,
@@ -53,6 +49,8 @@ export function FeedPostPage({
   readonly environmentId: EnvironmentId;
   readonly canManage: boolean;
   readonly connected: boolean;
+  /** The post or its channel was deleted; what is shown is how it was last seen. */
+  readonly gone: boolean;
   readonly now: number;
   readonly onSent: () => void;
   /** The post itself, as the channel shows it. */
@@ -66,27 +64,22 @@ export function FeedPostPage({
   const scroll = useRef<ScrollViewInstance>(null);
   const followsEnd = useRef(false);
   const draftKey = feedAnswerDraftKey(environmentId, channel.id, post.id);
-  const text = useComposerDraft(draftKey).text;
-  const sending = useAtomValue(feedSendingAtom(draftKey));
-  const lastId = replies.at(-1)?.id ?? 0;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an answer whose connection was lost may show up among the server's answers later; its stored draft is cleared then
-  useEffect(() => {
-    if (sending?.status !== "unknown") return;
-    const body = sending.texts[0]?.trim();
-    const arrived = replies.some(
-      (reply) => reply.id > sending.after && reply.author.kind === "user" && reply.body === body,
-    );
-    if (arrived) settleFeedSending([draftKey], sending.texts);
-  }, [draftKey, replies, sending]);
+  const knowsRepeats = useFeedWriting(environmentId);
+  const {
+    texts: [text = ""],
+    sending,
+  } = useFeedDraft([draftKey], { connected, knowsRepeats });
   const full = replies.length >= MAX_CHANNEL_REPLIES;
-  const canAnswer = canManage && !full && channel.kind === "feed";
+  const canAnswer = canManage && !full && !gone && channel.kind === "feed";
+  // What was typed must not vanish with the post, so its field stays, to read and copy it.
+  const stranded = (gone || full) && text !== "";
   const send = () => {
     followsEnd.current = true;
     void sendFeedDrafts({
       draftKeys: [draftKey],
       connected,
-      after: lastId,
-      send: ([body = ""]) =>
+      knowsRepeats,
+      send: ([body = ""], requestId) =>
         runAtomCommand(
           appAtomRegistry,
           feedDispatch,
@@ -96,7 +89,7 @@ export function FeedPostPage({
               type: "channel.post-action",
               channelId: channel.id,
               postId: post.id,
-              action: { type: "reply", body: body.trim() },
+              action: { type: "reply", body: body.trim(), requestId },
             },
           },
           { reportFailure: false },
@@ -113,7 +106,15 @@ export function FeedPostPage({
   const reach = canAnswer ? (
     <FeedReachLine environmentId={environmentId} channel={channel} text={text} answerTo={post} />
   ) : null;
-  const notice = <FeedSendingNotice sending={sending} connected={connected} noun="answer" />;
+  const notice = stranded ? (
+    <Text className="text-sm text-foreground" accessibilityLiveRegion="polite">
+      {gone
+        ? "This post was deleted, so your answer can’t be sent. You can copy it."
+        : "This post has all the answers it can hold, so yours can’t be sent. You can copy it."}
+    </Text>
+  ) : (
+    <FeedSendingNotice sending={sending} noun="answer" />
+  );
   return (
     <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1 bg-sheet">
       <ScrollView
@@ -146,15 +147,15 @@ export function FeedPostPage({
             </View>
           ))
         )}
-        {full ? (
+        {(gone || full) && !stranded ? (
           <Text className="px-1 text-foreground-secondary">
-            This post has all the answers it can hold.
+            {gone ? "This post was deleted." : "This post has all the answers it can hold."}
           </Text>
         ) : null}
         {largeText ? reach : null}
         {largeText ? notice : null}
       </ScrollView>
-      {canAnswer ? (
+      {canAnswer || stranded ? (
         <View
           className="gap-2 border-t border-border bg-sheet px-4 pt-3"
           style={{ paddingBottom: typing ? 12 : Math.max(insets.bottom, 12) }}
@@ -168,20 +169,31 @@ export function FeedPostPage({
               accessibilityLabel={`Answer ${post.title}`}
               placeholder="Answer"
               value={text}
-              onChangeText={(value) => setComposerDraftText(draftKey, value)}
+              onChangeText={(value) => typeFeedDraft([draftKey], draftKey, value)}
               onFocus={() => {
                 // The last answer is what the next one follows, so the keyboard does not cover it.
                 followsEnd.current = replies.length > 0;
               }}
               className={cn("max-h-36 flex-1", largeText ? "min-h-24" : "min-h-12")}
             />
-            <IconButton
-              variant="primary"
-              icon="arrow.up"
-              accessibilityLabel={sending?.status === "sending" ? "Sending answer" : "Send answer"}
-              disabled={text.trim() === "" || sending?.status === "sending"}
-              onPress={() => sendUnlessUnsure(sending, "answer", send)}
-            />
+            {stranded ? (
+              <IconButton
+                variant="primary"
+                icon="doc.on.doc"
+                accessibilityLabel="Copy your answer"
+                onPress={() => copyTextWithHaptic(text)}
+              />
+            ) : (
+              <IconButton
+                variant="primary"
+                icon="arrow.up"
+                accessibilityLabel={
+                  sending?.status === "sending" ? "Sending answer" : "Send answer"
+                }
+                disabled={text.trim() === "" || sending?.status === "sending"}
+                onPress={() => sendUnlessUnsure(sending, "answer", send)}
+              />
+            )}
           </View>
         </View>
       ) : null}

@@ -7,7 +7,7 @@ import {
 } from "@weave/contracts";
 import { Schema } from "effect";
 import { expect, it } from "vite-plus/test";
-import { feedReach, feedReachText } from "./feedReach";
+import { feedListenerThread, feedReach, feedReachText, feedReleaseText } from "./feedReach";
 
 const id = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
 const otherId = Schema.decodeSync(Channel.fields.id)("ec48047b-493a-4c3b-8ea6-5c142c2ab54b");
@@ -47,7 +47,7 @@ const reach = (
   tasks: ScheduledTaskSummary[],
   text: string,
   answerTo?: ChannelPost,
-  { feedName = "alex", outside = undefined as string | undefined } = {},
+  { feedName = "alex", outside = undefined as string | undefined, answersWakeListener = true } = {},
 ) =>
   feedReach({
     channel: { id, ...(outside === undefined ? {} : { listenerOutsideThreadId: outside }) },
@@ -55,6 +55,7 @@ const reach = (
     feedName,
     text,
     answerTo,
+    answersWakeListener,
   });
 
 it("says that nobody is woken when no thread listens to this channel", () => {
@@ -98,6 +99,21 @@ it("wakes the listening thread from an answer under its own post, without a name
       "outside",
     );
   }
+});
+
+it("promises no wake for such an answer on a server without that rule", () => {
+  const report = post({ author: { kind: "agent", id: "budget" } });
+  const older = { answersWakeListener: false };
+  expect(reach([task("every")], "And now?", report, older).kind).toBe("needs-name");
+  expect(reach([task("every")], "And now, @alex?", report, older).kind).toBe("wakes");
+});
+
+it("names the listening thread whose pause any message ends", () => {
+  expect(feedListenerThread(id, [task(undefined), task("addressed")])).toBe(threadId);
+  expect(feedListenerThread(otherId, [task("every")])).toBeNull();
+  expect(feedReleaseText("Plan the budget")).toBe(
+    "It also ends the pause of Plan the budget, which then gets the messages that waited for it.",
+  );
 });
 
 it("wakes from an answer under a post from outside only where the owner allows it", () => {

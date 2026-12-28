@@ -3,67 +3,158 @@ import { ChannelError } from "@weave/contracts";
 import { Cause } from "effect";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const drafts = vi.hoisted(() => new Map<string, string>());
-vi.mock("../../state/use-composer-drafts", () => ({
-  getComposerDraftSnapshot: (key: string) => ({ text: drafts.get(key) ?? "" }),
-  setComposerDraftText: (key: string, text: string) => drafts.set(key, text),
+type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
+const phone = vi.hoisted(() => ({
+  drafts: new Map<string, Draft>(),
+  /** What a restarted app would read. */
+  stored: "",
+  ids: 0,
 }));
-
-import { appAtomRegistry } from "../../state/atom-registry";
-import { feedSendingAtom, sendFeedDrafts, settleFeedSending } from "./feedSending";
-
-const key = "office:feed-answer:reports:1";
-const state = () => appAtomRegistry.get(feedSendingAtom(key));
-const send = (answer: () => Promise<unknown>, connected = true) =>
-  sendFeedDrafts({ draftKeys: [key], connected, after: 3, send: answer as never });
-const ok = async () => AsyncResult.success(undefined);
-const failed = (error: unknown) => async () => AsyncResult.failure(Cause.fail(error));
-
-beforeEach(() => {
-  drafts.clear();
-  drafts.set(key, "Forty left?");
-  appAtomRegistry.set(feedSendingAtom(key), null);
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => `request-${(phone.ids += 1)}` }));
+vi.mock("../../state/use-composer-drafts", () => {
+  const read = (key: string) => phone.drafts.get(key) ?? { text: "" };
+  return {
+    getComposerDraftSnapshot: read,
+    setComposerDraftText: (key: string, text: string) =>
+      phone.drafts.set(key, { ...read(key), text }),
+    setComposerDraftFeedRequest: (key: string, request: Draft["feedRequest"] | null) => {
+      const { feedRequest: _previous, ...draft } = read(key);
+      phone.drafts.set(key, request === null ? draft : { ...draft, feedRequest: request });
+    },
+    flushComposerDrafts: async () => {
+      phone.stored = JSON.stringify([...phone.drafts]);
+    },
+    useComposerDraft: vi.fn(),
+  };
 });
 
-it("sends once however often it is tapped, and keeps what was typed meanwhile", async () => {
+import { feedPostDeleted, feedSending, sendFeedDrafts, typeFeedDraft } from "./feedSending";
+
+let key = "";
+let test = 0;
+const text = () => phone.drafts.get(key)?.text;
+const type = (value: string) => typeFeedDraft([key], key, value);
+type Send = Parameters<typeof sendFeedDrafts>[0]["send"];
+const send = (answer: Send, { connected = true, knowsRepeats = true } = {}) =>
+  sendFeedDrafts({ draftKeys: [key], connected, knowsRepeats, send: answer });
+const ok: Send = async () => AsyncResult.success(undefined);
+const failed =
+  (error: unknown): Send =>
+  async () =>
+    AsyncResult.failure(Cause.fail(error));
+const lost = failed({ _tag: "RpcClientError" });
+/** What the page shows after a restart: only what is stored with the draft. */
+const state = (knowsRepeats = true) =>
+  feedSending({
+    attempt: null,
+    request: phone.drafts.get(key)?.feedRequest,
+    texts: [text() ?? ""],
+    connected: true,
+    knowsRepeats,
+  });
+
+beforeEach(() => {
+  key = `office:feed-answer:reports:${(test += 1)}`;
+  phone.drafts.clear();
+  phone.ids = 0;
+  type("Forty left?");
+});
+
+it("sends once however often it is tapped", async () => {
   let finish = () => {};
-  const answer = vi.fn(async () => {
+  const answer = vi.fn<Send>(async () => {
     await new Promise<void>((resolve) => (finish = resolve));
     return AsyncResult.success(undefined);
   });
   const first = send(answer);
   expect(await send(answer)).toBe(false);
-  expect(state()).toEqual({ status: "sending" });
-  drafts.set(key, "Forty left? And rent");
+  await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
   finish();
   expect(await first).toBe(true);
-  expect(answer).toHaveBeenCalledTimes(1);
-  expect(drafts.get(key)).toBe(" And rent");
+  expect(text()).toBe("");
   expect(state()).toBeNull();
 });
 
-it("keeps the text and asks nobody without a connection", async () => {
-  const answer = vi.fn(ok);
-  expect(await send(answer, false)).toBe(false);
-  expect(answer).not.toHaveBeenCalled();
-  expect(drafts.get(key)).toBe("Forty left?");
-  expect(state()).toEqual({ status: "offline" });
-});
+it.each(["Forty left? And rent", "Forty left?!", "Nothing", ""])(
+  "leaves a text changed while it was sent alone: %j",
+  async (changed) => {
+    expect(
+      await send(async () => {
+        type(changed);
+        return AsyncResult.success(undefined);
+      }),
+    ).toBe(true);
+    expect(text()).toBe(changed);
+    expect(state()).toBeNull();
+  },
+);
 
-it("keeps a refused text and says why", async () => {
-  await send(failed(new ChannelError({ reason: "post-not-found" })));
-  expect(drafts.get(key)).toBe("Forty left?");
-  expect(state()).toEqual({
-    status: "refused",
-    message: "Not sent. This post was deleted or has expired.",
+it("stores the id before it sends, and repeats the same text under it", async () => {
+  const ids: string[] = [];
+  await send(async (texts, id) => {
+    ids.push(id);
+    expect(phone.stored).toContain(id);
+    return lost(texts, id);
   });
+  expect(text()).toBe("Forty left?");
+  expect(state()).toEqual({ status: "unknown", safe: true });
+
+  await send(async (texts, id) => {
+    ids.push(id);
+    return ok(texts, id);
+  });
+  expect(ids).toEqual(["request-1", "request-1"]);
+  expect(state()).toBeNull();
 });
 
-it("does not claim to know whether a text arrived when the connection ended", async () => {
-  await send(failed({ _tag: "RpcClientError", message: "SocketCloseError" }));
-  expect(drafts.get(key)).toBe("Forty left?");
-  expect(state()).toEqual({ status: "unknown", texts: ["Forty left?"], after: 3 });
-  settleFeedSending([key], ["Forty left?"]);
-  expect(drafts.get(key)).toBe("");
+it("warns about an earlier try once the text is another one, or the server knows no repeats", async () => {
+  await send(lost);
+  expect(state(false)).toEqual({ status: "unknown", safe: false });
+  type("Fifty left?");
+  expect(state()).toEqual({ status: "unknown", safe: false });
+  const answer = vi.fn(ok);
+  await send(answer);
+  expect(answer).toHaveBeenCalledWith(["Fifty left?"], "request-2");
+});
+
+it("keeps the warning when the next try never leaves or an older server refuses it", async () => {
+  await send(lost);
+  await send(ok, { connected: false });
+  await send(failed({ _tag: "EnvironmentRpcUnavailableError" }));
+  expect(state()).toEqual({ status: "unknown", safe: true });
+  const refused = failed(new ChannelError({ reason: "rate-limited" }));
+  await send(refused, { knowsRepeats: false });
+  expect(state()).not.toBeNull();
+  // A server that knows repeats would have recognized one, so its refusal settles the question.
+  await send(refused);
   expect(state()).toBeNull();
+  expect(text()).toBe("Forty left?");
+});
+
+it("forgets a lost send once its text was emptied by hand", async () => {
+  await send(lost);
+  type("");
+  expect(state()).toBeNull();
+});
+
+it("asks nobody without a connection, and says so only while there is none", async () => {
+  const answer = vi.fn(ok);
+  expect(await send(answer, { connected: false })).toBe(false);
+  expect(answer).not.toHaveBeenCalled();
+  const offline = (connected: boolean) =>
+    feedSending({
+      attempt: { status: "offline" },
+      request: undefined,
+      texts: ["Forty left?"],
+      connected,
+      knowsRepeats: true,
+    });
+  expect(offline(false)).toEqual({ status: "offline" });
+  expect(offline(true)).toBeNull();
+});
+
+it("tells a repeat whose post was deleted since from other refusals", () => {
+  const result = (error: unknown) => AsyncResult.failure(Cause.fail(error)) as never;
+  expect(feedPostDeleted(result(new ChannelError({ reason: "post-not-found" })))).toBe(true);
+  expect(feedPostDeleted(result(new ChannelError({ reason: "channel-not-found" })))).toBe(false);
 });

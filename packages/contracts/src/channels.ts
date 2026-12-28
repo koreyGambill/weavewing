@@ -305,6 +305,18 @@ export const ChannelPostInput = Schema.Struct({
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
 
+/** Names one send, so a repeat of it after a lost connection is not stored a second time. */
+export const ChannelRequestId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID());
+
+/** What a signed-in client posts. Servers from before `feedWriting` know only the name. */
+export const ChannelPublishInput = Schema.Struct({
+  ...ChannelPostInput.fields,
+  /** Posts to this channel and no other, even if a new one has its name. */
+  channelId: Schema.optionalKey(ChannelId),
+  requestId: Schema.optionalKey(ChannelRequestId),
+});
+export type ChannelPublishInput = typeof ChannelPublishInput.Type;
+
 export const ChannelPostsInput = Schema.Struct({
   channelId: ChannelId,
   before: Schema.optionalKey(ChannelPostId),
@@ -359,7 +371,11 @@ export const ChannelDispatchInput = Schema.Union([
         ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
-      Schema.Struct({ type: Schema.Literal("reply"), body: ChannelReplyBody }),
+      Schema.Struct({
+        type: Schema.Literal("reply"),
+        body: ChannelReplyBody,
+        requestId: Schema.optionalKey(ChannelRequestId),
+      }),
     ]),
   }),
   Schema.Struct({
