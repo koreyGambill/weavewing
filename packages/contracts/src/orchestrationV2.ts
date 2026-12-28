@@ -170,6 +170,9 @@ export const ThreadTurnOrigin = Schema.Struct({
 /** The system event of a message from a program that no thread speaks for, through the agent API. */
 export const OUTSIDE_PROGRAM_EVENT = "agent API";
 
+/** The system event of a message moved from a computer that did not say who wrote it. */
+export const UNKNOWN_SENDER_EVENT = "sender unknown";
+
 export const TurnOrigin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   ThreadTurnOrigin,

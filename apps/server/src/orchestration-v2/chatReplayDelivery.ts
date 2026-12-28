@@ -47,7 +47,7 @@ const header = (priority: ChatReplayPriority) =>
 const frame = (priority: ChatReplayPriority) => `${OPEN}\n${header(priority)}\n${CLOSE}`;
 
 /** The block a turn carries for a selection, or "" when it kept nothing. */
-function renderChatReplay(
+export function renderChatReplay(
   selection: Pick<ChatReplaySelection, "messages" | "gap">,
   priority: ChatReplayPriority,
 ): string {

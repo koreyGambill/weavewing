@@ -7,6 +7,8 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { withAgentFileNames } from "@weave/shared/composerContextReferences";
+import { blockQuote, fittingEnd } from "@weave/provider-core/server/quotedText";
+import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -199,7 +201,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       const { thread } = read;
       const history = read.items.flatMap((item) => {
         if (item.type === "user_message" && !item.workflowScript && item.text.trim()) {
-          return [{ label: "User", text: withAgentFileNames(item).trim() }];
+          return [{ label: senderLabel(item) ?? "User", text: withAgentFileNames(item).trim() }];
         }
         if (
           item.type === "assistant_message" &&
@@ -218,11 +220,12 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       let remaining = HANDOFF_SUMMARY_INPUT_LIMIT;
       let truncated = read.hasEarlier;
       for (const { label, text } of history.toReversed()) {
-        const entry = `${label}: ${text}`;
+        const entry = `${label}:\n${blockQuote(text)}`;
         if (entry.length + 2 > remaining) {
           truncated = true;
           if (excerpt.length === 0) {
-            excerpt.push(`${label}: …${text.slice(-(remaining - label.length - 4))}`);
+            const quoteEnd = (end: string) => `${label}:\n${blockQuote(`…${end}`)}`;
+            excerpt.push(quoteEnd(fittingEnd(text, remaining - 2, quoteEnd)));
           }
           break;
         }

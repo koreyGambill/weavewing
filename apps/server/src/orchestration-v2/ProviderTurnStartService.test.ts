@@ -58,6 +58,7 @@ const fingerprintOf = (text: string) => (text === "" ? "" : `entries of ${text}`
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -5174,6 +5175,76 @@ effectIt.effect.each([
       );
     else expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
   }),
+);
+
+const movedOver = (access: "auto" | "full-access") => ({
+  continuedFrom: {
+    environmentId: EnvironmentId.make("environment:source"),
+    threadId: ThreadId.make("source"),
+    title: "Source",
+    environmentLabel: "Source",
+  },
+  linkOrigin: { sessionId: "source-session", label: "Source", access },
+});
+
+effectIt.effect.each([
+  { case: "on its first turn", access: "auto", said: false, compacted: undefined, says: true },
+  { case: "never again", access: "auto", said: true, compacted: undefined, says: false },
+  {
+    case: "again after a compaction",
+    access: "auto",
+    said: true,
+    compacted: "2026-12-01T11:30:00Z",
+    says: true,
+  },
+  {
+    case: "not over full access",
+    access: "full-access",
+    said: false,
+    compacted: undefined,
+    says: false,
+  },
+] as const)(
+  "tells an agent that nothing in a moved thread is confirmed: $case",
+  ({ access, said, compacted, says }) =>
+    Effect.gen(function* () {
+      // Claude carries channel guidance itself, so this must not depend on that delivery.
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        recordDriver: "claudeAgent",
+        threadRecord: "",
+      });
+      const initial = harness.projection();
+      const [providerThread] = initial.providerThreads;
+      const moved = {
+        ...initial,
+        thread: { ...initial.thread, ...movedOver(access) },
+        // The conversation the harness resumes, so this turn goes on in the same one.
+        providerThreads: [
+          {
+            ...providerThread!,
+            nativeThreadRef: {
+              driver: providerThread!.driver,
+              nativeId: "side-chat-native",
+              strength: "strong" as const,
+            },
+          },
+        ],
+      };
+      harness.setProjection(
+        said
+          ? upkeepProjection(
+              moved,
+              [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }],
+              2,
+              compacted,
+            )
+          : moved,
+      );
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(prompt.includes(unconfirmedThreadNote(movedOver("auto")))).toBe(says);
+    }),
 );
 
 effectIt.effect.each(["delegated", "no-mcp"] as const)(

@@ -1,8 +1,5 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import {
-  REVIEW_ANSWER_EVENT,
-  UNKNOWN_SENDER_EVENT,
-} from "@weave/provider-core/server/turnOriginText";
+import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
 import type { ProjectThreadAwarenessV2Input } from "@weave/shared/agentAwareness";
@@ -11,6 +8,7 @@ import {
   applyOrchestrationV2ThreadVisit,
   mergeProviderTurnTokenUsage,
   ScheduledTaskId,
+  UNKNOWN_SENDER_EVENT,
 } from "@weave/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";

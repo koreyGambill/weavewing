@@ -12,6 +12,7 @@ import {
   type Group,
   type GroupMembership,
   isProviderAvailable,
+  linkOriginIsFenced,
   OrchestratorMcpFailure,
   ProviderDriverKind,
   type OrchestrationV2AppThread,
@@ -23,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type TurnOrigin,
   ProjectId,
+  UNKNOWN_SENDER_EVENT,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderSessionId,
@@ -133,8 +135,9 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { messageSender, UNKNOWN_SENDER_EVENT } from "@weave/provider-core/server/turnOriginText";
+import { messageSender, renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { peerText } from "./peerText.ts";
+import { withoutUsersChoice, withUnconfirmedUser } from "./unconfirmedRecords.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
@@ -320,14 +323,27 @@ export class ThreadHandoff extends Context.Service<
 /**
  * The conversation as messages another machine can import. A rewind's summary travels in place of
  * the turns it removed; a fork reads its parent's from the item. User-role messages name their
- * sender, except inline, which only destinations that know no senders read.
+ * sender. For a destination that would take each of them for the user's, the text says it too.
  */
 function historyMessages(
   projection: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "contextHandoffs">,
   here: EnvironmentId,
-  inline: boolean,
+  destination: {
+    readonly environmentId: EnvironmentId;
+    readonly inline: boolean;
+    readonly keepsSenders: boolean;
+  },
 ): HandoffMessages {
-  const from = (origin: TurnOrigin) => (inline ? {} : { origin: ownOrigin(origin, here) });
+  const sent = (text: string, sender: TurnOrigin) => {
+    // The destination may know a thread of its own again. No other computer is named to it.
+    const origin = ownOrigin(sender, (computer) =>
+      computer === destination.environmentId ? computer : here,
+    );
+    return {
+      text: destination.keepsSenders ? text : renderTurnOriginText(origin, text, null, null),
+      ...(destination.inline ? {} : { origin }),
+    };
+  };
   const summaries = new Map(
     projection.contextHandoffs.flatMap((handoff) =>
       handoff.strategy === "checkpoint_summary"
@@ -341,9 +357,10 @@ function historyMessages(
       return [
         {
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
-          text: item.text,
+          ...(item.type === "user_message"
+            ? sent(item.text, sentOrigin(item, here))
+            : { text: item.text }),
           createdAt,
-          ...(item.type === "user_message" ? from(sentOrigin(item, here)) : {}),
         },
       ];
     }
@@ -358,9 +375,8 @@ function historyMessages(
       : [
           {
             role: "user" as const,
-            text: summary,
+            ...sent(summary, { kind: "system", event: "summary of earlier turns" }),
             createdAt,
-            ...from({ kind: "system", event: "summary of earlier turns" }),
           },
         ];
   });
@@ -392,11 +408,14 @@ function sentOrigin(
 }
 
 /**
- * A sender as a machine may name it to another, applied when sending and again when receiving. It
- * can speak only for its own threads, so every thread counts as one of `source`'s, and references
- * to messages and parents are left out. What was altered to look like something else is unknown.
+ * A sender as a machine may name it to another, applied when sending and again when receiving.
+ * `computerOf` decides which computer a thread it names counts as being on. References to messages
+ * and parents are left out. What was altered to look like something else is unknown.
  */
-function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnOrigin {
+function ownOrigin(
+  origin: TurnOrigin | undefined,
+  computerOf: (claimed: EnvironmentId, threadId: ThreadId) => EnvironmentId,
+): TurnOrigin {
   switch (origin?.kind) {
     case undefined:
       return UNKNOWN_SENDER;
@@ -407,7 +426,11 @@ function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnO
       const { threadId } = origin;
       if (threadId.length > THREAD_ID_MAX_LENGTH || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(threadId))
         return UNKNOWN_SENDER;
-      const sender = { title: peerText(origin.title), threadId, environmentId: source };
+      const sender = {
+        title: peerText(origin.title),
+        threadId,
+        environmentId: computerOf(origin.environmentId, threadId),
+      };
       return origin.kind === "thread"
         ? { kind: "thread", event: "message", ...sender }
         : { kind: "subagent", event: origin.event, ...sender };
@@ -427,6 +450,23 @@ function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnO
         : UNKNOWN_SENDER;
   }
 }
+
+/**
+ * Whether what a link brings may name the user as its author. A full-access link's agents already
+ * run as the user here; no other computer may say what the user wrote, answered or decided.
+ */
+const mayNameUser = (
+  origin: OrchestrationV2LinkOrigin,
+  source: EnvironmentId,
+  paired: EnvironmentId | undefined,
+) => paired === source && !linkOriginIsFenced(origin);
+
+/**
+ * Whether a sender says more than which agent wrote the message. Weavewing speaks for schedules and
+ * wakes too, and a stop of the user's named as one would not make an agent ask first.
+ */
+const claimsTrust = (origin: TurnOrigin | undefined) =>
+  origin?.kind !== "thread" && origin?.kind !== "subagent";
 
 /** What decides a carried session's outcome, so a retry with the same session replays it. */
 function nativeSessionIdentity(session: ThreadHandoffNativeSession) {
@@ -496,7 +536,9 @@ function withoutMessageRefs(
 /** Records as the destination checked them, with the sha256 of the JSON they arrived as. */
 interface IncomingRecords {
   readonly source: { readonly environmentId: EnvironmentId; readonly label: string };
+  /** Without the user's name on anything, unless `namesUser`. */
   readonly records: ThreadHandoffRecords;
+  readonly namesUser: boolean;
   readonly sha256: string;
 }
 
@@ -2376,6 +2418,11 @@ const make = Effect.gen(function* () {
                   : input.contextCarry;
           // A destination without handoff blobs takes the conversation inline, under smaller caps.
           const inline = resolved.capabilities.threadHandoffWorkspace !== true;
+          const historyFor = {
+            environmentId: input.destination,
+            inline,
+            keepsSenders: resolved.capabilities.threadHandoffSenders === true,
+          };
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
           // The destination would start the thread without the mark, and so with writing tools.
           if (projection.thread.looksOnly !== undefined) {
@@ -2454,7 +2501,7 @@ const make = Effect.gen(function* () {
           if (stoppable || workspacePlan !== null) {
             // Confirm the destination would take it first, so a refused handoff stops nothing.
             const { history } = yield* describeHistory(
-              historyMessages(projection, here, inline),
+              historyMessages(projection, here, historyFor),
               inline,
             );
             projectId = yield* destinationProject(
@@ -2575,7 +2622,7 @@ const make = Effect.gen(function* () {
             return yield* refused(BUSY_MESSAGE);
           }
 
-          const messages = historyMessages(projection, here, inline);
+          const messages = historyMessages(projection, here, historyFor);
           const { json, history } = yield* describeHistory(messages, inline).pipe(
             Effect.mapError((error) => (stopped ? afterStop(error) : error)),
           );
@@ -2971,6 +3018,7 @@ const make = Effect.gen(function* () {
     origin: OrchestrationV2LinkOrigin,
     sourceEnvironmentId: EnvironmentId,
     threadId: ThreadId,
+    pairedEnvironment: EnvironmentId | undefined,
     externalSender: EnvironmentId | undefined,
   ) {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
@@ -3049,13 +3097,13 @@ const make = Effect.gen(function* () {
         `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
       );
     }
+    const label = origin.label.trim() || sourceEnvironmentId;
+    const namesUser = mayNameUser(origin, sourceEnvironmentId, pairedEnvironment);
     return {
-      records,
+      records: namesUser ? records : withUnconfirmedUser(records, label),
+      namesUser,
       sha256,
-      source: {
-        environmentId: sourceEnvironmentId,
-        label: origin.label.trim() || sourceEnvironmentId,
-      },
+      source: { environmentId: sourceEnvironmentId, label },
     } satisfies IncomingRecords;
   });
 
@@ -3197,7 +3245,7 @@ const make = Effect.gen(function* () {
           return { missing };
         }
         const link = {
-          ...metadata,
+          ...(incoming.namesUser ? metadata : withoutUsersChoice(metadata)),
           id: entry.linkId,
           revision: entry.revision,
           source: rebound,
@@ -4284,6 +4332,29 @@ const make = Effect.gen(function* () {
   }) {
     const { conversation, threadId, selection, origin } = input;
     const now = yield* DateTime.now;
+    // The source names itself; only the environment it paired as may say who wrote what.
+    const namesSenders = input.pairedEnvironment === input.source.environmentId;
+    // Only such a link may also say that one of the threads here wrote something.
+    const speaksForUser = mayNameUser(origin, input.source.environmentId, input.pairedEnvironment);
+    const here = yield* environment.getEnvironmentId;
+    const threadsHere = new Set(
+      yield* Effect.filter(
+        new Set(
+          input.messages.flatMap(({ origin: sender }) =>
+            speaksForUser &&
+            (sender?.kind === "thread" || sender?.kind === "subagent") &&
+            sender.environmentId === here
+              ? [sender.threadId]
+              : [],
+          ),
+        ),
+        (id) =>
+          threads.getThreadShell(id).pipe(
+            Effect.mapError(unavailable),
+            Effect.map((shell) => shell !== null),
+          ),
+      ),
+    );
     const thread: OrchestrationV2AppThread = {
       id: threadId,
       projectId: conversation.projectId,
@@ -4337,12 +4408,13 @@ const make = Effect.gen(function* () {
               index,
               message: {
                 ...message,
-                // The source names itself; only the environment it paired as may say who wrote what.
                 origin: ownOrigin(
-                  input.pairedEnvironment === input.source.environmentId
+                  namesSenders && (speaksForUser || !claimsTrust(message.origin))
                     ? message.origin
                     : undefined,
-                  input.source.environmentId,
+                  // A thread that moved away and back can hold messages of threads here.
+                  (claimed, sender) =>
+                    claimed === here && threadsHere.has(sender) ? here : input.source.environmentId,
                 ),
               },
             }),
@@ -4925,6 +4997,7 @@ const make = Effect.gen(function* () {
             origin,
             source.environmentId,
             threadId,
+            pairedEnvironment,
             externalSender,
           );
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
