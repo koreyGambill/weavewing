@@ -108,8 +108,18 @@ vi.mock("react-native", () => ({
     </div>
   ),
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
-    <button onClick={onPress}>{children}</button>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button aria-label={accessibilityLabel} onClick={onPress}>
+      {children}
+    </button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
   TextInput: () => <input />,
@@ -162,13 +172,24 @@ vi.mock("@legendapp/list/react-native", () => ({
   ),
 }));
 vi.mock("../../components/ui/Sheet", () => ({
-  Sheet: ({ children, onBack }: { children?: ReactNode; onBack?: () => void }) => (
+  Sheet: ({
+    children,
+    onBack,
+    action,
+  }: {
+    children?: ReactNode;
+    onBack?: () => void;
+    action?: { accessibilityLabel: string; onPress: () => void };
+  }) => (
     <>
+      {action ? <button onClick={action.onPress}>{action.accessibilityLabel}</button> : null}
       {onBack ? <button onClick={onBack}>Header back</button> : null}
       <section data-sheet>{children}</section>
     </>
   ),
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/useLargeText", () => ({ useLargeText: () => false }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -385,7 +406,7 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
     expect(target).toBeDefined();
     await act(async () => target?.click());
   };
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   expect(container.textContent).not.toContain("Header back");
   await click(channel.name);
   expect(page()?.textContent).not.toContain("Back");
@@ -398,7 +419,7 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
   await click("Header back");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Header back");
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   await act(async () => root.unmount());
 });
 
@@ -722,6 +743,50 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   expect(element.textContent).not.toContain("Retry loading posts");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("reads a channel as one sentence and asks for the computer of a new one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string, over: Partial<typeof channel>) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([{ ...channel, ...over }]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (environments: ReturnType<typeof host>[]) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={environments}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const labels = () =>
+    [...container.querySelectorAll("[data-scroll] button")].map((item) =>
+      item.getAttribute("aria-label"),
+    );
+  const press = (name: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === name)?.click(),
+    );
+  const office = host("Office", { name: "Budget", unacknowledgedCount: 2 });
+  const garden = host("Garden", { name: "Sensors", unacknowledgedCount: 0 });
+  await show([office, garden]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge", "Sensors on Garden"]);
+  await press("New channel");
+  expect(labels()).toContain("Office");
+  expect(labels()).toContain("Garden");
+  await press("Garden");
+  expect(container.querySelector("[data-avoids-keyboard]")).not.toBeNull();
+  await act(async () => root.unmount());
 });
 
 it("names an unreachable computer instead of asking to connect one", () => {

@@ -1,15 +1,6 @@
-import type { Channel, ChannelPost } from "@weave/contracts";
+import type { ChannelPost } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
-
-export function feedChannelCount(channel: Channel) {
-  if (channel.kind === "alerts" || channel.settings.mustAcknowledge) {
-    return channel.unacknowledgedCount > 0 ? `${channel.unacknowledgedCount} to acknowledge` : null;
-  }
-  return channel.settings.unreadDot !== "muted" && channel.unreadCount > 0
-    ? `${channel.unreadCount} unread`
-    : null;
-}
 
 export function feedBellLabel(
   { urgent, important, unread, legacyUnread }: FeedAttention,

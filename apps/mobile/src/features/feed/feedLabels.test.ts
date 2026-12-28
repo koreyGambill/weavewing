@@ -1,45 +1,6 @@
-import { Channel, EnvironmentId } from "@weave/contracts";
-import { Schema } from "effect";
+import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import {
-  feedBellLabel,
-  feedChannelCount,
-  feedPostRepeatLabel,
-  feedPostSender,
-  offlineFeedText,
-} from "./feedLabels";
-
-const channel = Schema.decodeSync(Channel)({
-  id: "ebfe481b-1075-488b-a572-4b88a8a15c22",
-  slug: "reports",
-  name: "Reports",
-  kind: "feed",
-  settings: {
-    unreadDot: "muted",
-    notify: "never",
-    historyDays: 30,
-    raiseBell: false,
-    mustAcknowledge: false,
-  },
-  unreadHasIssues: false,
-  unreadCount: 1,
-  unacknowledgedCount: 2,
-  latestPostAt: null,
-});
-
-it("shows acknowledgment counts for Alerts and must-acknowledge channels even when muted", () => {
-  expect(feedChannelCount({ ...channel, kind: "alerts" })).toBe("2 to acknowledge");
-  const mustAck = { ...channel, settings: { ...channel.settings, mustAcknowledge: true } };
-  expect(feedChannelCount(mustAck)).toBe("2 to acknowledge");
-  expect(feedChannelCount({ ...mustAck, unacknowledgedCount: 0 })).toBeNull();
-});
-
-it("shows only unread counts for unmuted ordinary channels", () => {
-  expect(feedChannelCount(channel)).toBeNull();
-  expect(
-    feedChannelCount({ ...channel, settings: { ...channel.settings, unreadDot: "list-only" } }),
-  ).toBe("1 unread");
-});
+import { feedBellLabel, feedPostRepeatLabel, feedPostSender, offlineFeedText } from "./feedLabels";
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
   expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false)).toBe(
