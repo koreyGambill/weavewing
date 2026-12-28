@@ -732,9 +732,10 @@ it.effect("drops a summary whose message was edited while it was generated", () 
         if (threads === undefined) return yield* Effect.die("thread service not captured");
         const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
         const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
+        // The report is an agent's, so only an agent may correct it.
         yield* threads.dispatch({
           type: "queued-run.edit",
-          byUser: true,
+          byUser: false,
           commandId: CommandId.make("command:race:edit"),
           threadId,
           runId: run.id,
