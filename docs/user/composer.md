@@ -313,7 +313,8 @@ The checkmark saves the queued message in place; **Cancel** next to it leaves it
 you had typed in the composer before starting the edit is restored afterwards. Reloading the page
 keeps the edit open. If the queued message starts or is removed while you are editing, the edit
 ends: changed content moves into the composer when it is empty, and into the [stash](#prompt-stash)
-otherwise, so your other draft stays as it is. A notice says which. Answers that already went out
+otherwise, so your other draft stays as it is. This waits until you pause typing, and Enter sends
+nothing until then. A notice says where your changes are. Answers that already went out
 with the message are left out. On mobile the edit is discarded when the composer is not empty.
 
 ## Send later

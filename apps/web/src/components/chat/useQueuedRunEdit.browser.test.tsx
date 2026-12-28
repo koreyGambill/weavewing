@@ -44,6 +44,8 @@ interface RunStatus {
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
   readonly mergedIntoRunId?: RunId;
+  /** The agent confirmed the prompt of this run's attempt. */
+  readonly confirmed?: true;
   /** The run's message as the thread holds it, for tests that read it after the run left. */
   readonly message?: unknown;
 }
@@ -105,7 +107,13 @@ vi.mock("../../state/threads", async () => {
               ],
               providerTurns: runs.flatMap((run) =>
                 run.activeAttemptId
-                  ? [{ runAttemptId: run.activeAttemptId, status: "running" }]
+                  ? [
+                      {
+                        runAttemptId: run.activeAttemptId,
+                        status: "running",
+                        promptAcknowledged: run.confirmed,
+                      },
+                    ]
                   : [],
               ),
             },
@@ -515,7 +523,7 @@ describe("useQueuedRunEdit", () => {
     expect(toast).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         type: "info",
-        description: "Your unsaved edit is under Stashes, above the composer.",
+        description: "Your changes are under Stashes, above the message box.",
       }),
     );
   });
@@ -528,9 +536,32 @@ describe("useQueuedRunEdit", () => {
       left: { status: "cancelled", mergedIntoRunId: RunId.make("run-active") },
       runId: RUN,
     },
-    { how: "started its own turn", left: { status: "running" }, runId: RUN },
-    { how: "was removed", left: { status: "cancelled" }, runId: RUN, keepsAnswer: true },
-  ])("answers once when the message $how", async ({ left, runId, keepsAnswer = false }) => {
+    {
+      how: "started its own turn",
+      left: { status: "running", activeAttemptId: "attempt-1" },
+      runId: RUN,
+    },
+    {
+      how: "reached the agent",
+      left: { status: "running", activeAttemptId: "attempt-1", confirmed: true as const },
+      runId: RUN,
+      title: "Your message was sent before you saved your edit",
+    },
+    {
+      how: "was removed",
+      left: { status: "cancelled" },
+      runId: RUN,
+      keepsAnswer: true,
+      title: "Your message was removed before you saved your edit",
+    },
+  ])("answers once, and says how, when the message $how", async (expected) => {
+    const {
+      left,
+      runId,
+      keepsAnswer = false,
+      title = "Your message left the queue before you saved your edit",
+    } = expected;
+    using toast = vi.spyOn(toastManager, "add");
     using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
     writePromptStashStorageForTest("");
     const { hook } = setup();
@@ -564,6 +595,7 @@ describe("useQueuedRunEdit", () => {
     const [entry] = usePromptStashStore.getState().entries;
     expect(entry?.prompt).toBe(keepsAnswer ? `${text} please` : "Go with now please");
     expect(entry?.records ?? []).toEqual(keepsAnswer ? [answer] : []);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title }));
   });
 
   // Each case needs its own thread: a stored edit is looked for once per page load.

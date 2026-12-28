@@ -94,6 +94,9 @@ interface ExitWatch<E> {
   readonly runs: QueuedRunsAtom;
   readonly runId: RunId;
   readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+  readonly delayExit?: ((exit: () => void) => void) | undefined;
+  /** The run left the queue, so the open edit can no longer be saved. */
+  left: boolean;
   cancel: (() => void) | null;
 }
 
@@ -154,11 +157,17 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       if (watches.get(threadKey) !== watch || watch.cancel === null) return;
       if (!runLeftQueue(runs, watch.runId)) return;
       unsubscribe(watch);
-      watches.delete(threadKey);
-      const edit = get(threadKey);
-      if (edit === null || edit.runId !== watch.runId) return;
-      write(threadKey, null);
-      watch.onRunLeftQueue(threadKey, edit);
+      watch.left = true;
+      const exit = () => {
+        if (watches.get(threadKey) !== watch) return;
+        watches.delete(threadKey);
+        const edit = get(threadKey);
+        if (edit === null || edit.runId !== watch.runId) return;
+        write(threadKey, null);
+        watch.onRunLeftQueue(threadKey, edit);
+      };
+      if (watch.delayExit) watch.delayExit(exit);
+      else exit();
     };
     watch.cancel = registry.subscribe(watch.runs, check);
     check(registry.get(watch.runs));
@@ -179,7 +188,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     /**
      * Starts an edit, replacing any edit already open on the thread. When the
      * run leaves the queue the edit is removed and `onRunLeftQueue` receives
-     * it; if the run already left, that happens immediately.
+     * it; if the run already left, that happens immediately. `delayExit` may put
+     * that off: until it calls `exit`, the edit stays open but cannot be saved.
      */
     begin(
       threadKey: string,
@@ -187,11 +197,12 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       watch: {
         readonly runs: QueuedRunsAtom;
         readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+        readonly delayExit?: (exit: () => void) => void;
       },
     ) {
       stopWatch(threadKey);
       write(threadKey, edit);
-      const next: ExitWatch<E> = { ...watch, runId: edit.runId, cancel: null };
+      const next: ExitWatch<E> = { ...watch, runId: edit.runId, left: false, cancel: null };
       watches.set(threadKey, next);
       subscribe(threadKey, next);
     },
@@ -204,14 +215,14 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       write(threadKey, null);
     },
     /**
-     * Claims the open edit for a save, or returns null when there is no edit
-     * or a save is in flight. The exit watch pauses so the save's result decides
+     * Claims the open edit for a save, or returns null when there is no edit,
+     * its run already left the queue, or a save is in flight. The exit watch pauses so the save's result decides
      * the edit's fate. The claim outlives the edit: the server orders saves by
      * arrival, so an overlapping older save could overwrite a newer one.
      */
     startSave(threadKey: string): FinishQueuedRunEditSave | null {
       const watch = watches.get(threadKey);
-      if (watch === undefined || threadKey in registry.get(savingAtom)) return null;
+      if (watch === undefined || watch.left || threadKey in registry.get(savingAtom)) return null;
       setSaving(threadKey, true);
       unsubscribe(watch);
       let settled = false;

@@ -2717,6 +2717,66 @@ it("keeps a sent message in every frame until its answer starts", async () => {
     .toBe(1);
 });
 
+it("keeps every letter typed into an edit while its waiting message goes out", async () => {
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  const thread = threadWithHistory("typed-through", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await startAnswer(thread.id);
+  const messageId = MessageId.make(`${thread.id}-waiting`);
+  const waiting = runningRun(thread.id, `${thread.id}-waiting`, 8, messageId);
+  const queued = { ...waiting, status: "queued" as const, queuePosition: 1 };
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: queued }));
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "message.updated",
+      payload: {
+        id: messageId,
+        threadId: thread.id,
+        runId: waiting.id,
+        nodeId: null,
+        role: "user",
+        text: "Check the refunds",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: waiting.requestedAt,
+        updatedAt: waiting.requestedAt,
+      },
+    }),
+  );
+  const editor = page.getByTestId("composer-editor");
+  const shown = () =>
+    editor
+      .element()
+      .textContent?.replace(/[\s\u200b\ufeff]+/g, " ")
+      .trim();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Other draft");
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  await expect.poll(shown).toBe("Check the refunds");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.keyboard(" for orders");
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: waiting }));
+  await userEvent.keyboard(" over 100{Enter} today");
+
+  const edited = "Check the refunds for orders over 100 today";
+  await expect.poll(shown).toBe(edited);
+  await expect
+    .poll(() => usePromptStashStore.getState().entries.map(({ prompt }) => prompt), {
+      timeout: 5_000,
+    })
+    .toEqual([edited]);
+  await expect.poll(shown).toBe("Other draft");
+  // Nothing here proves that the agent has the message, so the notice does not say so.
+  await expect
+    .element(page.getByText("Your message left the queue before you saved your edit").first())
+    .toBeVisible();
+  expect(dispatchedCommands().filter(({ type }) => !type.startsWith("thread.visit"))).toEqual([]);
+});
+
 it("keeps the working line while late news of the previous turn arrives", async () => {
   const thread = threadWithHistory("late-news", 6);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

@@ -57,6 +57,7 @@ import {
   removeInlineContextReference,
 } from "../../lib/composerContextReferences";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
+import { afterTypingPause, trackTyping } from "../../lib/typingPause";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -74,6 +75,8 @@ import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
+import { pendingDraftWork } from "./pendingDraftWork";
+import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
   discardQueuedEditDraft,
   messageDraftText,
@@ -107,35 +110,58 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 const resumedThreadKeys = new Set<string>();
 
 const interruptedEditNotice = {
-  kept: { type: "info", where: "was kept in the composer." },
-  stashed: { type: "info", where: "is under Stashes, above the composer." },
+  kept: { type: "info", where: "are in the message box." },
+  stashed: { type: "info", where: "are under Stashes, above the message box." },
   "stashed-until-reload": {
     type: "warning",
-    where: "is under Stashes, above the composer, until you reload this page.",
+    where: "are under Stashes, above the message box, until you reload this page.",
   },
   unsaved: {
     type: "warning",
     where: "could not be stashed, because browser storage is full. Free up space, then reload.",
   },
-  discarded: { type: "warning", where: "was discarded." },
+  discarded: { type: "warning", where: "were discarded." },
 } as const;
 
-/** The edited message as the thread holds it now: sent, joined to another turn, or removed. */
-function messageThatLeft(threadRef: ScopedThreadRef, edit: EditingQueuedRun): LeftQueuedMessage {
+const interruptedEditTitle = {
+  sent: "Your message was sent before you saved your edit",
+  removed: "Your message was removed before you saved your edit",
+  unknown: "Your message left the queue before you saved your edit",
+} as const;
+
+/** The edited message as the thread holds it now, and how it left as far as that is certain. */
+function messageThatLeft(
+  threadRef: ScopedThreadRef,
+  edit: EditingQueuedRun,
+): LeftQueuedMessage & { readonly how: keyof typeof interruptedEditTitle } {
   const projection = appAtomRegistry.get(
     environmentThreadDetails.quietThreadAtom(threadRef),
   )?.projection;
   const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
   const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
+  // A message that joined a running or a shared turn ends its own run as cancelled, too.
+  const removed =
+    run?.status === "cancelled" &&
+    run.mergedIntoRunId === undefined &&
+    message?.runId === edit.runId;
+  const carrier =
+    run?.mergedIntoRunId === undefined
+      ? run
+      : projection?.runs.find((candidate) => candidate.id === run.mergedIntoRunId);
+  // A run can start and still fail to reach the agent. Only these two prove that it did.
+  const sent =
+    carrier?.activeAttemptId != null &&
+    projection?.providerTurns.some(
+      (turn) =>
+        turn.runAttemptId === carrier.activeAttemptId &&
+        (turn.promptAcknowledged === true || turn.status === "completed"),
+    );
   return {
     text: message?.text ?? edit.originalText,
     context: message?.context ?? edit.context,
     attachments: message?.attachments ?? edit.existingAttachments,
-    // A message that joined a running or a shared turn ends its own run as cancelled, too.
-    removed:
-      run?.status === "cancelled" &&
-      run.mergedIntoRunId === undefined &&
-      message?.runId === edit.runId,
+    removed,
+    how: removed ? "removed" : sent ? "sent" : "unknown",
   };
 }
 
@@ -390,6 +416,7 @@ export function useQueuedRunEdit(input: {
       .getState()
       .getComposerDraft(target)?.deletedSentAttachmentIds;
     const threadRef = { environmentId, threadId: activeThreadId };
+    trackTyping();
     queuedRunEdits.begin(
       editKey,
       {
@@ -411,18 +438,25 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
+        // The next letter, or Enter, must not land in the draft that comes back.
+        delayExit: (exit) =>
+          afterTypingPause(
+            exit,
+            () => pendingDraftWork.has(target) || countPreparingComposerImages(target) > 0,
+          ),
         // The run started or was cancelled from another client. A changed
         // edit moves into the thread's own draft when that draft is empty,
         // and into the stash otherwise. Edits outlive navigation, so the toast
         // is unscoped and names the thread: the user may be anywhere by now.
         onRunLeftQueue: (_, edit) => {
           const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
+          const message = messageThatLeft(threadRef, edit);
           const recovery = recoverQueuedMessageEdit({
             editTarget,
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             removedExistingAttachment: edit.removedExistingAttachment === true,
-            message: messageThatLeft(threadRef, edit),
+            message,
           });
           if (recovery === "clean") return;
           const announce = (outcome: keyof typeof interruptedEditNotice) => {
@@ -433,8 +467,8 @@ export function useQueuedRunEdit(input: {
             toastManager.add(
               stackedThreadToast({
                 type,
-                title: "Queued message is no longer queued",
-                description: `Your unsaved edit${title === undefined ? "" : ` in “${title}”`} ${where}`,
+                title: interruptedEditTitle[message.how],
+                description: `Your changes${title === undefined ? "" : ` in “${title}”`} ${where}`,
               }),
             );
           };
