@@ -609,6 +609,11 @@ any that stop their thread ahead of the rest. A failed check is named under **No
 the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
 
+**Start work** opens a new message in the arc's project with the goal attached. Change the request as you
+like and press Send. Nothing starts before that, and the new thread then joins the goal. If you leave the
+message unsent, **Start work** brings you back to it. While an agent works on the goal, the button reads
+**Start another thread**. A finished or dropped goal has no such button until you **Reopen** it.
+
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,
 installs, and what you answered or decided. Weavewing works the phases out from the turns of the goal's
 threads, so nobody sets a current phase, and several can run at once. A review and a test at the same
