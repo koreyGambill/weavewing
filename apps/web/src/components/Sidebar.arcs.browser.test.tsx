@@ -280,7 +280,9 @@ const foldArc = (arc: string) => act(() => (foldArrow(arc).element() as HTMLElem
 
 it("opens an arc from its name and folds it from its arrow, with the pointer and the keyboard", async () => {
   await using stack = new AsyncDisposableStack();
-  stack.defer(() => useToolSidebarStore.setState(useToolSidebarStore.getInitialState()));
+  stack.defer(() => {
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  });
   const { lead, arcs, router } = await mountArcs(stack);
   const name = page.getByRole("button", { name: "Led arc", exact: true });
   const arrow = foldArrow("Led arc");
