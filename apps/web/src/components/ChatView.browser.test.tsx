@@ -1911,10 +1911,11 @@ it("says once that an answer sent alone was refused, while a new draft stands in
 });
 
 it.each([
-  ["with its answer", false],
-  ["without an answer that has gone out meanwhile", true],
-])("brings a failed message back in front of the new draft %s", async (_name, answered) => {
-  const name = `thread-bring-back-${answered}`;
+  ["with its answer", false, true],
+  ["without an answer that has gone out meanwhile", true, true],
+  ["in the thread that is still open", false, false],
+])("brings a failed message back in front of the new draft %s", async (_name, answered, away) => {
+  const name = `thread-bring-back-${answered}-${away}`;
   using answering = await answerChipScene(name, "open", "answer", [
     threadWithHistory("thread-while-it-failed", 1),
   ]);
@@ -1944,7 +1945,7 @@ it.each([
   await userEvent.click(editor);
   await userEvent.keyboard("My next thought");
   await vi.waitFor(() => expect(draft()?.prompt).toBe("My next thought"));
-  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-while-it-failed` }));
+  if (away) await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-while-it-failed` }));
   if (answered)
     await emitThreadShell({
       ...scene.thread,
@@ -1974,6 +1975,8 @@ it.each([
   );
   expect(draft()?.images.map((entry) => entry.name)).toEqual(["shot.png"]);
   expect(draft()?.files.map((entry) => entry.name)).toEqual(["notes.txt"]);
+  await userEvent.keyboard(" goes on");
+  await vi.waitFor(() => expect(draft()?.prompt).toMatch(/\n\nMy next thought goes on$/));
 });
 
 it("drops an answer that another window has sent, and keeps the text written beside it", async () => {

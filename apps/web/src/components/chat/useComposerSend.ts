@@ -1,4 +1,4 @@
-import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { focusThreadComposer } from "../waiting/waitingItemComposer";
 import { readThreadShell } from "../../state/entities";
 import * as Schema from "effect/Schema";
 import { isClearComposerCommand, parseSideChatCommand } from "@weave/shared/composerTrigger";
@@ -2161,7 +2161,11 @@ export function useComposerSend(input: ComposerSendInput) {
             // The second press of a double click meets the notice, not what lies under it.
             await new Promise((resolve) => setTimeout(resolve, DOUBLE_PRESS_MS));
             toastManager.close(toastId);
-            requestWorkspaceFocus({ area: "composer", selector: '[contenteditable="true"]' });
+            // A failed first message can leave its draft with a new thread ID.
+            const draft = draftId && useComposerDraftStore.getState().getDraftSession(draftId);
+            focusThreadComposer(
+              draft ? scopeThreadRef(draft.environmentId, draft.threadId) : sendThreadRef,
+            );
           };
           const toastId = toastManager.add(
             stackedThreadToast({
