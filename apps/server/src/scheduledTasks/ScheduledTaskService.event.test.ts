@@ -2197,6 +2197,46 @@ const later = (f: Fixture) => TestClock.adjust("2 minutes").pipe(Effect.andThen(
 const titlesIn = (send: ThreadManagementService.ThreadManagementSendInput) =>
   listedIn(send).map(({ title }) => title);
 
+it.effect.each(["addressed", "every"] as const)(
+  "the user's answer under the listening thread's own post wakes it (%s), nobody else's does",
+  (listen) =>
+    Effect.gen(function* () {
+      const f = yield* makeFixture({ feedName: "sam" });
+      yield* insertThread("thread:desk");
+      yield* insertThread("thread:alex");
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const reports = yield* createChannel("reports");
+          const subject = `channel:${reports}`;
+          const desk = { kind: "agent", id: "thread:desk" } as const;
+          const own = yield* postTo("reports", "Spent 40 on food", desk);
+          const outside = yield* postTo(
+            "reports",
+            "Asked from outside",
+            desk,
+            {},
+            {
+              origin: "outside",
+            },
+          );
+          const other = yield* postTo("reports", "Nightly passed", alex);
+          yield* service.upsert(yield* listenerTask(reports, { listen }));
+
+          yield* answerTo(own, "Another agent", alex);
+          yield* answerTo(own, "Itself", desk);
+          yield* answerTo(outside, "Under a post from outside", person);
+          yield* answerTo(other, "Under another thread's post", person);
+          yield* queued(subject, yield* answerTo(own, "And the rent?", person));
+          yield* later(f);
+
+          const sends = yield* Ref.get(f.sends);
+          expect(sends.map((send) => send.threadId)).toEqual(["thread:desk"]);
+          expect(sends.flatMap(listedIn).map(({ body }) => body)).toEqual(["And the rent?"]);
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a post stored right before the server stopped still wakes its task", () =>
   Effect.gen(function* () {
     const f = yield* makeFixture({ feedName: "sam" });
