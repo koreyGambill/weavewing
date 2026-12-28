@@ -167,6 +167,8 @@ interface ComposerDraftWrite {
 type PersistedDrafts = PersistedComposerDraftStoreState["draftsByThreadKey"];
 /** Drafts whose content was typed in this tab, until another tab's version takes their place. */
 const composerDraftsTypedHere = new Set<string>();
+/** Another tab's newest version of a draft whose own text stayed here. */
+const composerDraftsBesideOwn = new Map<string, PersistedDrafts[string]>();
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: {
@@ -5419,9 +5421,17 @@ function draftAttachmentsAreSaved(draft: ComposerThreadDraftState): boolean {
   );
 }
 
+/** Whether `other` held everything `own` does, so whoever sent or cleared it dealt with both. */
+const draftCovers = (other: PersistedDrafts[string], own: PersistedDrafts[string]) =>
+  other.prompt.includes(own.prompt.trim()) &&
+  [...own.attachments, ...(own.files ?? [])].every(({ id }) =>
+    [...other.attachments, ...(other.files ?? [])].some((held) => held.id === id),
+  );
+
 /**
  * Takes over drafts another window saved, so text sent there cannot be sent again from here. Text
- * typed here is never swapped for another version; it only goes when the draft was sent or cleared.
+ * typed here is never swapped for another version; it only goes when the draft was sent or cleared
+ * with that text in it.
  * An open edit of a queued message stays too, as it would otherwise empty under the user.
  */
 function adoptDraftsFromOtherWindows(): void {
@@ -5439,16 +5449,27 @@ function adoptDraftsFromOtherWindows(): void {
   const adoptedKeys: string[] = [];
   const nextKnown = { ...stored.draftsByThreadKey };
   const clearedKeys: string[] = [];
+  /** Own text that left the storage with another window's draft. */
+  const savedAgainKeys: string[] = [];
   for (const key of new Set([...Object.keys(stored.draftsByThreadKey), ...Object.keys(known)])) {
     if (Equal.equals(stored.draftsByThreadKey[key], known[key])) continue;
     const current = state.draftsByThreadKey[key];
     const saved = incoming[key];
+    const own = local[key];
+    const beside = composerDraftsBesideOwn.get(key);
+    if (own && beside && !persistedDraftHasContent(saved) && !draftCovers(beside, own)) {
+      composerDraftsBesideOwn.delete(key);
+      savedAgainKeys.push(key);
+      continue;
+    }
     if (
       !Equal.equals(local[key], baseline.draftsByThreadKey[key]) ||
       (composerDraftsTypedHere.has(key) && persistedDraftHasContent(saved)) ||
       key.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX) ||
       (current && !draftAttachmentsAreSaved(current))
     ) {
+      const other = stored.draftsByThreadKey[key];
+      if (other && persistedDraftHasContent(other)) composerDraftsBesideOwn.set(key, other);
       // Not shown here, so it stays unknown and clearing this draft leaves it alone.
       const seen = known[key];
       if (seen) nextKnown[key] = seen;
@@ -5464,6 +5485,7 @@ function adoptDraftsFromOtherWindows(): void {
     else draftsByThreadKey[key] = next;
     adoptedKeys.push(key);
     composerDraftsTypedHere.delete(key);
+    composerDraftsBesideOwn.delete(key);
     if (composerDraftHasUserContent(current) && !composerDraftHasUserContent(next)) {
       clearedKeys.push(key);
     }
@@ -5476,6 +5498,7 @@ function adoptDraftsFromOtherWindows(): void {
     if (draft) baselineDrafts[key] = draft;
     else delete baselineDrafts[key];
   }
+  for (const key of savedAgainKeys) delete baselineDrafts[key];
   // Drafts kept above keep their old baseline, so the next save still writes them as edited here.
   composerDraftLastWrite = {
     text,
@@ -5483,7 +5506,7 @@ function adoptDraftsFromOtherWindows(): void {
     merged: stored,
     known: nextKnown,
   };
-  if (adoptedKeys.length === 0) return;
+  if (adoptedKeys.length + savedAgainKeys.length === 0) return;
   composerDraftStore.setState({ draftsByThreadKey });
   for (const key of clearedKeys) {
     for (const listener of draftClearedElsewhereListeners) listener(key);

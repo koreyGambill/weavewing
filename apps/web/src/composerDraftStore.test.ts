@@ -1272,6 +1272,24 @@ describe("composerDraftStore in several windows", () => {
     });
   });
 
+  it.each(["sends", "deletes"])(
+    "keeps and saves text typed here when the other window %s different text",
+    async (does) => {
+      await withWindows(2, async ({ modules, prompts, settle }) => {
+        const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+        first!.setPrompt(threadRef, "mine, not sent");
+        second!.setPrompt(threadRef, "yours");
+        await settle();
+        if (does === "sends") second!.clearComposerContent(threadRef);
+        else second!.setPrompt(threadRef, "");
+        await settle();
+        expect(prompts()[0]).toBe("mine, not sent");
+        await settle();
+        expect(storedPrompt()).toBe("mine, not sent");
+      });
+    },
+  );
+
   it("keeps an open edit of a queued message when the other window saves it", async () => {
     await withWindows(2, async ({ modules, settle }) => {
       const [first, second] = modules as [DraftModule, DraftModule];
