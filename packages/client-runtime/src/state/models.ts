@@ -180,6 +180,7 @@ export interface EnvironmentThreadShell {
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly latestRunReactionOnly?: boolean;
+  readonly unreadReplyLine?: string;
   readonly latestRunStoppedByUserAt?: string;
   readonly latestRunHelpersStoppedByUserAt?: string;
   readonly runtime: ThreadRuntimeSummary | null;
@@ -385,6 +386,7 @@ export function presentThreadShell(
     ...(thread.latestRunReactionOnly === undefined
       ? {}
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
+    ...(thread.unreadReplyLine === undefined ? {} : { unreadReplyLine: thread.unreadReplyLine }),
     ...(thread.latestRunCutOffByRestart === undefined
       ? {}
       : { latestRunCutOffByRestart: thread.latestRunCutOffByRestart }),

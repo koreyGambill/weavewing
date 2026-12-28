@@ -162,6 +162,7 @@ import { SidebarArcChoice } from "./SidebarArcChoice";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import type { SidebarFields } from "./sidebarFields";
+import { useHeldRowLine } from "./sidebarRowHold";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -923,6 +924,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     mark !== null &&
     (variantAction !== "unsnooze" || mark === "needs you" || mark === "blocked") &&
     !(showsWoke && mark === "new reply");
+  // Only where the row marks a new reply, and never below what the row needs.
+  const replyText = useHeldRowLine(
+    mark === "new reply" && showsMark && variantAction !== "unsettle"
+      ? (thread.unreadReplyLine ?? null)
+      : null,
+  );
+  const replyLine = fields.reply && need === null && !haltReason ? replyText : null;
   const markText =
     mark === null
       ? undefined
@@ -1493,7 +1501,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-row={props.navigationRowId ?? threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
-              aria-description={need?.text ?? scratchFolder ?? undefined}
+              aria-description={need?.text ?? replyLine ?? scratchFolder ?? undefined}
               aria-current={accessibility.current}
               data-testid="sidebar-row-quiet"
               aria-busy={isRegeneratingTitle || undefined}
@@ -1647,6 +1655,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {secondLine}
           </div>
           {need && fields.need ? <SidebarNeedLine need={need} className={textIndent} /> : null}
+          {replyLine ? (
+            <span
+              dir={textDirection(replyLine)}
+              className={cn(
+                "flex min-w-0 text-xs leading-4 text-sidebar-muted-foreground",
+                textIndent,
+              )}
+            >
+              <span className="min-w-0 truncate">{replyLine}</span>
+            </span>
+          ) : null}
           {haltReason && fields.need ? (
             <span
               className={cn("flex text-xs leading-4 text-sidebar-muted-foreground", textIndent)}

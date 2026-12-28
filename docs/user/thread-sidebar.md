@@ -55,6 +55,11 @@ list while you use it, and your choices are kept on this device.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 
+A thread with a new reply shows the start of that reply on a second line until you open the thread.
+A thread that needs you shows what it asks there instead, and one that failed says so. While you
+point at the list or scroll it, the lines stay as they are, so no row moves under the pointer. To
+hide the line, turn off **Unread reply** under **Fields**.
+
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
 that view and **Save as new** makes another. All views share the order you dragged.
