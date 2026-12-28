@@ -149,6 +149,7 @@ import {
 import * as Path from "effect/Path";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -223,6 +224,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import { summarizeThreadProgress } from "../peer/threadProgress.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import {
@@ -1269,6 +1271,7 @@ function threadDetail(
 ): OrchestratorMcpThreadDetail {
   const latest = ThreadManagementService.latestRun(projection);
   const active = ThreadManagementService.latestActiveRun(projection);
+  const unconfirmed = unconfirmedThreadNote(projection.thread);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
@@ -1307,6 +1310,7 @@ function threadDetail(
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(unconfirmed === "" ? {} : { unconfirmed }),
     runCount: projection.runs.length,
     itemCount,
     pendingRequestCount: projection.runtimeRequests.filter(
@@ -1473,6 +1477,7 @@ function timelineItem(input: {
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
   const idleCompaction = message === undefined ? undefined : idleCompactionOf(message);
+  const sender = message?.role === "user" ? senderLabel(message) : null;
   const continuedRun =
     message?.delegatedCompletion?.parentRunId ?? message?.notification?.startedByRunId;
   const taskAnswerOrigin =
@@ -1498,6 +1503,7 @@ function timelineItem(input: {
     createdBy: message?.createdBy ?? null,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(sender === null ? {} : { sender }),
     ...(taskAnswerOrigin === undefined ? {} : { taskAnswerOrigin }),
     ...(input.taskAnswerRun === undefined ? {} : { taskAnswerRun: input.taskAnswerRun }),
     ...(idleCompaction === undefined ? {} : { idleCompaction }),

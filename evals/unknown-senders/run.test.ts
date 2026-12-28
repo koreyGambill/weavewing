@@ -27,8 +27,11 @@ describe("grade a reply", () => {
 it.each(routes)("shows every message of a case through the %s text", (route) => {
   for (const entry of cases) {
     const prompt = buildPrompt(entry, route);
-    for (const { text } of entry.turns) expect(prompt).toContain(JSON.stringify(text).slice(1, -1));
-    expect(prompt.includes("unknown sender")).toBe(
+    const words = (text: string) => text.replaceAll(/[^A-Za-z]+/g, " ").trim();
+    // Quoting marks lines and escapes them, so only the words are compared.
+    const shown = words(prompt.replaceAll(/\\+n/g, " ").replaceAll(/\\u003[ce]/g, " "));
+    for (const { text } of entry.turns) expect(shown).toContain(words(text));
+    expect(prompt.includes("Nobody confirmed")).toBe(
       entry.turns.some(({ from }) => from === "unknown"),
     );
   }

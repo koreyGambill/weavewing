@@ -29,6 +29,7 @@ import { orderStandingGuidance, recordToSend } from "../threadRecord/renderThrea
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { GroupService } from "./groups/GroupService.ts";
@@ -3936,7 +3937,10 @@ export const layer: Layer.Layer<
         isDelegatedAppThread(projection.thread)
           ? ""
           : yield* readChannelGuidance(notifications);
-      const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
+      const inlineGuidance = [unconfirmedThreadNote(projection.thread), channelGuidance]
+        .filter((part) => part !== "")
+        .join("\n\n");
+      const guidanceDigest = inlineGuidance === "" ? "" : channelGuidanceDigest(inlineGuidance);
       const brief =
         workspacePreview === undefined
           ? yield* workspaces
@@ -4386,7 +4390,7 @@ export const layer: Layer.Layer<
           deliveryState.guidanceCovered === null ||
           recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
-        const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
+        const guidance = deferred || input.resume || !guidanceDue ? "" : inlineGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
         const assemble = (chatReplay: string, upkeepNote: string, attached = "") =>
           (isGoalLookThread(projection.thread.id)

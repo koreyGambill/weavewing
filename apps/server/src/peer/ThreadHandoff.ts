@@ -135,7 +135,6 @@ import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import {
-  bringsUsersAnswer,
   messageSender,
   renderTurnOriginText,
   UNKNOWN_SENDER_EVENT,
@@ -465,9 +464,9 @@ const mayNameUser = (
   paired: EnvironmentId | undefined,
 ) => paired === source && !linkOriginIsFenced(origin);
 
-/** Whether a message counts as words of the user's. */
-const claimsUser = (origin: TurnOrigin | undefined) =>
-  origin?.kind === "user" || bringsUsersAnswer(origin);
+/** Whether a message counts as words of the user's or of Weavewing's own. */
+const claimsTrust = (origin: TurnOrigin | undefined) =>
+  origin?.kind === "user" || origin?.kind === "system";
 
 /** What decides a carried session's outcome, so a retry with the same session replays it. */
 function nativeSessionIdentity(session: ThreadHandoffNativeSession) {
@@ -4410,7 +4409,7 @@ const make = Effect.gen(function* () {
               message: {
                 ...message,
                 origin: ownOrigin(
-                  namesSenders && (speaksForUser || !claimsUser(message.origin))
+                  namesSenders && (speaksForUser || !claimsTrust(message.origin))
                     ? message.origin
                     : undefined,
                   // A thread that moved away and back can hold messages of threads here.

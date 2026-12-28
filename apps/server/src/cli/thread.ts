@@ -1001,7 +1001,7 @@ const threadShowCommand = Command.make("show", {
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
                 role: item.type === "user_message" ? "user" : "assistant",
-                createdBy: item.createdBy,
+                ...(item.sender === undefined ? {} : { sender: item.sender }),
                 runId: item.runId,
                 text,
               })),
@@ -1023,11 +1023,7 @@ const threadShowCommand = Command.make("show", {
             yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
           }
           for (const entry of messages) {
-            const from =
-              entry.role === "user" && entry.createdBy !== null && entry.createdBy !== "user"
-                ? `sent by ${entry.createdBy === "agent" ? "an agent" : "the system"}, not confirmed as the user`
-                : entry.role;
-            yield* Console.log(`\n[${from}]\n${entry.text}`);
+            yield* Console.log(`\n[${entry.sender ?? entry.role}]\n${entry.text}`);
           }
         }),
       );

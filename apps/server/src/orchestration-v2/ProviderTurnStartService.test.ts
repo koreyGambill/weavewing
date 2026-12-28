@@ -58,6 +58,7 @@ const fingerprintOf = (text: string) => (text === "" ? "" : `entries of ${text}`
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -5174,6 +5175,43 @@ effectIt.effect.each([
       );
     else expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
   }),
+);
+
+effectIt.effect.each([
+  { access: "auto", before: undefined, says: true },
+  { access: "auto", before: "same", says: false },
+  { access: "full-access", before: undefined, says: false },
+] as const)(
+  "tells an agent once that nothing moved here over a $access link is confirmed (before: $before)",
+  ({ access, before, says }) =>
+    Effect.gen(function* () {
+      const moved = {
+        continuedFrom: {
+          environmentId: EnvironmentId.make("environment:source"),
+          threadId: ThreadId.make("source"),
+          title: "Source",
+          environmentLabel: "Source",
+        },
+        linkOrigin: { sessionId: "source-session", label: "Source", access },
+      };
+      const note = unconfirmedThreadNote(moved);
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        recordDriver: "opencode",
+        recordBefore: { covered: null, latest: 12 },
+        channelGuidance: [],
+        guidanceBefore: {
+          covered: before === undefined ? null : 12,
+          digest: before === undefined ? null : channelGuidanceDigest(note),
+        },
+      });
+      const initial = harness.projection();
+      harness.setProjection({ ...initial, thread: { ...initial.thread, ...moved } });
+      yield* harness.start;
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+        says ? withInlineContext(note, "Continue the release.") : "Continue the release.",
+      );
+    }),
 );
 
 effectIt.effect.each(["delegated", "no-mcp"] as const)(
