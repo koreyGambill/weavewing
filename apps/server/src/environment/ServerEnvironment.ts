@@ -272,6 +272,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       linksIndex: true,
       librarySearch: true,
+      libraryFilters: true,
       wingTools: true,
       wingToolInstall: true,
       otlpEndpointCheck: true,

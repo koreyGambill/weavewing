@@ -19,6 +19,7 @@ import {
   type LucideIcon,
   MessageSquareIcon,
   PanelsTopLeftIcon,
+  TicketIcon,
   SearchIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -72,6 +73,8 @@ const KIND: Record<LibraryKind, { readonly label: string; readonly Icon: LucideI
   picture: { label: "Picture", Icon: ImageIcon },
   file: { label: "File", Icon: FileIcon },
   link: { label: "Link", Icon: LinkIcon },
+  "pull-request": { label: "Pull request", Icon: LinkIcon },
+  ticket: { label: "Ticket", Icon: TicketIcon },
 };
 
 const threadOf = (entry: ScopedLibraryEntry) => scopeThreadRef(entry.environmentId, entry.threadId);

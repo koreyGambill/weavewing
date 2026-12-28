@@ -1,11 +1,17 @@
 import {
   LibraryError,
+  type LibraryCounts,
+  type LibraryCountsInput,
   type LibraryEntry,
   type LibraryKind,
   type LibrarySearchInput,
   type LibrarySearchResult,
   MessageId,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadArtifactVersion,
   ThreadId,
+  ThreadPullRequestLink,
 } from "@weave/contracts";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -30,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import { readPageText } from "../htmlRender/pageText.ts";
 import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearchIndex.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as LinkIndex from "./LinkIndex.ts";
 
 const DEFAULT_LIMIT = 50;
@@ -55,6 +62,45 @@ const PAGE_FILE = /-html\.html$/;
 
 const WEB_KINDS = ["github", "linear", "slack", "notion", "web"];
 
+const OLDER_CLIENT_KINDS: ReadonlyArray<LibraryKind> = [
+  "artifact",
+  "page",
+  "picture",
+  "file",
+  "link",
+];
+const ALL_KINDS: ReadonlyArray<LibraryKind> = [...OLDER_CLIENT_KINDS, "pull-request", "ticket"];
+
+/** What an address of a pull request holds on any host; `pullRequestOf` decides. */
+const PULL_REQUEST_PATHS = [
+  "%/pull/%",
+  "%/pulls/%",
+  "%/merge_requests/%",
+  "%/pull-requests/%",
+  "%/pullrequest/%",
+];
+/** Up to the number, as a message can run its own punctuation or a deeper page on after it. */
+const PULL_REQUEST_ADDRESS =
+  /^https?:\/\/\S+?\/(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+/i;
+
+/** The pull request an address belongs to, so all addresses of one are one thing. */
+function pullRequestOf(target: string) {
+  const url = PULL_REQUEST_ADDRESS.exec(target)?.[0];
+  if (url === undefined) return null;
+  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+  if (!parsed) return null;
+  const { host, repository, number } = parsed;
+  return { url, host, repository, number };
+}
+
+/** What a search is limited to, beside its words and kinds. */
+interface Within {
+  readonly threadId: string | null;
+  readonly since: string | undefined;
+  readonly until: string | undefined;
+  readonly oldest: boolean;
+}
+
 export class LibrarySearch extends Context.Service<
   LibrarySearch,
   {
@@ -66,6 +112,8 @@ export class LibrarySearch extends Context.Service<
     readonly search: (
       input: LibrarySearchInput,
     ) => Effect.Effect<LibrarySearchResult, LibraryError>;
+    /** How many things a search without words finds of each kind. */
+    readonly counts: (input: LibraryCountsInput) => Effect.Effect<LibraryCounts, LibraryError>;
   }
 >()("weave/threadWorkspace/LibrarySearch") {}
 
@@ -80,6 +128,9 @@ interface MadeItem {
   readonly threadId?: string;
   readonly artifactId?: string;
   readonly attachmentId?: string;
+  readonly format?: ThreadArtifactVersion["format"];
+  readonly version?: number;
+  readonly unansweredQuestions?: number;
 }
 
 interface CachedFile {
@@ -100,6 +151,15 @@ const StoredArtifacts = Schema.fromJsonString(
                 title: Schema.String,
                 content: Schema.String,
                 createdAt: Schema.String,
+                version: Schema.optional(PositiveInt),
+                format: Schema.optional(ThreadArtifactVersion.fields.format),
+                questions: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))),
+                answers: Schema.optional(
+                  Schema.Record(
+                    Schema.String,
+                    Schema.Struct({ submittedAt: Schema.optional(Schema.NullOr(Schema.String)) }),
+                  ),
+                ),
               }),
             ),
           }),
@@ -121,6 +181,10 @@ const Cursor = Schema.fromJsonString(
 type Cursor = typeof Cursor.Type;
 const decodeCursor = Schema.decodeUnknownOption(Cursor);
 const encodeCursor = Schema.encodeSync(Cursor);
+
+const decodePullRequests = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ThreadPullRequestLink)),
+);
 
 const newestFirst = (
   left: { readonly at: string; readonly key: string },
@@ -153,20 +217,61 @@ interface ThreadRow {
   readonly id: string;
   readonly title: string;
   readonly glyphSeed: number | null;
-  /** A subagent thread or side chat, whose own mentions stay out as in Links. */
+  /** A subagent thread or side chat, whose own mentions show only in a search of that thread. */
   readonly hidden: number;
+  readonly pullRequests: string | null;
 }
 
-const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
-  key: mention.key,
-  kind:
-    mention.kind === LinkIndex.ATTACHED_PICTURE_KIND
-      ? "picture"
+/** A pull request as `thread` last saw it, where that thread linked it. */
+const pullRequestSeen = (
+  { host, repository, number }: NonNullable<ReturnType<typeof pullRequestOf>>,
+  thread: ThreadRow,
+): NonNullable<LibraryEntry["pullRequest"]> => {
+  const seen = Option.getOrElse(decodePullRequests(thread.pullRequests), () => []).find(
+    (link) =>
+      link.number === number &&
+      link.host.toLowerCase() === host.toLowerCase() &&
+      link.repository.toLowerCase() === repository.toLowerCase(),
+  )?.snapshot;
+  return {
+    host,
+    repository,
+    number,
+    ...(seen ? { title: seen.title, state: seen.state, headBranch: seen.headBranch } : {}),
+  };
+};
+
+const mentionKind = (mention: Mention): LibraryKind =>
+  mention.kind === LinkIndex.ATTACHED_PICTURE_KIND
+    ? "picture"
+    : mention.kind === "ticket"
+      ? "ticket"
       : mention.kind !== "file"
         ? "link"
         : isPictureLinkPath(mention.target)
           ? "picture"
-          : "file",
+          : "file";
+
+const pullRequestEntry = (
+  mention: Mention,
+  thread: ThreadRow,
+  found: NonNullable<ReturnType<typeof pullRequestOf>>,
+): LibraryEntry => {
+  const pullRequest = pullRequestSeen(found, thread);
+  const { host, repository, number } = pullRequest;
+  return {
+    ...mentionEntry({ ...mention, target: found.url }, thread),
+    key: `pull-request:${host}/${repository}#${number}`.toLowerCase(),
+    kind: "pull-request",
+    title: pullRequest.title ?? `${repository}#${number}`,
+    pullRequest,
+  };
+};
+
+const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
+  key: mention.key,
+  kind: mentionKind(mention),
+  linkKey: mention.key,
   title: mention.label ?? indexedLinkTitle(mention.kind, mention.target),
   at: mention.at,
   threadId: ThreadId.make(mention.threadId),
@@ -219,6 +324,11 @@ const make = Effect.gen(function* () {
               text: `${latest.title}\n${latest.content.slice(0, MAX_TEXT_CHARS)}`.toLowerCase(),
               threadId: workspace.threadId,
               artifactId: artifact.id,
+              ...(latest.format === undefined ? {} : { format: latest.format }),
+              version: latest.version ?? artifact.versions.length,
+              unansweredQuestions: (latest.questions ?? []).filter(
+                ({ id }) => !latest.answers?.[id]?.submittedAt,
+              ).length,
             },
           ];
     });
@@ -376,7 +486,8 @@ const make = Effect.gen(function* () {
         SELECT threads.thread_id AS id, threads.title,
           json_extract(threads.payload_json, '$.glyphSeed') AS "glyphSeed",
           (json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-            OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1) AS hidden
+            OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1) AS hidden,
+          json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests"
         FROM orchestration_v2_projection_threads AS threads
         JOIN projection_projects AS projects ON projects.project_id = threads.project_id
         WHERE threads.thread_id IN ${sql.in(chunk)}
@@ -387,27 +498,39 @@ const make = Effect.gen(function* () {
     return new Map(rows.flat().map((row) => [row.id, row]));
   });
 
-  /** Documents and pages older than `before`, back to `until`; `more` if some did not fit. */
+  /** Every document and page whose thread is known, of one thread if it is given. */
+  const madeIn = (threadId: string | null) =>
+    [...files.values()]
+      .flatMap((file) => file.items)
+      .flatMap((item) => {
+        const owner = item.threadId ?? threadsBySegment.get(segmentOf(item) ?? "") ?? null;
+        return owner === null || (threadId !== null && owner !== threadId)
+          ? []
+          : [{ ...item, threadId: owner }];
+      });
+
+  /** Documents and pages that come after `after`, up to `end`; `more` if some did not fit. */
   const madeItems = Effect.fn("LibrarySearch.madeItems")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
-    before: string | null,
-    until: string,
+    within: Within & { readonly unanswered: boolean },
+    after: string | null,
+    end: string | null,
     limit: number,
   ) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const candidates = [...files.values()]
-      .flatMap((file) => file.items)
-      .flatMap((item) => {
-        const threadId = item.threadId ?? threadsBySegment.get(segmentOf(item) ?? "") ?? null;
-        return threadId === null ||
-          !kinds.has(item.kind) ||
-          item.at < until ||
-          (before !== null && item.at >= before)
-          ? []
-          : [{ ...item, threadId }];
-      })
-      .toSorted(newestFirst);
+    const isLater = (left: string, right: string) => (within.oldest ? left > right : left < right);
+    const candidates = madeIn(within.threadId)
+      .filter(
+        (item) =>
+          kinds.has(item.kind) &&
+          (!within.unanswered || (item.unansweredQuestions ?? 0) > 0) &&
+          (within.since === undefined || item.at >= within.since) &&
+          (within.until === undefined || item.at < within.until) &&
+          (end === null || !isLater(item.at, end)) &&
+          (after === null || isLater(item.at, after)),
+      )
+      .toSorted(within.oldest ? (left, right) => newestFirst(right, left) : newestFirst);
     const entries: LibraryEntry[] = [];
     for (const chunk of Arr.chunksOf(candidates, LOOKUP_ROWS)) {
       const threads = yield* threadsById(chunk.map(({ threadId }) => threadId));
@@ -430,23 +553,82 @@ const make = Effect.gen(function* () {
           ...(thread.glyphSeed === null ? {} : { glyphSeed: thread.glyphSeed }),
           ...(item.artifactId === undefined ? {} : { artifactId: item.artifactId }),
           ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }),
+          ...(item.format === undefined ? {} : { format: item.format }),
+          ...(item.version === undefined ? {} : { version: PositiveInt.make(item.version) }),
+          ...(item.unansweredQuestions === undefined
+            ? {}
+            : { unansweredQuestions: NonNegativeInt.make(item.unansweredQuestions) }),
         });
       }
     }
     return { entries, more: false };
   });
 
-  /** The matches among the next mentions older than `after`, and the last one looked at if more follow. */
+  const unansweredIn = Effect.fn("LibrarySearch.unansweredIn")(function* (threadId: string | null) {
+    const asking = madeIn(threadId).flatMap(({ threadId, unansweredQuestions = 0 }) =>
+      unansweredQuestions > 0 ? [{ threadId, unansweredQuestions }] : [],
+    );
+    const threads = yield* threadsById(asking.map(({ threadId }) => threadId));
+    const readable = asking.filter(({ threadId }) => threads.has(threadId));
+    return {
+      documents: NonNegativeInt.make(readable.length),
+      questions: NonNegativeInt.make(
+        readable.reduce((total, { unansweredQuestions }) => total + unansweredQuestions, 0),
+      ),
+    };
+  });
+
+  const isPicture = sql.or(
+    PICTURE_LINK_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
+  );
+  const mayBePullRequest = sql.and([
+    sql.in("kind", WEB_KINDS),
+    sql.or(PULL_REQUEST_PATHS.map((path) => sql`lower(target) LIKE ${path}`)),
+  ]);
+
+  /** Adds how often each entry is mentioned, counted as `links.occurrences` lists it. */
+  const withMentionCounts = Effect.fn("LibrarySearch.withMentionCounts")(function* (
+    entries: ReadonlyArray<LibraryEntry>,
+    within: Within,
+  ) {
+    const keys = entries.flatMap(({ linkKey }) => linkKey ?? []);
+    if (keys.length === 0) return entries;
+    const rows = yield* sql<{ readonly key: string; readonly mentions: number }>`
+      SELECT mentions.link_key AS key, COUNT(*) AS mentions
+      FROM link_mentions AS mentions
+      JOIN orchestration_v2_projection_threads AS threads ON threads.thread_id = mentions.thread_id
+      JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+      WHERE ${sql.and([
+        sql.in("mentions.link_key", keys),
+        sql`threads.deleted_at IS NULL AND projects.deleted_at IS NULL`,
+        within.threadId === null
+          ? sql`json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+              AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1`
+          : sql`mentions.thread_id = ${within.threadId}`,
+        ...(within.since === undefined ? [] : [sql`mentions.occurred_at >= ${within.since}`]),
+        ...(within.until === undefined ? [] : [sql`mentions.occurred_at < ${within.until}`]),
+        sql`NOT ${unreachableRunMessageCondition(sql, "mentions")}`,
+      ])}
+      GROUP BY mentions.link_key
+    `.pipe(NodeSqliteClient.readOnly);
+    const counts = new Map(rows.map(({ key, mentions }) => [key, mentions]));
+    return entries.map((entry) => {
+      const mentions = counts.get(entry.linkKey ?? "");
+      return mentions === undefined ? entry : { ...entry, mentions: PositiveInt.make(mentions) };
+    });
+  });
+
+  /** The matches among the next mentions after `after`, and the last one looked at if more follow. */
   const mentioned = Effect.fn("LibrarySearch.mentioned")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
+    within: Within & { readonly pullRequestsApart: boolean },
     after: Cursor | null,
   ) {
-    const isPicture = sql.or(
-      PICTURE_LINK_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
-    );
     const wanted = [
       ...(kinds.has("link") ? [sql.in("kind", WEB_KINDS)] : []),
+      ...(kinds.has("pull-request") ? [mayBePullRequest] : []),
+      ...(kinds.has("ticket") ? [sql`kind = 'ticket'`] : []),
       ...(kinds.has("picture")
         ? [sql`(kind = ${LinkIndex.ATTACHED_PICTURE_KIND} OR (kind = 'file' AND ${isPicture}))`]
         : []),
@@ -454,11 +636,23 @@ const make = Effect.gen(function* () {
     ];
     if (wanted.length === 0) return { found: [], end: null, backfilling: false };
     const size = yield* MentionsPerRequest;
+    const inOrder = within.oldest
+      ? sql`ORDER BY occurred_at ASC, mention_id ASC`
+      : sql`ORDER BY occurred_at DESC, mention_id DESC`;
     const next = sql`
       SELECT * FROM link_mentions
       WHERE EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = ${LinkIndex.EXTRACTOR_VERSION})
-      ${after === null ? sql`` : sql`AND (occurred_at, mention_id) < (${after.at}, ${after.id})`}
-      ORDER BY occurred_at DESC, mention_id DESC
+      ${within.threadId === null ? sql`` : sql`AND thread_id = ${within.threadId}`}
+      ${within.since === undefined ? sql`` : sql`AND occurred_at >= ${within.since}`}
+      ${within.until === undefined ? sql`` : sql`AND occurred_at < ${within.until}`}
+      ${
+        after === null
+          ? sql``
+          : within.oldest
+            ? sql`AND (occurred_at, mention_id) > (${after.at}, ${after.id})`
+            : sql`AND (occurred_at, mention_id) < (${after.at}, ${after.id})`
+      }
+      ${inOrder}
     `;
     const [rows, [last], backfilling] = yield* sql
       .withTransaction(
@@ -474,14 +668,14 @@ const make = Effect.gen(function* () {
                     : sql`AND (lower(target) LIKE ${likePattern(query)} ESCAPE '\\'
                   OR lower(label) LIKE ${likePattern(query)} ESCAPE '\\')`
                 }
-              ORDER BY occurred_at DESC, mention_id DESC
+              ${inOrder}
               LIMIT ${MATCH_ROWS}
             )
             SELECT mention_id AS id, link_key AS key, kind, target, label, line, end_line AS "endLine",
               occurred_at AS at, thread_id AS "threadId", message_id AS "messageId",
               ${unreachableRunMessageCondition(sql, "matching")} AS gone
             FROM matching
-            ORDER BY occurred_at DESC, mention_id DESC
+            ${inOrder}
           `,
           sql<Cursor>`
             SELECT occurred_at AS at, mention_id AS id FROM (${next} LIMIT 1 OFFSET ${size - 1})
@@ -491,15 +685,21 @@ const make = Effect.gen(function* () {
       )
       .pipe(NodeSqliteClient.readOnly);
     const threads = yield* threadsById(rows.map((row) => row.threadId));
-    const newest = new Map<string, { readonly entry: LibraryEntry; readonly id: number }>();
+    const first = new Map<string, { readonly entry: LibraryEntry; readonly id: number }>();
     for (const row of rows) {
       const thread = threads.get(row.threadId);
-      if (row.gone === 1 || thread === undefined || thread.hidden === 1 || newest.has(row.key))
-        continue;
-      newest.set(row.key, { id: row.id, entry: mentionEntry(row, thread) });
+      if (row.gone === 1 || thread === undefined) continue;
+      if (thread.hidden === 1 && within.threadId === null) continue;
+      const pullRequest =
+        within.pullRequestsApart && WEB_KINDS.includes(row.kind) ? pullRequestOf(row.target) : null;
+      const entry = pullRequest
+        ? pullRequestEntry(row, thread, pullRequest)
+        : mentionEntry(row, thread);
+      if (kinds.has(entry.kind) && !first.has(entry.key))
+        first.set(entry.key, { id: row.id, entry });
     }
     return {
-      found: [...newest.values()],
+      found: [...first.values()],
       end: (rows.length === MATCH_ROWS ? rows.at(-1) : last) ?? null,
       backfilling,
     };
@@ -508,9 +708,22 @@ const make = Effect.gen(function* () {
   const search: LibrarySearch["Service"]["search"] = Effect.fn("LibrarySearch.search")(
     function* (input) {
       const query = input.query?.trim() ?? "";
+      const pullRequestsApart = input.pullRequestsApart === true;
+      const unanswered = input.unanswered === true;
       const kinds = new Set<LibraryKind>(
-        input.kinds ?? ["artifact", "page", "picture", "file", "link"],
+        unanswered ? ["artifact"] : (input.kinds ?? OLDER_CLIENT_KINDS),
       );
+      const since = LinkIndex.normalizeBound(input.since);
+      const until = LinkIndex.normalizeBound(input.until);
+      if (Option.isNone(since) || Option.isNone(until))
+        return yield* new LibraryError({ reason: "invalid-date" });
+      const oldest = input.order === "oldest";
+      const within: Within = {
+        threadId: input.threadId ?? null,
+        since: since.value,
+        until: until.value,
+        oldest,
+      };
       const limit = input.limit ?? DEFAULT_LIMIT;
       const firstPage = input.cursor === undefined;
       const from = firstPage
@@ -520,14 +733,26 @@ const make = Effect.gen(function* () {
       const after = from.value;
       const wantsMade = kinds.has("artifact") || kinds.has("page");
       const [finished, { found, end, backfilling }] = yield* Effect.all(
-        [wantsMade ? filesRead(firstPage) : Effect.succeed(true), mentioned(kinds, query, after)],
+        [
+          // The count of open questions needs the documents, whatever kinds are listed.
+          wantsMade || firstPage ? filesRead(firstPage) : Effect.succeed(true),
+          mentioned(kinds, query, { ...within, pullRequestsApart }, after),
+        ],
         { concurrency: "unbounded" },
       );
-      // Only as far back as the mentions: the next ones may belong before anything older.
-      const until = end?.at ?? "";
+      // Only as far as the mentions: the next ones may belong before anything further.
       const { entries: made, more } = wantsMade
-        ? yield* madeItems(kinds, query, after?.at ?? null, until, limit)
+        ? yield* madeItems(
+            kinds,
+            query,
+            { ...within, unanswered },
+            after?.at ?? null,
+            end?.at ?? null,
+            limit,
+          )
         : { entries: [], more: false };
+      const comesBefore = (mention: LibraryEntry, document: LibraryEntry) =>
+        oldest ? mention.at < document.at : mention.at > document.at;
       const entries: LibraryEntry[] = [];
       let cursor: Cursor | null = null;
       let madeUsed = 0;
@@ -536,11 +761,11 @@ const make = Effect.gen(function* () {
         const nextMade = made[madeUsed];
         const mention = found[foundUsed];
         // Of the same time, documents and pages come first, and all of them on one page.
-        if (nextMade !== undefined && !(mention && mention.entry.at > nextMade.at)) {
+        if (nextMade !== undefined && !(mention && comesBefore(mention.entry, nextMade))) {
           if (entries.length >= limit && nextMade.at !== cursor?.at) break;
           entries.push(nextMade);
           madeUsed += 1;
-          cursor = { at: nextMade.at, id: Number.MAX_SAFE_INTEGER };
+          cursor = { at: nextMade.at, id: oldest ? -1 : Number.MAX_SAFE_INTEGER };
         } else if (mention !== undefined) {
           if (entries.length >= limit) break;
           entries.push(mention.entry);
@@ -551,11 +776,12 @@ const make = Effect.gen(function* () {
       if (madeUsed === made.length && foundUsed === found.length && !more)
         cursor = end === null ? null : { at: end.at, id: end.id };
       return {
-        entries,
+        entries: yield* withMentionCounts(entries, within),
         nextCursor:
           cursor === null ? null : Buffer.from(encodeCursor(cursor), "utf8").toString("base64url"),
         reached: cursor?.at ?? null,
         looking: firstPage && (!finished || backfilling),
+        ...(firstPage ? { unanswered: yield* unansweredIn(within.threadId) } : {}),
       };
     },
     Effect.catchTags({
@@ -563,7 +789,65 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return LibrarySearch.of({ search });
+  const counts: LibrarySearch["Service"]["counts"] = Effect.fn("LibrarySearch.counts")(
+    function* (input) {
+      const threadId = input.threadId ?? null;
+      yield* filesRead(true);
+      const counted = Object.fromEntries(ALL_KINDS.map((kind) => [kind, 0])) as Record<
+        LibraryKind,
+        number
+      >;
+      const made = madeIn(threadId);
+      const threads = yield* threadsById(made.map((item) => item.threadId));
+      for (const item of made) if (threads.has(item.threadId)) counted[item.kind] += 1;
+      const visible = sql`
+        SELECT kind, target, link_key FROM link_mentions AS mentions
+        JOIN orchestration_v2_projection_threads AS threads
+          ON threads.thread_id = mentions.thread_id AND threads.deleted_at IS NULL
+        JOIN projection_projects AS projects
+          ON projects.project_id = threads.project_id AND projects.deleted_at IS NULL
+        WHERE ${
+          threadId === null
+            ? sql`json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1`
+            : sql`mentions.thread_id = ${threadId}`
+        }
+          AND EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = ${LinkIndex.EXTRACTOR_VERSION})
+          AND NOT ${unreachableRunMessageCondition(sql, "mentions")}
+      `;
+      const rows = yield* sql<{
+        readonly kind: "picture" | "file" | "ticket" | "link";
+        readonly address: string | null;
+        readonly things: number;
+      }>`
+        SELECT
+          CASE
+            WHEN kind = ${LinkIndex.ATTACHED_PICTURE_KIND} OR (kind = 'file' AND ${isPicture})
+              THEN 'picture'
+            WHEN kind IN ('file', 'ticket') THEN kind
+            ELSE 'link'
+          END AS kind,
+          CASE WHEN ${mayBePullRequest} THEN target END AS address,
+          COUNT(DISTINCT link_key) AS things
+        FROM (${visible})
+        GROUP BY 1, 2
+      `.pipe(NodeSqliteClient.readOnly);
+      const pullRequests = new Set<string>();
+      for (const { kind, address, things } of rows) {
+        const found = address === null ? null : pullRequestOf(address);
+        if (found)
+          pullRequests.add(`${found.host}/${found.repository}#${found.number}`.toLowerCase());
+        else counted[kind] += things;
+      }
+      counted["pull-request"] = pullRequests.size;
+      return counted;
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(new LibraryError({ reason: "query", cause })),
+    }),
+  );
+
+  return LibrarySearch.of({ search, counts });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);

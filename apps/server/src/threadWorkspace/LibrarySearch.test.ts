@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type LibrarySearchInput } from "@weave/contracts";
+import { type LibrarySearchInput, ThreadId } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -33,6 +33,7 @@ const addThread = Effect.fnUntraced(function* (
     readonly deleted?: boolean;
     readonly subagent?: boolean;
     readonly glyphSeed?: number;
+    readonly pullRequests?: ReadonlyArray<unknown>;
   } = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -56,6 +57,7 @@ const addThread = Effect.fnUntraced(function* (
     deleted_at: options.deleted ? iso(1) : null,
     payload_json: JSON.stringify({
       glyphSeed: options.glyphSeed,
+      pullRequests: options.pullRequests,
       lineage: { relationshipToParent: options.subagent ? "subagent" : null },
     }),
   })}`;
@@ -87,6 +89,7 @@ const addArtifact = Effect.fnUntraced(function* (
   title: string,
   content: string,
   minute: number,
+  latest: Record<string, unknown> = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -103,7 +106,7 @@ const addArtifact = Effect.fnUntraced(function* (
             id,
             versions: [
               { version: 1, title: "First draft", content: "old", createdAt: iso(0) },
-              { version: 2, title, content, createdAt: iso(minute) },
+              { version: 2, title, content, createdAt: iso(minute), ...latest },
             ],
           },
         ],
@@ -337,34 +340,69 @@ describe("LibrarySearch", () => {
       for (const { id, minute } of pages)
         yield* addPage(`alpha-${uuid(id)}-html`, `<h1>Billing ${id}</h1>`, minute);
 
-      const plain = (query: string) => {
+      type Limits = Pick<LibrarySearchInput, "order" | "threadId" | "since" | "until">;
+      const plain = (query: string, { order, threadId, since, until }: Limits) => {
+        const oldest = order === "oldest";
         const found = [
+          // Of one time, pages come before mentions in both directions.
           ...pages.map(({ id, minute }) => ({
             key: `page:alpha-${uuid(id)}-html`,
+            thread: "alpha",
             minute,
-            order: 1_000 + id,
+            order: oldest ? id - 1_000 : 1_000 + id,
           })),
           ...mentions
-            .filter(({ thread, target }) => /alpha|beta/.test(thread) && target.includes(query))
-            .map(({ id, target, minute }) => ({ key: `file:${target}`, minute, order: id })),
-        ].toSorted((left, right) => right.minute - left.minute || right.order - left.order);
+            .filter(({ target }) => target.includes(query))
+            .map(({ id, thread, target, minute }) => ({
+              key: `file:${target}`,
+              thread,
+              minute,
+              order: id,
+            })),
+        ]
+          .filter(
+            ({ thread, minute }) =>
+              (threadId === undefined ? /alpha|beta/.test(thread) : thread === threadId) &&
+              (since === undefined || iso(minute) >= since) &&
+              (until === undefined || iso(minute) < until),
+          )
+          .toSorted((left, right) => {
+            const later = left.minute - right.minute || left.order - right.order;
+            return oldest ? later : -later;
+          });
         const keys = new Set<string>();
         return found
           .filter(({ key }) => !keys.has(key) && keys.add(key))
           .map(({ key, minute }) => `${iso(minute)} ${key}`);
       };
-      for (const query of ["", "billing"])
-        for (const size of [1, 2, 7, 64, 299, 300, 5_000])
-          for (const limit of [1, 10, 100]) {
-            const walked = yield* pagesOf({ query, limit }).pipe(
-              Effect.provideService(LibrarySearch.MentionsPerRequest, size),
-            );
-            assert.deepEqual(merged(walked), plain(query), `${query} ${size} ${limit}`);
-            // Everything newer than `reached` is there already, which is what merging relies on.
-            for (const [index, { reached }] of walked.entries())
-              for (const later of walked.slice(index + 1).flatMap(({ entries }) => entries))
-                assert.isTrue(reached !== null && later.at <= reached);
-          }
+      const helper = ThreadId.make("helper");
+      const limits: ReadonlyArray<Limits> = [
+        {},
+        { order: "oldest" },
+        { threadId: ThreadId.make("alpha"), since: iso(3), until: iso(9) },
+        { threadId: ThreadId.make("alpha"), order: "oldest" },
+        // A subagent's own mentions show in a search of its thread.
+        { threadId: helper },
+      ];
+      assert.isAbove(plain("", { threadId: helper }).length, 5);
+      for (const limited of limits)
+        for (const query of ["", "billing"])
+          for (const size of limited === limits[0] ? [1, 2, 7, 64, 299, 300, 5_000] : [7, 5_000])
+            for (const limit of limited === limits[0] ? [1, 10, 100] : [1, 10]) {
+              const walked = yield* pagesOf({ query, limit, ...limited }).pipe(
+                Effect.provideService(LibrarySearch.MentionsPerRequest, size),
+              );
+              const label = `${query} ${size} ${limit} ${JSON.stringify(limited)}`;
+              assert.deepEqual(merged(walked), plain(query, limited), label);
+              // Everything before `reached` is there already, which is what merging relies on.
+              for (const [index, { reached }] of walked.entries())
+                for (const next of walked.slice(index + 1).flatMap(({ entries }) => entries))
+                  assert.isTrue(
+                    reached !== null &&
+                      (limited.order === "oldest" ? next.at >= reached : next.at <= reached),
+                    label,
+                  );
+            }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -553,6 +591,133 @@ describe("LibrarySearch", () => {
       assert.deepEqual(found[0], ["src/rare-new.ts", "Rare page, new"]);
       assert.deepEqual(found.slice(1, -1).flat(), []);
       assert.deepEqual(found.at(-1), ["Rare page, old", "src/rare-old.ts"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("lists a thread's own mentions though another thread mentioned them later", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* addMention("beta", "file", "src/billing.ts", 9);
+      const threadId = ThreadId.make("alpha");
+      const { entries } = yield* search({ threadId });
+      assert.deepEqual(
+        entries.map(({ kind, title, at, mentions }) => [kind, title, at, mentions]),
+        [
+          ["picture", "billing.PNG", iso(6), 1],
+          ["artifact", "Rollout plan", iso(5), undefined],
+          ["file", "src/billing.ts", iso(4), 1],
+        ],
+      );
+      const everywhere = yield* search({ kinds: ["file"] });
+      assert.deepEqual(
+        everywhere.entries.map(({ at, mentions }) => [at, mentions]),
+        [[iso(9), 2]],
+      );
+      assert.deepEqual((yield* search({ threadId: ThreadId.make("gone") })).entries, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds tickets and pull requests, one for all addresses of a pull request", () =>
+    Effect.gen(function* () {
+      const address = "https://github.com/acme/orders/pull/58";
+      yield* addThread("alpha", {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/orders",
+            number: 58,
+            url: address,
+            source: "agent",
+            linkedAt: iso(0),
+            snapshot: {
+              state: "merged",
+              title: "Warn drivers",
+              headBranch: "warn-drivers",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: iso(0),
+            },
+            stack: null,
+          },
+        ],
+      });
+      yield* addMention("alpha", "github", address, 1);
+      yield* addMention("alpha", "github", `${address}/files#diff-1`, 2);
+      yield* addMention("alpha", "github", `${address}):`, 3);
+      yield* addMention("alpha", "github", "https://github.com/acme/orders", 4);
+      yield* addMention("alpha", "ticket", "OR-97", 5);
+      const all = { kinds: ["link", "pull-request", "ticket"], pullRequestsApart: true } as const;
+      const { entries } = yield* search(all);
+      assert.deepEqual(
+        entries.map(({ kind, title, target }) => [kind, title, target]),
+        [
+          ["ticket", "OR-97", "OR-97"],
+          ["link", "github.com/acme/orders", "https://github.com/acme/orders"],
+          ["pull-request", "Warn drivers", address],
+        ],
+      );
+      assert.deepInclude(entries[2]!.pullRequest, { state: "merged", headBranch: "warn-drivers" });
+      assert.deepEqual(yield* titles({ kinds: ["link"], pullRequestsApart: true }), [
+        "link github.com/acme/orders",
+      ]);
+      // A client from before knows neither kind, and keeps pull requests among its links.
+      const before = yield* search();
+      assert.deepEqual(new Set(before.entries.map(({ kind }) => kind)), new Set(["link"]));
+      assert.lengthOf(before.entries, 4);
+      const { counts } = yield* LibrarySearch.LibrarySearch;
+      assert.deepInclude(yield* counts({}), { link: 1, "pull-request": 1, ticket: 1, file: 0 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts what each kind lists, in one thread and in all", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* addThread("helper", { subagent: true });
+      yield* addMention("helper", "file", "src/helper.ts", 1);
+      const { counts } = yield* LibrarySearch.LibrarySearch;
+      const listed = Effect.fnUntraced(function* (threadId?: ThreadId) {
+        const { entries } = yield* search(threadId === undefined ? {} : { threadId });
+        const expected = { artifact: 0, page: 0, picture: 0, file: 0, link: 0 };
+        for (const { kind } of entries) if (kind in expected) expected[kind as "file"] += 1;
+        return { ...expected, "pull-request": 0, ticket: 0 };
+      });
+      assert.deepEqual(yield* counts({}), yield* listed());
+      for (const id of ["alpha", "beta", "helper", "gone"].map((id) => ThreadId.make(id)))
+        assert.deepEqual(yield* counts({ threadId: id }), yield* listed(id), id);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("says how many questions wait in documents, and lists only those documents", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* addThread("asking");
+      yield* addArtifact("asking", "plan", "Late orders", "When to warn?", 3, {
+        format: "markdown",
+        questions: [{ id: "a" }, { id: "b" }, { id: "c" }],
+        answers: { a: { submittedAt: iso(4) }, b: { value: "a draft" } },
+      });
+      const { entries, unanswered } = yield* search({ unanswered: true });
+      assert.deepEqual(
+        entries.map(({ title, version, format, unansweredQuestions }) => [
+          title,
+          version,
+          format,
+          unansweredQuestions,
+        ]),
+        [["Late orders", 2, "markdown", 2]],
+      );
+      assert.deepEqual(unanswered, { documents: 1, questions: 2 });
+      // Counted whatever is listed, within the thread asked for.
+      const links = yield* search({ kinds: ["link"], threadId: ThreadId.make("alpha") });
+      assert.deepEqual(links.unanswered, { documents: 0, questions: 0 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses a time bound that is no date", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(search({ since: "yesterday" }));
+      assert.equal(error.reason, "invalid-date");
     }).pipe(Effect.provide(layerTest)),
   );
 });

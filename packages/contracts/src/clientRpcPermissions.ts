@@ -32,6 +32,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.linksOccurrences]: AuthOrchestrationReadScope,
   [WS_METHODS.librarySearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.libraryCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
