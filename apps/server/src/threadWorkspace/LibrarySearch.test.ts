@@ -654,7 +654,7 @@ describe("LibrarySearch", () => {
         [
           ["ticket", "OR-97", "OR-97"],
           ["link", "github.com/acme/orders", "https://github.com/acme/orders"],
-          ["pull-request", "Warn drivers", address],
+          ["pull-request", "Warn drivers #58", address],
         ],
       );
       assert.deepInclude(entries[2]!.pullRequest, { state: "merged", headBranch: "warn-drivers" });
@@ -758,6 +758,15 @@ describe("LibrarySearch", () => {
           ticket: 2,
           link: 1,
         });
+        // Without a title from its thread, it is called what the message calls it.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM link_mentions WHERE target = ${`${address}/files`}`;
+        yield* sql`UPDATE link_mentions SET label = 'Lock packed orders' WHERE target = ${address}`;
+        yield* sql`UPDATE link_mentions SET label = 'PR #58' WHERE target = ${`${address}8`}`;
+        assert.deepEqual(yield* titles({ kinds: ["pull-request"], pullRequestsApart: true }), [
+          "pull-request PR #58",
+          "pull-request Lock packed orders #5",
+        ]);
       }).pipe(Effect.provide(layerTest)),
   );
 

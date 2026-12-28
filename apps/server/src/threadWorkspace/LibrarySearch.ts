@@ -262,11 +262,17 @@ const pullRequestEntry = (
 ): LibraryEntry => {
   const pullRequest = pullRequestSeen(found, thread);
   const { repository, number } = pullRequest;
+  const name = pullRequest.title ?? mention.label;
   return {
     ...mentionEntry({ ...mention, target: found.url }, thread),
     key: `pull-request:${pullRequestKey(found)}`,
     kind: "pull-request",
-    title: pullRequest.title ?? `${repository}#${number}`,
+    title:
+      name === null
+        ? `${repository}#${number}`
+        : name.includes(`#${number}`)
+          ? name
+          : `${name} #${number}`,
     pullRequest,
   };
 };
