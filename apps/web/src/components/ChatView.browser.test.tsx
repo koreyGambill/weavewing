@@ -910,6 +910,41 @@ it("an interrupted image-only first send of a new thread says it may not have be
   await expect.element(page.getByText("Message may not have been sent")).not.toBeInTheDocument();
 });
 
+it("names a pasted file once, where the cursor stands", async () => {
+  const thread = threadWithHistory("paste-file", 1);
+  using _environment = installFakeEnvironment([thread], { fileAttachmentMaxBytes: 1_000_000 });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  const draft = () =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread.id)));
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Read today{ArrowLeft>5/}");
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File(["Some notes"], "notes.txt", { type: "text/plain" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(draft()?.files.map((file) => file.name)).toEqual(["notes.txt"]));
+  await userEvent.keyboard("and");
+  await vi.waitFor(() =>
+    expect(draft()?.prompt).toMatch(/^Read \[notes\.txt\]\([^)]+\) and ?today$/),
+  );
+});
+
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };
   using _environment = installFakeEnvironment([thread]);
