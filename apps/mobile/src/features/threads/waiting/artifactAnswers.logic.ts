@@ -20,7 +20,7 @@ export type ArtifactAnswerStatus = "unsaved" | "sent" | "in-composer" | "saved" 
 export const ARTIFACT_ANSWER_STATUS_LABELS: Record<ArtifactAnswerStatus, string> = {
   unsaved: "Unsaved answer",
   sent: "Sent to chat",
-  "in-composer": "In composer",
+  "in-composer": "In message",
   saved: "Answered · saved",
   unanswered: "Unanswered",
 };

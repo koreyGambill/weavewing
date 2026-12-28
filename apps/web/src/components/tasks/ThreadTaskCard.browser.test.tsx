@@ -149,7 +149,7 @@ it("puts one Discuss reference in the composer, and Dismiss takes it out", async
     ]),
   );
   await expect.element(discuss).toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByText("In composer")).toBeVisible();
+  await expect.element(screen.getByText("In message")).toBeVisible();
   expect(sent).toEqual([]);
 
   // Dismiss takes no reason and starts no turn.

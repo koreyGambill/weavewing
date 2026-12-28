@@ -42,6 +42,7 @@ import { GroupDocuments } from "./GroupDocuments";
 import { openReviewsOf } from "./goalReviews";
 import { PastReviews } from "./GoalReviewDialog";
 import { goalPhasesQuery, type useGoalMutation } from "./state";
+import { StartGoalWork, useCanStartGoalWork } from "./StartGoalWork";
 import { TrackerLink } from "./TrackerLink";
 
 const TABS = ["Phases", "Decisions", "Evidence", "Threads", "Documents", "Flagged"] as const;
@@ -250,6 +251,7 @@ export function GoalPage({
 }) {
   const { goal, links, unavailable, unreadable } = row;
   const groupId = goal.id;
+  const canStart = useCanStartGoalWork(initiative, brief, environmentId);
   const id = useId();
   const [chosen, setChosen] = useState<Tab>("Phases");
   const [showChanges, setShowChanges] = useState(false);
@@ -379,6 +381,11 @@ export function GoalPage({
             />
           )}
         </dl>
+        {canStart && (
+          <div className="pt-3">
+            <StartGoalWork {...{ goal, initiative, brief, environmentId }} />
+          </div>
+        )}
       </div>
       <div className="mt-3.5 flex items-center gap-1 border-b border-border">
         <div
@@ -443,9 +450,16 @@ export function GoalPage({
               loading
             ) : phases.length === 0 && planned.length === 0 && !next ? (
               <Quiet>
-                {goalFinished(goal.status)
-                  ? "No agent's work was recorded for this goal."
-                  : "No work yet. Phases appear here once an agent works on this goal."}
+                {goalFinished(goal.status) ? (
+                  "No agent's work was recorded for this goal."
+                ) : canStart && !brief.active ? (
+                  <>
+                    No work yet. Press <strong className="font-medium">Start work</strong> to write
+                    to an agent. What it does appears here.
+                  </>
+                ) : (
+                  "No work yet. Phases appear here once an agent works on this goal."
+                )}
               </Quiet>
             ) : (
               <GoalPhaseList
