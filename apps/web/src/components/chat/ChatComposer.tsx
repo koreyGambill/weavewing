@@ -68,6 +68,7 @@ import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@weave/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@weave/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { messageBoxPaneKey, RelatedThreadWorkspaceContext } from "../../lib/sideChatPane";
 import { parseSideChatCommand, serializeComposerFileLink } from "@weave/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -1246,6 +1247,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const backgroundThread = use(BackgroundThreadContext);
   const isOutgoing = use(OutgoingConversationCheck);
+  const paneKey =
+    use(RelatedThreadWorkspaceContext) === null ? null : scopedThreadKey(routeThreadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -2269,7 +2272,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
-    ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+    ...(backgroundThread
+      ? { targetRef: composerFormRef }
+      : { isActiveChat: () => messageBoxPaneKey(document.activeElement) === paneKey }),
   });
 
   const resolveActiveComposerTrigger = (): {
@@ -2636,14 +2641,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (backgroundThread || onSendLater === undefined || isSendBusy) return;
     const stopShortcut = registerCommands(
       { "composer.sendLater": () => openSendLaterStable() },
-      { capture: true },
+      {
+        capture: true,
+        // Of two chats side by side, only the one being written in answers.
+        context: () => {
+          const editor = document.activeElement?.closest('[data-testid="composer-editor"]');
+          return { composerFocus: editor != null && composerFormRef.current?.contains(editor) };
+        },
+      },
     );
-    const stopAction = registerMenuAction("composer.sendLater", () => openSendLaterStable());
+    const stopAction = registerMenuAction(
+      "composer.sendLater",
+      () => messageBoxPaneKey(document.activeElement) === paneKey && openSendLaterStable(),
+    );
     return () => {
       stopShortcut();
       stopAction();
     };
-  }, [backgroundThread, isSendBusy, onSendLater, openSendLaterStable]);
+  }, [backgroundThread, isSendBusy, onSendLater, openSendLaterStable, paneKey]);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     if (event.shiftKey && openSendLater()) return;

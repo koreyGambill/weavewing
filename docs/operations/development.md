@@ -232,9 +232,9 @@ of the affected packages and their dependents, the test files beside the changed
 test files that import or mock a changed module (deleted and renamed ones included) or a module that
 imports it, or sit beside such an importer, directly or through a package entry such as
 `@weave/contracts`. A changed module or entry adds at most 30 tests. If the tests that import its
-importers would exceed that, the gate leaves those out. If the other tests exceed it on their own, the
-gate runs none of them. The summary names each such module and how many tests were skipped, which
-only the full suites run. It also
+importers would exceed that, the gate takes only five of those, and if the other tests exceed it on their
+own, only five of them: the nearest to the module's folder that nothing else selected. The summary names
+each such module and how many tests were skipped, which only the full suites run. It also
 runs the checks that read other files: the agent context budget when the server is affected, the
 tests that migrate to the latest migration (`reconcileV2PreviewMigration.test.ts` and
 `migrate-dev-db.test.ts`) when a migration or the migration registry changes, and React Compiler
@@ -265,7 +265,7 @@ than resolving modules, so it is best effort. Known limits:
 - A `.js` specifier matches a `.ts` file but not a `.tsx` one.
 - Wildcard and nested conditional `exports` in a package manifest are ignored.
 - A re-export more than one hop from the package entry is not followed.
-- The contracts root entry is over the cap, so its importing tests run only in CI.
+- The contracts root entry is over the cap, so all but five of its importing tests run only in CI.
 
 The scan selects the workspace handoff tests (`ThreadHandoffWorkspace.test.ts` and
 `XwingEnvironmentPull.test.ts`) for many server changes. They need Git 2.48 or newer, which is newer
@@ -306,12 +306,16 @@ of available memory. On a large machine a run takes about as long as its slowest
 knip's exports pass at about 10 s. Pass `--concurrency <n>` or set `CHECK_CHANGED_CONCURRENCY` to
 change the limit (`1` runs the steps one by one). A step that runs past `--timeout <seconds>` or
 `CHECK_CHANGED_TIMEOUT` (default 900) is killed with every process it started and reported as
-`TIMEOUT` with the last 65,536 characters of the output it printed before the kill. In a test step, the last
+`TIMEOUT` with the last 65,536 characters of the output it printed before the kill. The main test step grows
+with the change, so it is killed only when no test file has finished for 10 minutes, or after 60 minutes,
+and then names the files that were still running. It also fails when a chosen file never ran, for example
+because no Vitest project includes it. In another test step, the last
 file reported is only a clue to what stalled, because Vitest reports files as they finish and
 several workers or projects can run at once. A test that stopped reporting may hang, which a
 longer timeout only delays. When the files are exactly those of the last passing run, it prints that
 run's summary instead of running again. Any change to a file, the install, or a generated file runs
-the checks again.
+the checks again. The landing gate always runs the checks
+itself (`CHECK_CHANGED_CACHE=off`) and keeps its own record of passes.
 
 While you iterate, run single checks:
 

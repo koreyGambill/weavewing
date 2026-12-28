@@ -2805,7 +2805,14 @@ it.effect("follows messages and runs so a sent answer leaves the count without a
     } as unknown as OrchestrationV2DomainEvent);
     yield* Queue.take(h.changed);
     expect(yield* h.mirrored()).toEqual([
-      { kind: "question", ref: "Q1", key: "Q1", title: "Flag name?", state: "open" },
+      {
+        kind: "question",
+        ref: "Q1",
+        key: "Q1",
+        title: "Flag name?",
+        state: "open",
+        drafted: true,
+      },
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

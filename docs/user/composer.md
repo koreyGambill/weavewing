@@ -278,8 +278,9 @@ in the thread's queue. A message that may have reached the agent is held instead
 `/compact` and `/logout`.
 
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-So is a message you sent into a running turn, if the agent may not have read it; the turn goes on
-first, and the message waits for you.
+So is a message that you or another agent sent into a running turn, if the agent may not have read
+it; the turn goes on first, and the message waits for you. Another agent's message that was certainly
+not sent goes out by itself once a later turn completes.
 A message says why a restart holds it, and that the agent may have received it if that is not certain.
 Until you send or remove it, the thread list marks the thread as needing you.
 **Send now** sends that message only. **Take back** returns it to the composer, which must be empty;
@@ -293,6 +294,7 @@ the provider, Resume sends that request again.
 Messages that were about to reach the agent together wait as one. You see all of them with their files
 and the names of other senders, and they are sent or removed together. They can't be edited, and you
 can take them back only if they are all yours and have no files.
+A single message from another agent can be sent or removed, but not edited or taken back.
 
 **Resume** also sends the messages that a restart held before they were sent. One that the agent may
 have received waits for its own **Send now**, and Resume isn't offered for it.
@@ -526,7 +528,9 @@ neighboring files.
 
 With a text file focused on web or desktop, press **Ctrl+F** or **Cmd+F** to find
 text. Editable files also offer Find and Replace with **Ctrl+Alt+F** or
-**Cmd+Option+F**. The file viewer searches the source of rendered text files.
+**Cmd+Option+F**. A formatted Markdown file is searched as you see it. To search
+its Markdown source, choose **Show markdown source** first. For other rendered
+text files, the viewer switches to the source and searches that.
 
 Choose **Open in Vim** from the editor menu to open the file in a new terminal
 tab on its environment. The terminal uses your shell's `vim` command, including

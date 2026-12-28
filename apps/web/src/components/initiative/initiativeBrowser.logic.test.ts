@@ -103,7 +103,7 @@ it("searches visible choices, reasons and offline members but excludes watchers 
       null,
       undefined,
     );
-    return filterInitiatives(sections, false, "all", query).length;
+    return filterInitiatives(sections, false, "all", query, () => ({ lines: [], own: [] })).length;
   };
   for (const query of ["helper", "sidebar", "space", "overlay", "tablet", "vacation"]) {
     expect(matching(query), query).toBe(1);
@@ -158,7 +158,10 @@ it("names what a search found when the goal's row does not show it, the stronges
     undefined,
   );
   const reason = (query: string) => {
-    const [found] = filterInitiatives(sections, false, "all", query);
+    const [found] = filterInitiatives(sections, false, "all", query, () => ({
+      lines: [],
+      own: [],
+    }));
     return found && (found.reasons.get(goal.id)?.line ?? null);
   };
   expect(reason("nowhere")).toBeUndefined();

@@ -3114,8 +3114,9 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
   /**
-   * Why the user's own message waits for them: a restart holds it in the queue, or the workspace
-   * for its run could not be prepared, which reads as not sent. Absent when none waits so.
+   * Why a message waits for the user to send it: a restart holds the user's own or an agent's in the
+   * queue, or the workspace for the run of the user's own could not be prepared, which reads as not
+   * sent. Absent when none waits so.
    */
   heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
@@ -6108,6 +6109,11 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * the transfer again with `workspace: "skip"` moves the conversation alone.
      */
     conversationOnly: Schema.optionalKey(Schema.String),
+    /**
+     * Set when a message was refused because another one already carries these questions' answers,
+     * by question id. An older client shows `message`, which says so too.
+     */
+    answersAlreadySent: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

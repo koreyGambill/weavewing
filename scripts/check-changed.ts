@@ -16,7 +16,8 @@
 // The steps run side by side within a budget derived from the machine's cores
 // and available memory, and each prints its output when it finishes. A step
 // running past the timeout is killed with its process group and reported as
-// TIMEOUT. A rerun on exactly the files of the last passing run prints that
+// TIMEOUT. The main test step may take longer, as long as test files keep
+// finishing. A rerun on exactly the files of the last passing run prints that
 // run's summary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
@@ -78,9 +79,67 @@ export interface Step<R> {
   ) => Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
+  // Replaces the timeout for a step whose length grows with the change.
+  readonly progress?: TestProgress;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
 }
+
+export interface TestProgress {
+  // Lines of lib/test-progress-reporter.ts: "start <file> [<project>]", then "end ..." alike.
+  readonly read: Effect.Effect<string>;
+  readonly stallSeconds: number;
+  readonly maxSeconds: number;
+}
+
+// The last line may still be being written.
+const progressLines = (progress: string) => progress.split("\n").slice(0, -1);
+
+export const unfinishedTestFiles = (progress: string) => {
+  const running = new Set<string>();
+  for (const line of progressLines(progress)) {
+    if (line.startsWith("start ")) running.add(line.slice("start ".length));
+    else if (line.startsWith("end ")) running.delete(line.slice("end ".length));
+  }
+  return [...running];
+};
+
+// Vitest passes over a file that no project includes, and exits 0 if any other file ran.
+export const testFilesNotRun = (root: string, chosen: ReadonlyArray<string>, progress: string) => {
+  // As Vitest writes paths, on Windows too.
+  const base = root.replaceAll("\\", "/").replace(/\/$/, "");
+  const ended = progressLines(progress).filter((line) => line.startsWith("end "));
+  return chosen.filter((file) => !ended.some((line) => line.startsWith(`end ${base}/${file} [`)));
+};
+
+// Ends with the reason once no test file has finished for `stallSeconds`, or at `maxSeconds`.
+const watchProgress = Effect.fnUntraced(function* (progress: TestProgress) {
+  const now = Clock.currentTimeMillis.pipe(Effect.map((millis) => millis / 1000));
+  const started = yield* now;
+  let finished = 0;
+  let last = started;
+  while (true) {
+    yield* Effect.sleep("5 seconds");
+    const text = yield* progress.read;
+    const count = progressLines(text).filter((line) => line.startsWith("end ")).length;
+    const time = yield* now;
+    if (count > finished) last = time;
+    finished = count;
+    const reason =
+      time - last >= progress.stallSeconds
+        ? `killed: no test file finished for ${progress.stallSeconds}s`
+        : time - started >= progress.maxSeconds
+          ? `killed after ${progress.maxSeconds}s`
+          : undefined;
+    if (reason !== undefined) {
+      const files = unfinishedTestFiles(text).map((file) => `\n  ${file}`);
+      return {
+        reason,
+        note: `${finished} test files finished. Still running:${files.join("") || " none, or Vitest never got to a file"}`,
+      };
+    }
+  }
+});
 
 // Interrupting a step at its timeout closes the scopes of the processes it
 // spawned, which kills each one's process group.
@@ -99,24 +158,26 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
       const timed = Effect.gen(function* () {
         const started = yield* Clock.currentTimeMillis;
         const tail = makeOutputTail();
-        const result = yield* Effect.timeoutOption(
-          step.run(tail),
-          `${options.timeoutSeconds} seconds`,
-        );
+        const run = step.run(tail).pipe(Effect.map((finished) => ({ finished })));
+        const ended = yield* step.progress === undefined
+          ? Effect.timeoutOption(run, `${options.timeoutSeconds} seconds`).pipe(
+              Effect.map(
+                Option.getOrElse(() => ({
+                  reason: `killed after ${options.timeoutSeconds}s`,
+                  note: "",
+                })),
+              ),
+            )
+          : Effect.raceFirst(run, watchProgress(step.progress));
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
-        const outcome: Outcome = Option.match(result, {
-          onNone: () => "TIMEOUT",
-          onSome: ({ ok }) => (ok ? "pass" : "FAIL"),
-        });
-        const time =
-          outcome === "TIMEOUT"
-            ? `killed after ${options.timeoutSeconds}s`
-            : `${seconds.toFixed(1)}s`;
+        const killed = "reason" in ended ? ended : undefined;
+        const outcome: Outcome =
+          "reason" in ended ? "TIMEOUT" : ended.finished.ok ? "pass" : "FAIL";
+        const time = killed?.reason ?? `${seconds.toFixed(1)}s`;
         yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
-        const output = Option.match(result, {
-          onNone: () => tail.read(),
-          onSome: (finished) => finished.output,
-        })?.trimEnd();
+        const output = (
+          "reason" in ended ? `${tail.read()}\n${ended.note}` : ended.finished.output
+        ).trimEnd();
         if (output) yield* Console.log(output);
         return { name: step.name, outcome, time };
       });
@@ -250,9 +311,15 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   return closest;
 });
 
-// A changed module or package entry that would select more tests than this is left to CI.
+// A changed module or package entry that would select more tests than this adds only the nearest few.
 // Of the modules changed in 100 recent commits, 95% selected 24 or fewer through direct importers.
 const IMPORTING_TEST_LIMIT = 30;
+const TESTS_OVER_LIMIT = 5;
+
+// A large change selects hundreds of test files, so the test step has no limit by its length:
+// it is stopped when it stands still. One file took up to 213 s in the full web run.
+const TEST_STALL_SECONDS = 600;
+const TEST_MAX_SECONDS = 3600;
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
@@ -440,7 +507,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const cached = yield* fs
     .readFileString(cachePath)
     .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === key) {
+  // The landing gate turns this off: it keeps passes of its own, under a key that covers more.
+  const cache = yield* Config.option(Config.String("CHECK_CHANGED_CACHE"));
+  if (Option.getOrUndefined(cache) !== "off" && Option.isSome(cached) && cached.value.key === key) {
     yield* Console.log("Nothing changed since the last passing run.\n");
     for (const line of cached.value.summary) yield* Console.log(line);
     return true;
@@ -471,6 +540,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         packageDirs: packages.map((pkg) => pkg.dir),
         changed: files,
         limit: IMPORTING_TEST_LIMIT,
+        overLimit: TESTS_OVER_LIMIT,
+        alreadyChosen: tests,
       }),
     catch: (error) => `check:changed: import scan failed: ${String(error)}`,
   });
@@ -549,14 +620,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const vp = (args: ReadonlyArray<string>, cwd: string, tail: OutputTail) =>
+  const vp = (
+    args: ReadonlyArray<string>,
+    cwd: string,
+    tail: OutputTail,
+    extraEnv: Readonly<Record<string, string>> = {},
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, commandArgs, {
             cwd,
-            env,
+            env: { ...env, ...extraEnv },
             extendEnv: true,
             forceKillAfter: "5 seconds",
           }),
@@ -661,6 +737,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     name,
     run: (tail: OutputTail) => vp(args, root, tail),
   });
+  const progressPath = inRoot(`node_modules/.cache/check-changed-tests.${process.pid}`);
+  yield* fs.makeDirectory(path.dirname(progressPath), { recursive: true });
+  // A killed gate can leave its file, and a later one can get the same process id.
+  yield* fs.remove(progressPath, { force: true });
+  const readProgress = fs.readFileString(progressPath).pipe(Effect.orElseSucceed(() => ""));
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -700,12 +781,36 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(vitestTests.length > 0
       ? [
           {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...vitestTests,
-            ]),
+            name: `test (${vitestTests.length} files)`,
+            run: (tail: OutputTail) =>
+              vp(
+                [
+                  "test",
+                  "run",
+                  // Naming a reporter drops Vitest's own, which this prints like.
+                  "--reporter=agent",
+                  "--reporter=./scripts/lib/test-progress-reporter.ts",
+                  ...vitestTests,
+                ],
+                root,
+                tail,
+                { CHECK_CHANGED_PROGRESS: progressPath },
+              ).pipe(
+                Effect.flatMap((result) =>
+                  Effect.map(readProgress, (progress) => {
+                    const missing = testFilesNotRun(root, vitestTests, progress);
+                    if (!result.ok || missing.length === 0) return result;
+                    const list = missing.map((file) => `\n  ${file}`).join("");
+                    return { ok: false, output: `${result.output}\nVitest never ran:${list}` };
+                  }),
+                ),
+                Effect.ensuring(Effect.ignore(fs.remove(progressPath, { force: true }))),
+              ),
+            progress: {
+              read: readProgress,
+              stallSeconds: TEST_STALL_SECONDS,
+              maxSeconds: TEST_MAX_SECONDS,
+            },
             serial: true,
           },
         ]
@@ -744,7 +849,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
     summary.push(
-      `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; its output before the kill is above. ` +
+      "  TIMEOUT: a step was killed at its limit; its output before the kill is above. " +
         "A test that stopped reporting may hang; otherwise raise --timeout or lower --concurrency.",
     );
   }

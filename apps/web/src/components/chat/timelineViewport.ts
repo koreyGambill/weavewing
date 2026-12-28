@@ -63,6 +63,16 @@ export interface TimelineViewport {
   /** Drops input and rebases scroll measurement across thread and layout changes. */
   readonly resetUserScrollIntent: () => void;
   /**
+   * Another thread shows. A wheel or touch gesture that began before the reader could see it, such
+   * as trackpad momentum, was not meant for it and stays unheard until its first shown frame. That
+   * is the first with a row, or, where none is expected, the first with whatever else it holds.
+   */
+  readonly awaitFirstView: (thread: string, expectsRows: boolean) => void;
+  /** Whether the reader can have seen the thread, in whatever place, since `awaitFirstView`. */
+  readonly hasBeenSeen: () => boolean;
+  /** Whether the reader holds the scrollbar, which reports its press but no movement. */
+  readonly scrollbarHeld: () => boolean;
+  /**
    * Marks our own scrolling (anchoring a turn, restoring a position) so the
    * upward scroll it causes is not read as the user's. Returns the release.
    */
@@ -79,6 +89,8 @@ const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,vide
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
+// A thread in a hidden pane never shows. Past this it hears everything again.
+const FIRST_VIEW_MAX_FRAMES = 120;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -97,6 +109,8 @@ export function attachTimelineViewport(
   let scrollbarIdleTimer: number | undefined;
   let upwardIntent = false;
   let scrollbarPointer: number | undefined;
+  // Unlike the intent above, no reset ends it: the reader still holds the scrollbar.
+  let heldScrollbarPointer: number | undefined;
   let touchY: number | undefined;
   const scrollPosition = () => ({ top: scrollNode.scrollTop, height: scrollNode.scrollHeight });
   const scrolledUp = createUpwardScrollDetector(scrollPosition());
@@ -126,7 +140,76 @@ export function attachTimelineViewport(
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+  let inputCountsFrom = 0;
+  let viewFrame: number | undefined;
+  let awaitedThread: string | undefined;
+  let rowShownSince = 0;
+  let framesAwaited = 0;
+  const noteShownRow = () => {
+    const row = scrollNode.querySelector("[data-timeline-row-id]");
+    const shown = row?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    if (!shown) rowShownSince = Number.POSITIVE_INFINITY;
+    else if (rowShownSince === Number.POSITIVE_INFINITY) rowShownSince = performance.now();
+  };
+  const rowChanges = new MutationObserver(noteShownRow);
+  // One for each frame, since a report can come after the next frame is drawn. A frame callback
+  // alone is no measure: rows can appear after it, and the next one waits for the costly first paint.
+  const frameReports = new Set<IntersectionObserver>();
+  const stopAwaitingView = () => {
+    if (viewFrame !== undefined) cancelAnimationFrame(viewFrame);
+    viewFrame = undefined;
+    for (const report of frameReports) report.disconnect();
+    frameReports.clear();
+    rowChanges.disconnect();
+  };
+  const noteDrawnFrame = (report: IntersectionObserver, drawn: IntersectionObserverEntry) => {
+    report.disconnect();
+    // A browser may still deliver the report of a wait that is over.
+    if (!frameReports.delete(report)) return;
+    // A row can be there by now that this frame did not draw yet.
+    if (rowShownSince > drawn.time && framesAwaited < FIRST_VIEW_MAX_FRAMES) return;
+    stopAwaitingView();
+    inputCountsFrom = drawn.time;
+  };
+  const awaitFrame = () => {
+    framesAwaited += 1;
+    // Something around the scroll node can show the row too, which no change in it tells.
+    if (rowShownSince > 0) noteShownRow();
+    const report = new IntersectionObserver(([drawn]) => {
+      if (drawn) noteDrawnFrame(report, drawn);
+    });
+    report.observe(scrollNode);
+    frameReports.add(report);
+    viewFrame = requestAnimationFrame(awaitFrame);
+  };
+  const awaitFirstView = (thread: string, expectsRows: boolean) => {
+    if (thread === awaitedThread) return;
+    awaitedThread = thread;
+    framesAwaited = 0;
+    inputCountsFrom = Number.POSITIVE_INFINITY;
+    stopAwaitingView();
+    rowShownSince = expectsRows ? Number.POSITIVE_INFINITY : 0;
+    if (expectsRows) {
+      rowChanges.observe(scrollNode, {
+        attributeFilter: ["class", "style"],
+        childList: true,
+        subtree: true,
+      });
+    }
+    awaitFrame();
+  };
+  const hasBeenSeen = () => {
+    // Input can overtake the report of the frame it answers.
+    for (const report of frameReports) {
+      const [drawn] = report.takeRecords();
+      if (drawn) noteDrawnFrame(report, drawn);
+    }
+    return inputCountsFrom !== Number.POSITIVE_INFINITY;
+  };
+  const beganBeforeFirstView = (event: Event) =>
+    !hasBeenSeen() || event.timeStamp < inputCountsFrom;
   const handleWheel = (event: WheelEvent) => {
+    if (beganBeforeFirstView(event)) return;
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
     const direction = event.deltaY < 0 ? "up" : "down";
@@ -140,9 +223,10 @@ export function attachTimelineViewport(
     touchY = singleTouchY(event);
   };
   const handleTouchMove = (event: TouchEvent) => {
-    emit({ source: "touch" });
     const previous = touchY;
     touchY = singleTouchY(event);
+    if (beganBeforeFirstView(event)) return;
+    emit({ source: "touch" });
     if (previous === undefined || touchY === undefined) return;
     const delta = previous - touchY;
     if (isTimelineScrollTarget(event.target, scrollNode, delta)) {
@@ -157,11 +241,15 @@ export function attachTimelineViewport(
       scrollNode.getBoundingClientRect().right - event.clientX <=
         Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth);
     resetUserScrollIntent();
-    if (onScrollbar && event.button === 0) scrollbarPointer = event.pointerId;
+    if (onScrollbar && event.button === 0) {
+      scrollbarPointer = event.pointerId;
+      heldScrollbarPointer = event.pointerId;
+    }
     emit({ source: "pointer", onScrollbar });
   };
   const handlePointerEnd = (event: PointerEvent) => {
     if (scrollbarPointer === event.pointerId) scrollbarPointer = undefined;
+    if (heldScrollbarPointer === event.pointerId) heldScrollbarPointer = undefined;
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
@@ -275,6 +363,9 @@ export function attachTimelineViewport(
       emit({ source: "command", releasesFollow });
     },
     resetUserScrollIntent,
+    awaitFirstView,
+    scrollbarHeld: () => heldScrollbarPointer !== undefined,
+    hasBeenSeen,
     holdProgrammaticScroll: () => {
       resetUserScrollIntent();
       programmaticHolds += 1;
@@ -293,6 +384,7 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
+      stopAwaitingView();
       window.removeEventListener("message", handleFrameResize, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerEnd, true);

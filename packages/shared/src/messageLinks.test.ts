@@ -106,4 +106,26 @@ describe("messageLinkMentions", () => {
     expect(reply(text, "C:\\repo").map((m) => m.identity)).toEqual(["src/main.ts"]);
     expect(reply(text).map((m) => m.identity)).toEqual(["src/Main.ts", "src/main.ts"]);
   });
+
+  it("reads a table four times as long in about four times the time", () => {
+    // A blocking parse runs past the test limit unnoticed, so this compares CPU time. A step that is
+    // quadratic in the length makes the ratio about forty.
+    const cost = (length: number) => {
+      const row = "| a | b |\n";
+      const text = `| File | Done |\n| --- | --- |\n${row.repeat(length / row.length)}\n[end](docs/end.md)`;
+      const runs = Array.from({ length: 2 }, () => {
+        const start = process.cpuUsage();
+        expect(reply(text).map(({ target }) => target)).toEqual(["docs/end.md"]);
+        return process.cpuUsage(start).user;
+      });
+      return Math.min(...runs);
+    };
+    const short = cost(20_000);
+    expect(cost(80_000) / short).toBeLessThan(15);
+  });
+
+  it("finds the last link of a long task list", () => {
+    const text = `${"- [ ] a\n  - [x] b\n".repeat(2_000)}\nSee [the end](docs/end.md).`;
+    expect(reply(text).map(({ target }) => target)).toEqual(["docs/end.md"]);
+  });
 });

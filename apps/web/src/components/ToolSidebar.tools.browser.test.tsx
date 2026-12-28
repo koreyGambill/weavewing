@@ -948,6 +948,72 @@ it("keeps a thread record draft off Collaboration, confirms it in Overrides and 
   ).toBe(header + delivered);
 });
 
+it("opens Collaboration on all threads only when just other threads have something waiting", async () => {
+  const quiet = threadWithHistory("opens-quiet", 1);
+  const asking: FakeThread = {
+    ...threadWithHistory("opens-asking", 1),
+    shell: {
+      waitingCounts: { question: 1, task: 0 },
+      waiting: [
+        { kind: "question", ref: "Q4", key: "q4", title: "Keep the retry cap?", state: "open" },
+      ],
+    },
+  };
+  const { stack, screen } = await mountApp([quiet, asking], 1280);
+  await using _app = stack;
+  const rail = screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const elsewhere = panel.getByRole("button", { name: /^Q4 Keep the retry cap/ });
+  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
+  await rail.click();
+  await expect.element(elsewhere).toBeVisible();
+
+  // Something waits here now, and the list opens on this thread again.
+  await rail.click();
+  await emitThreadShell({
+    ...quiet,
+    shell: {
+      waitingCounts: { question: 0, task: 1 },
+      waiting: [{ kind: "task", ref: "T1", key: "t1", title: "Rotate the key", state: "open" }],
+    },
+  });
+  await expect.element(rail.getByText("2", { exact: true })).toBeVisible();
+  await rail.click();
+  await expect.element(panel.getByRole("tab", { name: /^Tasks/ })).toBeVisible();
+  await expect.element(elsewhere).not.toBeInTheDocument();
+});
+
+it("hands Collaboration's keys to its list as the panel opens, not to the message box", async () => {
+  const thread = threadWithHistory("opens-with-keys", 1);
+  const asking: FakeThread = {
+    ...thread,
+    shell: {
+      waitingCounts: { question: 1, task: 0 },
+      waiting: [
+        { kind: "question", ref: "Q4", key: "q4", title: "Keep the retry cap?", state: "open" },
+      ],
+    },
+  };
+  const { stack, screen } = await mountApp([asking], 1280);
+  await using _app = stack;
+  const box = screen.getByTestId("composer-editor");
+  await expect.element(box).toBeVisible();
+  const empty = box.element().textContent;
+  await screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true })
+    .click();
+  const row = screen
+    .getByRole("complementary", { name: "Side panel" })
+    .getByRole("button", { name: /^Q4 Keep the retry cap/ });
+  await expect.element(row).toBeVisible();
+  await userEvent.keyboard("2j");
+  await expect.element(row).toHaveAttribute("aria-expanded", "true");
+  expect(box.element().textContent).toBe(empty);
+});
+
 it("names each kind the Collaboration badge counts, on hover and to screen readers, with names shown or not", async () => {
   const thread = threadWithHistory("badge-breakdown", 1);
   const waiting = (kind: "question" | "task", ref: string) =>

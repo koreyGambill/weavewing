@@ -265,6 +265,7 @@ import {
   unawaitedJobsNote,
   withExecutedModelNote,
   delegatedTaskProgress,
+  subagentHoldsCompletion,
   subagentThreadTitle,
 } from "@weave/provider-core/server/subagentProjection";
 import {
@@ -279,6 +280,7 @@ import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { answersAlreadySent } from "../threadWorkspace/questionDelivery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -378,6 +380,17 @@ export class OrchestratorGoalLookClosedError extends Schema.TaggedError<Orchestr
 ) {
   override get message(): string {
     return "This thread takes one look at a finished goal and takes no messages. Write on the goal instead.";
+  }
+}
+
+/** Another message already carries these answers, often from the same user's other window. */
+export class OrchestratorAnswersAlreadySentError extends Schema.TaggedError<OrchestratorAnswersAlreadySentError>()(
+  "OrchestratorAnswersAlreadySentError",
+  { commandId: CommandId, threadId: ThreadId, questionIds: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    const ids = this.questionIds.join(", ");
+    return `${this.questionIds.length === 1 ? `Your answer to ${ids} is` : `Your answers to ${ids} are`} already in another message, so this one was not sent.`;
   }
 }
 
@@ -579,6 +592,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorGoalLookClosedError,
+  OrchestratorAnswersAlreadySentError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadBusyError,
@@ -636,7 +650,12 @@ export interface OrchestratorV2Shape {
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
-    options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+    options?: {
+      readonly sourceRunId?: RunId;
+      readonly completedRunId?: RunId;
+      /** A wake owed to the thread was just tried, so its task waits for no further one. */
+      readonly wakeOffered?: boolean;
+    },
   ) => Effect.Effect<void, OrchestratorProjectionError>;
   /** Commits cancellation with the child's Stop after descendants accept stopping. */
   readonly cancelDelegatedTask: <E, R>(input: {
@@ -2691,6 +2710,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { runtimeRequestStatuses: ["pending"] },
     );
     return !runtimeRequests.some(waitsForUser);
+  });
+
+  /**
+   * A cancelled wake gives its reports back, and the next wake continues its task. A next wake that
+   * is already in the thread speaks for itself.
+   */
+  const wakeComesAgain = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.status !== "cancelled") return false;
+    const wakes = (yield* projectionStore.getRunInputMessages(run.threadId, run.id)).flatMap(
+      ({ id, delegatedCompletion }) =>
+        delegatedCompletion === undefined ? [] : [{ id, ...delegatedCompletion }],
+    );
+    if (wakes.length === 0) return false;
+    const { thread, runs } = yield* projectionStore.getThreadRecords(run.threadId, ["runs"], {
+      runIds: wakes.map(({ parentRunId }) => parentRunId),
+    });
+    if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+    const { providerThreads } = yield* projectionStore.getThreadRecords(
+      run.threadId,
+      ["providerThreads"],
+      {
+        providerThreadIds: runs.flatMap(({ providerThreadId }) =>
+          providerThreadId === null ? [] : [providerThreadId],
+        ),
+      },
+    );
+    // A wake without a provider thread is never offered.
+    const owed = runs.flatMap(({ delegatedCompletion, providerThreadId }) =>
+      delegatedCompletion?.disposition === "open" &&
+      delegatedCompletion.delivery != null &&
+      providerThreads.some(({ id }) => id === providerThreadId)
+        ? [delegatedCompletion.delivery.messageId]
+        : [],
+    );
+    if (owed.some((messageId) => wakes.some(({ id }) => id === messageId))) return true;
+    if (owed.length === 0) return false;
+    const { messages } = yield* projectionStore.getThreadRecords(run.threadId, ["messages"], {
+      messageIds: owed,
+    });
+    return messages.length < owed.length;
   });
 
   const completionDeliveryRun = (
@@ -9022,6 +9081,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
+  /**
+   * Two windows can hold the same answer in their message boxes, and each checks only its own copy
+   * of the thread. Here, where messages are accepted one by one, the second is refused. It reads
+   * nothing itself: a copy from before the thread's last compaction is not in `projection`.
+   */
+  const refuseSentAnswers = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+  ) {
+    if (command.createdBy !== "user" || command.origin.kind !== "user") return;
+    const questionIds = answersAlreadySent(
+      { id: command.messageId, context: command.context, text: command.text },
+      projection,
+    );
+    if (questionIds.length > 0)
+      return yield* new OrchestratorAnswersAlreadySentError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        questionIds,
+      });
+  });
+
   /** The run a runtime mode change restarts: any run already committed to running, even before its first provider-turn event. */
   const activeRunForRuntimeModeChange = Effect.fn("Orchestrator.activeRunForRuntimeModeChange")(
     function* (command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>) {
@@ -9186,6 +9267,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    yield* refuseSentAnswers(command, projection);
     if (
       command.context?.sideChatRefresh !== undefined ||
       command.context?.sideChatRefreshBefore !== undefined ||
@@ -15029,6 +15111,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "Only the user can edit a message the user wrote. Send a message of your own instead.",
       });
     }
+    if (
+      command.byUser &&
+      queuedMessage.createdBy === "agent" &&
+      queuedMessage.scheduledTaskId === undefined
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This message is another agent's, so it can be sent or removed, but not edited.",
+      });
+    }
     const sideChatRefresh = queuedMessage.context?.sideChatRefresh;
     const sideChatRefreshBefore = queuedMessage.context?.sideChatRefreshBefore;
     const sideChatRefreshAfterArchive = queuedMessage.context?.sideChatRefreshAfterArchive;
@@ -18074,6 +18167,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options: {
         readonly settledContinuationOf?: RunId;
         readonly syncRunId?: RunId;
+        readonly wakeOffered?: boolean;
         readonly task: OrchestrationV2Subagent;
         readonly resultRun?: OrchestrationV2Run;
         readonly childrenPending?: boolean;
@@ -18174,7 +18268,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       if (
         options.task.cancelledRunId === undefined &&
-        (yield* turnHoldsReport(childThreadId, options.childRuns, childRun))
+        ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
+          (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
       )
         return;
       if (
@@ -18468,7 +18563,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const finalizeAppOwnedSubagent = Effect.fn("Orchestrator.finalizeAppOwnedSubagent")(function* (
     childThreadId: ThreadId,
-    options?: { readonly settledContinuationOf?: RunId; readonly syncRunId?: RunId },
+    options?: {
+      readonly settledContinuationOf?: RunId;
+      readonly syncRunId?: RunId;
+      readonly wakeOffered?: boolean;
+    },
   ) {
     const childControls = yield* projectionStore.getThreadRecords(
       childThreadId,
@@ -18483,6 +18582,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const progress = delegatedTaskProgress(childControls);
+    // A wake the restart cut leaves reports that hold the task until the next wake. One that was
+    // tried in vain, or has no provider thread to go to, must not hold it for ever.
+    const wakeFailed =
+      progress.state === "waiting_for_children" &&
+      progress.resultRun?.status === "cancelled" &&
+      !childControls.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) &&
+      (options?.wakeOffered === true ||
+        !childControls.subagents.some(
+          (task) =>
+            subagentHoldsCompletion(task) &&
+            childControls.runs.some(
+              (run) =>
+                run.id === task.runId &&
+                childControls.providerThreads.some(({ id }) => id === run.providerThreadId),
+            ),
+        ));
     // Each task of this child names it, so the parent's other tasks stay unread.
     const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
       subagentChildThreadIds: [childThreadId],
@@ -18508,7 +18623,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
-          (cancelled ? progress.state === "working" : progress.state !== "result_available")) ||
+          (cancelled
+            ? progress.state === "working"
+            : progress.state !== "result_available" && !wakeFailed)) ||
         (task.result !== null &&
           contextTransfers.some(
             (transfer) =>
@@ -19937,10 +20054,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on what the user can change, such as a mode or a queued message; a
+          // recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorApprovalWaitingError" ||
+            cause._tag === "OrchestratorAnswersAlreadySentError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleCheckinSkippedError" ||
             cause._tag === "OrchestratorAdvisorySkippedError" ||
@@ -20896,7 +21015,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
           delegatedTaskAwaitsWork(runs, child) ||
-          (yield* turnHoldsReport(childThreadId, child.runs, run))
+          (yield* turnHoldsReport(childThreadId, child.runs, run)) ||
+          (yield* wakeComesAgain(run))
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);
@@ -20904,7 +21024,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
+      return (
+        (yield* wakeComesAgain(progress.resultRun)) ||
+        (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun))
+      );
     },
     (effect, childThreadId, _taskId?) =>
       effect.pipe(
@@ -20917,7 +21040,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
       threadId: ThreadId,
-      options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+      options?: {
+        readonly sourceRunId?: RunId;
+        readonly completedRunId?: RunId;
+        readonly wakeOffered?: boolean;
+      },
     ) {
       const completedRunId = options?.completedRunId;
       if (completedRunId !== undefined) {
@@ -20944,6 +21071,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sourceRunId = options?.sourceRunId;
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;
+      if (options?.wakeOffered === true)
+        return yield* threadDispatch.withLock(
+          parentThreadId,
+          finalizeAppOwnedSubagent(threadId, { wakeOffered: true }),
+        );
       if (
         sourceRunId === undefined &&
         !(yield* projectionStore.hasPendingDelegatedCompletion(threadId))

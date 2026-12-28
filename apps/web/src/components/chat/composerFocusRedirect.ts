@@ -90,6 +90,7 @@ function isInNonChatTile(event: Event): boolean {
       (target): target is Element =>
         target instanceof Element && target.hasAttribute("data-tile-content"),
     );
+  if (eventPathContainsSelector(event, '[data-takes-typing="composer"]')) return false;
   return tile !== undefined && tile.querySelector('[data-workspace-area="composer"]') === null;
 }
 
@@ -113,6 +114,8 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.key.length !== 1 || event.key === " ") return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
+  // The question open in the Collaboration panel takes the letters into its note.
+  if (eventPathContainsSelector(event, '[data-takes-typing="note"]')) return false;
   if (isKeyClaimedInPath(event)) return false;
 
   return true;

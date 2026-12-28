@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
@@ -47,8 +54,10 @@ export function useRememberedRowHistory(input: {
   useEffect(() => {
     if (request !== null) load(request);
   }, [request]);
+  // The restore announces its own navigation from a layout effect once the row is there. Ending this
+  // subscription any later would take that for the reader's and cut the restore off.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the viewport, so a reader who scrolls while the row loads keeps the new place
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!waiting) return;
     return viewportRef.current?.subscribe(() => onAbandoned(identity));
   }, [identity, onAbandoned, viewportRef, waiting]);

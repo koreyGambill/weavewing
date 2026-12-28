@@ -277,6 +277,36 @@ it("shows everything that waits together, and says why it cannot be taken back",
   ]);
 });
 
+it("shows an agent's message with its sender, to send or remove", async () => {
+  const agents = (reason: string, activeRun: unknown) => {
+    const workflow = held(reason);
+    const message = {
+      ...workflow.queuedRuns[0]!.message,
+      createdBy: "agent",
+      origin: { kind: "thread", event: "message", title: "Helper", threadId: "thread:helper" },
+    };
+    return {
+      ...workflow,
+      activeRun,
+      queuedRuns: [{ ...workflow.queuedRuns[0]!, message, messages: [message] }],
+    };
+  };
+  harness.workflow = agents("maybe-received", { id: "run:active" });
+  await render();
+  expect(container.textContent).toContain("Helper: Fix the export");
+  expect(container.textContent).toContain("This message isn't yours.");
+  expect(button("Send now").disabled).toBe(false);
+  expect(button("Remove").disabled).toBe(false);
+  expect(button("Take back")).toBeUndefined();
+  // One that was not sent goes out by itself after the turn that runs.
+  harness.workflow = agents("not-sent", { id: "run:active" });
+  await render();
+  expect(container.textContent).toBe("");
+  harness.workflow = agents("not-sent", null);
+  await render();
+  expect(button("Send now").disabled).toBe(false);
+});
+
 it("keeps what the user types while the draft is still being saved", async () => {
   harness.workflow = held("not-sent");
   harness.failure = "This message was edited in the meantime.";

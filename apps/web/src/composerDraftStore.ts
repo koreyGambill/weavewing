@@ -167,6 +167,8 @@ interface ComposerDraftWrite {
 type PersistedDrafts = PersistedComposerDraftStoreState["draftsByThreadKey"];
 /** Drafts whose content was typed in this tab, until another tab's version takes their place. */
 const composerDraftsTypedHere = new Set<string>();
+/** Another tab's newest version of a draft whose own text stayed here. */
+const composerDraftsBesideOwn = new Map<string, PersistedDrafts[string]>();
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: {
@@ -254,6 +256,24 @@ function mergeComposerDraftStates(
   };
 }
 
+/** What another tab saved stays unseen here until it is adopted, though this tab's save kept it. */
+function seenDrafts(
+  merged: PersistedDrafts,
+  stored: PersistedComposerDraftStoreState | null,
+  known: PersistedDrafts,
+): PersistedDrafts {
+  const seen = { ...merged };
+  if (stored === null) return seen;
+  for (const key of new Set([...Object.keys(stored.draftsByThreadKey), ...Object.keys(known)])) {
+    const saved = stored.draftsByThreadKey[key];
+    if (merged[key] !== saved || Equal.equals(saved, known[key])) continue;
+    const before = known[key];
+    if (before) seen[key] = before;
+    else delete seen[key];
+  }
+  return seen;
+}
+
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
   const state = value.state;
   const local =
@@ -268,6 +288,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     ])) {
       const draft = local.draftsByThreadKey[key];
       if (Equal.equals(draft, baseline.draftsByThreadKey[key])) continue;
+      composerDraftsBesideOwn.delete(key);
       if (persistedDraftHasContent(draft)) composerDraftsTypedHere.add(key);
       else composerDraftsTypedHere.delete(key);
     }
@@ -277,7 +298,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, known) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = {
-    write: { text, local, merged, known: merged.draftsByThreadKey },
+    write: { text, local, merged, known: seenDrafts(merged.draftsByThreadKey, stored, known) },
     version: value.version,
     stored: stored ?? baseline,
   };
@@ -370,7 +391,7 @@ function writeComposerDraft(name: string, text: string): void {
         ...write,
         text: reduced,
         merged,
-        known: merged.draftsByThreadKey,
+        known: seenDrafts(merged.draftsByThreadKey, stored, write.known),
       };
       reportComposerDraftStoragePressure(stage);
       return;
@@ -5176,6 +5197,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          // The message box asks at every redraw, and each change starts the wait for a save anew.
+          const draft = get().draftsByThreadKey[threadKey];
+          if (
+            draft === undefined ||
+            (draft.persistedAttachments.length === 0 && draft.nonPersistedImageIds.length === 0)
+          )
+            return;
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -5394,15 +5422,31 @@ function draftAttachmentsAreSaved(draft: ComposerThreadDraftState): boolean {
   );
 }
 
+/** Whether `other` is `own` with more added after it, so whoever sent or cleared it saw both. */
+function draftCovers(other: PersistedDrafts[string], own: PersistedDrafts[string]): boolean {
+  const text = own.prompt.trim();
+  const whole = other.prompt.trimStart();
+  const added = whole.slice(text.length);
+  const endsInsideWord = /[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(added);
+  return (
+    whole.startsWith(text) &&
+    !endsInsideWord &&
+    [...own.attachments, ...(own.files ?? [])].every(({ id }) =>
+      [...other.attachments, ...(other.files ?? [])].some((held) => held.id === id),
+    )
+  );
+}
+
 /**
  * Takes over drafts another window saved, so text sent there cannot be sent again from here. Text
- * typed here is never swapped for another version; it only goes when the draft was sent or cleared.
+ * typed here is never swapped for another version; it only goes when the draft was sent or cleared
+ * with that text in it.
  * An open edit of a queued message stays too, as it would otherwise empty under the user.
  */
 function adoptDraftsFromOtherWindows(): void {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
-  if (typeof text !== "string" || text === composerDraftLastWrite?.text || !baseline) return;
+  if (typeof text !== "string" || !baseline) return;
   const known = composerDraftLastWrite?.known ?? baseline.draftsByThreadKey;
   const stored = readStoredComposerDraftState();
   if (!stored) return;
@@ -5414,16 +5458,27 @@ function adoptDraftsFromOtherWindows(): void {
   const adoptedKeys: string[] = [];
   const nextKnown = { ...stored.draftsByThreadKey };
   const clearedKeys: string[] = [];
+  /** Own text that left the storage with another window's draft. */
+  const savedAgainKeys: string[] = [];
   for (const key of new Set([...Object.keys(stored.draftsByThreadKey), ...Object.keys(known)])) {
     if (Equal.equals(stored.draftsByThreadKey[key], known[key])) continue;
     const current = state.draftsByThreadKey[key];
     const saved = incoming[key];
+    const own = local[key];
+    const beside = composerDraftsBesideOwn.get(key);
+    if (own && beside && !persistedDraftHasContent(saved) && !draftCovers(beside, own)) {
+      composerDraftsBesideOwn.delete(key);
+      savedAgainKeys.push(key);
+      continue;
+    }
     if (
       !Equal.equals(local[key], baseline.draftsByThreadKey[key]) ||
       (composerDraftsTypedHere.has(key) && persistedDraftHasContent(saved)) ||
       key.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX) ||
       (current && !draftAttachmentsAreSaved(current))
     ) {
+      const other = stored.draftsByThreadKey[key];
+      if (other && persistedDraftHasContent(other)) composerDraftsBesideOwn.set(key, other);
       // Not shown here, so it stays unknown and clearing this draft leaves it alone.
       const seen = known[key];
       if (seen) nextKnown[key] = seen;
@@ -5439,6 +5494,7 @@ function adoptDraftsFromOtherWindows(): void {
     else draftsByThreadKey[key] = next;
     adoptedKeys.push(key);
     composerDraftsTypedHere.delete(key);
+    composerDraftsBesideOwn.delete(key);
     if (composerDraftHasUserContent(current) && !composerDraftHasUserContent(next)) {
       clearedKeys.push(key);
     }
@@ -5451,6 +5507,7 @@ function adoptDraftsFromOtherWindows(): void {
     if (draft) baselineDrafts[key] = draft;
     else delete baselineDrafts[key];
   }
+  for (const key of savedAgainKeys) delete baselineDrafts[key];
   // Drafts kept above keep their old baseline, so the next save still writes them as edited here.
   composerDraftLastWrite = {
     text,
@@ -5458,7 +5515,7 @@ function adoptDraftsFromOtherWindows(): void {
     merged: stored,
     known: nextKnown,
   };
-  if (adoptedKeys.length === 0) return;
+  if (adoptedKeys.length + savedAgainKeys.length === 0) return;
   composerDraftStore.setState({ draftsByThreadKey });
   for (const key of clearedKeys) {
     for (const listener of draftClearedElsewhereListeners) listener(key);

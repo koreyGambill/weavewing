@@ -186,7 +186,10 @@ import {
 import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
+import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
 import { openThreadQuestions } from "./questions/openThreadQuestions";
+import { isTypingMessage } from "./questions/questionComposer";
+import { focusOpenQuestionCard } from "./questions/waitingToolState";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useConnectedEnvironmentIds,
@@ -3218,6 +3221,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   });
   const liveEnvironments = useLiveShellEnvironments();
+  /** Opens the thread with its first question ready to answer from the keyboard. */
+  const openNeedToAnswer = (thread: EnvironmentThreadShell) => {
+    const typing = isTypingMessage();
+    openArcNeed(thread);
+    if ((thread.waitingCounts?.question ?? 0) === 0) return;
+    // The question takes the keyboard instead of the panel's heading, unless the user is typing a
+    // message: then the message box keeps it.
+    takeSideAreaFocusRequest(sideAreaOpenRequests());
+    if (!typing) focusOpenQuestionCard(scopeThreadRef(thread.environmentId, thread.id));
+  };
   const openNextNeed = useStableCallback(() => {
     const visited = useUiStateStore.getState().threadLastVisitedAtById;
     const threadsInOrder = new Map(needOrder);
@@ -3252,9 +3265,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timeout: 2000,
       });
       if (isMobile) setOpenMobile(false);
+      const here = key === null ? undefined : threadsInOrder.get(key);
+      if (here && (here.waitingCounts?.question ?? 0) > 0) openNeedToAnswer(here);
       return;
     }
-    openArcNeed(threadsInOrder.get(key)!);
+    openNeedToAnswer(threadsInOrder.get(key)!);
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this list's step to the next thread in need for the shortcut and the command palette
   useEffect(() => {
@@ -3263,7 +3278,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       "waiting.next": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openNextNeed();
+        // Held, it would run through every thread.
+        if (!event.repeat) openNextNeed();
       },
     });
     return () => {

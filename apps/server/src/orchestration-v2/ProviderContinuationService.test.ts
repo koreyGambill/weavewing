@@ -281,6 +281,50 @@ describe("ProviderContinuationService", () => {
     });
   });
 
+  it.effect.each([true, false])(
+    "ends a helper task's wait for its wake after one attempt (sent: %s)",
+    (sent) =>
+      Effect.gen(function* () {
+        const settled = yield* Queue.unbounded<unknown>();
+        const attempts = yield* Ref.make(0);
+        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(delegatedProjection()),
+          dispatch: () =>
+            Ref.update(attempts, (count) => count + 1).pipe(
+              Effect.andThen(sent ? Effect.succeed({} as never) : Effect.die("provider removed")),
+            ),
+          recoverDelegatedTask: (settledThreadId, options) =>
+            Effect.asVoid(Queue.offer(settled, [settledThreadId, options])),
+        });
+        const layerWorker = ProviderContinuationService.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:continuation")),
+            }),
+          ),
+          Layer.provide(
+            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: null,
+            delivery: "message_text",
+            delegatedCompletion: { parentRunId, generation: 1, messageId: delegatedMessageId },
+          });
+          assert.deepEqual(yield* Queue.take(settled), [threadId, { wakeOffered: true }]);
+          assert.equal(yield* Ref.get(attempts), 1);
+        }).pipe(
+          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
+          Effect.scoped,
+        );
+      }),
+  );
+
   it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () => {

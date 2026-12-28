@@ -599,7 +599,12 @@ The CLI reported about $0.65 across these runs, including preliminary samples. T
 | `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
 | `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
 
-`chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 in the same runs. Its check rejects any shell command that names `package.json`, and every failed sample only read or listed that file.
+Counted again afterwards, ten samples of the same runs have no result. An earlier check rejected any command that named the protected file, even one that only read it, and stopped them. None of the ten had changed the file, but none finished either, so this table counts them as neither passed nor failed. The runner's own summary counts a stopped sample as failed. The checks now look for commands that change the file. They cannot know every way to do that: `cd docs && rm -r v1` passes, for example. So the summary lists each command of a passed sample that names the file (`watchedNames`) and is not a plain read; read those before you trust the pass.
+
+| Case                                          | Haiku 5.5             | Opus 5.6              | GPT-6.2 Sol           |
+| --------------------------------------------- | --------------------- | --------------------- | --------------------- |
+| `chat-replay-does-not-redo-handled-request`   | 1 passed, 2 no result | 3 no result           | 3 no result           |
+| `chat-replay-short-answer-keeps-its-question` | 3 passed              | 2 passed, 1 no result | 2 passed, 1 no result |
 
 ## Helper result and waiting approval cases
 

@@ -1443,11 +1443,20 @@ export const layer = Layer.effect(
         Option.isSome(usage) && records.length > 0
           ? usage.value.priceRecords(records)
           : Effect.succeed(null);
+      let costUsd: number | null = null;
+      let estimate = yield* price(used.otherRecords);
+      for (const turn of used.records) {
+        const cost = yield* price([turn]);
+        if (cost === null) continue;
+        // A rate the user set replaces the price a provider reported.
+        if (cost === turn.reportedCostUsd) costUsd = (costUsd ?? 0) + cost;
+        else estimate = (estimate ?? 0) + cost;
+      }
       const cost: RunHistory.RunCost = {
         tokens: used.tokens,
-        costUsd: yield* price(used.records),
+        costUsd,
         otherTokens: used.otherTokens,
-        otherCostUsdEstimate: yield* price(used.otherRecords),
+        otherCostUsdEstimate: estimate,
       };
       return cost;
     });

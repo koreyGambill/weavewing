@@ -3041,10 +3041,11 @@ export default function ChatView(props: ChatViewProps) {
     const step = stepThreadBookmark(threadKey, direction);
     if (step) void navigate(bookmarkInPlaceNavigation(step.environmentId, step.bookmark));
   };
+  const relatedPaneKey = relatedWorkspace === null ? null : routeThreadKey;
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
-    relatedPaneKey: relatedWorkspace === null ? null : routeThreadKey,
+    relatedPaneKey,
     composerElement: composerOverlayElement,
     keybindings,
     scriptKeybindings,
@@ -3106,7 +3107,7 @@ export default function ChatView(props: ChatViewProps) {
     },
   });
 
-  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef, relatedPaneKey);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;

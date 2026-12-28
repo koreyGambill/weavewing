@@ -13,11 +13,14 @@ const MAX_VERSIONS_PER_DAY = 10;
 const SAVE_INTERVAL = "10 minutes";
 const DAY_FILE = /^\d{4}-\d\d-\d\d\.json$/;
 
-/** First match wins. Only the `web.` spans include the browser; all others cover the server alone. */
+/** Actions the page reports only when they are slow, so their times cannot be compared. */
+export const ONLY_SLOW = "Only slow ones: ";
+
+/** First match wins. Only the `web.` spans come from the page; all others cover the server alone. */
 const ACTIONS: ReadonlyArray<readonly [action: string, spans: RegExp]> = [
-  ["Click to painted: thread in memory", /^web\.openThread\.painted:true$/],
-  ["Click to painted: thread not in memory", /^web\.openThread\.painted:false$/],
-  ["Click to painted: arc or goal", /^web\.showArc\.painted$/],
+  [`${ONLY_SLOW}click`, /^web\.input\.slow:pointer$/],
+  [`${ONLY_SLOW}key press`, /^web\.input\.slow:key$/],
+  [`${ONLY_SLOW}page stood still`, /^web\.frame\.long$/],
   ["First load: thread list", /^environment\.orchestration\.shellSnapshot$/],
   ["First load: live updates", /^ws\.orchestrationV2\.subscribeShell$/],
   ["First load: settings and providers", /^ws\.loadServerConfig$/],
@@ -50,12 +53,15 @@ const ACTIONS: ReadonlyArray<readonly [action: string, spans: RegExp]> = [
 /** These spans last as long as the subscription, so they time nothing a person waits for. */
 const STREAM_RPC = /[sS]ubscribe|terminal\.(attach|observe)|searchThreadStream/;
 
+/** A page can send any value, and `String` throws for some. */
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
 const actionOf = ({ name, attributes }: TraceRecord) => {
   const key =
     name === "ws.rpc.orchestration.dispatchCommand"
-      ? `dispatch:${String(attributes["orchestration_v2.command_type"])}`
-      : name === "web.openThread.painted"
-        ? `${name}:${String(attributes["weave.in_memory"])}`
+      ? `dispatch:${text(attributes["orchestration_v2.command_type"])}`
+      : name === "web.input.slow"
+        ? `${name}:${text(attributes["weave.input"])}`
         : name;
   if (STREAM_RPC.test(key) && !key.startsWith("ws.orchestrationV2.")) return undefined;
   return ACTIONS.find(([, spans]) => spans.test(key))?.[0];

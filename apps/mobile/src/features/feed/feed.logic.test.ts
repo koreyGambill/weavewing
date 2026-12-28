@@ -6,6 +6,7 @@ import {
   feedAttention,
   feedCount,
   feedFilterOptions,
+  feedSections,
   isMissingChannelSubscription,
   postMatchesFeedFilter,
   rememberFeedAttention,
@@ -174,5 +175,75 @@ describe("remembered Feed counts", () => {
     expect(rememberFeedAttention(known, [{ environmentId, attention: { ...attention } }])).toBe(
       known,
     );
+  });
+});
+
+describe("the channel list", () => {
+  const settings = {
+    unreadDot: "bell-and-list" as const,
+    notify: "never" as const,
+    historyDays: 30,
+    raiseBell: true,
+    mustAcknowledge: false,
+  };
+  const channel = (name: string, over: Partial<Channel> = {}) => ({
+    channel: {
+      id: channelId,
+      slug: name,
+      name,
+      kind: "feed",
+      settings,
+      unreadHasIssues: false,
+      unreadCount: 0,
+      unacknowledgedCount: 0,
+      latestPostAt: null,
+      ...over,
+    } as Channel,
+  });
+  const listed = (...entries: ReturnType<typeof channel>[]) =>
+    feedSections(entries).map(({ title, rows }) => [
+      title,
+      ...rows.map((row) => `${row.channel.name} ${row.need.count}`),
+    ]);
+  const alerts = (name: string, over: Partial<Channel>) =>
+    channel(name, { kind: "alerts", ...over });
+
+  it("puts what needs the user first, then new posts, newest first, then the rest", () => {
+    expect(
+      listed(
+        channel("quiet"),
+        channel("older", { unreadCount: 9, latestPostAt: "2026-12-27T10:00:00.000Z" }),
+        channel("newer", { unreadCount: 1, latestPostAt: "2026-12-28T10:00:00.000Z" }),
+        channel("approve", {
+          settings: { ...settings, mustAcknowledge: true },
+          unacknowledgedCount: 1,
+          unreadCount: 4,
+          latestPostAt: "2026-12-28T11:00:00.000Z",
+        }),
+        alerts("alerts", {
+          unacknowledgedCount: 2,
+          unacknowledgedAlerts: { urgent: 1, important: 1 },
+          latestPostAt: "2026-12-20T10:00:00.000Z",
+        }),
+      ),
+    ).toEqual([
+      ["Needs you", "alerts 2", "approve 1"],
+      ["New posts", "newer 1", "older 9"],
+      ["Nothing new", "quiet 0"],
+    ]);
+    expect(listed(channel("quiet"))).toEqual([["Nothing new", "quiet 0"]]);
+  });
+
+  it("keeps a muted channel quiet, with what waits to be acknowledged, unless an agent insists", () => {
+    const muted = { settings: { ...settings, unreadDot: "muted" as const } };
+    expect(
+      listed(
+        channel("reports", { ...muted, unreadCount: 5 }),
+        alerts("alerts", { ...muted, unacknowledgedCount: 3 }),
+      ),
+    ).toEqual([["Nothing new", "reports 0", "alerts 3"]]);
+    expect(
+      listed(alerts("alerts", { ...muted, unacknowledgedCount: 3, pendingOverrideCount: 1 })),
+    ).toEqual([["Needs you", "alerts 3"]]);
   });
 });

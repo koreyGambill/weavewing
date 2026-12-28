@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
@@ -42,6 +43,54 @@ export function settleListScroll(
   });
 }
 
+const LANDINGS_MAX = 10;
+
+/**
+ * Lands on the target again when measured row heights have moved the rows. A resize observer runs
+ * once the frame is laid out and before it is painted, so the place the estimates gave is never
+ * shown, and the list builds no rows for a place it only passes through.
+ */
+function landBeforePaint(
+  list: Pick<LegendListRef, "scrollToOffset">,
+  element: HTMLElement,
+  target: (element: HTMLElement) => number | undefined,
+): { readonly latest: () => Promise<void> | undefined; readonly stop: () => void } {
+  let landings = 0;
+  let latest: Promise<void> | undefined;
+  let queuedOffset: number | undefined;
+  const land = () => {
+    const offset = target(element);
+    if (offset === undefined || Math.abs(element.scrollTop - offset) <= 1) return;
+    // Asking for the same place again would only restart the list's wait.
+    if (offset === queuedOffset) return;
+    landings += 1;
+    if (landings > LANDINGS_MAX) return;
+    const from = element.scrollTop;
+    const landed = list.scrollToOffset({ offset, animated: false });
+    latest = landed;
+    if (element.scrollTop !== from) {
+      queuedOffset = undefined;
+      // Rows this landing mounts are measured by now, still ahead of the paint.
+      queueMicrotask(land);
+      return;
+    }
+    // The list holds a landing back while new rows settle.
+    queuedOffset = offset;
+    void landed.then(() => {
+      if (latest === landed) queuedOffset = undefined;
+    });
+  };
+  const content = element.firstElementChild;
+  const unobserve = content ? observeResize(content, land) : undefined;
+  return {
+    latest: () => latest,
+    stop: () => {
+      landings = LANDINGS_MAX;
+      unobserve?.();
+    },
+  };
+}
+
 export const measuredEndOffset = (element: HTMLElement) =>
   element.scrollHeight - element.clientHeight;
 
@@ -60,6 +109,7 @@ export function startTimelinePositionRestore({
   citationPending,
   releaseForFind,
   onPositioned,
+  onAbandoned,
 }: {
   readonly list: LegendListRef;
   readonly viewport: TimelineViewport;
@@ -75,6 +125,8 @@ export function startTimelinePositionRestore({
    */
   readonly releaseForFind: boolean;
   readonly onPositioned: (identity: string) => void;
+  /** The reader or a command took over. The thread is positioned wherever it stands. */
+  readonly onAbandoned: (identity: string) => void;
 }): () => void {
   if (citationPending) {
     // The citation scroll owns positioning once the list has mounted.
@@ -87,16 +139,37 @@ export function startTimelinePositionRestore({
   // Reading history or finding: follow lets go before the restore claims the viewport.
   if (position?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
   const releaseScrollHold = viewport.holdProgrammaticScroll();
+  const restoresRow = position?.atEnd === false && index >= 0;
+  const savedRowOffset = (element: HTMLElement) => {
+    if (!position) return undefined;
+    const state = list.getState();
+    const rowIndex = state.indexByKey(position.rowId);
+    const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
+    if (!row) return undefined;
+    return Math.max(
+      0,
+      Math.min(
+        element.scrollTop +
+          row.getBoundingClientRect().top -
+          element.getBoundingClientRect().top +
+          position.offsetWithinRow,
+        measuredEndOffset(element),
+      ),
+    );
+  };
+  const landing = restoresRow
+    ? landBeforePaint(list, viewport.scrollNode, savedRowOffset)
+    : undefined;
   const stop = () => {
     cancelled = true;
+    landing?.stop();
     releaseScrollHold();
     unsubscribe();
   };
   const unsubscribe = viewport.subscribe(() => {
     if (cancelled) return;
-    stop();
-    void list.scrollToOffset({ offset: viewport.scrollNode.scrollTop, animated: false });
-    onPositioned(listIdentityKey);
+    abandon();
+    onAbandoned(listIdentityKey);
   });
   const finish = () => {
     stop();
@@ -117,34 +190,28 @@ export function startTimelinePositionRestore({
         ? undefined
         : list.scrollToEnd({ animated: false });
   const settlesAtEnd = position?.atEnd !== false && scrolling !== undefined;
+  // The list can hold a request back, and would carry it out after the reader has moved on or
+  // another thread shows. Without a request of this restore, the list's own opening scroll goes on.
+  function abandon() {
+    if (cancelled) return;
+    stop();
+    if (scrolling !== undefined) list.cancelScroll();
+  }
   void Promise.resolve(scrolling).then(async () => {
     if (cancelled) return;
     if (settlesAtEnd) {
       await settleListScroll(list, measuredEndOffset, () => cancelled);
-    } else if (position?.atEnd === false && index >= 0) {
-      // Keep the saved row mounted until its measured position and the DOM agree.
-      await settleListScroll(
-        list,
-        (element) => {
-          const state = list.getState();
-          const rowIndex = state.indexByKey(position.rowId);
-          const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
-          if (!row) return undefined;
-          return Math.max(
-            0,
-            Math.min(
-              element.scrollTop +
-                row.getBoundingClientRect().top -
-                element.getBoundingClientRect().top +
-                position.offsetWithinRow,
-              measuredEndOffset(element),
-            ),
-          );
-        },
-        () => cancelled,
-      );
+    } else if (landing) {
+      // Keep the saved row mounted until its measured position and the DOM agree. A landing the list
+      // still holds back would otherwise pull the reader to an old offset after the restore.
+      for (;;) {
+        const landed = landing.latest();
+        await landed;
+        await settleListScroll(list, savedRowOffset, () => cancelled);
+        if (cancelled || landing.latest() === landed) break;
+      }
     }
     if (!cancelled) finish();
   });
-  return stop;
+  return abandon;
 }

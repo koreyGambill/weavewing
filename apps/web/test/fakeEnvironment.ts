@@ -726,6 +726,8 @@ export function installFakeEnvironment(
     /** Advertise the search over every thread, so Everything reads `library.search`. */
     readonly librarySearch?: boolean;
     readonly goalKeepChecking?: boolean;
+    /** Advertise messages that the server sends later. */
+    readonly scheduledMessages?: boolean;
     readonly xwingEnvironments?: boolean;
     /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
     readonly threadHandoff?: boolean;
@@ -766,6 +768,7 @@ export function installFakeEnvironment(
     options?.linksIndex ||
     options?.librarySearch ||
     options?.goalKeepChecking ||
+    options?.scheduledMessages ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
@@ -795,6 +798,7 @@ export function installFakeEnvironment(
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.librarySearch ? { librarySearch: true } : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
+          ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },
@@ -872,7 +876,10 @@ export async function acknowledgePendingCommand(): Promise<void> {
   await Effect.runPromise(Deferred.succeed(pending.reply, { sequence: sequence + 1 }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(
+  message: string,
+  details: { readonly answersAlreadySent?: ReadonlyArray<string> } = {},
+): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -882,6 +889,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...details,
       }),
     ),
   );

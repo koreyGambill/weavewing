@@ -69,6 +69,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
   type SyntheticEvent,
@@ -223,6 +224,12 @@ import {
 import { useClientSettings } from "../../hooks/useSettings";
 import { openQuestionCard, openWaitingTile } from "../questions/openThreadQuestions";
 
+function retryEachFrame(attempt: () => boolean, frames: number) {
+  requestAnimationFrame(() => {
+    if (!attempt() && frames > 1) retryEachFrame(attempt, frames - 1);
+  });
+}
+
 function timelineListStateFor(
   identity: string,
   positionKey: string,
@@ -246,18 +253,48 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
+// Holds the end of the chat still while an answer above it glides, on the chat's own surface.
+const TIMELINE_LIST_FOOTER_IN_PLACE = {
+  position: "sticky",
+  bottom: 0,
+  background: "var(--background)",
+} as const satisfies CSSProperties;
+// A taller end would cover the answer, so it moves along with it.
+const TIMELINE_FOOTER_IN_PLACE_MAX_SHARE = 1 / 3;
+
 function TimelineListFooter({
   composerInset,
   onGrow,
+  onFitsChange,
   syncStatus,
   children,
 }: {
   readonly composerInset: number;
   readonly syncStatus: ReactNode;
   readonly onGrow: (() => void) | undefined;
+  /** Whether it has content that can stay in place: not too tall, and on an opaque surface. */
+  readonly onFitsChange: (fits: boolean) => void;
   readonly children?: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer against the view, which only layout knows
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const view = content?.closest<HTMLElement>(".messages-timeline-scroll");
+    if (!content || !view) return;
+    const measure = () => {
+      const height = content.offsetHeight;
+      const room = view.clientHeight - composerInset;
+      const surface = view.closest(".bg-background");
+      // A theme can make the surface translucent, and the answer would show through the footer.
+      const translucent = surface && /rgba|\//.test(getComputedStyle(surface).backgroundColor);
+      onFitsChange(
+        height > 0 && height <= room * TIMELINE_FOOTER_IN_PLACE_MAX_SHARE && !translucent,
+      );
+    };
+    measure();
+    return observeResize([content, view], measure);
+  }, [composerInset, onFitsChange]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reports growth of the footer's content, which the list does not follow
   useLayoutEffect(() => {
     const content = contentRef.current;
@@ -607,6 +644,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () => new Map(),
   );
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const [footerFitsInPlace, setFooterFitsInPlace] = useState(false);
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
@@ -1295,6 +1333,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
         scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
     });
   });
+  // A thread whose search for the place ended before the reader saw it. Until they move in it,
+  // where it stands is no place they chose.
+  const unchosenPlaceRef = useRef<string | null>(null);
+  const abandonPosition = useStableCallback((identity: string) => {
+    if (viewportRef.current?.hasBeenSeen() === false) unchosenPlaceRef.current = identity;
+    setPositionedThreadKey(identity);
+  });
+  const awaitFirstView = useStableCallback((identity: string) => {
+    // Without a placeholder, an empty thread is one whose messages are still loading.
+    viewportRef.current?.awaitFirstView(identity, rows.length > 0 || hideEmptyPlaceholder);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the scroll node, which every thread here shares, that it shows another one
+  useLayoutEffect(() => {
+    unchosenPlaceRef.current = null;
+    awaitFirstView(listIdentityKey);
+  }, [awaitFirstView, listIdentityKey]);
   const loadingRememberedRow = useRememberedRowHistory({
     identity: listIdentityKey,
     position:
@@ -1304,7 +1358,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rows,
     history: inFlow ? undefined : historyControls,
     viewportRef,
-    onAbandoned: setPositionedThreadKey,
+    onAbandoned: abandonPosition,
   });
   const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
@@ -1326,8 +1380,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
       onPositioned: setPositionedThreadKey,
+      onAbandoned: abandonPosition,
     });
   }, [
+    abandonPosition,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
@@ -1515,10 +1571,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
+    let remembered = true;
+    if (unchosenPlaceRef.current === listIdentityKey) return { isAtEnd, remembered };
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);
       const row = index === undefined ? undefined : state.elementAtIndex(index);
+      remembered = row != null;
       const element = listRef.current?.getScrollableNode();
       if (row && element) {
         const measured = {
@@ -1538,7 +1597,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         rememberTimelinePosition(positionKey, measured, followingEnd);
       }
     }
-    return isAtEnd;
+    return { isAtEnd, remembered };
   };
   // A follow release without a scroll after it would leave the position
   // remembered as following.
@@ -1549,12 +1608,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
 
+  const rememberDrawnPlace = useStableCallback(
+    () => rememberPosition(liveFollowEnabled && !anchoredEndSpace)?.remembered !== false,
+  );
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+    if (viewportRef.current?.scrollbarHeld() && viewportRef.current.hasBeenSeen()) {
+      unchosenPlaceRef.current = null;
     }
+    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    const place = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+    if (place?.isAtEnd !== undefined && !citationPositioning) {
+      onIsAtEndChange(place.isAtEnd);
+    }
+    // A jump gets to its place before the rows there are drawn, and may be the last scroll.
+    if (place?.remembered === false) retryEachFrame(rememberDrawnPlace, 10);
     scheduleMinimapRefresh();
   };
 
@@ -1872,6 +1939,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
         )
       : null;
     viewportRef.current = viewport;
+    awaitFirstView(listIdentityKey);
+    // Subscribed first, so a movement that ends a search is not taken for one after it.
+    viewport?.subscribe(() => {
+      unchosenPlaceRef.current = null;
+    });
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
     const stopDisclosureNavigation = viewport?.subscribe(() => {
@@ -2007,6 +2079,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={inFlow ? undefined : onFooterGrow}
+      onFitsChange={setFooterFitsInPlace}
       syncStatus={syncStatus}
     >
       {footer}
@@ -2029,6 +2102,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ) : null}
     </TimelineListFooter>
   );
+
+  const maintainScrollAtEnd =
+    citationPositioning ||
+    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
+    anchoredEndSpace ||
+    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false
+      : isWorking && !prefersReducedMotion && settlingListIdentity === null
+        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+        : TIMELINE_MAINTAIN_SCROLL_AT_END;
 
   const forwardMinimapWheel = (event: WheelEvent) => {
     const scrollNode = listRef.current?.getScrollableNode();
@@ -2115,17 +2199,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   onLoad={handleListLoad}
                   {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
                   contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-                  maintainScrollAtEnd={
-                    citationPositioning ||
-                    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
-                    anchoredEndSpace ||
-                    !liveFollowEnabled ||
-                    fullscreenAppRowId !== null
-                      ? false
-                      : isWorking && !prefersReducedMotion && settlingListIdentity === null
-                        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-                        : TIMELINE_MAINTAIN_SCROLL_AT_END
-                  }
+                  maintainScrollAtEnd={maintainScrollAtEnd}
                   maintainVisibleContentPosition={
                     findActive ||
                     citationPositioning ||
@@ -2146,6 +2220,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   )}
                   ListHeaderComponent={listHeader}
                   ListFooterComponent={timelineListFooter}
+                  ListFooterComponentStyle={
+                    maintainScrollAtEnd === TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH &&
+                    footerFitsInPlace
+                      ? TIMELINE_LIST_FOOTER_IN_PLACE
+                      : undefined
+                  }
                 />
                 <TimelineMinimap
                   items={markedMinimapItems}

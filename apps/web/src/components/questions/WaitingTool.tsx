@@ -23,7 +23,16 @@ import {
   MessageCircleIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import {
@@ -79,19 +88,32 @@ import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
-import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
+import {
+  addDraftedAnswersToComposer,
+  noticeQueuedAnswers,
+  useQuestionsInComposer,
+} from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { QuestionDismissedTimelineRow } from "./QuestionDismissedTimelineRow";
+import { onAnswersSent } from "./sentAnswers";
+import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
-import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
+import {
+  placeInOrder,
+  questionPanelKeyAction,
+  questionPanelKeyShortcuts,
+  type PanelPlace,
+} from "./questionKeys.logic";
 import {
   chooseWaitingScope,
   useSnoozedThreadsSplit,
   useWaitingToolStore,
   waitingToolListsAtom,
+  registerWaitingToolOpenRow,
 } from "./waitingToolState";
 import {
   cappedFlagThreads,
@@ -105,6 +127,7 @@ import {
   type WaitingTab,
   type WaitingRequestRow,
   type WaitingToolRow,
+  rowsAfter,
 } from "./waitingTool.logic";
 
 const TAB_LABELS: Record<WaitingTab, string> = {
@@ -163,15 +186,36 @@ function selectWaitingTab(tab: WaitingTab) {
 const setShowSnoozed = (showSnoozed: boolean) =>
   useWaitingToolStore.setState({ showSnoozed, openKey: null, openChoice: null });
 
-const toggleRow = (key: string) =>
-  useWaitingToolStore.setState((state) => ({
-    openKey: state.openKey === key ? null : key,
+const toggleRow = (key: string, open: boolean) =>
+  useWaitingToolStore.setState({
+    openKey: open ? null : key,
     openChoice: null,
     focusThreadKey: null,
-  }));
+  });
 
-/** Hands an open question's 1–9 and N keys to its card, which holds the full question. */
-type DetailKeys = (key: string) => boolean;
+/** What an open question's 1–9 and N keys do, from its card, which holds the full question. */
+type DetailKeys = (key: string) => (() => void) | null;
+
+/** A small letter this soon after J or K makes the two a word: too soon to answer what they opened. */
+const WORD_AFTER_MOVE_MS = 200;
+
+/** N waits this long for a further letter before it snoozes, as "no" or "not" may follow. */
+const WORD_AFTER_SNOOZE_MS = 500;
+
+/** A question's own options, never the "Keep open" box beside its note. */
+const OPTIONS = ':is([role="radiogroup"], [role="group"]) :is([role="radio"], [role="checkbox"])';
+
+/** Stands for a row that left the list, which no row's key equals. */
+const GAP = "";
+
+const NOTE_FIELD = "[data-waiting-detail] textarea:not(:disabled)";
+
+/** After J or K: no word goes on with a capital, a number or either key again. */
+const continuesWord = (letter: string) =>
+  letter !== letter.toUpperCase() && letter !== "j" && letter !== "k";
+
+const inDetail = (target: EventTarget) =>
+  target instanceof Element && target.closest("[data-waiting-detail]") !== null;
 
 /**
  * What waits on you: questions, tracked answers and tasks, opening on `threadRef` or every thread.
@@ -199,6 +243,19 @@ export function WaitingTool({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the side panel's heading sits outside this tree and takes the keyboard as the panel opens; there, this tool's keys would be typed into the message box
+  useEffect(() => {
+    const root = rootRef.current;
+    const sideArea = root?.closest<HTMLElement>("[data-side-area]");
+    if (!root || !sideArea) return;
+    const take = () => {
+      if (document.activeElement?.matches("h2[data-side-area-picker]"))
+        root.focus({ preventScroll: true });
+    };
+    if (sideArea.contains(document.activeElement)) take();
+    sideArea.addEventListener("focusin", take);
+    return () => sideArea.removeEventListener("focusin", take);
+  }, []);
   // Until every environment's settings load, waiting cards may be on, so every tab stays.
   const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
@@ -259,6 +316,7 @@ export function WaitingTool({
   const footerThread = scopedRef ?? threadRef;
   const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
   const places = usePlaces();
+  const goToThread = useGoToThread();
   const [deferredOpen, setDeferredOpen] = useState(false);
   const [settledOpen, setSettledOpen] = useState(false);
   // A flag received or dismissed while open stays open under the fold, until the fold is closed.
@@ -277,31 +335,209 @@ export function WaitingTool({
     })),
   );
 
+  const showRow = (row: Pick<WaitingToolRow, "key"> | undefined) => {
+    // The card that held the keyboard closes, and the next may have nothing to give it to.
+    if (row && inDetail(document.activeElement ?? document.body))
+      rootRef.current?.focus({ preventScroll: true });
+    flushSync(() =>
+      useWaitingToolStore.setState({
+        openKey: row?.key ?? null,
+        openChoice: null,
+        focusThreadKey: null,
+        focusCardKey: row?.key ?? null,
+      }),
+    );
+    const line =
+      row && rootRef.current?.querySelector(`[data-waiting-row="${CSS.escape(row.key)}"]`);
+    // A card whose content was there already has the keyboard; one still loading takes it later.
+    if (!(line instanceof HTMLElement) || useWaitingToolStore.getState().focusCardKey === null)
+      return;
+    line.closest("li")?.scrollIntoView({ block: "nearest" });
+    // Not the line itself, which a second quick Enter would close again.
+    rootRef.current?.focus({ preventScroll: true });
+  };
+  // Where J and K go on from once the open row has closed or left the list.
+  const placeRef = useRef<PanelPlace | null>(null);
+  // The question dismissed or snoozed by key last here, and the row it stood above, so Undo shows in
+  // its place.
+  const [dismissed, setDismissed] = useState<Dismissal | null>(null);
+  const noteDismissal = (row: DetailRow, questionId: string, snoozed = false) => {
+    const at = rows.findIndex((entry) => entry.key === row.key);
+    const beforeKey = at < 0 ? null : (rows[at + 1]?.key ?? null);
+    // The button goes with its card. Without this the message box would take the keyboard, and a
+    // second Enter would send what stands there.
+    rootRef.current?.focus({ preventScroll: true });
+    // The row can still be listed under Set aside, but J and K go on from the gap it left.
+    const order = rows.map((entry) => (entry.key === row.key ? GAP : entry.key));
+    return () => {
+      setDismissed({ row, questionId, beforeKey, snoozed });
+      if (!snoozed) return;
+      placeRef.current = { key: GAP, order };
+      if (useWaitingToolStore.getState().openKey === row.key)
+        useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
+    };
+  };
+  const undoDismissal =
+    dismissed !== null &&
+    tab === "questions" &&
+    (threadKey === null || threadKey === dismissed.row.threadKey) &&
+    !(dismissed.snoozed ? rows : listed).some((row) => row.key === dismissed.row.key)
+      ? {
+          beforeKey: dismissed.beforeKey,
+          line: (
+            <div role="status" className="px-3 py-2">
+              <QuestionDismissedTimelineRow
+                key={dismissed.row.key}
+                threadRef={dismissed.row.thread}
+                questionId={dismissed.questionId}
+                questionRef={dismissed.row.ref}
+                title={dismissed.row.title}
+                snoozed={dismissed.snoozed}
+                onReopened={() => {
+                  setDismissed(null);
+                  showRow(dismissed.row);
+                }}
+              />
+            </div>
+          ),
+        }
+      : null;
+  const readOpenRow = useStableCallback(
+    () => shown.questions.find((row) => row.key === openKey) ?? null,
+  );
+  const showNextAfterSending = useStableCallback(
+    (sentIn: ScopedThreadRef, questionIds: ReadonlySet<string>) => {
+      const open = readOpenRow();
+      const sentKey = scopedThreadKey(sentIn);
+      const isSent = (row: WaitingToolRow) =>
+        row.threadKey === sentKey && questionIds.has(row.itemKey);
+      if (open === null || !isSent(open) || !rootRef.current?.checkVisibility()) return;
+      // The rest of that thread moves to the end of the list, as its agent is at work again.
+      const others = rowsAfter(rows, open.key).filter((row) => !isSent(row));
+      const next = others.find((row) => row.threadKey !== sentKey) ?? others[0];
+      // The composer takes the focus back as it empties, so this comes after it.
+      requestAnimationFrame(() => showRow(next));
+    },
+  );
+  const cardTakesFocus = useWaitingToolStore((state) => state.focusCardKey !== null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a card that loads late must not take the keyboard from a user who has gone on to type or click elsewhere
+  useEffect(() => {
+    if (!cardTakesFocus) return;
+    const cancel = (event: Event) => {
+      // The key that asked for the card can still be held.
+      if (event instanceof KeyboardEvent && event.repeat) return;
+      useWaitingToolStore.setState({ focusCardKey: null });
+    };
+    document.addEventListener("keydown", cancel, true);
+    document.addEventListener("pointerdown", cancel, true);
+    return () => {
+      document.removeEventListener("keydown", cancel, true);
+      document.removeEventListener("pointerdown", cancel, true);
+    };
+  }, [cardTakesFocus]);
+  const focusComposerKey = useWaitingToolStore((state) => state.focusComposerKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the answer's composer takes the keyboard only once its own thread is on screen, so an early Enter never sends another thread's draft
+  useEffect(() => {
+    if (focusComposerKey === null || focusComposerKey !== onScreenKey) return;
+    useWaitingToolStore.setState({ focusComposerKey: null });
+    // Its text itself: the area alone would return to its last control, such as Attach.
+    requestWorkspaceFocus({ area: "composer", selector: '[contenteditable="true"]' });
+  }, [focusComposerKey, onScreenKey]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the composer and the side area's outside-click listener sit outside this tree; both ask the mounted tool about its open row
+  useEffect(() => {
+    const stopSent = onAnswersSent(showNextAfterSending);
+    const stopOpenRow = registerWaitingToolOpenRow(() => readOpenRow()?.thread ?? null);
+    return () => {
+      stopSent();
+      stopOpenRow();
+    };
+  }, [showNextAfterSending, readOpenRow]);
+
+  // J, K or N, pressed just now: a letter right after it takes it back and types both.
+  const heldKeyRef = useRef<HeldKey | null>(null);
+  const settleHeldKey = () => {
+    const held = heldKeyRef.current;
+    heldKeyRef.current = null;
+    if (held === null) return;
+    clearTimeout(held.timer);
+    held.settle?.();
+  };
+  const holdKey = (key: Omit<HeldKey, "timer">, ms: number) => {
+    heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, ms) };
+  };
+  const typeIntoOpenNote = (letter: string): boolean => {
+    const held = heldKeyRef.current;
+    heldKeyRef.current = null;
+    if (held !== null) {
+      clearTimeout(held.timer);
+      held.takeBack?.();
+    }
+    const field = rootRef.current?.querySelector<HTMLTextAreaElement>(NOTE_FIELD);
+    if (!field) return false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    // The browser's own insertion, so the user can undo it.
+    return document.execCommand("insertText", false, `${held?.text ?? ""}${letter}`);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key !== "Escape" && isEditableFocused(event.target)) return;
-    const lower = event.key.toLowerCase();
+    const letter =
+      event.key.length === 1 && event.key !== " " && !event.nativeEvent.isComposing
+        ? event.key
+        : null;
+    if (event.key !== "Escape" && isEditableFocused(event.target)) {
+      // J or K has just opened this field. What is typed in it stays, but "keep" belongs to the
+      // question it was begun on.
+      if (letter === null || !continuesWord(letter)) settleHeldKey();
+      else if (heldKeyRef.current !== null && typeIntoOpenNote(letter)) event.preventDefault();
+      return;
+    }
+    const order = tab === "questions" && deferredOpen ? [...rows, ...shown.deferred] : rows;
+    if (openKey !== null) placeRef.current = { key: openKey, order: order.map((row) => row.key) };
     if (event.key === "Escape") {
       event.preventDefault();
-      if (openKey !== null)
-        useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
-      else onClose();
+      settleHeldKey();
+      if (openKey === null) return onClose();
+      useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
+      rootRef.current?.focus({ preventScroll: true });
       return;
     }
-    if (lower === "j" || lower === "k") {
-      const order = tab === "questions" && deferredOpen ? [...rows, ...shown.deferred] : rows;
-      const index = order.findIndex((row) => row.key === openKey);
-      const next = order[index === -1 ? 0 : index + (lower === "j" ? 1 : -1)];
-      if (next === undefined) return;
+    // A capital begins a word; the panel's keys are pressed without Shift.
+    const key = event.shiftKey ? null : event.key.toLowerCase();
+    if (key === "j" || key === "k") {
       event.preventDefault();
-      useWaitingToolStore.setState({ openKey: next.key, openChoice: null, focusThreadKey: null });
-      rootRef.current
-        ?.querySelector(`[data-waiting-row="${CSS.escape(next.key)}"]`)
-        ?.scrollIntoView({ block: "nearest" });
+      settleHeldKey();
+      const from = order.find((row) => row.key === openKey);
+      const next = placeInOrder(
+        order.map((row) => row.key),
+        placeRef.current,
+        key === "j" ? 1 : -1,
+      );
+      if (next === null) return;
+      showRow({ key: next });
+      if (from) holdKey({ text: event.key, takeBack: () => showRow(from) }, WORD_AFTER_MOVE_MS);
       return;
     }
-    if (detailKeysRef.current?.(event.key)) event.preventDefault();
+    // On another button of the card, such as Dismiss, a letter is no choice among the options.
+    const chooses =
+      !inDetail(event.target) || (event.target instanceof Element && event.target.matches(OPTIONS));
+    const action = key !== null && chooses ? (detailKeysRef.current?.(key) ?? null) : null;
+    if (action !== null) {
+      event.preventDefault();
+      settleHeldKey();
+      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_AFTER_SNOOZE_MS);
+      action();
+      // Ctrl+Enter adds the answer only from inside the card.
+      if (!inDetail(event.target)) useWaitingToolStore.setState({ focusCardKey: openKey });
+      return;
+    }
+    if (letter === null) return;
+    if (heldKeyRef.current?.takeBack && !continuesWord(letter)) settleHeldKey();
+    if (typeIntoOpenNote(letter)) event.preventDefault();
   };
+  // A letter without a meaning goes to the open question's note, else to the message box.
+  const typesIntoNote = openKey !== null && (tab === "questions" || tab === "tasks");
 
   const tabs = WAITING_TABS.map((value) => ({
     value,
@@ -323,7 +559,8 @@ export function WaitingTool({
       className="flex h-full min-h-0 min-w-0 flex-col outline-none"
       tabIndex={-1}
       aria-label="Collaboration"
-      aria-keyshortcuts={QUESTION_PANEL_KEY_SHORTCUTS}
+      aria-keyshortcuts={questionPanelKeyShortcuts(typesIntoNote)}
+      data-takes-typing={typesIntoNote ? "note" : "composer"}
       onKeyDown={onKeyDown}
     >
       <Tabs.Root
@@ -425,6 +662,9 @@ export function WaitingTool({
         <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
           {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
           {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
+          {rows.length === 0 && undoDismissal ? (
+            <div className="border-b border-border">{undoDismissal.line}</div>
+          ) : null}
           {rows.length === 0 ? (
             stopped.length > 0 ? null : (
               <SideToolEmpty>
@@ -456,6 +696,8 @@ export function WaitingTool({
               places={places}
               turnAges={turnAges}
               detailKeys={detailKeys}
+              onDismiss={noteDismissal}
+              undoDismissal={undoDismissal}
             />
           )}
           {tab === "questions" && shown.deferred.length > 0 ? (
@@ -467,6 +709,7 @@ export function WaitingTool({
               places={places}
               turnAges={turnAges}
               detailKeys={detailKeys}
+              onDismiss={noteDismissal}
             />
           ) : null}
           {tab === "flags" && shown.settledFlags.length > 0 ? (
@@ -515,13 +758,19 @@ export function WaitingTool({
             />
           )}
         </Tabs.Panel>
-        {tab === "questions" && footerThread !== null ? (
+        {tab === "questions" && threadKey === null ? (
+          <UnsentAnswersFooter
+            rows={rows}
+            openKey={openKey}
+            onScreenKey={onScreenKey}
+            onShow={showRow}
+            onOpenThread={goToThread}
+          />
+        ) : tab === "questions" && footerThread !== null ? (
           <AnswerFooter
             threadRef={footerThread}
             elsewhereTitle={elsewhereTitle}
-            threadTitle={
-              threadKey === null || showsThisThread ? "the thread on screen" : chosenTitle
-            }
+            threadTitle={showsThisThread ? "the thread on screen" : chosenTitle}
           />
         ) : null}
       </Tabs.Root>
@@ -648,6 +897,8 @@ function WaitingRows({
   detailKeys,
   setAside = false,
   onFlagChanged,
+  onDismiss,
+  undoDismissal = null,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
@@ -659,11 +910,18 @@ function WaitingRows({
   readonly setAside?: boolean;
   /** Rereads the flags the rows were read from, once one of them changes. */
   readonly onFlagChanged?: () => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string, snoozed?: boolean) => () => void;
+  /** Stands above the row `beforeKey` names, or last once that row has gone. */
+  readonly undoDismissal?: { readonly beforeKey: string | null; readonly line: ReactNode } | null;
 }) {
+  const undoAbove = rows.find((row) => row.key === undoDismissal?.beforeKey)?.key;
   return (
     <ul className="divide-y divide-border border-b border-border">
       {rows.map((row) => (
         <li key={row.key}>
+          {undoDismissal && row.key === undoAbove ? (
+            <div className="border-b border-border">{undoDismissal.line}</div>
+          ) : null}
           <WaitingRowLine
             row={row}
             open={row.key === openKey}
@@ -676,10 +934,12 @@ function WaitingRows({
               row={row}
               detailKeys={detailKeys}
               {...(onFlagChanged === undefined ? {} : { onFlagChanged })}
+              {...(onDismiss === undefined ? {} : { onDismiss })}
             />
           ) : null}
         </li>
       ))}
+      {undoDismissal && undoAbove === undefined ? <li>{undoDismissal.line}</li> : null}
     </ul>
   );
 }
@@ -749,7 +1009,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
       data-waiting-row={row.key}
       aria-expanded={open}
       aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${turnLabel === null ? "" : `, ${turnLabel.toLowerCase()}`}${row.blocksThread ? ", blocks its thread" : ""}`}
-      onClick={() => toggleRow(row.key)}
+      onClick={() => toggleRow(row.key, open)}
       className={cn(
         "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         open && "bg-accent/40",
@@ -843,10 +1103,12 @@ function WaitingRowDetail({
   row,
   detailKeys,
   onFlagChanged,
+  onDismiss,
 }: {
   readonly row: WaitingToolRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onFlagChanged?: () => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string, snoozed?: boolean) => () => void;
 }) {
   if (row.tab === "flags")
     return (
@@ -859,11 +1121,66 @@ function WaitingRowDetail({
         />
       </div>
     );
-  return <WorkspaceRowDetail row={row} detailKeys={detailKeys} />;
+  return (
+    <WorkspaceRowDetail
+      row={row}
+      detailKeys={detailKeys}
+      {...(onDismiss === undefined ? {} : { onDismiss })}
+    />
+  );
+}
+
+/** Gives an opened card's first option or note the keyboard, when its row was opened to be answered. */
+function FocusCardOnOpen({
+  rowKey,
+  threadKey,
+}: {
+  readonly rowKey: string;
+  readonly threadKey: string;
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const wanted = useWaitingToolStore(
+    (state) => state.focusCardKey === rowKey || state.focusCardKey === threadKey,
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves keyboard focus into the card after the commit that loads it
+  useLayoutEffect(() => {
+    const card = anchor.current?.parentElement;
+    if (!wanted || !card) return;
+    useWaitingToolStore.setState({ focusCardKey: null });
+    const item = card.closest("li");
+    item?.scrollIntoView({ block: "nearest" });
+    // A card taller than the panel shows its beginning.
+    item?.querySelector("[data-waiting-row]")?.scrollIntoView({ block: "nearest" });
+    const options = [...card.querySelectorAll<HTMLElement>(OPTIONS)];
+    const option =
+      options.find((entry) => entry.matches('[role="radio"][aria-checked="true"]')) ?? options[0];
+    if (option) return option.focus({ preventScroll: true });
+    const field = card.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)");
+    field?.focus({ preventScroll: true });
+    // A draft goes on where it ended.
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }, [wanted]);
+  return <span ref={anchor} hidden />;
 }
 
 /** What a row's detail reads; its project only places the row in the list. */
 type DetailRow = Omit<WaitingToolRow, "projectId">;
+
+interface Dismissal {
+  readonly row: DetailRow;
+  readonly questionId: string;
+  readonly beforeKey: string | null;
+  readonly snoozed: boolean;
+}
+
+interface HeldKey {
+  readonly text: string;
+  readonly timer: ReturnType<typeof setTimeout>;
+  /** Ends what the key did, as it was the first letter of a word. */
+  readonly takeBack?: () => void;
+  /** Does what the key means, once no word followed. */
+  readonly settle?: () => void;
+}
 
 /** A question that a link named and that waits no more, with its answer or what became of it. */
 function PastQuestion({
@@ -904,9 +1221,11 @@ function PastQuestion({
 function WorkspaceRowDetail({
   row,
   detailKeys,
+  onDismiss,
 }: {
   readonly row: DetailRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string, snoozed?: boolean) => () => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
   const openChoice = useWaitingToolStore((state) =>
@@ -915,9 +1234,12 @@ function WorkspaceRowDetail({
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
-  const frame = (children: ReactNode) => (
+  const frame = (children: ReactNode, loaded?: boolean) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
       {children}
+      {(loaded ?? workspace != null) ? (
+        <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />
+      ) : null}
     </div>
   );
   const questionSummary =
@@ -942,13 +1264,13 @@ function WorkspaceRowDetail({
         () => revealQuestionInChat(key, row.itemKey),
         `Show ${row.ref} in chat`,
       );
-      const queued = (title: string, announced = false) => {
+      const queued = (title: string, questionIds: ReadonlyArray<string>, announced = false) => {
         // The composer that holds it is that thread's, so show it there.
+        useWaitingToolStore.setState({ focusComposerKey: row.threadKey });
         if (!onScreen) {
           openInThread(row, () => {});
           if (!announced)
-            toastManager.add({
-              type: "success",
+            noticeQueuedAnswers(row.thread, questionIds, {
               title: `${title} in ${row.threadTitle}'s composer`,
               description: "It goes with your next message there.",
             });
@@ -967,7 +1289,13 @@ function WorkspaceRowDetail({
             sentNotes={sentNotes}
             openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
             elsewhereTitle={onScreen ? null : row.threadTitle}
-            onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
+            onQueued={(announced) =>
+              queued(
+                `${design.group.id}'s answers are`,
+                design.questions.map((question) => question.id),
+                announced,
+              )
+            }
             actions={showQuestion}
           />,
         );
@@ -978,6 +1306,8 @@ function WorkspaceRowDetail({
             {questionSummary}
             <p className="text-xs text-muted-foreground">This question has closed.</p>
           </>,
+          // The list can name a new question before its thread's workspace holds it.
+          false,
         );
       return frame(
         <QuestionDetail
@@ -987,7 +1317,8 @@ function WorkspaceRowDetail({
           openCorrectionSourceInThread={(reveal) => openInThread(row, reveal)}
           sentNotes={sentNotes}
           detailKeys={detailKeys}
-          onQueued={() => queued(`${row.ref}'s answer is`)}
+          onQueued={() => queued(`${row.ref}'s answer is`, [question.id])}
+          onDismiss={(questionId, snoozed) => onDismiss?.(row, questionId, snoozed) ?? (() => {})}
           actions={showQuestion}
         />,
       );
@@ -1053,6 +1384,7 @@ function QuestionDetail({
   sentNotes,
   detailKeys,
   onQueued,
+  onDismiss,
   actions,
 }: {
   readonly row: DetailRow;
@@ -1062,6 +1394,7 @@ function QuestionDetail({
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onQueued: () => void;
+  readonly onDismiss: (questionId: string, snoozed?: boolean) => () => void;
   readonly actions: ReactNode;
 }) {
   const saveDraft = useSaveQuestionDraft(row.thread);
@@ -1072,28 +1405,29 @@ function QuestionDetail({
   useEffect(() => {
     detailKeys((key) => {
       // The card's buttons are disabled here, so its keys do nothing either.
-      if (!canAct) return false;
+      if (!canAct) return null;
       const action = questionPanelKeyAction({ key, order: [question], selectedId: question.id });
-      if (action?.type === "choose") {
-        void writer.edit(
-          question.id,
-          {
-            chosenOptionIds: question.answer?.chosenOptionIds ?? [],
-            notes: question.answer?.notes ?? "",
-          },
-          { chosenOptionIds: action.chosenOptionIds },
-          saveDraft,
-        );
-        return true;
-      }
-      if (action?.type === "defer") {
-        void update({
-          environmentId: row.thread.environmentId,
-          input: { threadId: row.thread.threadId, id: question.id, state: "deferred" },
-        });
-        return true;
-      }
-      return false;
+      if (action?.type === "choose")
+        return () =>
+          void writer.edit(
+            question.id,
+            {
+              chosenOptionIds: question.answer?.chosenOptionIds ?? [],
+              notes: question.answer?.notes ?? "",
+            },
+            { chosenOptionIds: action.chosenOptionIds },
+            saveDraft,
+          );
+      if (action?.type === "defer")
+        return async () => {
+          const onTaken = onDismiss(question.id, true);
+          const result = await update({
+            environmentId: row.thread.environmentId,
+            input: { threadId: row.thread.threadId, id: question.id, state: "deferred" },
+          });
+          if (result._tag === "Success") onTaken();
+        };
+      return null;
     });
     return () => detailKeys(null);
   });
@@ -1107,6 +1441,7 @@ function QuestionDetail({
       replaces={threadQuestionReplaced(allQuestions, correction?.prior[0]?.id ?? question.id)}
       sentNotes={sentNotes}
       onQueued={onQueued}
+      onDismiss={(questionId) => onDismiss(questionId)}
       actions={actions}
     />
   );

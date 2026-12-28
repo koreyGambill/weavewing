@@ -171,6 +171,7 @@ import {
 } from "./ui/menu";
 import { Switch } from "./ui/switch";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
+import { isSendingWaitingAnswer } from "./questions/waitingToolState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
   createDockedToolClearanceTargets,
@@ -602,6 +603,13 @@ function SideArea({
       const outside = pointer.startedOutside;
       pointer.startedOutside = false;
       if (!outside || event.detail === 0 || !isOutside(event)) return;
+      // Sending an answer picked here must not close the list it came from. Read now, because
+      // Send empties the composer before the timeout below.
+      if (
+        useToolSidebarStore.getState().view === "questions" &&
+        isSendingWaitingAnswer(event.target)
+      )
+        return;
       window.clearTimeout(pointer.pending);
       const requests = sideAreaOpenRequests();
       // Clicks in popups opened from inside the side area reach its React tree first, and a click

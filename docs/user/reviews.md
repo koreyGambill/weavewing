@@ -104,7 +104,9 @@ card in Collaboration at once when that part of the chat isn't loaded. When the 
 says so and shows your answer or what became of it. Answering in
 Collaboration puts the answer in the originating thread’s composer and opens
 that thread if needed.
-J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**
+J and K open the next or previous row and take the keyboard into it, 1 to 9 choose an option, and N
+snoozes until you reopen, with **Undo** where the question stood. In a text field these keys are
+letters; press Escape to leave it. Any other letter goes into the open question's note. **Answer N**
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent

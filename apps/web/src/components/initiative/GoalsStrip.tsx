@@ -16,8 +16,9 @@ import {
 import { arcStop } from "@weave/client-runtime/thread-activity";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { environmentsAtom } from "../../state/environments";
-import { groupProjectionsAtom } from "../../state/groups";
+import { groupProjectionsAtom, knownGroupsAtom } from "../../state/groups";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
+import { arcView } from "./arcView.logic";
 import { GoalStatusBadge } from "./GoalRows";
 import { InitiativeBrowser, useInitiativeBrowserView } from "./InitiativeBrowser";
 import { initiativeKey, initiativeSections } from "./initiativeBrowser.logic";
@@ -104,7 +105,10 @@ export function ThreadGoalsArea({
   const orderedSections = sections.toSorted(
     (a, b) => Number(b.key === currentKey) - Number(a.key === currentKey),
   );
-  const view = useInitiativeBrowserView(orderedSections);
+  const known = useAtomValue(knownGroupsAtom);
+  const view = useInitiativeBrowserView(orderedSections, (section) =>
+    arcView(section, threads, scope, known),
+  );
   const leadIds = new Set(goals.kind === "lead" ? goals.initiatives.map(({ id }) => id) : []);
   const own = sections.filter(
     (section) => section.environmentId === environmentId && leadIds.has(section.initiative.id),

@@ -29,9 +29,8 @@ import type { DetailsHostKind, DetailsPart } from "./ToolSidebar.logic";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { getClientSettings } from "../hooks/useSettings";
+import { showThreadFile } from "../hooks/useOpenThreadFile";
 import { useRenderedAppearance } from "../hooks/useTheme";
-import { useRightPanelStore } from "../rightPanelStore";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -353,9 +352,7 @@ export function useThreadLinkRows(
   const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
   const files = conversation ? conversationFileLinks(linkableMessages, fileLinkRoot) : [];
   const openFileLink = (file: ConversationFileLink, range?: FileLinkRange) =>
-    useRightPanelStore
-      .getState()
-      .openFile(threadRef, file.panelPath, range, getClientSettings().linkTileDestination);
+    showThreadFile({ source: threadRef, path: file.panelPath, range });
 
   const shells = useThreadRelationshipShells(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection;

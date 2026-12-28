@@ -59,6 +59,8 @@ export function Button(props: ButtonProps) {
         />
       ) : null}
       <AppText
+        // A single word has nowhere to wrap, so at the largest text sizes it shrinks to fit instead.
+        {...(/\s/.test(props.label) ? {} : { numberOfLines: 1, adjustsFontSizeToFit: true })}
         className={cn(
           "min-w-0 shrink text-center font-weave-medium",
           disabled ? "text-foreground-muted" : labelClassName,

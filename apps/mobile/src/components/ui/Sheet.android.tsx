@@ -29,6 +29,7 @@ export function Sheet(props: SheetProps) {
             <AppBar
               sheet
               title={props.title}
+              {...(props.action === undefined ? {} : { actions: [props.action] })}
               onBack={
                 props.dismissDisabled ? undefined : (props.onBack ?? (() => setIsOpen(false)))
               }

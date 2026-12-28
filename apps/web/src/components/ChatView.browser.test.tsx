@@ -66,6 +66,7 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
+import { ALL_THREADS_SCOPE, setPanelThreadScope } from "../panelThreadScope";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -87,6 +88,7 @@ import {
   hasPendingAssetUrl,
   installFakeEnvironment,
   acknowledgePendingCommand,
+  emitThreadShell,
   rejectPendingCommand,
   runningRun,
   threadWithHistory,
@@ -864,6 +866,7 @@ it("an interrupted image-only first send of a new thread says it may not have be
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-image-only-interrupted"),
     });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   // A dropped connection interrupts a new thread's launch, which is not resent.
   using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
@@ -896,8 +899,15 @@ it("an interrupted image-only first send of a new thread says it may not have be
 
   await expect.element(page.getByText("Message may not have been sent")).toBeVisible();
   await expect.element(editor).toHaveTextContent("next draft");
-  // With no text there is nothing to copy.
+  // With no text there is nothing to copy, but the image can come back.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+  expect(page.getByRole("img", { name: "shot.png" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Bring it back" }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await expect.element(editor).toHaveTextContent("next draft");
+  await expect.element(editor).toHaveFocus();
+  expect(router.state.location.pathname).toBe(`/draft/${draftId}`);
+  await expect.element(page.getByText("Message may not have been sent")).not.toBeInTheDocument();
 });
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
@@ -1337,6 +1347,7 @@ async function answerChipScene(
   name: string,
   state: ThreadQuestion["state"] = "open",
   staged: "answer" | "discuss" = "answer",
+  elsewhere: ReadonlyArray<FakeThread> = [],
 ) {
   const thread = {
     ...threadWithHistory(name, 1),
@@ -1394,10 +1405,22 @@ async function answerChipScene(
     saving: Promise.resolve(),
     // While set, every draft save is refused as the server refuses one it cannot store.
     refuse: false,
+    // While set, a sent message waits for `rejectPendingCommand` or its acknowledgement.
+    holdMessage: false,
   };
-  const environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const environment = installFakeEnvironment([thread, ...elsewhere], {
+    acceptCommands: true,
+    holdCommand: (command) => scene.holdMessage && command.type === "message.dispatch",
+    fileAttachmentMaxBytes: 1_000_000,
+  });
   setFakeServerSettings({ waitingCardsEnabled: true });
-  const read = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(scene.workspace));
+  const read = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed(
+      input.threadId === thread.id
+        ? scene.workspace
+        : { ...scene.workspace, threadId: input.threadId, questions: [] },
+    ),
+  );
   const save = answerRpc(
     WS_METHODS.threadQuestionDraft,
     (input: { readonly answers: Record<string, { chosenOptionIds: string[]; notes: string }> }) =>
@@ -1596,7 +1619,10 @@ it("sends every kind of composer chip with its content, none of it unavailable",
   editor
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(page.getByRole("img", { name: "image.png" }).first()).toBeVisible();
+  // Its tile above the text shows only while it is prepared; its mark in the text stays.
+  await expect
+    .element(editor.getByRole("button", { name: /^Image attachment, image\.png/ }))
+    .toBeVisible();
   await userEvent.keyboard(" is clearer");
 
   await page.getByRole("button", { name: "Submit message" }).click();
@@ -1815,6 +1841,243 @@ it("picking an option on a card the composer discusses turns its chip into the a
   expect(await sentQuestionRecords()).toEqual([
     expect.objectContaining({ kind: "artifact-answer", questionId: "Q1" }),
   ]);
+});
+
+it("says in any thread that an answer was refused, and leads back to it", async () => {
+  using answering = await answerChipScene("thread-answer-refused", "open", "answer", [
+    threadWithHistory("thread-somewhere-else", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-somewhere-else` }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => rejectPendingCommand("The disk is full."));
+
+  await act(() => setPanelThreadScope("questions", ALL_THREADS_SCOPE));
+  const notice = page.getByRole("dialog").filter({ hasText: "Your answer to Q1 was not sent" });
+  await expect
+    .element(notice.getByText(/^Thread thread-answer-refused: .*disk is full/))
+    .toBeVisible();
+  await userEvent.click(notice.getByRole("button", { name: "Show answer" }));
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(chip).toBeVisible();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(panel.getByRole("button", { name: /^Q1 Merge checks/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(panel.getByRole("button", { name: "Show threads: All threads" }))
+    .toBeVisible();
+  await expect.element(notice).not.toBeInTheDocument();
+});
+
+it("says once that an answer sent alone was refused, while a new draft stands in its place", async () => {
+  using answering = await answerChipScene("thread-answer-refused-late");
+  const { scene, router, chip } = answering;
+  const composer = useComposerDraftStore.getState();
+  const prompt = composer.getComposerDraft(scene.threadRef)!.prompt;
+  composer.setPrompt(scene.threadRef, prompt.replace("Here is my answer ", ""));
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  // The sent message shows the chip in the chat, so this asks the message box itself.
+  const staged = () =>
+    useComposerDraftStore.getState().getComposerDraft(scene.threadRef)?.artifactAnswers ?? [];
+  await vi.waitFor(() => expect(staged()).toEqual([]));
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("My next thought");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => rejectPendingCommand("The disk is full."));
+  await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
+  expect(page.getByText("Message not sent").query()).toBeNull();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("My next thought");
+});
+
+it.each([
+  ["with its answer", false, true],
+  ["without an answer that has gone out meanwhile", true, true],
+  ["in the thread that is still open", false, false],
+])("brings a failed message back in front of the new draft %s", async (_name, answered, away) => {
+  const name = `thread-bring-back-${answered}-${away}`;
+  using answering = await answerChipScene(name, "open", "answer", [
+    threadWithHistory("thread-while-it-failed", 1),
+  ]);
+  using _uploads = acceptAttachmentUploads();
+  const { scene, router } = answering;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(scene.threadRef);
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  clipboardData.items.add(new File(["Some notes"], "notes.txt", { type: "text/plain" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect([draft()?.images.length, draft()?.files.length]).toEqual([1, 1]));
+  scene.holdMessage = true;
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("My next thought");
+  await vi.waitFor(() => expect(draft()?.prompt).toBe("My next thought"));
+  if (away) await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-while-it-failed` }));
+  if (answered)
+    await emitThreadShell({
+      ...scene.thread,
+      shell: { waitingCounts: { question: 0, task: 0 }, waiting: [] },
+    });
+  await act(() => rejectPendingCommand("The disk is full."));
+
+  const back = page.getByRole("button", { name: "Bring it back" });
+  await expect.element(back).toBeVisible();
+  await expect.element(page.getByText(new RegExp(`^Thread ${name}: your new draft`))).toBeVisible();
+  // Both presses on the button itself: without the app's styles the notice moves with the page.
+  const button = back.element() as HTMLElement;
+  await act(() => {
+    button.click();
+    button.click();
+  });
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(back).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
+  expect(draft()?.prompt).toMatch(/^Here is my answer[^]*\n\nMy next thought$/);
+  expect(draft()?.prompt.match(/Here is my answer/g)).toHaveLength(1);
+  expect(draft()?.prompt.includes("artifact-answer")).toBe(!answered);
+  expect(draft()?.artifactAnswers.map((record) => record.questionId)).toEqual(
+    answered ? [] : ["Q1"],
+  );
+  expect(draft()?.images.map((entry) => entry.name)).toEqual(["shot.png"]);
+  expect(draft()?.files.map((entry) => entry.name)).toEqual(["notes.txt"]);
+  await userEvent.keyboard(" goes on");
+  await vi.waitFor(() => expect(draft()?.prompt).toMatch(/\n\nMy next thought goes on$/));
+});
+
+it("drops an answer that another window has sent, and keeps the text written beside it", async () => {
+  using answering = await answerChipScene("thread-answer-other-window", "open", "answer", [
+    threadWithHistory("thread-read-meanwhile", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-read-meanwhile` }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => rejectPendingCommand("Q1 has its answer.", { answersAlreadySent: ["Q1"] }));
+
+  const notice = page
+    .getByRole("dialog")
+    .filter({ hasText: "Your answer to Q1 is already in another message" });
+  await expect
+    .element(notice.getByText(/^Look in Thread thread-answer-other-window: .* still waits there/))
+    .toBeVisible();
+  await expect.element(notice.getByText(/The rest of this one was not sent/)).toBeVisible();
+  expect(page.getByText("Your answer to Q1 was not sent").query()).toBeNull();
+  await userEvent.click(notice.getByRole("button", { name: "Open thread" }));
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Here is my answer");
+  await expect.element(chip).not.toBeInTheDocument();
+
+  // What is left goes out as a message of its own, without the answer.
+  scene.holdMessage = false;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command] : [],
+    );
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]!.text.trim()).toBe("Here is my answer");
+  expect(sent()[1]!.context?.records ?? []).toEqual([]);
+});
+
+it("says that an answer stayed when its thread was left before it could go out", async () => {
+  using answering = await answerChipScene("thread-answer-left", "open", "answer", [
+    threadWithHistory("thread-gone-to", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  let save = () => {};
+  scene.saving = new Promise((resolve) => {
+    save = resolve;
+  });
+  await userEvent.click(
+    page.getByRole("region", { name: /^Q1: Which checks/ }).getByText("Unit tests"),
+  );
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-gone-to` }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => save());
+  await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+});
+
+it("keeps the waiting list open while Send takes the answer", async () => {
+  using answering = await answerChipScene("thread-answer-list-open");
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" }));
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: /^Q1 Merge checks/ }));
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await expect.element(panel).toBeVisible();
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await expect.element(panel).toBeVisible();
+
+  // The panel heard of this very send and has left the question.
+  await expect
+    .element(panel.getByRole("button", { name: /^Q1 Merge checks/ }))
+    .toHaveAttribute("aria-expanded", "false");
+
+  // With no answer waiting there any more, a click in the message box closes it as before.
+  await userEvent.click(editor);
+  await expect.element(panel).not.toBeInTheDocument();
 });
 
 it("an answer chip whose question no longer waits stops Send and says why", async () => {
@@ -2590,6 +2853,8 @@ it.each([
       await page.elementLocator(lastFold(outer)).click();
       await expect.poll(() => lastFold(outer).ariaExpanded).toBe("true");
       await scrollTimelineToEnd();
+      // Content that opens is too tall for a frame, so the end reached in it is not the last one.
+      await expectSettledAtEnd();
     }
     const press = async (input: "mouse" | "keyboard", expanded: "true" | "false") => {
       const top = lastFold(name).getBoundingClientRect().top;
@@ -2615,6 +2880,108 @@ it.each([
     await grow(20, 40, 60);
   },
 );
+
+/** A running answer with messages waiting behind it, and a film of every frame drawn since. */
+async function answerWithWaitingMessages(name: string, waiting: number) {
+  const thread = threadWithHistory(name, 6);
+  const stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(await openTimelineAtEnd([thread]));
+  const active = runningRun(thread.id, `${name}-new`, 7, `${name}-new-user`);
+  const say = (text: string) =>
+    act(() =>
+      emitThreadEvent(thread.id, {
+        type: "turn-item.updated",
+        payload: assistantItem(thread.id, active.id, `${name}-answer`, 100, text, true),
+      }),
+    );
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  await say("Start.");
+  for (let index = 0; index < waiting; index += 1) {
+    const run = runningRun(thread.id, `${name}-wait-${index}`, 8 + index, `${name}-wait-${index}`);
+    const payload = { ...run, status: "queued" as const, queuePosition: index + 1 };
+    await act(() => emitThreadEvent(thread.id, { type: "run.created", payload }));
+  }
+  const message = await vi.waitFor(() => {
+    const found = timelineScroller().querySelectorAll("[data-thread-queue] li");
+    expect(found.length).toBe(waiting);
+    return found[found.length - 1]!;
+  });
+  await expectSettledAtEnd();
+  const frames: Array<{ bottom: number; fromEnd: number }> = [];
+  let filming = true;
+  stack.defer(() => void (filming = false));
+  const film = () => {
+    if (!filming) return;
+    const drawn = new IntersectionObserver(([entry]) => {
+      drawn.disconnect();
+      if (!filming) return;
+      frames.push({
+        bottom: Math.round(entry!.boundingClientRect.bottom),
+        fromEnd: Math.round(timelineFromEnd()),
+      });
+    });
+    drawn.observe(message);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame drew; the tests wait on the record
+    requestAnimationFrame(film);
+  };
+  film();
+  await vi.waitFor(() => expect(frames.length).toBeGreaterThan(2));
+  return {
+    frames,
+    rest: frames.at(-1)!.bottom,
+    message,
+    say,
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+const CODE_BLOCK = `Start.\n\n\`\`\`ts\n${"const value = compute();\n".repeat(14)}\`\`\``;
+
+it("keeps a waiting message in place while a block of the answer glides in behind it", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-in-place", 1);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() => expect(answer.frames.some(({ fromEnd }) => fromEnd > 200)).toBe(true));
+  await expectSettledAtEnd();
+  expect(new Set(answer.frames.map(({ bottom }) => bottom))).toEqual(new Set([answer.rest]));
+  // The answer came up in steps, not at once.
+  const steps = new Set(answer.frames.map(({ fromEnd }) => fromEnd));
+  expect(steps.size).toBeGreaterThan(5);
+});
+
+it("takes a waiting message along when the reader scrolls up from the end", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-scrolled", 1);
+  timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+  timelineScroller().scrollTop -= 200;
+  await vi.waitFor(() =>
+    expect(Math.round(answer.message.getBoundingClientRect().bottom)).toBe(answer.rest + 200),
+  );
+});
+
+it("lets the end of the chat move along where a theme makes the surface translucent", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-translucent", 1);
+  const surface = timelineScroller().closest<HTMLElement>(".bg-background")!;
+  surface.style.backgroundColor = "rgb(20 40 60 / 50%)";
+  // The surface is read when the end or the view changes its size.
+  await page.viewport(1280, 780);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() =>
+    expect(Math.max(...answer.frames.map(({ bottom }) => bottom))).toBeGreaterThan(
+      answer.rest + 200,
+    ),
+  );
+});
+
+it("lets a tall end of the chat move along, so that it does not cover the answer", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-tall", 3);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() =>
+    expect(Math.max(...answer.frames.map(({ bottom }) => bottom))).toBeGreaterThan(
+      answer.rest + 200,
+    ),
+  );
+  await expectSettledAtEnd();
+  expect(Math.round(answer.message.getBoundingClientRect().bottom)).toBe(answer.rest);
+});
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {
   const parent = threadWithHistory("focus-parent", 1);
