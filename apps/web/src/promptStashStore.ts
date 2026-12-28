@@ -1,10 +1,16 @@
-import { ComposerContextRecord, ForwardCompatibleArray } from "@weave/contracts";
+import {
+  ComposerContextRecord,
+  EnvironmentId,
+  ForwardCompatibleArray,
+  ThreadId,
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
 import {
   PersistedComposerFileAttachment,
   PersistedComposerImageAttachment,
+  TrackedAnswerDraft,
 } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 
@@ -26,6 +32,10 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
+  /** Restored only in the thread it was picked in, whose answers it names. */
+  trackedAnswer: Schema.optionalKey(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, draft: TrackedAnswerDraft }),
+  ),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 
@@ -175,7 +185,9 @@ interface PromptStashStoreState {
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
   stashEntry: (entry) => {
-    const nextEntries = [entry, ...latestEntries(get().entries)];
+    // Two windows can set the same interrupted edit aside.
+    const others = latestEntries(get().entries).filter((other) => other.id !== entry.id);
+    const nextEntries = [entry, ...others];
     const evicted = nextEntries.length > MAX_STASH_ENTRIES ? (nextEntries.pop() ?? null) : null;
     const { written, durable } = persistEntries(nextEntries);
     // Failed writes must not duplicate the intact composer; eviction also commits only on success.

@@ -33,6 +33,7 @@ import {
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { usePromptStashStore, writePromptStashStorageForTest } from "../../promptStashStore";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 
@@ -490,6 +491,29 @@ describe("useQueuedRunEdit", () => {
     await act(() => setRuns(THREAD_A, "running"));
 
     expect(promptOf(THREAD_A)).toBe("changed");
+  });
+
+  it("sets a changed edit aside when its message starts beside a separate draft", async () => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    using toast = vi.spyOn(toastManager, "add");
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    await beginChangedEdit(hook);
+
+    await act(() => setRuns(THREAD_A, "running"));
+
+    expect(promptOf(THREAD_A)).toBe("Separate draft");
+    expect(usePromptStashStore.getState().entries).toEqual([
+      expect.objectContaining({ prompt: "changed" }),
+    ]);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "info",
+        description: "Your unsaved edit is under Stashes, above the composer.",
+      }),
+    );
   });
 
   // Each case needs its own thread: a stored edit is looked for once per page load.

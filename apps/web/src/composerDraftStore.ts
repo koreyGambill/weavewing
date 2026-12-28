@@ -538,7 +538,7 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
-const TrackedAnswerDraft = Schema.Struct({
+export const TrackedAnswerDraft = Schema.Struct({
   track: Schema.Boolean,
   discuss: Schema.Array(Schema.Struct({ id: TrackedAskId, question: TrackedQuestion })).check(
     Schema.isMaxLength(20),

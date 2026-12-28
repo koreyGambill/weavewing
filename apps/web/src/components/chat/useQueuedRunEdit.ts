@@ -80,6 +80,8 @@ import {
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   restoreMessageDraft,
+  stashQueuedEdit,
+  type LeftQueuedMessage,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 
@@ -103,6 +105,39 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 // Threads whose stored edit was looked for since this page loaded. Later, a stored edit without an
 // open one belongs to another window.
 const resumedThreadKeys = new Set<string>();
+
+const interruptedEditNotice = {
+  kept: { type: "info", where: "was kept in the composer." },
+  stashed: { type: "info", where: "is under Stashes, above the composer." },
+  "stashed-until-reload": {
+    type: "warning",
+    where: "is under Stashes, above the composer, until you reload this page.",
+  },
+  unsaved: {
+    type: "warning",
+    where: "could not be stashed, because browser storage is full. Free up space, then reload.",
+  },
+  discarded: { type: "warning", where: "was discarded." },
+} as const;
+
+/** The edited message as the thread holds it now: sent, joined to another turn, or removed. */
+function messageThatLeft(threadRef: ScopedThreadRef, edit: EditingQueuedRun): LeftQueuedMessage {
+  const projection = appAtomRegistry.get(
+    environmentThreadDetails.quietThreadAtom(threadRef),
+  )?.projection;
+  const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
+  const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
+  return {
+    text: message?.text ?? edit.originalText,
+    context: message?.context ?? edit.context,
+    attachments: message?.attachments ?? edit.existingAttachments,
+    // A message that joined a running or a shared turn ends its own run as cancelled, too.
+    removed:
+      run?.status === "cancelled" &&
+      run.mergedIntoRunId === undefined &&
+      message?.runId === edit.runId,
+  };
+}
 
 export function useQueuedRunEditTarget(threadRef: ScopedThreadRef | null) {
   const edit = useAtomValue(queuedRunEdits.atom)[threadRef ? scopedThreadKey(threadRef) : ""];
@@ -377,31 +412,34 @@ export function useQueuedRunEdit(input: {
           ),
         }),
         // The run started or was cancelled from another client. A changed
-        // edit moves into the thread's own draft when that draft is empty;
-        // otherwise it is dropped. Edits outlive navigation, so the toast is
-        // unscoped and names the thread: the user may be anywhere by now.
+        // edit moves into the thread's own draft when that draft is empty,
+        // and into the stash otherwise. Edits outlive navigation, so the toast
+        // is unscoped and names the thread: the user may be anywhere by now.
         onRunLeftQueue: (_, edit) => {
+          const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
           const recovery = recoverQueuedMessageEdit({
-            editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
+            editTarget,
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             removedExistingAttachment: edit.removedExistingAttachment === true,
+            message: messageThatLeft(threadRef, edit),
           });
           if (recovery === "clean") return;
-          const title = appAtomRegistry.get(
-            environmentThreadShells.threadShellAtom(threadRef),
-          )?.title;
-          const where = title === undefined ? "" : ` in “${title}”`;
-          toastManager.add(
-            stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
-              title: "Queued message is no longer queued",
-              description:
-                recovery === "kept"
-                  ? `Your unsaved edit${where} was kept in the composer.`
-                  : `Your unsaved edit${where} was discarded.`,
-            }),
-          );
+          const announce = (outcome: keyof typeof interruptedEditNotice) => {
+            const title = appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom(threadRef),
+            )?.title;
+            const { type, where } = interruptedEditNotice[outcome];
+            toastManager.add(
+              stackedThreadToast({
+                type,
+                title: "Queued message is no longer queued",
+                description: `Your unsaved edit${title === undefined ? "" : ` in “${title}”`} ${where}`,
+              }),
+            );
+          };
+          if (recovery !== "stash") return announce(recovery);
+          void stashQueuedEdit({ editTarget, thread: threadRef, runId: edit.runId }).then(announce);
         },
       },
     );

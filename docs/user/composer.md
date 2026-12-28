@@ -311,9 +311,10 @@ stays in the queue until you save, and it is highlighted while you edit. The mes
 attachments appear above the text with a remove control, and new images can be added the usual way.
 The checkmark saves the queued message in place; **Cancel** next to it leaves it unchanged. Whatever
 you had typed in the composer before starting the edit is restored afterwards. Reloading the page
-keeps the edit open; attachments you removed come back until you save. If the queued
-message starts or is removed while you are editing, the edit ends: changed content moves into the
-composer when it is empty, and is discarded otherwise.
+keeps the edit open. If the queued message starts or is removed while you are editing, the edit
+ends: changed content moves into the composer when it is empty, and into the [stash](#prompt-stash)
+otherwise, so your other draft stays as it is. A notice says which. Answers that already went out
+with the message are left out. On mobile the edit is discarded when the composer is not empty.
 
 ## Send later
 
