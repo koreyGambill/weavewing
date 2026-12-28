@@ -2174,7 +2174,10 @@ export function useComposerSend(input: ComposerSendInput) {
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
         );
       }
-      if (alreadySent.length > 0) noticeAnswersAlreadySent(sendThreadRef, alreadySent, restLeft);
+      if (alreadySent.length > 0)
+        noticeAnswersAlreadySent(sendThreadRef, alreadySent, restLeft, () =>
+          goToThread(sendThreadRef),
+        );
       else if (!stoppedBeforeDispatch && failure !== null && !isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(

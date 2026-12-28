@@ -11,24 +11,34 @@ import { onAnswersSent } from "./sentAnswers";
 
 /**
  * Says that a message was refused because another one, often from the user's other window, already
- * carries these answers. `restLeft` when the message held more, which is still to be sent.
+ * carries these answers. That one can still wait in its thread, so the notice says where to look
+ * and leads there. `restLeft` when the message held more, which is still to be sent.
  */
 export function noticeAnswersAlreadySent(
   thread: ScopedThreadRef,
   questionIds: ReadonlyArray<string>,
   restLeft: boolean,
+  goToThread: () => void,
 ) {
   const shell = readThreadShell(thread);
   const refs = questionIds.map(
     (id) =>
       shell?.waiting?.find((entry) => entry.kind === "question" && entry.key === id)?.ref ?? id,
   );
-  toastManager.add(
+  const one = refs.length === 1;
+  const toastId = toastManager.add(
     stackedThreadToast({
       type: restLeft ? "warning" : "info",
-      title: `${refs.length === 1 ? "Your answer" : "Your answers"} to ${refs.join(", ")} ${refs.length === 1 ? "is" : "are"} already in another message`,
-      description: `${shell?.title ?? "Its thread"}: maybe you sent ${refs.length === 1 ? "it" : "them"} from another window.${restLeft ? " The rest of your message was not sent. It is still here for you to send." : ""}`,
-      ...(restLeft ? { timeout: 0 } : {}),
+      title: `Your ${one ? "answer" : "answers"} to ${refs.join(", ")} ${one ? "is" : "are"} already in another message`,
+      description: `Look in ${shell?.title ?? "its thread"}: that message has gone out or still waits there.${restLeft ? " The rest of this one was not sent and is still in the message box." : ""}`,
+      timeout: 0,
+      actionProps: {
+        children: "Open thread",
+        onClick: () => {
+          goToThread();
+          toastManager.close(toastId);
+        },
+      },
     }),
   );
 }
