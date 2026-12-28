@@ -88,6 +88,7 @@ import {
   hasPendingAssetUrl,
   installFakeEnvironment,
   acknowledgePendingCommand,
+  emitThreadShell,
   rejectPendingCommand,
   runningRun,
   threadWithHistory,
@@ -865,6 +866,7 @@ it("an interrupted image-only first send of a new thread says it may not have be
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-image-only-interrupted"),
     });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   // A dropped connection interrupts a new thread's launch, which is not resent.
   using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
@@ -897,8 +899,15 @@ it("an interrupted image-only first send of a new thread says it may not have be
 
   await expect.element(page.getByText("Message may not have been sent")).toBeVisible();
   await expect.element(editor).toHaveTextContent("next draft");
-  // With no text there is nothing to copy.
+  // With no text there is nothing to copy, but the image can come back.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+  expect(page.getByRole("img", { name: "shot.png" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Bring it back" }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await expect.element(editor).toHaveTextContent("next draft");
+  await expect.element(editor).toHaveFocus();
+  expect(router.state.location.pathname).toBe(`/draft/${draftId}`);
+  await expect.element(page.getByText("Message may not have been sent")).not.toBeInTheDocument();
 });
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
@@ -1402,6 +1411,7 @@ async function answerChipScene(
   const environment = installFakeEnvironment([thread, ...elsewhere], {
     acceptCommands: true,
     holdCommand: (command) => scene.holdMessage && command.type === "message.dispatch",
+    fileAttachmentMaxBytes: 1_000_000,
   });
   setFakeServerSettings({ waitingCardsEnabled: true });
   const read = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
@@ -1898,6 +1908,72 @@ it("says once that an answer sent alone was refused, while a new draft stands in
   await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
   expect(page.getByText("Message not sent").query()).toBeNull();
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("My next thought");
+});
+
+it.each([
+  ["with its answer", false],
+  ["without an answer that has gone out meanwhile", true],
+])("brings a failed message back in front of the new draft %s", async (_name, answered) => {
+  const name = `thread-bring-back-${answered}`;
+  using answering = await answerChipScene(name, "open", "answer", [
+    threadWithHistory("thread-while-it-failed", 1),
+  ]);
+  using _uploads = acceptAttachmentUploads();
+  const { scene, router } = answering;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(scene.threadRef);
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  clipboardData.items.add(new File(["Some notes"], "notes.txt", { type: "text/plain" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect([draft()?.images.length, draft()?.files.length]).toEqual([1, 1]));
+  scene.holdMessage = true;
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("My next thought");
+  await vi.waitFor(() => expect(draft()?.prompt).toBe("My next thought"));
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-while-it-failed` }));
+  if (answered)
+    await emitThreadShell({
+      ...scene.thread,
+      shell: { waitingCounts: { question: 0, task: 0 }, waiting: [] },
+    });
+  await act(() => rejectPendingCommand("The disk is full."));
+
+  const back = page.getByRole("button", { name: "Bring it back" });
+  await expect.element(back).toBeVisible();
+  await expect.element(page.getByText(new RegExp(`^Thread ${name}: your new draft`))).toBeVisible();
+  // Both presses on the button itself: without the app's styles the notice moves with the page.
+  const button = back.element() as HTMLElement;
+  await act(() => {
+    button.click();
+    button.click();
+  });
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(back).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
+  expect(draft()?.prompt).toMatch(/^Here is my answer[^]*\n\nMy next thought$/);
+  expect(draft()?.prompt.match(/Here is my answer/g)).toHaveLength(1);
+  expect(draft()?.prompt.includes("artifact-answer")).toBe(!answered);
+  expect(draft()?.artifactAnswers.map((record) => record.questionId)).toEqual(
+    answered ? [] : ["Q1"],
+  );
+  expect(draft()?.images.map((entry) => entry.name)).toEqual(["shot.png"]);
+  expect(draft()?.files.map((entry) => entry.name)).toEqual(["notes.txt"]);
 });
 
 it("drops an answer that another window has sent, and keeps the text written beside it", async () => {
