@@ -9,13 +9,15 @@ import * as Layer from "effect/Layer";
 import { supportsEnvChdir } from "@weave/shared/envTrampoline";
 import * as HostProcess from "@weave/shared/HostProcess";
 
+import { workerSource } from "./spawnWorkerSource.ts";
+
 // Windows runs CreateProcess synchronously on the calling thread, and antivirus or a busy disk can
 // hold it for seconds; Linux's spawn waits for chdir and the PATH search, which a hung mount
 // stalls. Workers own the children, so only the worker waits.
 const MAX_WORKERS = 4;
 const MAX_IDLE_WORKERS = 1;
 
-type ToWorker =
+export type ToWorker =
   | {
       readonly type: "spawn";
       readonly id: number;
@@ -34,7 +36,7 @@ interface SerializedError {
   readonly [key: string]: unknown;
 }
 
-type FromWorker =
+export type FromWorker =
   | { readonly type: "spawn"; readonly id: number; readonly pid: number | undefined }
   | { readonly type: "error"; readonly id: number; readonly error: SerializedError }
   | { readonly type: "data"; readonly id: number; readonly fd: number; readonly data: Uint8Array }
@@ -58,115 +60,45 @@ type FromWorker =
       readonly code: number | null;
       readonly signal: NodeJS.Signals | null;
     }
-  | { readonly type: "close"; readonly id: number };
+  | { readonly type: "close"; readonly id: number }
+  | { readonly type: "ready" };
 
 // Windows makes a child's stdio pipes inheritable for the length of its CreateProcess, so a child
 // another worker launches meanwhile inherits them and holds the first child's output open. Every
 // pool's workers take this lock around spawn(); it holds the owning worker's threadId.
 const windowsSpawnLock = new Int32Array(new SharedArrayBuffer(4));
 
-// Inline source runs from bundles, asar archives and single-executable builds without module files.
-const workerSource = `
-const { parentPort, threadId, workerData } = require("node:worker_threads");
-const { spawn } = require("node:child_process");
-const { lock } = workerData;
-const locked = (launch) => {
-  if (lock === undefined) return launch();
-  // Wait on the owner compareExchange saw: an unlock after it changes the value, so no wakeup is lost.
-  for (let owner; (owner = Atomics.compareExchange(lock, 0, 0, threadId)) !== 0; ) Atomics.wait(lock, 0, owner);
-  try {
-    return launch();
-  } finally {
-    Atomics.store(lock, 0, 0);
-    Atomics.notify(lock, 0, 1);
-  }
-};
-const children = new Map();
-const post = (message, transfer) => parentPort.postMessage(message, transfer);
-const serialize = (error) => {
-  const out = { message: String(error && error.message) };
-  for (const key of ["code", "errno", "syscall", "path", "spawnargs"]) {
-    if (error && error[key] !== undefined) out[key] = error[key];
-  }
-  return out;
-};
-parentPort.on("message", (request) => {
-  const { id } = request;
-  if (request.type === "spawn") {
-    let child;
-    try {
-      child = locked(() => spawn(request.command, request.args, request.options));
-    } catch (error) {
-      post({ type: "error", id, error: serialize(error) });
-      return;
-    }
-    children.set(id, child);
-    child.on("spawn", () => post({ type: "spawn", id, pid: child.pid }));
-    child.on("error", (error) => post({ type: "error", id, error: serialize(error) }));
-    child.on("exit", (code, signal) => post({ type: "exit", id, code, signal }));
-    // Output can still arrive after exit; close follows the last of it.
-    child.on("close", () => {
-      children.delete(id);
-      post({ type: "close", id });
-    });
-    child.stdio?.forEach((stream, fd) => {
-      if (!stream) return;
-      stream.on("error", (error) => post({ type: "stream-error", id, fd, error: serialize(error) }));
-      if (fd === 0) return;
-      // Cloning a Buffer copies its whole backing store; copy the bytes once and transfer them.
-      stream.on("data", (chunk) => {
-        const data = new Uint8Array(chunk);
-        post({ type: "data", id, fd, data }, [data.buffer]);
-      });
-      stream.on("end", () => post({ type: "eof", id, fd }));
-    });
-    return;
-  }
-  const child = children.get(id);
-  if (child === undefined) {
-    if (request.type === "write") post({ type: "written", id, fd: request.fd, error: { message: "write after exit", code: "EPIPE" } });
-    if (request.type === "end") post({ type: "finished", id, fd: request.fd });
-    return;
-  }
-  const stream = child.stdio?.[request.fd];
-  switch (request.type) {
-    case "write":
-      if (!stream || stream.destroyed) {
-        post({ type: "written", id, fd: request.fd, error: { message: "write after end", code: "EPIPE" } });
-        return;
-      }
-      try {
-        stream.write(request.data, (error) => post({ type: "written", id, fd: request.fd, error: error ? serialize(error) : undefined }));
-      } catch (error) {
-        post({ type: "written", id, fd: request.fd, error: serialize(error) });
-      }
-      return;
-    case "end":
-      if (!stream || stream.destroyed || stream.writableFinished) post({ type: "finished", id, fd: request.fd });
-      else stream.end(() => post({ type: "finished", id, fd: request.fd }));
-      return;
-    case "flow":
-      if (request.paused) stream?.pause();
-      else stream?.resume();
-      return;
-    case "destroy":
-      stream?.destroy();
-      return;
-    case "kill":
-      try {
-        child.kill(request.signal);
-      } catch {}
-      return;
-  }
-});
-`;
-
 const toError = (serialized: SerializedError) =>
   Object.assign(new Error(serialized.message), serialized);
 
 const toBuffer = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
-class WorkerChild
+export type SpawnRequest = Omit<Extract<ToWorker, { readonly type: "spawn" }>, "type" | "id">;
+
+/** What runs the children: a thread or a helper process. */
+export interface SpawnHost {
+  readonly threadId: number;
+  readonly postMessage: (message: ToWorker, transfer?: ReadonlyArray<ArrayBuffer>) => void;
+  readonly on: {
+    (event: "message", listener: (message: FromWorker) => void): unknown;
+    (event: "error", listener: (error: Error) => void): unknown;
+    (event: "exit", listener: () => void): unknown;
+  };
+  readonly ref: () => void;
+  readonly unref: () => void;
+  readonly terminate: () => Promise<unknown>;
+}
+
+export interface SpawnPool {
+  readonly platform: NodeJS.Platform;
+  readonly workers: Set<SpawnWorker>;
+  /** The worker finished a child. */
+  readonly release: (worker: SpawnWorker) => void;
+  /** The worker ended by itself and lost its children. */
+  readonly failed: (worker: SpawnWorker, error: Error) => void;
+}
+
+export class WorkerChild
   extends NodeEvents.EventEmitter
   implements NodeChildProcessSpawner.SpawnedChildProcess
 {
@@ -181,6 +113,8 @@ class WorkerChild
   killed = false;
   spawned = false;
   exited = false;
+  /** Outputs that came through to their end. */
+  readonly ended = new Set<number>();
   readonly #writes = new Map<number, Array<(error?: Error | null) => void>>();
   readonly #finals = new Map<number, (error?: Error | null) => void>();
   readonly #paused = new Set<number>();
@@ -246,6 +180,7 @@ class WorkerChild
   }
 
   onEof(fd: number): void {
+    this.ended.add(fd);
     const stream = this.stdio[fd];
     if (stream && "push" in stream) stream.push(null);
   }
@@ -303,22 +238,24 @@ class WorkerChild
   }
 }
 
-class SpawnWorker {
-  readonly worker: NodeWorkerThreads.Worker;
+export class SpawnWorker {
+  readonly worker: SpawnHost;
   readonly children = new Map<number, WorkerChild>();
-  readonly pool: SpawnWorkerPool;
+  readonly pool: SpawnPool;
   /** Node sets `worker.threadId` to -1 once the thread exits, so keep the id the lock holds. */
   readonly threadId: number;
   /** Launches sent but not yet answered; the worker is inside CreateProcess for one of them. */
   launching = 0;
   closed = false;
 
-  constructor(pool: SpawnWorkerPool) {
+  constructor(pool: SpawnPool, host?: SpawnHost) {
     this.pool = pool;
-    this.worker = new NodeWorkerThreads.Worker(workerSource, {
-      eval: true,
-      workerData: { lock: pool.platform === "win32" ? windowsSpawnLock : undefined },
-    });
+    this.worker =
+      host ??
+      new NodeWorkerThreads.Worker(workerSource, {
+        eval: true,
+        workerData: { lock: pool.platform === "win32" ? windowsSpawnLock : undefined },
+      });
     this.threadId = this.worker.threadId;
     this.worker.on("message", (message: FromWorker) => this.onMessage(message));
     this.worker.on("error", (error) => this.fail(error));
@@ -373,6 +310,7 @@ class SpawnWorker {
   }
 
   onMessage(message: FromWorker): void {
+    if (message.type === "ready") return;
     const child = this.children.get(message.id);
     if (child === undefined) return;
     switch (message.type) {
@@ -424,24 +362,7 @@ class SpawnWorker {
   fail(error: Error): void {
     if (this.closed) return;
     this.close();
-    for (const child of this.children.values()) {
-      if (child.exited) {
-        child.abandon();
-        continue;
-      }
-      if (!child.spawned) {
-        child.exited = true;
-        child.emit("error", error);
-        continue;
-      }
-      // The worker owned the only handle, so try to end the whole tree before reporting the exit.
-      const finish = () => {
-        child.exit(null, "SIGKILL");
-        child.abandon();
-      };
-      if (child.pid === undefined) finish();
-      else this.pool.killTree(child.pid, finish);
-    }
+    this.pool.failed(this, error);
     this.children.clear();
   }
 
@@ -458,7 +379,7 @@ class SpawnWorker {
   }
 }
 
-class SpawnWorkerPool {
+class SpawnWorkerPool implements SpawnPool {
   readonly workers = new Set<SpawnWorker>();
   readonly platform: NodeJS.Platform;
   #nextId = 0;
@@ -483,6 +404,27 @@ class SpawnWorkerPool {
           ));
     return worker.spawn(++this.#nextId, command, args, options);
   };
+
+  failed(worker: SpawnWorker, error: Error): void {
+    for (const child of worker.children.values()) {
+      if (child.exited) {
+        child.abandon();
+        continue;
+      }
+      if (!child.spawned) {
+        child.exited = true;
+        child.emit("error", error);
+        continue;
+      }
+      // The worker owned the only handle, so try to end the whole tree before reporting the exit.
+      const finish = () => {
+        child.exit(null, "SIGKILL");
+        child.abandon();
+      };
+      if (child.pid === undefined) finish();
+      else this.killTree(child.pid, finish);
+    }
+  }
 
   killTree(pid: number, done: () => void): void {
     const killPid = () => {

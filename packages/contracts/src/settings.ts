@@ -1945,6 +1945,10 @@ const FeedName = Schema.String.check(
   }),
 );
 
+/** `compare` switches the helper on and off by the hour, to tell what it gains. */
+export const GitStarterMode = Schema.Literals(["off", "on", "compare"]);
+export type GitStarterMode = typeof GitStarterMode.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2117,6 +2121,8 @@ export const ServerSettings = Schema.Struct({
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: agents can plan a goal's phases. Off hides plans and their tool; stored plans stay. */
   goalPlansEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Trial, read when the server starts: a helper process starts Git. Linux only, elsewhere ignored. */
+  gitStarter: GitStarterMode.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2632,6 +2638,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   goalPlansEnabled: Schema.optionalKey(Schema.Boolean),
+  gitStarter: Schema.optionalKey(GitStarterMode),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),

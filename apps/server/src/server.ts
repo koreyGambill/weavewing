@@ -42,7 +42,7 @@ import { recordStartupTiming } from "./startupTiming.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as SpawnWorker from "./process/SpawnWorker.ts";
+import * as GitStarter from "./process/GitStarter.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
@@ -343,7 +343,7 @@ const layerResourceDiagnostics = Layer.mergeAll(
 );
 
 // NodeServices and NodeHttpServer each output Node's own spawner, so each is followed by this one.
-const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
+const layerSpawner = GitStarter.layerServer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
