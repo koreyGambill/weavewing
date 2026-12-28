@@ -1966,6 +1966,7 @@ it("says that an answer stayed when its thread was left before it could go out",
   );
   await userEvent.click(page.getByRole("button", { name: "Submit message" }));
   await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-gone-to` }));
+  await expect.element(chip).not.toBeInTheDocument();
   await act(() => save());
   await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
   expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
