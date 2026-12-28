@@ -50,6 +50,7 @@ const everything: LibraryQuestion = {
   thread: null,
   oldest: false,
   unanswered: false,
+  bounds: {},
 };
 
 const desk = EnvironmentId.make("desk");

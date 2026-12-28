@@ -6,11 +6,8 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import { linkDateBounds } from "@weave/client-runtime/state/links";
 import {
   AuthOrchestrationReadScope,
-  type EnvironmentId,
   type LinkEntry,
   type LinkKind,
-  type LinksOccurrencesInput,
-  type LinksOccurrencesResult,
   type LinksSearchInput,
   type ScopedThreadRef,
   type ThreadMark,
@@ -25,17 +22,16 @@ import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
-import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { ThreadOpenLink } from "../ThreadOpenLink";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { LibraryFileLink, useOpenLibraryFile } from "./LibraryFileLink";
+import { isInvalidCursor, LinkMentions } from "./LinkMentions";
 import {
   SideToolCopyButton,
   SideToolEmpty,
   SideToolStrip,
   SideToolTabs,
-  SideToolTime,
   SideToolUtcToggle,
   useSideToolCopy,
   useSideToolPreferences,
@@ -177,15 +173,6 @@ function ownRowKind(row: LinkRow): KindFilter | null {
 function duplicateKeys(target: string) {
   const pr = pullRequestKey(target);
   return pr === null ? [sameLink(target)] : [sameLink(target), pr];
-}
-
-function isInvalidCursor(failure: unknown) {
-  return (
-    typeof failure === "object" &&
-    failure !== null &&
-    "reason" in failure &&
-    failure.reason === "invalid-cursor"
-  );
 }
 
 /**
@@ -797,7 +784,7 @@ function IndexedLinkTableRow({ entry, context }: { entry: LinkEntry; context: In
           ? {
               ...row,
               detail: (
-                <LinkSources
+                <LinkMentions
                   // Source cursors belong to the filter they came from.
                   key={JSON.stringify(filter)}
                   input={context.input}
@@ -975,151 +962,4 @@ function indexedLinkRow(
       </>
     ),
   };
-}
-
-/** Where one link was mentioned, in the list's order, a page at a time. */
-function LinkSources({
-  input,
-  linkKey,
-  environmentId,
-  utc,
-}: {
-  input: LinksSearchInput;
-  linkKey: string;
-  environmentId: EnvironmentId;
-  utc: boolean;
-}) {
-  const [later, setLater] = useState<{
-    readonly cursors: ReadonlyArray<string>;
-    /** When the first page was asked for again; its old cursor waits for the new one. */
-    readonly restartedAfter?: number;
-  }>({ cursors: [] });
-  const { cursor: _cursor, ...filter } = input;
-  const firstInput: LinksOccurrencesInput = { ...filter, key: linkKey };
-  const first = useEnvironmentQuery(
-    orchestrationEnvironment.linksOccurrences({ environmentId, input: firstInput }),
-  );
-  const restart = () => {
-    setLater({ cursors: [], restartedAfter: first.dataUpdatedAt });
-    first.refresh();
-  };
-  const firstSettled =
-    !first.isPending &&
-    first.error === null &&
-    (later.restartedAfter === undefined || first.dataUpdatedAt > later.restartedAfter);
-  const more = (next: string) =>
-    setLater((current) =>
-      current.cursors.includes(next) ? current : { cursors: [...current.cursors, next] },
-    );
-  return (
-    <ul aria-label="Sources" className="space-y-0.5 py-0.5">
-      <LinkSourcesPage
-        page={first}
-        input={firstInput}
-        environmentId={environmentId}
-        utc={utc}
-        restart={restart}
-        onMore={later.cursors.length === 0 && firstSettled ? more : null}
-      />
-      {later.cursors.map((cursor, index) => (
-        <LaterLinkSourcesPage
-          key={cursor}
-          environmentId={environmentId}
-          input={{ ...firstInput, cursor }}
-          utc={utc}
-          restart={restart}
-          onMore={index === later.cursors.length - 1 ? more : null}
-        />
-      ))}
-    </ul>
-  );
-}
-
-function LaterLinkSourcesPage(props: {
-  environmentId: EnvironmentId;
-  input: LinksOccurrencesInput;
-  utc: boolean;
-  restart: () => void;
-  onMore: ((cursor: string) => void) | null;
-}) {
-  const page = useEnvironmentQuery(
-    orchestrationEnvironment.linksOccurrences({
-      environmentId: props.environmentId,
-      input: props.input,
-    }),
-  );
-  return <LinkSourcesPage page={page} {...props} />;
-}
-
-function LinkSourcesPage({
-  page,
-  environmentId,
-  input,
-  utc,
-  restart,
-  onMore,
-}: {
-  page: EnvironmentQueryView<LinksOccurrencesResult, unknown>;
-  environmentId: EnvironmentId;
-  input: LinksOccurrencesInput;
-  utc: boolean;
-  restart: () => void;
-  onMore: ((cursor: string) => void) | null;
-}) {
-  if (page.error !== null || !page.data) {
-    if (!page.error)
-      return (
-        <li className="text-muted-foreground" role="status">
-          Loading sources…
-        </li>
-      );
-    const expired = isInvalidCursor(page.failure) && input.cursor !== undefined;
-    return (
-      <li role="alert" className="flex items-center gap-2">
-        <span className="min-w-0 flex-1">Could not load sources.</span>
-        <Button size="micro" variant="outline" onClick={expired ? restart : () => page.refresh()}>
-          {expired ? "Start again" : "Retry"}
-        </Button>
-      </li>
-    );
-  }
-  if (input.cursor === undefined && page.data.occurrences.length === 0)
-    return <li className="text-muted-foreground">No mentions remain under these filters.</li>;
-  const next = page.data.nextCursor;
-  return (
-    <>
-      {page.data.occurrences.map(({ source, range }) => (
-        <li
-          key={`${source.messageId}:${range?.line ?? ""}-${range?.endLine ?? ""}`}
-          className="flex min-w-0 items-center gap-1.5"
-        >
-          <ThreadOpenLink
-            thread={{ environmentId, threadId: source.threadId }}
-            className="min-w-0 flex-1 truncate text-primary hover:underline"
-          >
-            {source.threadTitle}
-          </ThreadOpenLink>
-          {range ? (
-            <span className="shrink-0 font-mono text-muted-foreground">
-              L{range.line}
-              {range.endLine ? `–${range.endLine}` : ""}
-            </span>
-          ) : null}
-          <span className="shrink-0 text-muted-foreground">
-            {source.role === "user" ? "You" : "Agent"}
-          </span>
-          <span className="shrink-0 text-muted-foreground">
-            <SideToolTime value={source.occurredAt} utc={utc} />
-          </span>
-        </li>
-      ))}
-      {onMore && next ? (
-        <li>
-          <Button size="micro" variant="ghost-muted" onClick={() => onMore(next)}>
-            More sources
-          </Button>
-        </li>
-      ) : null}
-    </>
-  );
 }

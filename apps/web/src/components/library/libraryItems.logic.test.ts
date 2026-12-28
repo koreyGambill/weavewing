@@ -2,6 +2,7 @@ import type { ScopedLibraryEntry } from "@weave/client-runtime/state/library";
 import { EnvironmentId, PositiveInt, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
+import { ALL_TIME } from "./indexedLinks.logic";
 import { libraryItems, type OwnThing } from "./libraryItems.logic";
 
 const at = (minute: number) => `2026-11-02T10:${minute}:00.000Z`;
@@ -34,6 +35,7 @@ const options = {
     null,
   text: "",
   kinds: [],
+  range: ALL_TIME,
   oldest: false,
   complete: true,
 } as const;

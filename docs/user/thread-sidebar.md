@@ -886,8 +886,14 @@ nothing in this thread matches your words, the list offers what the other thread
 The menu beside the switch picks kinds and counts them. To see only Slack, Notion, Linear or GitHub links,
 type the name. Documents are also found by their text and their thread's name; the rest by name, path or
 address. A line at the top says how many questions in documents wait for you. Choose it to see only those
-documents. **Library options** changes the order, copies all results shown, looks for new things and
-switches times to UTC.
+documents. **Library options** changes the order, limits the list to a time range,
+copies all results shown, looks for new things and switches times to UTC. A line above the list says when a
+time range hides something.
+
+A row says how a pull request or ticket stands, which lines of a file are meant, and what the agent wrote
+about a link. Choose **2 mentions** to see who mentioned it, where and when, and choose a line number there
+to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
+and lines, and opens a file on its Git host.
 
 A result opens over the list, which keeps your search and your place in it. A file from another thread
 opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the

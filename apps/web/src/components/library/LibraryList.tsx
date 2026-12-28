@@ -12,6 +12,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
+import { linkDateBounds } from "@weave/client-runtime/state/links";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
 import {
   CheckIcon,
@@ -36,6 +37,7 @@ import { SideToolEmpty, useSideToolCopy, useSideToolPreferences } from "../SideT
 import { type LinkRow, pullRequestKey, useThreadLinkRows } from "../ThreadToolViews";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Menu,
@@ -50,6 +52,13 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Toggle } from "../ui/toggle";
+import {
+  ALL_TIME,
+  type ChosenRange,
+  customRange,
+  isInverted,
+  type RangeChoice,
+} from "./indexedLinks.logic";
 import {
   countedToo,
   countOf,
@@ -124,6 +133,14 @@ const listed = (names: ReadonlyArray<string>) => new Intl.ListFormat("en").forma
 const labels = (computers: ReadonlyArray<{ readonly label: string }>) =>
   listed(computers.map(({ label }) => label));
 
+const RANGES: ReadonlyArray<{ readonly value: RangeChoice; readonly label: string }> = [
+  { value: "all", label: "All time" },
+  { value: "1d", label: "Last day" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "custom", label: "Custom range" },
+];
+
 const NO_ROWS: ReadonlyArray<LinkRow> = [];
 const NO_ENTRIES: ReadonlyArray<ScopedLibraryEntry> = [];
 
@@ -189,6 +206,8 @@ function LibraryBody({
     kinds,
     unanswered,
     oldest,
+    range: chosen,
+    days,
     opened,
     answered,
     answeredIn,
@@ -207,12 +226,18 @@ function LibraryBody({
   }, [focusField, store]);
   const query = useDebouncedValue(text.trim(), 120);
   const inThread = scope === "thread";
+  // Custom days follow the time zone shown, so they are read again whenever it changes.
+  const range: ChosenRange =
+    chosen.choice === "custom"
+      ? { choice: "custom", bounds: customRange(days.from, days.until, preferences.utc) }
+      : chosen;
   const question: LibraryQuestion = {
     text: query,
     kinds: searchedKinds(kinds),
     thread: inThread ? threadRef : null,
     oldest,
     unanswered,
+    bounds: isInverted(range) ? {} : range.bounds,
   };
   const computers = useLibraryComputers(question);
   const key = questionKey(question);
@@ -304,6 +329,7 @@ function LibraryBody({
     pullRequestKey,
     text: query,
     kinds,
+    range,
     oldest,
     complete: settled && !more && !looking,
   });
@@ -311,7 +337,7 @@ function LibraryBody({
     (total, source) => total + (source.unanswered?.questions ?? 0),
     0,
   );
-  const isFiltered = query !== "" || kinds.length > 0 || unanswered;
+  const isFiltered = query !== "" || kinds.length > 0 || unanswered || range.choice !== "all";
   const setScope = (next: "thread" | "all") =>
     store.setState({
       scope: next,
@@ -360,6 +386,30 @@ function LibraryBody({
                 </MenuRadioGroup>
               </MenuGroup>
               <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>Time</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={range.choice}
+                  onValueChange={(value) => {
+                    const next = RANGES.find((entry) => entry.value === value)?.value;
+                    if (next === undefined) return;
+                    store.setState({
+                      // Fixed now, so later pages belong to the same search.
+                      range: {
+                        choice: next,
+                        bounds: next === "custom" ? {} : linkDateBounds(next, Date.now()),
+                      },
+                    });
+                  }}
+                >
+                  {RANGES.map(({ value, label }) => (
+                    <MenuRadioItem key={value} value={value}>
+                      <CheckedLabel>{label}</CheckedLabel>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
               <MenuItem
                 disabled={items.length === 0}
                 onClick={() => copy(items.map(copyValueOf).join("\n"))}
@@ -402,6 +452,15 @@ function LibraryBody({
           />
         </div>
       </div>
+      {range.choice === "all" ? null : (
+        <RangeBar
+          range={range}
+          days={days}
+          utc={preferences.utc}
+          onDays={(next) => store.setState({ days: next })}
+          onClear={() => store.setState({ range: ALL_TIME, days: { from: "", until: "" } })}
+        />
+      )}
       {missing.length > 0 ? (
         <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
           Not searched: {missing.join(" ")}
@@ -490,6 +549,7 @@ function LibraryBody({
                   : null
               }
               utc={preferences.utc}
+              question={question}
               copy={copy}
               onView={setViewed}
               onOpenArtifact={() => {
@@ -560,6 +620,67 @@ function LibraryBody({
           onClose={() => setViewed(null)}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** Says that a time range hides things, which its menu alone would not. */
+function RangeBar({
+  range,
+  days,
+  utc,
+  onDays,
+  onClear,
+}: {
+  readonly range: ChosenRange;
+  readonly days: { readonly from: string; readonly until: string };
+  readonly utc: boolean;
+  readonly onDays: (days: { readonly from: string; readonly until: string }) => void;
+  readonly onClear: () => void;
+}) {
+  const invalid = isInverted(range) || undefined;
+  return (
+    <div
+      role="group"
+      aria-label="Time range"
+      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-xs text-muted-foreground"
+    >
+      {range.choice === "custom" ? (
+        <>
+          <label className="flex items-center gap-1.5">
+            From
+            <Input
+              type="date"
+              size="sm"
+              className="w-auto"
+              value={days.from}
+              max={days.until || undefined}
+              aria-invalid={invalid}
+              onChange={(event) => onDays({ ...days, from: event.currentTarget.value })}
+            />
+          </label>
+          <label className="flex items-center gap-1.5">
+            Until
+            <Input
+              type="date"
+              size="sm"
+              className="w-auto"
+              value={days.until}
+              min={days.from || undefined}
+              aria-invalid={invalid}
+              onChange={(event) => onDays({ ...days, until: event.currentTarget.value })}
+            />
+          </label>
+          <span>
+            {invalid ? "The range ends before it starts" : utc ? "UTC days" : "Local days"}
+          </span>
+        </>
+      ) : (
+        <span>{RANGES.find(({ value }) => value === range.choice)?.label}</span>
+      )}
+      <Button size="xs" variant="ghost-muted" className="ms-auto" onClick={onClear}>
+        Show all time
+      </Button>
     </div>
   );
 }

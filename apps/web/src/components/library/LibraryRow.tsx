@@ -10,7 +10,6 @@ import {
   LinkIcon,
   type LucideIcon,
   MessagesSquareIcon,
-  MoreHorizontalIcon,
   PanelsTopLeftIcon,
   TicketIcon,
 } from "lucide-react";
@@ -29,11 +28,12 @@ import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { type LinkRow, linkOpensInWorkspace } from "../ThreadToolViews";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { LibraryFileLink } from "./LibraryFileLink";
+import { LibraryFileLink, useOpenLibraryFile } from "./LibraryFileLink";
+import { LibraryRowMenu } from "./LibraryRowMenu";
+import { type LibraryQuestion, questionKey } from "./librarySearchStore";
+import { lineLabel, LinkMentions } from "./LinkMentions";
 import { type LibraryItem, ownKind, type ShownKind } from "./libraryItems.logic";
 
 export const SHOWN_KIND: {
@@ -209,6 +209,7 @@ export function LibraryRow({
   showsThread,
   computer,
   utc,
+  question,
   onView,
   onOpenArtifact,
   copy,
@@ -220,6 +221,8 @@ export function LibraryRow({
   /** Named only while several computers are searched. */
   readonly computer: string | null;
   readonly utc: boolean;
+  /** What the list was asked, which its mentions follow. */
+  readonly question: LibraryQuestion;
   readonly onView: (viewed: LibraryViewed) => void;
   readonly onOpenArtifact: () => void;
   readonly copy: (value: string) => void;
@@ -229,7 +232,12 @@ export function LibraryRow({
   const reveal = useRevealFlagSource();
   const openThread = useOpenThread();
   const kind = kindOf(item);
-  const title = entry?.title ?? own!.label;
+  const title = own?.name ?? entry?.title ?? own!.label;
+  const [showsMentions, setShowsMentions] = useState(false);
+  const openFile = useOpenLibraryFile();
+  // An uploaded picture is found by its message alone, and an older server names no keys.
+  const mentionKeys = entry?.attachmentId === undefined ? (entry?.linkKeys ?? []) : [];
+  const toggleMentions = () => setShowsMentions(!showsMentions);
   const at = entry?.at ?? own?.added;
   const showThread = () => {
     if (entry === undefined) return;
@@ -242,7 +250,7 @@ export function LibraryRow({
   const facts: ReactNode[] = [];
   if (showsThread && entry)
     facts.push(
-      <span key="thread" className="flex min-w-0 items-center gap-1">
+      <span key="thread" data-shrinks className="flex min-w-0 items-center gap-1">
         <ThreadGlyph
           threadId={entry.threadId}
           seed={entry.glyphSeed}
@@ -255,14 +263,41 @@ export function LibraryRow({
     );
   if (computer !== null)
     facts.push(
-      <span key="computer" className="hidden max-w-2/5 truncate @min-[420px]/side-tool:inline">
+      <span key="computer" data-shrinks className="truncate">
         {computer}
       </span>,
     );
   if (own?.relation) facts.push(own.relation);
+  if (own?.about)
+    facts.push(
+      <Tooltip key="about">
+        <TooltipTrigger render={<span data-shrinks className="relative z-1 min-w-0 truncate" />}>
+          {own.about}
+        </TooltipTrigger>
+        <TooltipPopup className="max-w-80 wrap-anywhere">{own.about}</TooltipPopup>
+      </Tooltip>,
+    );
   if (kind === "ticket") facts.push("Ticket");
+  const standing = own?.standing ?? entry?.pullRequest?.state;
+  if (standing) facts.push(standing.charAt(0).toUpperCase() + standing.slice(1));
+  if (entry?.range) facts.push(lineLabel(entry.range));
   if ((entry?.version ?? 1) > 1) facts.push(`Version ${entry!.version}`);
-  if ((entry?.mentions ?? 1) > 1) facts.push(`${entry!.mentions} mentions`);
+  if ((entry?.mentions ?? 1) > 1)
+    facts.push(
+      mentionKeys.length === 0 ? (
+        `${entry!.mentions} mentions`
+      ) : (
+        <button
+          key="mentions"
+          type="button"
+          aria-expanded={showsMentions}
+          className="relative z-1 cursor-pointer rounded-sm outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={toggleMentions}
+        >
+          {entry!.mentions} mentions
+        </button>
+      ),
+    );
   if (at)
     facts.push(
       <Tooltip key="at">
@@ -277,96 +312,127 @@ export function LibraryRow({
     );
   const questions = entry?.unansweredQuestions ?? 0;
   return (
-    <li className="group/row relative flex h-13 min-w-0 items-center gap-2.5 rounded-md px-2 [contain-intrinsic-size:auto_52px] [content-visibility:auto] hover:bg-muted/50">
-      <Thumbnail item={item} />
-      <div className="min-w-0 flex-1">
-        <span className="sr-only">{SHOWN_KIND[kind].one}: </span>
-        {(kind === "link" || kind === "pull-request") && isWebUrl(target) ? (
-          <WebTitle href={target} threadRef={threadRef} rowId={id}>
-            {title}
-          </WebTitle>
-        ) : kind === "file" && entry?.target !== undefined ? (
-          <LibraryFileLink
-            source={threadOf(entry)}
-            path={entry.target}
-            range={entry.range}
-            messageId={entry.messageId}
-            rowId={id}
-            className={TITLE}
-          >
-            {title}
-          </LibraryFileLink>
-        ) : entry ? (
-          <button type="button" data-row={id} className={TITLE} onClick={() => void open()}>
-            {title}
-          </button>
-        ) : own.kind === "thread" ? (
-          <ThreadOpenLink
-            thread={scopeThreadRef(
-              threadRef.environmentId,
-              ThreadId.make(own.key.slice("thread:".length)),
-            )}
-            hint={{ subagent: own.relation === "Delegated to", title }}
-            data-row={id}
-            className={TITLE}
-          >
-            {title}
-          </ThreadOpenLink>
-        ) : (
-          <div className="truncate text-sm leading-5">{own.link}</div>
-        )}
-        <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground *:shrink-0 *:not-first:before:content-['·_'] *:first:shrink">
-          {facts.map((fact, index) =>
-            // oxlint-disable-next-line react/no-array-index-key -- the facts of a row have a fixed order
-            typeof fact === "string" ? <span key={index}>{fact}</span> : fact,
+    <li className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
+      <div className="group/row relative flex h-13 min-w-0 items-center gap-2.5 rounded-md px-2 hover:bg-muted/50">
+        <Thumbnail item={item} />
+        <div className="min-w-0 flex-1">
+          <span className="sr-only">{SHOWN_KIND[kind].one}: </span>
+          {(kind === "link" || kind === "pull-request") && isWebUrl(target) ? (
+            <WebTitle href={target} threadRef={threadRef} rowId={id}>
+              {title}
+            </WebTitle>
+          ) : kind === "file" && entry?.target !== undefined ? (
+            <LibraryFileLink
+              source={threadOf(entry)}
+              path={entry.target}
+              range={entry.range}
+              messageId={entry.messageId}
+              rowId={id}
+              className={TITLE}
+            >
+              {title}
+            </LibraryFileLink>
+          ) : entry ? (
+            <button type="button" data-row={id} className={TITLE} onClick={() => void open()}>
+              {title}
+            </button>
+          ) : own.kind === "thread" ? (
+            <ThreadOpenLink
+              thread={scopeThreadRef(
+                threadRef.environmentId,
+                ThreadId.make(own.key.slice("thread:".length)),
+              )}
+              hint={{ subagent: own.relation === "Delegated to", title }}
+              data-row={id}
+              className={TITLE}
+            >
+              {title}
+            </ThreadOpenLink>
+          ) : typeof own.opens === "function" ? (
+            <button type="button" data-row={id} className={TITLE} onClick={own.opens}>
+              {title}
+            </button>
+          ) : own.opens ? (
+            <ThreadOpenLink thread={own.opens} data-row={id} className={TITLE}>
+              {title}
+            </ThreadOpenLink>
+          ) : isWebUrl(own.href) ? (
+            <WebTitle href={own.href} threadRef={threadRef} rowId={id}>
+              {title}
+            </WebTitle>
+          ) : (
+            <span className="block truncate text-sm leading-5">{title}</span>
           )}
+          <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            {facts.map((fact, index) => (
+              <span
+                // oxlint-disable-next-line react/no-array-index-key -- the facts of a row have a fixed order
+                key={index}
+                className="flex min-w-0 shrink-0 gap-1 has-data-shrinks:shrink"
+              >
+                {index > 0 && <span aria-hidden>·</span>}
+                {typeof fact === "string" ? <span>{fact}</span> : fact}
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
-      {questions > 0 && (
-        <Badge size="sm" variant="warning">
-          {questions}
-          <span className="sr-only">
-            {questions === 1 ? " question to answer" : " questions to answer"}
-          </span>
-        </Badge>
-      )}
-      {/* Over the row's end, so a title keeps the whole width until a pointer comes near. */}
-      <span className="absolute end-1.5 z-1 flex items-center rounded-md bg-popover opacity-0 shadow-xs group-focus-within/row:opacity-100 group-hover/row:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button size="icon-xs" variant="ghost-muted" aria-label={`More for ${title}`} />
+        {questions > 0 && (
+          <Badge size="sm" variant="warning">
+            {questions}
+            <span className="sr-only">
+              {questions === 1 ? " question to answer" : " questions to answer"}
+            </span>
+          </Badge>
+        )}
+        {/* Over the row's end, so a title keeps the whole width until a pointer comes near. */}
+        <span className="absolute end-1.5 z-1 flex items-center rounded-md bg-popover opacity-0 shadow-xs group-focus-within/row:opacity-100 group-hover/row:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
+          <LibraryRowMenu
+            title={title}
+            kind={kind}
+            entry={entry}
+            own={own}
+            thread={entry ? threadOf(entry) : null}
+            mentions={
+              mentionKeys.length === 0 ? null : { shown: showsMentions, toggle: toggleMentions }
             }
-          >
-            <MoreHorizontalIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {entry && (
-              <>
-                {/* Where a document came up is not recorded, and a guess could show the wrong message. */}
-                <MenuItem onClick={showThread}>
-                  {entry.messageId === undefined ? "Open thread" : "Show in conversation"}
-                </MenuItem>
-                <MenuSeparator />
-              </>
-            )}
-            {own?.menu ?? (
-              <>
-                {target !== undefined && (
-                  <MenuItem onClick={() => copy(target)}>
-                    {kind === "ticket"
-                      ? "Copy ticket ID"
-                      : isWebUrl(target)
-                        ? "Copy link"
-                        : "Copy path"}
-                  </MenuItem>
-                )}
-                {title !== target && <MenuItem onClick={() => copy(title)}>Copy name</MenuItem>}
-              </>
-            )}
-          </MenuPopup>
-        </Menu>
-      </span>
+            copy={copy}
+            onShowThread={showThread}
+          />
+        </span>
+      </div>
+      {showsMentions && entry ? (
+        <div className="ms-14 border-s ps-2.5 pe-2 pb-1.5 text-xs">
+          {mentionKeys.map((key) => (
+            <LinkMentions
+              // Cursors belong to the filter they came from.
+              key={`${key} ${questionKey(question)}`}
+              linkKey={key}
+              environmentId={entry.environmentId}
+              input={{
+                scope: question.thread
+                  ? { _tag: "thread", threadId: question.thread.threadId }
+                  : { _tag: "all" },
+                order: question.oldest ? "oldest" : "newest",
+                ...question.bounds,
+              }}
+              utc={utc}
+              onOpenRange={
+                kind === "file"
+                  ? ({ threadId, messageId }, range) =>
+                      void openFile(
+                        {
+                          source: scopeThreadRef(entry.environmentId, threadId),
+                          path: entry.target!,
+                          range,
+                        },
+                        messageId,
+                      )
+                  : undefined
+              }
+            />
+          ))}
+        </div>
+      ) : null}
     </li>
   );
 }

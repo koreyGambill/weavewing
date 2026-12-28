@@ -2,6 +2,7 @@ import { type ScopedLibraryEntry } from "@weave/client-runtime/state/library";
 import type { LibraryCountsInput, LibraryKind } from "@weave/contracts";
 
 import { matchesToolFilter } from "../threadToolFilters.logic";
+import { type ChosenRange, withinRange } from "./indexedLinks.logic";
 
 /** The kinds the Library names. A rendered page counts as a document. */
 export type ShownKind =
@@ -87,6 +88,7 @@ export function libraryItems<Own extends OwnThing>(
     pullRequestKey,
     text,
     kinds,
+    range,
     oldest,
     complete,
   }: {
@@ -94,6 +96,7 @@ export function libraryItems<Own extends OwnThing>(
     readonly pullRequestKey: (url: string) => string | null;
     readonly text: string;
     readonly kinds: ReadonlyArray<ShownKind>;
+    readonly range: ChosenRange;
     readonly oldest: boolean;
     /** Every row the search finds is in `rows`. */
     readonly complete: boolean;
@@ -116,6 +119,7 @@ export function libraryItems<Own extends OwnThing>(
     (thing) =>
       !used.has(thing) &&
       (kinds.length === 0 || kinds.includes(ownKind(thing))) &&
+      withinRange(thing.added, range) &&
       matchesToolFilter([thing.label, thing.copyValue, ...thing.search], text),
   );
   for (const thing of alone) {

@@ -2,11 +2,15 @@ import {
   type LibraryEntry,
   type LibrarySearchInput,
   type LibrarySearchResult,
+  type LinksOccurrencesInput,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   type ThreadId,
+  type ThreadMark,
   type ThreadWorkspace,
   WS_METHODS,
+  XwingEnvironmentId,
 } from "@weave/contracts";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +26,7 @@ import {
 import { act } from "../../../test/render";
 import { emptyWorkspace, mountApp } from "../ToolSidebar.testkit";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import {
   librarySearchOf,
   openLibrarySearch,
@@ -522,4 +527,169 @@ it("lets an answered document go when the reader comes back from it", async () =
   await expect
     .element(panel.getByText("Every question in a document has its answer."))
     .toBeVisible();
+});
+
+const menuOf = async (title: string, item: string) => {
+  const more = page.getByRole("button", { name: `More for ${title}`, exact: true });
+  await act(() => (more.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+};
+
+it("says how a pull request stands, and lists every mention under all its addresses", async () => {
+  const pullRequest: LibraryEntry = {
+    ...plan(1),
+    key: "pull-request:github.com/acme/orders#58",
+    kind: "pull-request",
+    title: "Warn drivers #58",
+    target: "https://github.com/acme/orders/pull/58",
+    mentions: PositiveInt.make(2),
+    linkKeys: ["url:58", "url:58/files"],
+    pullRequest: {
+      host: "github.com",
+      repository: "acme/orders",
+      number: PositiveInt.make(58),
+      state: "merged",
+      headBranch: "warn-drivers",
+    },
+  };
+  const asked: LinksOccurrencesInput[] = [];
+  using _mentions = answerRpc(WS_METHODS.linksOccurrences, (input: LinksOccurrencesInput) => {
+    asked.push(input);
+    return Effect.succeed({
+      occurrences: [
+        {
+          source: {
+            threadId: elsewhere.id,
+            threadTitle: `Told by ${input.key}`,
+            messageId: MessageId.make(input.key),
+            runId: null,
+            role: "user" as const,
+            occurredAt: plan(1).at,
+          },
+        },
+      ],
+      nextCursor: null,
+      indexing: false,
+    });
+  });
+  const { results, fixtures } = await mountSearch(() => Effect.succeed(page1([pullRequest])));
+  await using _app = fixtures;
+  await expect.element(results.getByText("Merged", { exact: true })).toBeVisible();
+  const mentions = results.getByRole("button", { name: "2 mentions" });
+  await userEvent.click(mentions);
+  await expect
+    .element(results.getByRole("link", { name: "Told by url:58", exact: true }))
+    .toBeVisible();
+  await expect.element(results.getByRole("link", { name: "Told by url:58/files" })).toBeVisible();
+  expect(new Set(asked.map(({ scope, key }) => `${scope._tag} ${key}`))).toEqual(
+    new Set(["all url:58", "all url:58/files"]),
+  );
+  await userEvent.click(mentions);
+  await expect
+    .element(results.getByRole("link", { name: "Told by url:58", exact: true }))
+    .not.toBeInTheDocument();
+
+  const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fixtures.defer(() => written.mockRestore());
+  await menuOf("Warn drivers #58", "Copy branch");
+  await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("warn-drivers"));
+  await menuOf("Warn drivers #58", "Copy acme/orders#58");
+  await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("acme/orders#58"));
+});
+
+it("copies a document's text, and a file's path with its lines", async () => {
+  const file: LibraryEntry = {
+    ...namedFile,
+    range: { line: PositiveInt.make(12), endLine: PositiveInt.make(20) },
+  };
+  const { results, fixtures } = await mountSearch(() => Effect.succeed(page1([plan(4), file])));
+  await using _app = fixtures;
+  const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fixtures.defer(() => written.mockRestore());
+  await expect.element(results.getByText("L12–20")).toBeVisible();
+  await menuOf("Plan 4", "Copy content");
+  await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("The body of plan 4"));
+  await menuOf("Plan 4", "Copy ID");
+  await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("plan-4"));
+  await menuOf(file.title, "Copy path and lines");
+  await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("source-guide.md:12–20"));
+});
+
+it("limits the list to a time range, says so, and takes custom days", async () => {
+  const asked: LibrarySearchInput[] = [];
+  const { panel, fixtures } = await mountSearch((input) => {
+    asked.push(input);
+    return Effect.succeed(page1([plan(1)]));
+  });
+  await using _app = fixtures;
+  const choose = async (name: string) => {
+    await userEvent.click(panel.getByRole("button", { name: "Library options" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name }));
+    await userEvent.keyboard("{Escape}");
+  };
+  const range = panel.getByRole("group", { name: "Time range" });
+  const since = async (name: string) => {
+    const before = asked.length;
+    await choose(name);
+    await expect.element(range.getByText(name)).toBeVisible();
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    return Date.parse(asked.at(-1)!.since!);
+  };
+  const [month, week] = [await since("Last 30 days"), await since("Last 7 days")];
+  expect(Math.round((week - month) / 86_400_000)).toBe(23);
+  await choose("Custom range");
+  await range.getByLabelText("From").fill("2026-11-02");
+  await range.getByLabelText("Until").fill("2026-11-03");
+  await vi.waitFor(() =>
+    expect(asked.at(-1)).toMatchObject({
+      since: new Date("2026-11-02T00:00:00").toISOString(),
+      until: new Date("2026-11-04T00:00:00").toISOString(),
+    }),
+  );
+  await userEvent.click(range.getByRole("button", { name: "Show all time" }));
+  await vi.waitFor(() => expect(asked.at(-1)!.since).toBeUndefined());
+  await expect.element(range).not.toBeInTheDocument();
+});
+
+it("calls a link what the agent named it, and lists the thread's environments", async () => {
+  const link: LibraryEntry = {
+    ...here,
+    key: "url:hours",
+    kind: "link",
+    title: "example.com/hours",
+    target: "https://example.com/hours",
+  };
+  const { panel, results, fixtures } = await mountSearch(() => Effect.succeed(page1([link])));
+  await using _app = fixtures;
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: "https://example.com/hours",
+        name: "Opening hours in January",
+        service: "Web",
+        timestamp: plan(1).at,
+        description: "When each shop opens",
+      },
+      {
+        url: "xwing-environment:0000abcd",
+        name: "The orders environment",
+        service: "Xwing",
+        timestamp: plan(2).at,
+        description: "",
+        link: {
+          type: "xwing_environment" as const,
+          xwingEnvironmentId: XwingEnvironmentId.make("0000abcd"),
+        },
+      },
+    ] satisfies ThreadMark[]),
+  );
+  await expect.element(results.getByRole("link", { name: "example.com/hours" })).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect
+    .element(results.getByRole("link", { name: "Opening hours in January" }))
+    .toBeVisible();
+  await expect.element(results.getByText("When each shop opens")).toBeVisible();
+  await userEvent.click(results.getByRole("button", { name: "The orders environment" }));
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().view).toBe("work-map"));
 });

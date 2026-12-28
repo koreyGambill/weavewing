@@ -22,6 +22,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSidebarStore";
+import { ALL_TIME, type ChosenRange } from "./indexedLinks.logic";
 import type { ShownKind } from "./libraryItems.logic";
 
 /** What a search asks every computer for. */
@@ -33,6 +34,8 @@ export interface LibraryQuestion {
   readonly oldest: boolean;
   /** Only documents with questions the user has not answered. */
   readonly unanswered: boolean;
+  /** Made or mentioned within these times. */
+  readonly bounds: ChosenRange["bounds"];
 }
 
 export interface OpenedArtifact {
@@ -52,6 +55,9 @@ interface LibrarySearchState {
   readonly kinds: ReadonlyArray<ShownKind>;
   readonly unanswered: boolean;
   readonly oldest: boolean;
+  readonly range: ChosenRange;
+  /** The days of a custom range, as their fields hold them. */
+  readonly days: { readonly from: string; readonly until: string };
   /** The artifact open over the list, whose place in it is kept. */
   readonly opened: OpenedArtifact | null;
   readonly scrollTop: number;
@@ -67,7 +73,13 @@ interface LibrarySearchState {
   readonly sources: LibrarySources;
 }
 
-const NO_FILTERS = { text: "", kinds: [], unanswered: false } as const;
+const NO_FILTERS = {
+  text: "",
+  kinds: [],
+  unanswered: false,
+  range: ALL_TIME,
+  days: { from: "", until: "" },
+} as const;
 
 const EMPTY: LibrarySearchState = {
   ...NO_FILTERS,
@@ -119,13 +131,15 @@ interface Run {
 export const placeKey = (thread: ScopedThreadRef | null) =>
   thread === null ? "all" : `${thread.environmentId} ${thread.threadId}`;
 
-export const questionKey = ({ text, kinds, thread, oldest, unanswered }: LibraryQuestion) =>
+export const questionKey = ({ text, kinds, thread, oldest, unanswered, bounds }: LibraryQuestion) =>
   JSON.stringify([
     text,
     [...kinds].sort(),
     thread && [thread.environmentId, thread.threadId],
     oldest,
     unanswered,
+    bounds.since,
+    bounds.until,
   ]);
 
 const OLDER_KINDS: ReadonlyArray<LibraryKind> = ["artifact", "page", "picture", "file", "link"];
@@ -135,9 +149,10 @@ const OLDER_KINDS: ReadonlyArray<LibraryKind> = ["artifact", "page", "picture", 
  * one. Its pull requests are among its links.
  */
 export function olderInput(question: LibraryQuestion): LibrarySearchInput | null {
-  const { text, thread, oldest, unanswered } = question;
+  const { text, thread, oldest, unanswered, bounds } = question;
   const kinds = question.kinds.filter((kind) => OLDER_KINDS.includes(kind));
-  if (thread !== null || oldest || unanswered || kinds.length === 0) return null;
+  const isLimited = bounds.since !== undefined || bounds.until !== undefined;
+  if (thread !== null || oldest || unanswered || isLimited || kinds.length === 0) return null;
   return { kinds, ...(text === "" ? {} : { query: text }) };
 }
 
@@ -308,7 +323,7 @@ export function createLibrarySearch() {
         ...(state.answered === key ? {} : { scrollTop: 0 }),
       }));
       const { answered, scrollTop } = store.getState();
-      const { text, kinds, thread, oldest, unanswered } = question;
+      const { text, kinds, thread, oldest, unanswered, bounds } = question;
       const current: Run = {
         key,
         place: placeKey(thread),
@@ -319,6 +334,7 @@ export function createLibrarySearch() {
           ...(thread === null ? {} : { threadId: thread.threadId }),
           ...(oldest ? { order: "oldest" } : {}),
           ...(unanswered ? { unanswered } : {}),
+          ...bounds,
         },
         olderInput: olderInput(question),
         older,

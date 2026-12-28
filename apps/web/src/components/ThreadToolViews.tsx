@@ -278,7 +278,16 @@ export type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   onCopy?: () => void;
   menu: ReactNode;
   /** How a related thread is related. */
-  relation?: string;
+  relation?: string | undefined;
+  /** What the agent or the tracker calls it, where that says more than its label. */
+  name?: string | undefined;
+  /** More about it in a few words. */
+  about?: string | undefined;
+  /** How it stands, such as "merged". */
+  standing?: string | undefined;
+  /** Where it opens: an address, a thread, or a place in the app. */
+  href?: string | undefined;
+  opens?: ScopedThreadRef | (() => void) | undefined;
   /** Shown in a full-width row beneath, such as the sources of an indexed link. */
   detail?: ReactNode;
 };
@@ -488,6 +497,9 @@ export function useThreadLinkRows(
           </span>
         ),
         title: known?.title,
+        about: known?.title,
+        standing: state?.label,
+        href: url,
         added: mentionedAt,
         state: (
           <Badge
@@ -536,6 +548,8 @@ export function useThreadLinkRows(
           </PullRequestToolLink>
         ),
         title: snapshot?.title,
+        name: snapshot ? `${snapshot.title} #${pr.number}` : undefined,
+        standing: state,
         added: pr.linkedAt,
         state: <PullRequestLinkState state={state} />,
         search: [pr.url, snapshot?.title, state, ...annotationSearch(pr.url)],
@@ -566,6 +580,8 @@ export function useThreadLinkRows(
         </PullRequestToolLink>
       ),
       title: pr.title,
+      about: [pr.title, pr.environmentLabel].filter(Boolean).join(" · "),
+      standing: pr.state,
       state: (
         <>
           <PullRequestLinkState state={pr.state} />
@@ -651,6 +667,11 @@ export function useThreadLinkRows(
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
         title: mark.description || fallbackTitle,
+        name: mark.name,
+        about: mark.description || undefined,
+        opens: mark.contextSource
+          ? scopeThreadRef(threadRef.environmentId, mark.contextSource.threadId)
+          : (openEnvironment ?? undefined),
         added: mark.timestamp || undefined,
         state: (
           <Badge size="sm" variant="outline">
@@ -764,6 +785,7 @@ export function useThreadLinkRows(
         service: "Thread",
         label: entry.title,
         relation: entry.relation,
+        about: entry.role ?? undefined,
         link: (
           <ThreadOpenLink
             thread={ref}
