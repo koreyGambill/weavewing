@@ -2622,8 +2622,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.channelsSubscribe]: () => notifications.subscribeChannels(),
         [WS_METHODS.channelsPosts]: (input) => notifications.pageChannel(input),
-        [WS_METHODS.channelsPost]: (input) =>
-          notifications.postChannel(input, { kind: "user", id: "local-user" }),
+        [WS_METHODS.channelsPost]: ({ channelId, requestId, ...input }) =>
+          notifications.postChannel(
+            input,
+            { kind: "user", id: "local-user" },
+            { channelId, requestId },
+          ),
         [WS_METHODS.channelsDispatch]: (input) =>
           notifications.dispatchChannel(input, { kind: "user", id: "local-user" }),
         [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),

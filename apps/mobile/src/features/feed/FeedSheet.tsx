@@ -8,7 +8,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
 import type { useInboxEnvironments } from "../inbox/useInboxEnvironments";
-import { FeedTimeline } from "./FeedTimeline";
+import { FeedTimeline, type FeedPage } from "./FeedTimeline";
 import { FeedSettings } from "./FeedSettings";
 
 import { FeedChannelList, FeedRow, FeedRows } from "./FeedChannelList";
@@ -38,6 +38,7 @@ export function FeedSheet(props: {
     channelId?: Channel["id"];
   } | null>(null);
   const [settings, setSettings] = useState(false);
+  const [page, setPage] = useState<FeedPage | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
@@ -53,9 +54,25 @@ export function FeedSheet(props: {
   const environment = props.environments.find(
     (item) => item.environmentId === selection?.environmentId,
   );
-  const channel = entries.find(
+  const live = entries.find(
     (item) => item.environment === environment && item.channel.id === selection?.channelId,
-  )?.channel;
+  );
+  // A computer that goes away takes its channels from the list, but not the one being read or
+  // written in: that one stays as it was last seen.
+  const [kept, setKept] = useState<ReturnType<typeof feedEntries>[number] | null>(null);
+  if (live && (live.channel !== kept?.channel || live.environment !== kept.environment))
+    setKept(live);
+  const away = environment === undefined || !AsyncResult.isSuccess(environment.channels);
+  // One deleted while something is written in it stays too, so the text can be copied.
+  const gone = !live && !away && page !== null;
+  const shown =
+    live ??
+    ((away || gone) &&
+    kept?.channel.id === selection?.channelId &&
+    kept?.environment.environmentId === selection?.environmentId
+      ? kept
+      : null);
+  const channel = shown?.channel;
   // The form of a new channel stays while its computer is away, with what was typed in it.
   const createsChannel =
     settings &&
@@ -67,6 +84,10 @@ export function FeedSheet(props: {
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
+    if (page !== null && !settings) {
+      setPage(null);
+      return;
+    }
     if (!settings || !channel) setSelection(null);
     setSettings(false);
     setChoosingHost(false);
@@ -81,7 +102,7 @@ export function FeedSheet(props: {
   };
   const nested = channel !== undefined || showSettings || choosingHost;
   const headerAction = (() => {
-    if (showSettings || choosingHost) return undefined;
+    if (showSettings || choosingHost || page !== null) return undefined;
     if (channel !== undefined)
       return environment?.canManage
         ? {
@@ -106,7 +127,11 @@ export function FeedSheet(props: {
             : "New channel"
           : choosingHost
             ? "New channel"
-            : (channel?.name ?? "Feed")
+            : channel !== undefined && page !== null
+              ? page === "new"
+                ? "New post"
+                : "Answers"
+              : (channel?.name ?? "Feed")
       }
       action={headerAction}
       open={!leaving}
@@ -114,7 +139,8 @@ export function FeedSheet(props: {
       {...(nested
         ? {
             onBack: back,
-            backLabel: showSettings && channel ? "Back to the posts" : "Back to Feed",
+            backLabel:
+              (showSettings || page !== null) && channel ? "Back to the posts" : "Back to Feed",
           }
         : {})}
     >
@@ -128,12 +154,16 @@ export function FeedSheet(props: {
             setSettings(false);
           }}
         />
-      ) : channel && environment ? (
+      ) : shown ? (
         <FeedTimeline
-          key={`${environment.environmentId}:${channel.id}`}
-          channel={channel}
-          environmentId={environment.environmentId}
-          canManage={environment.canManage}
+          key={`${shown.environment.environmentId}:${shown.channel.id}`}
+          channel={shown.channel}
+          environmentId={shown.environment.environmentId}
+          canManage={shown.environment.canManage}
+          connected={environment !== undefined}
+          gone={gone}
+          page={page}
+          onPage={setPage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
       ) : choosingHost ? (
@@ -159,9 +189,10 @@ export function FeedSheet(props: {
           <FeedChannelList
             sections={feedSections(entries)}
             showsComputer={props.environments.length + props.offline.length > 1}
-            onOpen={(host, item) =>
-              setSelection({ environmentId: host.environmentId, channelId: item.id })
-            }
+            onOpen={(host, item) => {
+              setPage(null);
+              setSelection({ environmentId: host.environmentId, channelId: item.id });
+            }}
           />
           {legacyHosts.length > 0 ? (
             <Button

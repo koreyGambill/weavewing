@@ -1,4 +1,4 @@
-import type { ChannelPost } from "@weave/contracts";
+import { ThreadId, type ChannelPost, type ChannelReply } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
 
@@ -72,3 +72,35 @@ export function feedDayLabel(createdAt: string, now: Date) {
     ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   });
 }
+
+/** The thread behind a message, or null when no agent wrote it. Alerts prefix its id. */
+export const feedAuthorThread = ({ kind, id }: ChannelPost["author"]) =>
+  kind === "agent" ? ThreadId.make(id.replace(/^agent:/, "")) : null;
+
+/** Who wrote a post or an answer. `threadTitle` names the agent's thread, when it is known. */
+export function feedAuthorName(
+  message: Pick<ChannelReply, "author" | "postedThrough" | "origin">,
+  threadTitle: string | undefined,
+) {
+  const outside = message.origin === "outside" || message.postedThrough !== undefined;
+  if (message.author.kind === "user" && !outside) return "You";
+  if (message.author.kind !== "agent") return feedPostSender(message);
+  const name = threadTitle?.trim() || "An agent";
+  return outside ? `Outside · ${name}` : name;
+}
+
+/** When an answer was written: the time alone on the same day. */
+export function feedAnswerTime(createdAt: string, now: Date) {
+  const time = new Date(createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = feedDayLabel(createdAt, now);
+  return day === "Today" ? time : `${day}, ${time}`;
+}
+
+/** Who a post reached. A null title is a thread that was deleted since; no receiver, not passed on. */
+export const feedTakenText = (taker: string | null, receiver: string | null | undefined) =>
+  `${taker ?? "A deleted thread"} took this${
+    receiver === undefined ? "" : ` and passed it to ${receiver ?? "a deleted thread"}`
+  }.`;
+
+export const feedRefusedText = (thread: string | null) =>
+  `Didn’t wake ${thread ?? "a deleted thread"}: its permissions are wider than this agent’s.`;

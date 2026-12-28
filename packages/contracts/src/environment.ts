@@ -209,6 +209,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** A thread can listen to a feed, and the owner can set a name for messages to address. */
   feedListeners: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Recognizes a repeated post or answer by its request id, posts by channel id, and wakes the
+   * listening thread for the user's answer under a post it wrote.
+   */
+  feedWriting: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),

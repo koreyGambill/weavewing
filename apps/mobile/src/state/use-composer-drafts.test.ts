@@ -3197,3 +3197,17 @@ describe("mobile composer drafts", () => {
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
   });
 });
+
+it("keeps the request of a channel message whose arrival is unknown across a restart", () => {
+  const draft = {
+    text: "Forty left?",
+    attachments: [],
+    feedRequest: {
+      id: "5c4f9a3e-6a3b-4a59-9d0e-0f6c1f1b7a01",
+      texts: ["Forty left?"],
+      remembered: true,
+    },
+  };
+  const stored = JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { answer: draft } }));
+  expect(decodePersistedComposerState(stored).drafts.answer).toEqual(draft);
+});

@@ -317,7 +317,8 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   /**
    * channel_post only: makes this the thread that listens to its channel, of which a channel has
    * one. It hears every post, or only messages addressed to the owner's feed name, and a sender's
-   * follow-up answers. Omitted on save keeps the stored setting.
+   * follow-up answers and the owner's answers under its own posts. Omitted on save keeps the
+   * stored setting.
    */
   listen: Schema.optional(Schema.Literals(["addressed", "every"])),
   everyTurns: Schema.optional(

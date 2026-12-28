@@ -3,7 +3,7 @@ import {
   ChannelError,
   ChannelList,
   ChannelPost,
-  ChannelPostInput,
+  ChannelPublishInput,
   ChannelPostsInput,
   ChannelPostsPage,
 } from "./channels.ts";
@@ -2163,7 +2163,7 @@ const WsChannelsPostsRpc = Rpc.make(WS_METHODS.channelsPosts, {
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
 const WsChannelsPostRpc = Rpc.make(WS_METHODS.channelsPost, {
-  payload: ChannelPostInput,
+  payload: ChannelPublishInput,
   success: ChannelPost,
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });

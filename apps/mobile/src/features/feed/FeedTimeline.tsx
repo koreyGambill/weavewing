@@ -16,13 +16,14 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { Button } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
@@ -30,8 +31,12 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
+import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
+import { FeedPostPage } from "./FeedPostPage";
+import { FeedWoke } from "./FeedWoke";
+import { FeedWritePage } from "./FeedWritePage";
 import { confirmFeedDestination, revealFeedLinkControls } from "./openFeedLink";
 import {
   feedFilterOptions,
@@ -40,16 +45,25 @@ import {
   type FeedFilter,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
-import { feedDayLabel, feedPostRepeatLabel, feedPostSender } from "./feedLabels";
+import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
+export type FeedPage = number | "new";
+
 interface TimelineProps {
   channel: Channel;
   environmentId: EnvironmentId;
   canManage: boolean;
+  /** False while its computer is away: what was loaded stays readable. */
+  connected: boolean;
+  /** The channel was deleted while something was being written in it. */
+  gone: boolean;
+  /** What stands over the channel: a post with its answers, by its id, or a new post. */
+  page: FeedPage | null;
+  onPage: (page: FeedPage | null) => void;
   onThread: (target: InboxThreadTarget) => void;
 }
 
@@ -124,6 +138,10 @@ function TimelineList({
   channel,
   environmentId,
   canManage,
+  connected,
+  gone,
+  page,
+  onPage,
   onThread,
   filter,
   readThrough,
@@ -240,134 +258,241 @@ function TimelineList({
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
+  const refresh = () => {
+    registry.refresh(headAtom);
+    for (const { atom } of pages) registry.refresh(atom);
+  };
+  const act = (post: ChannelPost, value: PostAction) =>
+    void updateFeed(environmentId, {
+      type: "channel.post-action",
+      channelId: channel.id,
+      postId: post.id,
+      action: value,
+    }).then((ok) => {
+      if (ok) refresh();
+    });
+  const sentPost = useCallback(() => {
+    onPage(null);
+    // The user comes back to what they just wrote.
+    setCursors([]);
+    setAtBottom(true);
+    setListVersion((previous) => previous + 1);
+    registry.refresh(headAtom);
+  }, [headAtom, onPage, registry]);
+  const openPost = useOpenPost({
+    environmentId,
+    channelId: channel.id,
+    postId: typeof page === "number" ? page : null,
+    loaded: settledPosts.find((post) => post.id === page),
+  });
+  const shownPost = openPost.post;
   // The list clears the translucent iOS header with padding, which it counts when it opens at its
   // end; with an automatic inset the last post ended below the pinned controls.
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <LegendList
-        key={listVersion}
-        renderScrollComponent={NativeScrollView}
-        initialScrollAtEnd
-        maintainScrollAtEnd
-        alignItemsAtEnd
-        estimatedItemSize={150}
-        contentInsetAdjustmentBehavior="never"
-        style={{ flex: 1 }}
-        contentContainerClassName="px-4"
-        contentContainerStyle={{ paddingTop: barOverlap + 12 }}
-        maintainVisibleContentPosition
-        data={[...posts].reverse()}
-        extraData={{ expanded, firstUnread, canManage, now }}
-        keyExtractor={(post) => String(post.id)}
-        onStartReached={loadOlder}
-        onStartReachedThreshold={0.3}
-        onScroll={({ nativeEvent }) =>
-          setAtBottom(
-            nativeEvent.contentSize.height -
-              nativeEvent.layoutMeasurement.height -
-              nativeEvent.contentOffset.y <=
-              24,
-          )
-        }
-        scrollEventThrottle={100}
-        ListHeaderComponent={
-          <View className="gap-2">
-            {guidance}
-            {failed.length > 0 ? (
-              <Button
-                label="Retry loading posts"
-                onPress={() => {
-                  for (const { atom } of failed) registry.refresh(atom);
-                }}
+      <View
+        className="flex-1"
+        accessibilityElementsHidden={page !== null}
+        importantForAccessibility={page === null ? "auto" : "no-hide-descendants"}
+      >
+        <LegendList
+          key={listVersion}
+          renderScrollComponent={NativeScrollView}
+          initialScrollAtEnd
+          maintainScrollAtEnd
+          alignItemsAtEnd
+          estimatedItemSize={150}
+          contentInsetAdjustmentBehavior="never"
+          style={{ flex: 1 }}
+          contentContainerClassName="px-4"
+          contentContainerStyle={{ paddingTop: barOverlap + 12 }}
+          maintainVisibleContentPosition
+          data={[...posts].reverse()}
+          extraData={{ expanded, firstUnread, canManage, now }}
+          keyExtractor={(post) => String(post.id)}
+          onStartReached={loadOlder}
+          onStartReachedThreshold={0.3}
+          onScroll={({ nativeEvent }) =>
+            setAtBottom(
+              nativeEvent.contentSize.height -
+                nativeEvent.layoutMeasurement.height -
+                nativeEvent.contentOffset.y <=
+                24,
+            )
+          }
+          scrollEventThrottle={100}
+          ListHeaderComponent={
+            <View className="gap-2">
+              {guidance}
+              {failed.length > 0 ? (
+                <Button
+                  label="Retry loading posts"
+                  onPress={() => {
+                    for (const { atom } of failed) registry.refresh(atom);
+                  }}
+                />
+              ) : cursor != null && !lastPage.result.waiting ? (
+                <Button label="Load older posts" onPress={loadOlder} />
+              ) : null}
+            </View>
+          }
+          ListEmptyComponent={
+            <Text className="text-foreground-secondary">
+              {AsyncResult.isFailure(headResult) ||
+              pages.some(({ result }) => AsyncResult.isFailure(result))
+                ? "Could not load posts."
+                : AsyncResult.isInitial(headResult) ||
+                    pages.some(({ result }) => AsyncResult.isInitial(result))
+                  ? "Loading posts…"
+                  : cursor != null
+                    ? "None in recent posts. Load older posts to look further back."
+                    : filter === "flagged"
+                      ? "No flagged posts."
+                      : filter === "unacknowledged"
+                        ? "No posts to acknowledge."
+                        : filter === "snoozed"
+                          ? "No snoozed alerts."
+                          : filter === "dismissed"
+                            ? "No dismissed alerts."
+                            : "No posts yet."}
+            </Text>
+          }
+          renderItem={({ item: post, index }) => {
+            const older = posts[posts.length - index];
+            const toggle = () =>
+              setExpanded((previous) => {
+                const next = new Set(previous);
+                if (next.has(post.id)) next.delete(post.id);
+                else next.add(post.id);
+                return next;
+              });
+            return (
+              <View className="gap-2 pb-3">
+                {!older || day(older) !== day(post) ? (
+                  <Text className="text-center text-foreground-secondary">
+                    {feedDayLabel(post.createdAt, new Date(now))}
+                  </Text>
+                ) : null}
+                {post.id === firstUnread ? (
+                  <Text className="border-b border-primary text-center text-primary-text">New</Text>
+                ) : null}
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  channel={channel}
+                  environmentId={environmentId}
+                  canManage={canManage}
+                  now={now}
+                  full={expanded.has(post.id)}
+                  onToggle={toggle}
+                  action={(value) => act(post, value)}
+                  onAnswers={() => onPage(post.id)}
+                  onThread={onThread}
+                />
+              </View>
+            );
+          }}
+        />
+        <View
+          className="gap-2 bg-sheet px-4 pt-3"
+          style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+        >
+          <ListenerNotices
+            channel={channel}
+            environmentId={environmentId}
+            canManage={canManage}
+            onThread={onThread}
+          />
+          {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
+          {connected ? null : (
+            <Text className="text-sm text-foreground-secondary">
+              The computer is not connected. These are the posts from before.
+            </Text>
+          )}
+          <View className="flex-row items-center gap-3">
+            <View className="min-w-0 flex-1">{controls}</View>
+            {canManage && channel.kind === "feed" ? (
+              <IconButton
+                variant="primary"
+                icon="square.and.pencil"
+                accessibilityLabel={`New post in ${channel.name}`}
+                onPress={() => onPage("new")}
               />
-            ) : cursor != null && !lastPage.result.waiting ? (
-              <Button label="Load older posts" onPress={loadOlder} />
             ) : null}
           </View>
-        }
-        ListEmptyComponent={
-          <Text className="text-foreground-secondary">
-            {AsyncResult.isFailure(headResult) ||
-            pages.some(({ result }) => AsyncResult.isFailure(result))
-              ? "Could not load posts."
-              : AsyncResult.isInitial(headResult) ||
-                  pages.some(({ result }) => AsyncResult.isInitial(result))
-                ? "Loading posts…"
-                : cursor != null
-                  ? "None in recent posts. Load older posts to look further back."
-                  : filter === "flagged"
-                    ? "No flagged posts."
-                    : filter === "unacknowledged"
-                      ? "No posts to acknowledge."
-                      : filter === "snoozed"
-                        ? "No snoozed alerts."
-                        : filter === "dismissed"
-                          ? "No dismissed alerts."
-                          : "No posts yet."}
-          </Text>
-        }
-        renderItem={({ item: post, index }) => {
-          const older = posts[posts.length - index];
-          const action = (value: PostAction) =>
-            void updateFeed(environmentId, {
-              type: "channel.post-action",
-              channelId: channel.id,
-              postId: post.id,
-              action: value,
-            }).then((ok) => {
-              if (ok) {
-                registry.refresh(headAtom);
-                for (const { atom } of pages) registry.refresh(atom);
-              }
-            });
-          const toggle = () =>
-            setExpanded((previous) => {
-              const next = new Set(previous);
-              if (next.has(post.id)) next.delete(post.id);
-              else next.add(post.id);
-              return next;
-            });
-          return (
-            <View className="gap-2 pb-3">
-              {!older || day(older) !== day(post) ? (
-                <Text className="text-center text-foreground-secondary">
-                  {feedDayLabel(post.createdAt, new Date(now))}
-                </Text>
-              ) : null}
-              {post.id === firstUnread ? (
-                <Text className="border-b border-primary text-center text-primary-text">New</Text>
-              ) : null}
+        </View>
+      </View>
+      {page === null ? null : (
+        // Over the channel rather than in its place, so going back finds the same scroll position.
+        <View className="absolute inset-0 bg-sheet">
+          {page === "new" ? (
+            <FeedWritePage
+              channel={channel}
+              environmentId={environmentId}
+              connected={connected}
+              gone={gone}
+              onSent={sentPost}
+            />
+          ) : shownPost === undefined ? (
+            <Text
+              className="px-4 text-foreground-secondary"
+              style={{ paddingTop: barOverlap + 12 }}
+            >
+              {openPost.gone ? "This post was deleted." : "Loading the post…"}
+            </Text>
+          ) : (
+            <FeedPostPage
+              key={shownPost.id}
+              post={shownPost}
+              channel={channel}
+              environmentId={environmentId}
+              canManage={canManage}
+              connected={connected}
+              gone={gone || openPost.gone}
+              now={now}
+              onSent={refresh}
+            >
               <PostCard
-                key={post.id}
-                post={post}
+                post={shownPost}
                 channel={channel}
                 environmentId={environmentId}
-                canManage={canManage}
+                canManage={canManage && !gone && !openPost.gone}
                 now={now}
-                full={expanded.has(post.id)}
-                onToggle={toggle}
-                action={action}
+                full
+                action={(value) => act(shownPost, value)}
                 onThread={onThread}
               />
-            </View>
-          );
-        }}
-      />
-      <View
-        className="gap-2 bg-sheet px-4 pt-3"
-        style={{ paddingBottom: Math.max(insets.bottom, 16) }}
-      >
-        <ListenerNotices
-          channel={channel}
-          environmentId={environmentId}
-          canManage={canManage}
-          onThread={onThread}
-        />
-        {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
-        {controls}
-      </View>
+            </FeedPostPage>
+          )}
+        </View>
+      )}
     </View>
   );
+}
+
+/**
+ * The open post as it is now. When the loaded pages no longer hold it, the server says whether it
+ * was deleted; until then, and after, it stays as it was last seen.
+ */
+function useOpenPost(input: {
+  readonly environmentId: EnvironmentId;
+  readonly channelId: Channel["id"];
+  readonly postId: number | null;
+  readonly loaded: ChannelPost | undefined;
+}) {
+  const { environmentId, channelId, postId, loaded } = input;
+  const [seen, setSeen] = useState(loaded);
+  if (loaded !== undefined && loaded !== seen) setSeen(loaded);
+  const lookup = useEnvironmentQuery(
+    postId === null || loaded !== undefined
+      ? null
+      : feedPosts({ environmentId, input: { channelId, postId } }),
+  );
+  const found = lookup.data?.posts.find((post) => post.id === postId);
+  return {
+    post: loaded ?? found ?? (seen?.id === postId ? seen : undefined),
+    gone: loaded === undefined && found === undefined && lookup.successResult !== null,
+  };
 }
 
 /** Says why messages wait for the thread that listens here, and offers the way on. */
@@ -474,7 +599,7 @@ function PostMetadata({
   readonly now: number;
 }) {
   const override = post.alert?.requiresAcknowledgment === true;
-  const threadId = override ? post.alert?.threadId : null;
+  const threadId = override ? post.alert?.threadId : feedAuthorThread(post.author);
   const shell = useThreadShell(
     threadId ? scopeThreadRef(environmentId, ThreadId.make(threadId)) : null,
   );
@@ -485,7 +610,7 @@ function PostMetadata({
         <Text className={cn("font-weave-bold", outcome.color)}>{outcome.label} · </Text>
       )}
       {[
-        override ? shell?.title.trim() || "Agent" : feedPostSender(post),
+        override ? shell?.title.trim() || "Agent" : feedAuthorName(post, shell?.title),
         new Date(post.createdAt).toLocaleTimeString([], {
           hour: "numeric",
           minute: "2-digit",
@@ -516,13 +641,17 @@ function PostCard({
   now,
   full,
   onToggle,
+  onAnswers,
   action,
   onThread,
 }: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread"> & {
   readonly post: ChannelPost;
   readonly now: number;
   readonly full: boolean;
-  readonly onToggle: () => void;
+  /** Absent where the post always stands in full. */
+  readonly onToggle?: () => void;
+  /** Absent where the answers already stand below the post. */
+  readonly onAnswers?: () => void;
   readonly action: (value: PostAction) => void;
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
@@ -535,6 +664,8 @@ function PostCard({
     canManage &&
     !post.acknowledgedAt &&
     (channel.kind === "alerts" || channel.settings.mustAcknowledge);
+  const answers = post.replies?.length ?? 0;
+  const showsAnswers = onAnswers && !post.alert && (canManage || answers > 0);
   const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
   return (
     <View className="gap-2 rounded-2xl border border-border bg-card p-3.5">
@@ -560,7 +691,8 @@ function PostCard({
         />
       ) : null}
       {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
-      {long || destination || openThread || acknowledges ? (
+      <FeedWoke environmentId={environmentId} message={post} />
+      {(long && onToggle) || destination || openThread || acknowledges || showsAnswers ? (
         <View className="flex-row flex-wrap items-center gap-2">
           {acknowledges ? (
             <Button
@@ -570,12 +702,31 @@ function PostCard({
               onPress={() => action({ type: "acknowledge" })}
             />
           ) : null}
-          {long ? (
-            <Button label={full ? "Show less" : "Show full"} size="compact" onPress={onToggle} />
+          {showsAnswers ? (
+            <Button
+              label={answers === 0 ? "Answer" : answers === 1 ? "1 answer" : `${answers} answers`}
+              accessibilityLabel={
+                answers === 0
+                  ? `Answer ${post.title}`
+                  : `${answers} ${answers === 1 ? "answer" : "answers"} to ${post.title}`
+              }
+              tone="outline"
+              size="compact"
+              onPress={onAnswers}
+            />
+          ) : null}
+          {long && onToggle ? (
+            <Button
+              label={full ? "Show less" : "Show full"}
+              tone="outline"
+              size="compact"
+              onPress={onToggle}
+            />
           ) : null}
           {openThread ? (
             <Button
               label={post.reminder ? "Open message" : "Open thread"}
+              tone="outline"
               size="compact"
               onPress={() =>
                 onThread({
@@ -607,6 +758,7 @@ function PostCard({
             <Button
               key={preset.id}
               label={preset.label}
+              tone="outline"
               size="compact"
               onPress={() => {
                 const picked = pickSnoozePreset({
