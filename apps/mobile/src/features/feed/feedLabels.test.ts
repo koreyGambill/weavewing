@@ -1,6 +1,12 @@
 import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { feedBellLabel, feedPostRepeatLabel, feedPostSender, offlineFeedText } from "./feedLabels";
+import {
+  feedBellLabel,
+  feedDayLabel,
+  feedPostRepeatLabel,
+  feedPostSender,
+  offlineFeedText,
+} from "./feedLabels";
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
   expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false)).toBe(
@@ -98,4 +104,13 @@ it("labels a folded report with its count and last time, adding the date once it
   ).toBe(
     `Posted 2 times, last ${new Date("2026-12-02T08:00:00").toLocaleDateString()} ${at("2026-12-02T08:00:00")}`,
   );
+});
+
+it("names the day of a post by how long ago it was", () => {
+  const now = new Date(2026, 0, 2, 0, 5);
+  const label = (...day: [number, number, number, number]) =>
+    feedDayLabel(new Date(...day).toISOString(), now);
+  expect(label(2026, 0, 2, 0)).toBe("Today");
+  expect(label(2026, 0, 1, 23)).toBe("Yesterday");
+  expect(label(2025, 11, 30, 9)).toBe("Tue, Dec 30, 2025");
 });

@@ -190,6 +190,7 @@ vi.mock("../../components/ui/Sheet", () => ({
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/useLargeText", () => ({ useLargeText: () => false }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -348,7 +349,9 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(preview?.closest('[aria-hidden="true"]')).toBeNull();
   expect(container.textContent).toContain("Needs acknowledgment");
   expect(container.textContent).not.toContain("Settings");
-  expect(container.textContent).not.toContain("Actions");
+  expect(container.textContent).toContain("Copy");
+  expect(container.textContent).not.toContain("Delete post");
+  expect(container.textContent).not.toContain("Acknowledge");
   expect(updateFeed).not.toHaveBeenCalled();
   await render(environment.channels, true);
   expect(updateFeed).toHaveBeenCalledWith(environmentId, {
@@ -356,6 +359,11 @@ it("keeps the read-only timeline visible without write controls or a read dispat
     channelId: channel.id,
     postId: post.id,
   });
+  expect(container.textContent).toContain("Delete post");
+  // What the post waits for is a button on it, so its menu does not repeat it.
+  expect(
+    [...container.querySelectorAll("button")].filter((item) => item.textContent === "Acknowledge"),
+  ).toHaveLength(1);
   await render(AsyncResult.success([]), false);
   expect(container.textContent).not.toContain("Back");
   await act(async () => root.unmount());
@@ -410,12 +418,10 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
   expect(container.textContent).not.toContain("Header back");
   await click(channel.name);
   expect(page()?.textContent).not.toContain("Back");
-  expect(pinned()?.textContent).toContain("Back");
-  expect(pinned()?.textContent).toContain("Settings");
+  expect(pinned()?.textContent).not.toContain("Settings");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Settings");
   expect(page()?.getAttribute("data-avoids-keyboard")).toBe("true");
-  expect(page()?.textContent).toContain("Back");
   await click("Header back");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Header back");
@@ -862,7 +868,6 @@ it("names the post and the channel in their delete confirmations", async () => {
   await act(async () =>
     root.render(
       <FeedSettings
-        navigation={null}
         environmentId={environmentId}
         channel={channel}
         onDone={() => {}}

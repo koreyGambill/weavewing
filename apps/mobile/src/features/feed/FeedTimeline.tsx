@@ -40,7 +40,7 @@ import {
   type FeedFilter,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
-import { feedPostRepeatLabel, feedPostSender } from "./feedLabels";
+import { feedDayLabel, feedPostRepeatLabel, feedPostSender } from "./feedLabels";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
@@ -253,8 +253,8 @@ function TimelineList({
         estimatedItemSize={150}
         contentInsetAdjustmentBehavior="never"
         style={{ flex: 1 }}
-        contentContainerClassName="gap-3 px-4"
-        contentContainerStyle={{ paddingTop: barOverlap + 12, paddingBottom: 12 }}
+        contentContainerClassName="px-4"
+        contentContainerStyle={{ paddingTop: barOverlap + 12 }}
         maintainVisibleContentPosition
         data={[...posts].reverse()}
         extraData={{ expanded, firstUnread, canManage, now }}
@@ -328,9 +328,11 @@ function TimelineList({
               return next;
             });
           return (
-            <View className="gap-2">
+            <View className="gap-2 pb-3">
               {!older || day(older) !== day(post) ? (
-                <Text className="text-center text-foreground-secondary">{day(post)}</Text>
+                <Text className="text-center text-foreground-secondary">
+                  {feedDayLabel(post.createdAt, new Date(now))}
+                </Text>
               ) : null}
               {post.id === firstUnread ? (
                 <Text className="border-b border-primary text-center text-primary-text">New</Text>
@@ -454,7 +456,7 @@ function SavedMessage({
 
 const OUTCOMES = {
   none: null,
-  ok: { label: "Passed", color: "text-success-foreground" },
+  ok: { label: "Passed", color: "text-adaptive-emerald-700-300" },
   warn: { label: "Warning", color: "text-warning-foreground" },
   fail: { label: "Failed", color: "text-danger-foreground" },
 };
@@ -534,7 +536,7 @@ function PostCard({
     (channel.kind === "alerts" || channel.settings.mustAcknowledge);
   const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
   return (
-    <View className="gap-2 rounded-2xl border border-border bg-secondary p-3.5">
+    <View className="gap-2 rounded-2xl border border-border bg-card p-3.5">
       <View className="flex-row items-start gap-2">
         <PostMetadata post={post} channel={channel} environmentId={environmentId} now={now} />
         <PostMenu
@@ -562,6 +564,7 @@ function PostCard({
           {acknowledges ? (
             <Button
               label="Acknowledge"
+              tone="primary"
               size="compact"
               onPress={() => action({ type: "acknowledge" })}
             />

@@ -1,5 +1,5 @@
 import type { Channel, EnvironmentId } from "@weave/contracts";
-import { useState, type } from "react";
+import { useState } from "react";
 import { Alert, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";

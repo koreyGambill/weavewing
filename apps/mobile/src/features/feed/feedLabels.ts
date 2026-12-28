@@ -56,3 +56,19 @@ export function feedPostRepeatLabel(post: Pick<ChannelPost, "createdAt" | "repea
   const sameDay = last.toDateString() === new Date(post.createdAt).toDateString();
   return `Posted ${post.repeat.occurrences} times, last ${sameDay ? time : `${last.toLocaleDateString()} ${time}`}`;
 }
+
+/** The day a post is from, as someone would say it. */
+export function feedDayLabel(createdAt: string, now: Date) {
+  const at = new Date(createdAt);
+  const midnight = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const daysAgo = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  if (daysAgo === 0) return "Today";
+  if (daysAgo === 1) return "Yesterday";
+  return at.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
