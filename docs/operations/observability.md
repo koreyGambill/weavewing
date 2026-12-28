@@ -202,6 +202,8 @@ gains. The default is `"off"`.
 - If the helper ends, the server starts Git itself until the next helper is ready, and after three failures
   until it restarts. A command that was running is only run again if it reads, had no input and gave no
   output. Any other finishes by itself, and its caller gets an error that its outcome is unknown.
+  The server repeats a failed step of an agent's turn, such as a checkpoint, as a whole, so a lost command
+  that writes can still run again as part of it.
 - If the server ends, so does the helper. Git commands still running finish by themselves.
 
 ### Metrics
