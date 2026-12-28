@@ -155,6 +155,7 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { REPLY_LINE_SOURCE_CHARS, replyLine } from "./replyLine.ts";
 import {
   threadHasHeldQueuedRun,
   runMessageNeverSent,
@@ -2225,6 +2226,27 @@ const threadWaitState = (input: Parameters<typeof deriveAwaitedThreads>[0]) => (
 const heldByRestartField = (heldByRestart: OrchestrationV2HeldByRestart | undefined) =>
   heldByRestart === undefined ? {} : { heldByRestart };
 
+/**
+ * The reply line of a thread whose latest completed run the user has not seen. It leaves out threads
+ * no list shows as unread, which are nearly all of them; the list itself decides what is unread.
+ */
+function unreadReplyLineField(
+  thread: OrchestrationV2ThreadProjection["thread"],
+  completedAt: DateTime.Utc | null,
+  reply: string,
+): Pick<OrchestrationV2ThreadShell, "unreadReplyLine"> {
+  if (
+    completedAt === null ||
+    thread.lastVisitedAt == null ||
+    DateTime.toEpochMillis(completedAt) <= DateTime.toEpochMillis(thread.lastVisitedAt) ||
+    thread.settledOverride === "settled" ||
+    thread.lineage.relationshipToParent === "subagent"
+  )
+    return {};
+  const unreadReplyLine = replyLine(reply.slice(0, REPLY_LINE_SOURCE_CHARS));
+  return unreadReplyLine === null ? {} : { unreadReplyLine };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2348,6 +2370,20 @@ export function threadShellFromProjection(
             .map((node) => node.id),
         )
       : undefined;
+  const latestReply =
+    latestRun?.status === "completed"
+      ? (projection.turnItems
+          .filter(
+            (item) =>
+              item.runId === latestRun.id &&
+              item.type === "assistant_message" &&
+              (item.nodeId === latestRun.rootNodeId ||
+                item.nodeId === null ||
+                rootReplyNodes?.has(item.nodeId)),
+          )
+          .toSorted((left, right) => right.ordinal - left.ordinal)
+          .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? "")
+      : "";
   return {
     ...(projection.thread.continuedFrom && { continuedFrom: projection.thread.continuedFrom }),
     ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
@@ -2401,21 +2437,8 @@ export function threadShellFromProjection(
     latestRunStartedAt: latestRun?.startedAt ?? null,
     latestRunCompletedAt: latestRun?.completedAt ?? null,
     ...(cacheOutcome === undefined ? {} : { cacheOutcome }),
-    latestRunReactionOnly:
-      latestRun?.status === "completed" &&
-      isReactionOnlyAssistantText(
-        projection.turnItems
-          .filter(
-            (item) =>
-              item.runId === latestRun.id &&
-              item.type === "assistant_message" &&
-              (item.nodeId === latestRun.rootNodeId ||
-                item.nodeId === null ||
-                rootReplyNodes?.has(item.nodeId)),
-          )
-          .toSorted((left, right) => right.ordinal - left.ordinal)
-          .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? "",
-      ),
+    latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
+    ...unreadReplyLineField(projection.thread, latestRun?.completedAt ?? null, latestReply),
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -2596,6 +2619,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
+  readonly unreadReplyLine: string | undefined;
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
@@ -2806,6 +2830,9 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     ...(input.state.cacheOutcome === undefined ? {} : { cacheOutcome: input.state.cacheOutcome }),
     latestRunReactionOnly: input.state.latestRunReactionOnly,
+    ...(input.state.unreadReplyLine === undefined
+      ? {}
+      : { unreadReplyLine: input.state.unreadReplyLine }),
     latestRunStopRequested: input.state.latestRunStopRequested,
     ...(input.state.latestRunStoppedByUserAt === undefined
       ? {}
@@ -9915,7 +9942,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT CASE WHEN length(CAST(json_extract(reply.payload_json, '$.text') AS BLOB)) <= 1024
                   AND (instr(json_extract(reply.payload_json, '$.text'), '[react') > 0
                     OR instr(json_extract(reply.payload_json, '$.text'), '[quiet]') > 0)
-                  THEN json_quote(json_extract(reply.payload_json, '$.text')) END
+                  THEN json_quote(json_extract(reply.payload_json, '$.text'))
+                  -- unreadReplyLineField shows the start of an unread reply.
+                  WHEN json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+                    AND presented.completed_at > json_extract(t.payload_json, '$.lastVisitedAt')
+                    AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                  THEN json_quote(substr(json_extract(reply.payload_json, '$.text'), 1, ${REPLY_LINE_SOURCE_CHARS}))
+                  END
                 FROM orchestration_v2_projection_turn_items reply
                 WHERE reply.run_id = presented.run_id AND reply.type = 'assistant_message'
                   AND (reply.node_id = json_extract(presented.payload_json, '$.rootNodeId') OR reply.node_id IS NULL
@@ -10877,6 +10910,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             pullRequests: thread.pullRequests,
           }),
         ];
+        const latestReply =
+          latestRunStatus === "completed" &&
+          latestRunId === row.latest_run_id &&
+          row.latest_run_reply_text !== null
+            ? yield* decodeReplyText(row.latest_run_reply_text)
+            : "";
         return {
           thread,
           latestRunId,
@@ -10911,14 +10950,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         },
                   compacted: row.cache_compacted === 1,
                 }),
-          latestRunReactionOnly:
-            latestRunStatus === "completed" &&
-            latestRunId === row.latest_run_id &&
-            isReactionOnlyAssistantText(
-              row.latest_run_reply_text === null
-                ? ""
-                : yield* decodeReplyText(row.latest_run_reply_text),
-            ),
+          latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
+          unreadReplyLine: unreadReplyLineField(thread, latestRunCompletedAt, latestReply)
+            .unreadReplyLine,
           latestRunStopRequested,
           latestRunStoppedByUserAt:
             row.latest_run_stop_requested && latestRunId === row.latest_run_id

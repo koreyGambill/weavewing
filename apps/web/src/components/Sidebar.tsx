@@ -284,6 +284,7 @@ import { restrictBelowSidebarLabel } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
+import { holdSidebarRowsInUse } from "./sidebar/sidebarRowHold";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -3531,12 +3532,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current = motion;
     motion.update(false);
     const shiftGuard = createSidebarShiftGuard(node);
+    const stopHolding = holdSidebarRowsInUse(node);
     shiftGuardRef.current = shiftGuard;
     return () => {
       // Search can remove the list while Sidebar stays mounted. Cancel the active drag when its rows disappear.
       dragSensorRef.current?.cancel();
       motion.dispose();
       shiftGuard.dispose();
+      stopHolding();
       if (listMotionRef.current === motion) listMotionRef.current = null;
       if (shiftGuardRef.current === shiftGuard) shiftGuardRef.current = null;
       if (threadListRef.current === node) threadListRef.current = null;
