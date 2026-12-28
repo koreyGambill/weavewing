@@ -1,3 +1,5 @@
+import { focusThreadComposer } from "../waiting/waitingItemComposer";
+import { readThreadShell } from "../../state/entities";
 import * as Schema from "effect/Schema";
 import { isClearComposerCommand, parseSideChatCommand } from "@weave/shared/composerTrigger";
 import {
@@ -183,6 +185,7 @@ import {
   type MultipleModelTarget,
   resolveMultipleModelTargets,
   prepareTurnAttachments,
+  bringBackMessage,
   restoreComposerDraft,
 } from "./chatViewSend";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
@@ -326,6 +329,17 @@ const NO_DISCUSS_NOTES: ReadonlyMap<string, string> = new Map();
 function showApprovalNotice(title: string) {
   toastManager.add({ type: "info", title, description: "Send again when it's ready." });
 }
+
+const DOUBLE_PRESS_MS = 400;
+
+const once = (run: () => void) => {
+  let ran = false;
+  return () => {
+    if (ran) return;
+    ran = true;
+    run();
+  };
+};
 
 const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
@@ -2122,8 +2136,38 @@ export function useComposerSend(input: ComposerSendInput) {
           !stoppedBeforeDispatch;
         // An image-only message has nothing to copy, but its failure still needs a notice. A
         // message of answers alone has one, and its answers are kept on their questions.
-        if (!onlyAnswers)
-          toastManager.add(
+        if (!onlyAnswers) {
+          // Read at the click: an answer can go out from another window or message meanwhile.
+          const isSettled = (questionId: string) => {
+            const waiting = readThreadShell(sendThreadRef)?.waiting;
+            return (
+              alreadySent.includes(questionId) ||
+              (waiting !== undefined &&
+                !waiting.some(
+                  (item) =>
+                    item.kind === "question" && item.key === questionId && item.sent !== true,
+                ))
+            );
+          };
+          const bringBack = async () => {
+            bringBackMessage(composerDraftTarget, sendSnapshot, isSettled);
+            if (isLocalDraftThread && draftId)
+              await navigate({ to: "/draft/$draftId", params: { draftId } });
+            else
+              await navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(sendThreadRef),
+              });
+            // The second press of a double click meets the notice, not what lies under it.
+            await new Promise((resolve) => setTimeout(resolve, DOUBLE_PRESS_MS));
+            toastManager.close(toastId);
+            // A failed first message can leave its draft with a new thread ID.
+            const draft = draftId && useComposerDraftStore.getState().getDraftSession(draftId);
+            focusThreadComposer(
+              draft ? scopeThreadRef(draft.environmentId, draft.threadId) : sendThreadRef,
+            );
+          };
+          const toastId = toastManager.add(
             stackedThreadToast({
               type: "error",
               title: stoppedBeforeDispatch
@@ -2131,26 +2175,31 @@ export function useComposerSend(input: ComposerSendInput) {
                 : failure !== null && isAtomCommandInterrupted(failure)
                   ? "Message may not have been sent"
                   : "Message not sent",
-              description: hasText
-                ? "Your new draft was kept. Copy the failed message to send it again."
-                : "Your new draft was kept.",
+              description: `${readThreadShell(sendThreadRef)?.title ?? "New thread"}: your new draft was kept. Bring the failed message back to send both together.`,
               // The toast holds the only trace of the failed message, so it stays until dismissed.
               timeout: 0,
-              data: { hideCopyButton: true },
-              ...(hasText
-                ? {
-                    actionProps: {
-                      children: "Copy message",
-                      onClick: () => {
-                        void writeTextToClipboard(failedText, "failed message").catch(
-                          () => undefined,
-                        );
+              actionProps: {
+                children: "Bring it back",
+                onClick: once(() => void bringBack()),
+              },
+              data: {
+                hideCopyButton: true,
+                ...(hasText
+                  ? {
+                      secondaryActionProps: {
+                        children: "Copy message",
+                        onClick: () => {
+                          void writeTextToClipboard(failedText, "failed message").catch(
+                            () => undefined,
+                          );
+                        },
                       },
-                    },
-                  }
-                : {}),
+                    }
+                  : {}),
+              },
             }),
           );
+        }
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {

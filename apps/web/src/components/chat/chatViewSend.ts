@@ -22,7 +22,10 @@ import {
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
-import type { ComposerContextReference } from "../../lib/composerContextReferences";
+import {
+  removeInlineContextReference,
+  type ComposerContextReference,
+} from "../../lib/composerContextReferences";
 import { findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -35,6 +38,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
+import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 import { createModelSelection } from "@weave/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -318,6 +322,84 @@ export function restoreComposerDraft(
   store.setGoals(draftTarget, snapshot.goals);
   store.setArtifactAnswers(draftTarget, snapshot.artifactAnswers);
   return images;
+}
+
+/** `failed` in front of `now`, without what the draft holds already. */
+const inFront = <T>(
+  failed: ReadonlyArray<T>,
+  now: ReadonlyArray<T> | undefined,
+  key: (entry: T) => string,
+): T[] => {
+  const held = new Set((now ?? []).map(key));
+  return [...failed.filter((entry) => !held.has(key(entry))), ...(now ?? [])];
+};
+const contextIdOf = (record: { readonly contextId: string }) => record.contextId;
+const idOf = (entry: { readonly id: string }) => entry.id;
+
+/**
+ * Puts a failed message in front of the draft typed since, with an empty line between them, and
+ * leaves the draft as it is. Files go in past the limit, since here the failed message holds
+ * their only copy. An answer that `isSettled`, or that the draft gives anew, stays out.
+ */
+export function bringBackMessage(
+  draftTarget: ScopedThreadRef | DraftId,
+  snapshot: ComposerSendSnapshot,
+  isSettled: (questionId: string) => boolean,
+) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(draftTarget);
+  const answeredNow = new Set(
+    draft?.artifactAnswers.filter(isThreadQuestionRecord).map((record) => record.questionId),
+  );
+  const answers = snapshot.artifactAnswers.filter(
+    (record) =>
+      !isThreadQuestionRecord(record) ||
+      (!isSettled(record.questionId) && !answeredNow.has(record.questionId)),
+  );
+  const failedText = snapshot.artifactAnswers
+    .filter((record) => !answers.includes(record))
+    .reduce(
+      (text, record) => removeInlineContextReference(text, record.contextId).prompt,
+      snapshot.draftText,
+    );
+  const text = draft?.prompt ?? "";
+  store.setPrompt(
+    draftTarget,
+    failedText.trim() === "" ? text : text.trim() === "" ? failedText : `${failedText}\n\n${text}`,
+  );
+  if (!draft?.replyTo) store.setReplyTo(draftTarget, snapshot.replyTo);
+  store.addImages(draftTarget, snapshot.images.map(cloneComposerImageForRetry), {
+    allowDuplicates: true,
+    pastLimit: true,
+  });
+  store.addFiles(draftTarget, snapshot.files, { allowDuplicates: true, pastLimit: true });
+  store.setTerminalContexts(
+    draftTarget,
+    inFront(snapshot.terminalContexts, draft?.terminalContexts, idOf),
+  );
+  store.setPreviewAnnotations(
+    draftTarget,
+    inFront(snapshot.previewAnnotations, draft?.previewAnnotations, idOf),
+  );
+  store.setReviewComments(
+    draftTarget,
+    inFront(snapshot.reviewComments, draft?.reviewComments, idOf),
+  );
+  store.setThreadContexts(
+    draftTarget,
+    inFront(snapshot.threadContexts, draft?.threadContexts, contextIdOf),
+  );
+  store.setEnvironmentContexts(
+    draftTarget,
+    inFront(snapshot.environmentContexts, draft?.environmentContexts, contextIdOf),
+  );
+  store.setWaitingItems(
+    draftTarget,
+    inFront(snapshot.waitingItems, draft?.waitingItems, contextIdOf),
+  );
+  store.setPageAnswers(draftTarget, inFront(snapshot.pageAnswers, draft?.pageAnswers, contextIdOf));
+  store.setGoals(draftTarget, inFront(snapshot.goals, draft?.goals, contextIdOf));
+  store.setArtifactAnswers(draftTarget, inFront(answers, draft?.artifactAnswers, contextIdOf));
 }
 
 export interface MultipleModelTarget {
