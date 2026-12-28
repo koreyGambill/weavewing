@@ -386,7 +386,6 @@ else {
       $recentCopy = Join-Path $fixture (('a' * 40) + '/backup-wsl/statev2.sqlite')
       New-Item -ItemType Directory -Path (Split-Path $recentCopy) | Out-Null
       Set-Content $recentCopy 'recent-copy'
-      @{ database = (Get-Item (Join-Path $fixtureHome 'userdata/statev2.sqlite')).FullName } | ConvertTo-Json | Set-Content (Join-Path $fixture (('a' * 40) + '/backup-source.json'))
     }
     if ($case -in @('stopped-throws', 'stopped-transient', 'desktop-exits') -or $case -like 'swap*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
     if ($case -eq 'stopped-transient') {
@@ -524,7 +523,7 @@ else {
       Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'restore-command') -and [Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0) 'Rollback to the previous app did not restore the WSL command it saved'
       Assert ($receipt.wslBackup.databaseBackup.ran -eq $false -and $receipt.wslBackup.databaseBackup.reason -eq 'migration-set-unchanged') 'No-DB rollback receipt lost backup decision'
       Assert (-not (Test-Path (Join-Path $receipt.wslBackup.path 'statev2.sqlite'))) 'No-DB rollback had a database copy'
-      Assert ((Test-Path $recentCopy) -and $receipt.wslBackup.databaseBackup.summary.Contains($recentCopy)) 'No-DB rollback lost the last database copy or did not name it'
+      Assert ((Test-Path $recentCopy) -and $receipt.wslBackup.databaseBackup.warning.Contains($recentCopy)) 'No-DB rollback lost the last database copy or did not name it'
       Assert ((Get-FileHash (Join-Path $fixtureHome 'userdata/statev2.sqlite') -Algorithm SHA256).Hash -eq $databaseHash) 'No-DB rollback changed the database'
     } elseif ($case -eq 'prestop-retry') {
       Assert ($receipt.status -eq 'verified' -and $calls.starts -eq 1) 'Retry after pre-stop failure did not activate successfully'

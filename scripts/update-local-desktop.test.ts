@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -14,6 +15,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   artifactDigests,
   databaseBackupDecision,
+  migrationMayLoseData,
   classifyDatabaseBackup,
   localDesktopBuildEnvironment,
   claimPreparedOutput,
@@ -33,6 +35,7 @@ import {
   restoreCommandShim,
   snapshotCommandShim,
   verifyCommandShim,
+  writeLocalUpdateWorker,
   runtimeHealth,
   stopLocalRuntime,
 } from "./update-local-desktop.ts";
@@ -826,10 +829,14 @@ function backupFixture() {
     earlier(digit: string, hours?: number, source: string | null = database) {
       const directory = NodePath.join(backups, digit.repeat(40), "backup-wsl");
       NodeFS.mkdirSync(directory, { recursive: true });
+      const stat = source === null ? undefined : NodeFS.statSync(source, { bigint: true });
       if (source !== null)
         NodeFS.writeFileSync(
           NodePath.join(backups, digit.repeat(40), "backup-source.json"),
-          JSON.stringify({ database: NodeFS.realpathSync(source) }),
+          JSON.stringify({
+            database: NodeFS.realpathSync(source),
+            file: `${stat!.ino}-${stat!.birthtimeNs}`,
+          }),
         );
       const copy = NodePath.join(directory, "statev2.sqlite");
       if (hours !== undefined) {
@@ -950,6 +957,8 @@ it("keeps the copy from before a migration until an update is verified", () => {
   NodeFS.utimesSync(first.copy, twoDaysAgo, twoDaysAgo);
   const db = new NodeSqlite.DatabaseSync(fixture.database);
   db.exec("INSERT INTO effect_sql_migrations VALUES (2, 'New')");
+  // A migration, VACUUM and a reopened file are still the same database.
+  db.exec("PRAGMA journal_mode = WAL; ALTER TABLE effect_sql_migrations ADD COLUMN at; VACUUM");
   db.close();
 
   const retry = fixture.backUp("destructive");
@@ -998,7 +1007,81 @@ it("removes nothing when the home leads to another database by then", () => {
   expect([other, made.copy].map(exists)).toEqual([true, true]);
 });
 
-it("does not count an interrupted copy", () => {
+it("keeps the copy of a database that was moved aside and started again", () => {
+  using fixture = backupFixture();
+  const damaged = fixture.backUp("destructive");
+  NodeFS.renameSync(fixture.database, `${fixture.database}.damaged`);
+  fixture.makeHome("home");
+  const made = fixture.backUp("destructive");
+  expect(made.receipt.copies).toEqual([made.copy]);
+  expect(made.receipt.warning).toContain(damaged.copy);
+  expect(fixture.retire().status).toBe(0);
+  expect([damaged.copy, made.copy].map(exists)).toEqual([true, false]);
+});
+
+it("treats a migration as destructive when its code can lose data, whatever the registry says", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "migration-risk-"));
+  try {
+    const persistence = NodePath.join(root, "apps/server/src/persistence");
+    NodeFS.mkdirSync(NodePath.join(persistence, "Migrations"), { recursive: true });
+    const body = (sql: string) =>
+      `import * as Effect from "effect/Effect";\nimport * as SqlClient from "effect/sql/SqlClient";\n\n// Runs once after an update.\nexport default Effect.gen(function* () {\n  const sql = yield* SqlClient.SqlClient;\n  yield* sql\`${sql}\`;\n});\n`;
+    NodeFS.writeFileSync(
+      NodePath.join(persistence, "Migrations/001_ClearOldRows.ts"),
+      body("\n    delete\n    from notes WHERE archived_at IS NOT NULL\n  "),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(persistence, "Migrations/002_Index.ts"),
+      body("CREATE INDEX notes_at ON notes(at)"),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(persistence, "Migrations.ts"),
+      `const entries = [[1, "ClearOldRows"], [2, "Index"], [3, "Absent"]];
+export const migrationManifest = entries;
+export const migrationClassifications = entries.map(([id, name]) => ({ id, name, destructive: false }));`,
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(persistence, "databaseMigrationHead.ts"),
+      "export function recordedMigrations() {}",
+    );
+    await writeLocalUpdateWorker(root, root);
+    const packaged = await import(
+      NodeURL.pathToFileURL(NodePath.join(root, "database-migrations.mjs")).href
+    );
+    expect(
+      packaged.migrationClassifications.map((entry: { destructive: boolean }) => entry.destructive),
+    ).toEqual([true, false, true]);
+
+    const file = NodePath.join(root, "migration.ts");
+    const risky = (sql: string) => {
+      NodeFS.writeFileSync(file, body(sql));
+      return migrationMayLoseData(file);
+    };
+    for (const sql of [
+      "DROP TABLE notes",
+      "alter table notes\n drop column body",
+      "ALTER TABLE notes DROP body",
+      "UPDATE notes SET body = ''",
+      "REPLACE INTO notes VALUES (1)",
+      "insert or\n replace into notes VALUES (1)",
+      "ALTER TABLE notes RENAME TO old_notes",
+    ])
+      expect(risky(sql), sql).toBe(true);
+    for (const sql of [
+      "DROP INDEX notes_at",
+      "drop trigger if exists t",
+      "DROP VIEW v",
+      "CREATE TABLE a (b REFERENCES c ON DELETE CASCADE ON UPDATE CASCADE)",
+      "CREATE TRIGGER t AFTER UPDATE OF body ON notes BEGIN SELECT 1; END",
+      "CREATE TRIGGER t AFTER DELETE ON notes BEGIN SELECT 1; END",
+    ])
+      expect(risky(sql), sql).toBe(false);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("does not count an interrupted copy, and removes it once nothing can be writing it", () => {
   using fixture = backupFixture();
   // Kills the worker once the database is copied and the settings are next.
   const preload = NodePath.join(fixture.root, "preload.mjs");
@@ -1011,6 +1094,11 @@ it("does not count an interrupted copy", () => {
   expect(exists(`${interrupted.copy}.partial`)).toBe(true);
   const next = fixture.backUp("additive");
   expect(next.receipt.copies).toEqual([]);
+  // Its writer may still be alive.
+  expect(fixture.retire().status).toBe(0);
+  expect(exists(`${interrupted.copy}.partial`)).toBe(true);
+  const old = NodeFS.statSync(`${interrupted.copy}.partial`).mtimeMs / 1000 - 16 * 60;
+  NodeFS.utimesSync(`${interrupted.copy}.partial`, old, old);
   expect(fixture.retire().status).toBe(0);
   expect(exists(`${interrupted.copy}.partial`)).toBe(false);
 });

@@ -101,7 +101,8 @@ Each update has a folder `<commit>-<id>/backup-wsl` under
 `statev2.sqlite` in there.
 
 - A copy is made only when a step could lose data: a destructive migration, or one whose effect the
-  updater cannot prove harmless. It is made while Weavewing still runs, before the desktop closes.
+  updater cannot prove harmless. A migration registered as additive still counts as destructive when
+  its file contains SQL that can lose or overwrite data, or imports another local file. It is made while Weavewing still runs, before the desktop closes.
 - The updater first checks the free space, on the Linux disk and on the Windows disk that holds it,
   because WSL's disk is a file that grows on Windows. Activation reads that disk from the
   distribution's `BasePath` in the registry. If it can't, it checks the disk of the install instead,
@@ -110,10 +111,12 @@ Each update has a folder `<commit>-<id>/backup-wsl` under
 - Only a verified update removes copies: its own and the earlier ones of the same database. A failed,
   incomplete or interrupted update removes nothing, so several copies can exist until the next
   verified update. After a failed or incomplete update, the receipt and the thread message name them.
-- `backup-source.json` in the update's folder records the database, with links resolved. Copies of
-  another database stay. So does a copy without that record, such as one from an older updater. The
-  receipt names it; check it and remove it by hand. If the home leads to another database by the time
-  of the cleanup, nothing is removed and the receipt says so.
+- `backup-source.json` in the update's folder records the database: its path with links resolved, and
+  the file's inode and creation time. Copies of another database stay, also when a new database was
+  started at the same path. The receipt names those, and copies without a record, such as ones from
+  an older updater; check them and remove them by hand. If the home leads to another database by the
+  time of the cleanup, nothing is removed and the receipt says so.
+- A half-written copy never counts. A verified update removes it once it is 15 minutes old.
 - `wslBackup.databaseBackup.summary` in `receipt.json` says whether a new copy was made, and names
   the time and path of the copies that exist.
 - The updater never touches copies kept elsewhere, such as

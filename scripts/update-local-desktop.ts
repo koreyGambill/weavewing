@@ -278,14 +278,37 @@ export function classifyDatabaseBackup(
   };
 }
 
+// ON DELETE, trigger events and method calls such as map.delete() change nothing by themselves. A
+// migration that imports another file of ours hides what it runs from this check.
+const RISKY_MIGRATION =
+  /(?<!\.)\b(?:DROP\b(?!\s+(?:INDEX|TRIGGER|VIEW)\b)|(?<!\bON\s+)(?:DELETE|UPDATE)\b(?!\s+O[NF]\b)|REPLACE\b|RENAME\b)|\bfrom\s+["']\./i;
+
+/** Whether a migration's code can lose or overwrite data, whatever its registry entry claims. */
+export function migrationMayLoseData(file: string) {
+  try {
+    return RISKY_MIGRATION.test(NodeFS.readFileSync(file, "utf8").replace(/^\s*\/\/.*$/gm, ""));
+  } catch {
+    return true;
+  }
+}
+
 /** Packages the candidate's read-only migration reader without repository runtime dependencies. */
 export async function writeLocalUpdateWorker(repo: string, output: string) {
   const persistence = NodePath.join(repo, "apps/server/src/persistence");
   const { recordedMigrations } = await import(
     NodeURL.pathToFileURL(NodePath.join(persistence, "databaseMigrationHead.ts")).href
   );
-  const { migrationManifest, migrationClassifications } = await import(
+  const { migrationManifest, migrationClassifications: declared } = await import(
     NodeURL.pathToFileURL(NodePath.join(persistence, "Migrations.ts")).href
+  );
+  const migrationClassifications = declared.map(
+    (entry: { id: number; name: string; destructive: boolean }) => {
+      const file = `Migrations/${String(entry.id).padStart(3, "0")}_${entry.name}.ts`;
+      return {
+        ...entry,
+        destructive: entry.destructive || migrationMayLoseData(NodePath.join(persistence, file)),
+      };
+    },
   );
   NodeFS.writeFileSync(
     NodePath.join(output, "database-migrations.mjs"),
@@ -316,6 +339,11 @@ function ownBackupDirectories(root: string) {
 }
 
 const BACKUP_SOURCE_FILE = "backup-source.json";
+// A copy is stopped after four minutes, so an older partial file has no writer left.
+const ABANDONED_COPY_MS = 15 * 60 * 1000;
+
+/** `file` tells a database from a later one at the same path. */
+type BackupSource = { database: string; file: string };
 
 /** The database's path with links resolved, so that one home has one name however it is reached. */
 function canonicalDatabase(userdata: string) {
@@ -325,27 +353,45 @@ function canonicalDatabase(userdata: string) {
     : NodePath.join(NodeFS.realpathSync.native(userdata), "statev2.sqlite");
 }
 
+/** The device number is left out, because it can change when WSL restarts. */
+function databaseSource(database: string): BackupSource {
+  const stat = NodeFS.statSync(database, { bigint: true, throwIfNoEntry: false });
+  return { database, file: stat ? `${stat.ino}-${stat.birthtimeNs}` : "missing" };
+}
+
+const sameSource = (a: BackupSource | undefined, b: BackupSource) =>
+  a?.database === b.database && a.file === b.file;
+
 /** The database an update folder belongs to, or undefined when it does not say. */
-function backupSource(directory: string): string | undefined {
+function backupSource(directory: string): BackupSource | undefined {
   try {
-    const { database } = JSON.parse(
+    const { database, file } = JSON.parse(
       NodeFS.readFileSync(NodePath.join(directory, BACKUP_SOURCE_FILE), "utf8"),
     );
-    return typeof database === "string" && database ? database : undefined;
+    return database && file ? { database, file } : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Finished copies of one database, or of unrecorded ones when `source` is undefined, newest first. */
-function databaseBackups(root: string, source: string | undefined): DatabaseBackup[] {
+/** Finished copies whose recorded source passes the test, newest first. */
+function databaseBackups(
+  root: string,
+  matches: (source: BackupSource | undefined) => boolean,
+): DatabaseBackup[] {
   return ownBackupDirectories(root)
     .flatMap((directory) => {
       const path = NodePath.join(directory, "backup-wsl/statev2.sqlite");
       const stat = NodeFS.statSync(path, { throwIfNoEntry: false });
-      return stat && backupSource(directory) === source ? [{ path, createdAt: stat.mtimeMs }] : [];
+      return stat && matches(backupSource(directory)) ? [{ path, createdAt: stat.mtimeMs }] : [];
     })
     .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+function isBeingWritten(directory: string) {
+  const partial = NodePath.join(directory, "backup-wsl/statev2.sqlite.partial");
+  const stat = NodeFS.statSync(partial, { throwIfNoEntry: false });
+  return stat !== undefined && Date.now() - stat.mtimeMs < ABANDONED_COPY_MS;
 }
 
 type Disk = { name: string; freeBytes: number };
@@ -409,7 +455,7 @@ function describeDatabaseBackup(
     ...(result.space ? [result.space] : []),
   ].join(" ");
   const warning = unidentified.length
-    ? `Database copies that do not say which database they came from were left alone. Check and remove them by hand: ${unidentified.map(({ path }) => path).join(", ")}.`
+    ? `Database copies that cannot be tied to the current database were left alone. Check and remove them by hand: ${unidentified.map(({ path }) => path).join(", ")}.`
     : undefined;
   return {
     ...result,
@@ -1101,26 +1147,28 @@ async function worker(mode: string, configFile: string, extra: string[]) {
   if (mode === "retire-backups") {
     if (!config.wslDatabase)
       throw new Error("This update did not record which database it backed up");
-    if (canonicalDatabase(NodePath.join(config.wslHome, "userdata")) !== config.wslDatabase)
+    const source = databaseSource(canonicalDatabase(NodePath.join(config.wslHome, "userdata")));
+    if (!sameSource(config.wslDatabase, source))
       throw new Error("The home now leads to another database, so no copy was removed");
     for (const directory of ownBackupDirectories(NodePath.dirname(config.wslBackupRoot)))
-      if (backupSource(directory) === config.wslDatabase)
+      if (sameSource(backupSource(directory), source) && !isBeingWritten(directory))
         NodeFS.rmSync(directory, { recursive: true });
     return { retired: true };
   }
   if (mode === "backup") {
     const userdata = NodePath.join(config.wslHome, "userdata");
     const database = canonicalDatabase(userdata);
+    const source = databaseSource(database);
     const stateFile = NodePath.join(NodePath.dirname(configFile), "activation-state.json");
     const state = NodeFS.existsSync(stateFile)
       ? JSON.parse(NodeFS.readFileSync(stateFile, "utf8"))
       : {};
-    NodeFS.writeFileSync(stateFile, JSON.stringify({ ...state, wslDatabase: database }));
+    NodeFS.writeFileSync(stateFile, JSON.stringify({ ...state, wslDatabase: source }));
     // WSL state stays on the Linux disk: writing it through /mnt/c timed out at 240 s for 3 GB.
     NodeFS.mkdirSync(config.wslBackupRoot, { mode: 0o700, recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(config.wslBackupRoot, BACKUP_SOURCE_FILE),
-      JSON.stringify({ database }),
+      JSON.stringify(source),
     );
     const parent = NodePath.dirname(config.wslBackupRoot);
     try {
@@ -1146,12 +1194,17 @@ async function worker(mode: string, configFile: string, extra: string[]) {
         ...result,
         databaseBackup: describeDatabaseBackup(
           result.databaseBackup,
-          databaseBackups(parent, database),
-          databaseBackups(parent, undefined),
+          databaseBackups(parent, (found) => sameSource(found, source)),
+          databaseBackups(
+            parent,
+            (found) => !found || (found.database === database && !sameSource(found, source)),
+          ),
         ),
       };
     } catch (error) {
-      const kept = databaseBackups(parent, database).map(({ path }) => path);
+      const kept = databaseBackups(parent, (found) => sameSource(found, source)).map(
+        ({ path }) => path,
+      );
       if (kept.length === 0) throw error;
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(
