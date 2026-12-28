@@ -1,9 +1,12 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationReadScope,
   GroupError,
   GroupId,
+  GroupMembershipId,
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   WS_METHODS,
   type AuthEnvironmentScope,
   type GoalKeepChecking,
@@ -23,7 +26,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "../../AppRoot";
 import "../ChatView";
 import "../../index.css";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -87,6 +90,9 @@ async function openGoal(
     readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
     readonly refuse?: GroupError["reason"];
     readonly isOld?: boolean;
+    readonly status?: Group["status"];
+    /** A thread of the goal runs. */
+    readonly working?: boolean;
   } = {},
 ) {
   const arcId = GroupId.make(randomUUID());
@@ -109,16 +115,30 @@ async function openGoal(
     updatedAt: at,
     ...more,
   });
+  const lead = threadWithHistory("lead", 1);
   const snapshot: GroupProjection = {
     sequence: 1,
-    memberships: [],
+    memberships: options.working
+      ? [
+          {
+            id: GroupMembershipId.make(randomUUID()),
+            groupId: goalId,
+            thread: scopeThreadRef(ENVIRONMENT_ID, lead.id),
+            relation: "member",
+            order: 0,
+            addedBy: { kind: "user" },
+            createdAt: at,
+            updatedAt: at,
+          },
+        ]
+      : [],
     groups: [
       group(arcId, "Arc", {}),
       group(goalId, "Tests stay away from it", {
         kind: "goal",
         parentId: arcId,
         purpose: PURPOSE,
-        status: "done",
+        status: options.status ?? "done",
         statusChangedAt: at,
         ...(keepChecking === undefined ? {} : { keepChecking }),
       }),
@@ -135,7 +155,7 @@ async function openGoal(
   const refused: GroupDispatchInput[] = [];
   const launches: OrchestrationV2ThreadLaunchInput[] = [];
   const parts = [
-    installFakeEnvironment([threadWithHistory("lead", 1)], {
+    installFakeEnvironment([options.working ? { ...lead, shell: { status: "running" } } : lead], {
       goalKeepChecking: options.isOld !== true,
       groups: {
         snapshot,
@@ -387,4 +407,75 @@ it("fits a red goal on a phone, and lists it above the finished ones", async () 
     .element(page.getByRole("treeitem", { name: "Tests stay away from it, no longer holds" }))
     .toBeVisible();
   await expect.element(page.getByRole("treeitem", { name: "Show 1 finished" })).toBeVisible();
+});
+
+it("starts work on an open goal in a new message, and sends nothing by itself", async () => {
+  await using goal = await openGoal(undefined, { status: "active" });
+  await expect
+    .element(page.getByText(/^No work yet\. Press Start work to write to an agent/))
+    .toBeVisible();
+  await button("Start work").click();
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer.getByText(/Please work on this goal/)).toBeVisible();
+  expect(goal.launches).toEqual([]);
+  const draftId = goal.router.state.location.pathname.split("/").at(-1)!;
+  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  expect(draftsByThreadKey[draftId]!.goals).toMatchObject([{ groupId: goal.goalId }]);
+  expect(draftThreadsByThreadKey[draftId]!.projectId).toBe(PROJECT_ID);
+
+  await composer.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => goal.launches.length).toBe(1);
+  expect(goal.launches[0]!.groupSource).toEqual({ groupId: goal.goalId });
+  const { text, context } = goal.launches[0]!.initialMessage!;
+  expect(context?.records).toMatchObject([{ kind: "goal", groupId: goal.goalId }]);
+  expect(text.replace(/\[.*\]\(.*\)/, "[goal]").trim()).toBe("Please work on this goal: [goal]");
+});
+
+it("keeps an unsent message when work starts, and returns to the goal's own", async () => {
+  await using goal = await openGoal(undefined, { status: "active" });
+  const store = useComposerDraftStore.getState;
+  const mine = DraftId.make(randomUUID());
+  store().setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), mine, {
+    threadId: ThreadId.make(randomUUID()),
+  });
+  store().setPrompt(mine, "Half a thought");
+
+  await button("Start work").click();
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer.getByText(/Please work on this goal/)).toBeVisible();
+  const own = DraftId.make(goal.router.state.location.pathname.split("/").at(-1)!);
+  expect(own).not.toBe(mine);
+  expect(store().getComposerDraft(mine)).toMatchObject({ prompt: "Half a thought", goals: [] });
+  expect(store().getDraftSession(mine)).not.toBeNull();
+
+  const words = `${store().getComposerDraft(own)!.prompt}Begin with the nightly run.`;
+  await act(() => store().setPrompt(own, words));
+  await act(() => goal.router.navigate({ to: "/draft/$draftId", params: { draftId: mine } }));
+  await expect.element(composer.getByText("Half a thought")).toBeVisible();
+  await button("Start work").click();
+  await expect.element(composer.getByText(/Begin with the nightly run/)).toBeVisible();
+  expect(goal.router.state.location.pathname).toContain(own);
+  expect(store().getComposerDraft(own)!.prompt).toBe(words);
+});
+
+it.each(["done", "dropped"] as const)("offers no work on a %s goal", async (status) => {
+  await using _goal = await openGoal(undefined, { status });
+  await expect.element(page.getByText("No agent's work was recorded for this goal.")).toBeVisible();
+  await expect.element(button("Start work")).not.toBeInTheDocument();
+});
+
+it("offers no work to a connection that can only read", async () => {
+  await using _goal = await openGoal(undefined, {
+    status: "active",
+    scopes: [AuthOrchestrationReadScope],
+  });
+  await expect.element(page.getByText(/^No work yet\. Phases appear here once/)).toBeVisible();
+  await expect.element(button("Start work")).not.toBeInTheDocument();
+});
+
+it("offers another thread, not a first one, while an agent works on the goal", async () => {
+  await using _goal = await openGoal(undefined, { status: "active", working: true });
+  await expect.element(button("Start another thread")).toBeVisible();
+  await expect.element(button("Start work")).not.toBeInTheDocument();
 });
