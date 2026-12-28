@@ -1,7 +1,6 @@
 import type { Channel, EnvironmentId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
@@ -78,15 +77,23 @@ export function FeedSheet(props: {
   };
   const choosesHost = choosingHost && creatable.length > 1;
   const nested = channel !== undefined || showSettings || choosesHost;
-  // The iOS sheet header is translucent, so on the settings page this row scrolls beneath it.
-  const navigation = nested ? (
-    <View className="flex-row justify-between">
-      <Button label="Back" tone="text" onPress={back} />
-      {channel && environment?.canManage && !settings ? (
-        <Button label="Settings" tone="text" onPress={() => setSettings(true)} />
-      ) : null}
-    </View>
-  ) : null;
+  const headerAction = (() => {
+    if (showSettings || choosesHost) return undefined;
+    if (channel !== undefined)
+      return environment?.canManage
+        ? {
+            icon: "gearshape" as const,
+            accessibilityLabel: `Settings for ${channel.name}`,
+            onPress: () => setSettings(true),
+          }
+        : undefined;
+    if (creatable.length === 0) return undefined;
+    return {
+      icon: "plus" as const,
+      accessibilityLabel: "New channel",
+      onPress: () => (creatable.length === 1 ? createOn(creatable[0]!) : setChoosingHost(true)),
+    };
+  })();
   return (
     <Sheet
       title={
@@ -98,23 +105,18 @@ export function FeedSheet(props: {
             ? "New channel"
             : (channel?.name ?? "Feed")
       }
-      action={
-        nested || creatable.length === 0
-          ? undefined
-          : {
-              icon: "plus",
-              accessibilityLabel: "New channel",
-              onPress: () =>
-                creatable.length === 1 ? createOn(creatable[0]!) : setChoosingHost(true),
-            }
-      }
+      action={headerAction}
       open={!leaving}
       onClose={() => dismissal.complete(afterClose ?? (() => props.onClose(null)))}
-      onBack={nested ? back : undefined}
+      {...(nested
+        ? {
+            onBack: back,
+            backLabel: showSettings && channel ? "Back to the posts" : "Back to Feed",
+          }
+        : {})}
     >
       {showSettings && environment ? (
         <FeedSettings
-          navigation={navigation}
           environmentId={environment.environmentId}
           channel={channel}
           onDone={back}
@@ -126,7 +128,6 @@ export function FeedSheet(props: {
       ) : channel && environment ? (
         <FeedTimeline
           key={`${environment.environmentId}:${channel.id}`}
-          navigation={navigation}
           channel={channel}
           environmentId={environment.environmentId}
           canManage={environment.canManage}
@@ -147,7 +148,6 @@ export function FeedSheet(props: {
               />
             ))}
           </FeedRows>
-          {navigation}
         </FitSheet>
       ) : (
         <FitSheet header={null} contentContainerClassName="gap-5 px-4 pt-2">

@@ -1,5 +1,5 @@
 import type { Channel, EnvironmentId } from "@weave/contracts";
-import { useState, type ReactNode } from "react";
+import { useState, type } from "react";
 import { Alert, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -19,13 +19,11 @@ const notifyOptions = [
 ] as const;
 
 export function FeedSettings({
-  navigation,
   environmentId,
   channel,
   onDone,
   onDelete,
 }: {
-  navigation: ReactNode;
   environmentId: EnvironmentId;
   channel: Channel | undefined;
   onDone: () => void;
@@ -84,7 +82,6 @@ export function FeedSettings({
       keyboardDismissMode="interactive"
       contentContainerClassName="gap-3 px-4 pt-2"
     >
-      {navigation}
       {channel?.kind !== "alerts" ? (
         <Field label="Channel name" value={name} onChangeText={setName} maxLength={128} />
       ) : null}
