@@ -6,8 +6,11 @@ export interface ScopedLibraryEntry extends LibraryEntry {
 
 /** One environment's part of a search. */
 export interface LibrarySource {
-  /** `offline` keeps what was found before its computer went away, and asks for no more. */
-  readonly status: "waiting" | "failed" | "idle" | "offline";
+  /**
+   * `slow` is a later page nobody waits for any longer. `offline` keeps what was found before its
+   * computer went away, and asks for no more.
+   */
+  readonly status: "waiting" | "slow" | "failed" | "idle" | "offline";
   readonly answered: boolean;
   /** One per key, in the search's order. */
   readonly entries: ReadonlyArray<ScopedLibraryEntry>;
@@ -117,6 +120,7 @@ function split(sources: LibrarySources, oldest: boolean) {
     source.nextCursor === null ||
     source.reached === null ||
     source.status === "failed" ||
+    source.status === "slow" ||
     source.status === "offline" ||
     source.looking
       ? []
@@ -135,8 +139,20 @@ function split(sources: LibrarySources, oldest: boolean) {
 export const libraryRowId = (entry: Pick<ScopedLibraryEntry, "environmentId" | "key">) =>
   `${entry.environmentId} ${entry.key}`;
 
+/** Whether a source would list something of this time if it still had it. */
+const covers = (
+  { answered, looking, status, reached }: LibrarySource,
+  at: string,
+  oldest: boolean,
+) =>
+  answered &&
+  !looking &&
+  status !== "failed" &&
+  status !== "offline" &&
+  (reached === null || (oldest ? at < reached : at > reached));
+
 /**
- * The list after `shown`, which loses no row. Held, its rows stay where they are: new ones only
+ * The list after `shown`, without what its computer no longer lists. Held, its rows stay where they are: new ones only
  * join below them, and `late` counts those that belong further up. Otherwise each goes to its place.
  * A row shows what is known of it last, such as a document's newer version.
  */
@@ -153,7 +169,13 @@ export function arrangeLibrary(
     ),
   );
   const kept = shown
-    .filter(({ environmentId }) => sources.has(environmentId))
+    .filter((entry) => {
+      const source = sources.get(entry.environmentId);
+      return (
+        source !== undefined &&
+        (latest.has(libraryRowId(entry)) || !covers(source, entry.at, oldest))
+      );
+    })
     .map((entry) => {
       const now = latest.get(libraryRowId(entry));
       return now === undefined ? entry : held ? { ...now, at: entry.at } : now;

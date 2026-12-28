@@ -478,3 +478,48 @@ it("still searches an older server in all threads, and says what it lacks", asyn
   await expect.element(panel.getByText(/must be updated first/)).toBeVisible();
   expect(asked).toHaveLength(before);
 });
+
+it("never shows another thread's results under this thread while the answer is under way", async () => {
+  let answerThread: () => void = () => {};
+  const slow = new Promise<void>((resolve) => {
+    answerThread = resolve;
+  });
+  const { panel, results, fixtures } = await mountSearch((input) =>
+    input.threadId === undefined
+      ? Effect.succeed(page1([plan(2)]))
+      : Effect.as(
+          Effect.promise(() => slow),
+          page1([here]),
+        ),
+  );
+  await using _app = fixtures;
+  const other = results.getByRole("button", { name: "Plan 2", exact: true });
+  await expect.element(other).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(other).not.toBeInTheDocument();
+  await expect.element(panel.getByText("Searching…")).toBeVisible();
+  await act(async () => answerThread());
+  await expect.element(results.getByRole("button", { name: here.title })).toBeVisible();
+});
+
+it("lets an answered document go when the reader comes back from it", async () => {
+  let isAnswered = false;
+  const { panel, results, fixtures } = await mountSearch(() =>
+    Effect.sync(() =>
+      isAnswered
+        ? page1([])
+        : page1([{ ...plan(3), unansweredQuestions: here.unansweredQuestions! }], 2),
+    ),
+  );
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: /questions in documents wait/ }));
+  const asking = results.getByRole("button", { name: "Plan 3", exact: true });
+  await userEvent.click(asking);
+  await expect.element(panel.getByText("The body of plan 3")).toBeVisible();
+  isAnswered = true;
+  await userEvent.click(panel.getByRole("button", { name: "Back to results" }));
+  await expect.element(asking).not.toBeInTheDocument();
+  await expect
+    .element(panel.getByText("Every question in a document has its answer."))
+    .toBeVisible();
+});

@@ -1,5 +1,5 @@
 import { type ScopedLibraryEntry } from "@weave/client-runtime/state/library";
-import type { LibraryKind } from "@weave/contracts";
+import type { LibraryCountsInput, LibraryKind } from "@weave/contracts";
 
 import { matchesToolFilter } from "../threadToolFilters.logic";
 
@@ -54,6 +54,16 @@ const OWN_KIND: { readonly [Kind in OwnThing["kind"]]: ShownKind } = {
   thread: "thread",
 };
 export const ownKind = (own: OwnThing) => OWN_KIND[own.kind];
+
+/** What the servers count beside the mentions, each once however it is known. */
+export const countedToo = (own: ReadonlyArray<OwnThing>): NonNullable<LibraryCountsInput["also"]> =>
+  own.flatMap((thing) => {
+    const kind = ownKind(thing);
+    const target = kind === "ticket" ? thing.label : thing.copyValue;
+    return target !== undefined && (kind === "ticket" || kind === "pull-request" || kind === "link")
+      ? [{ kind, target }]
+      : [];
+  });
 
 const withoutSlash = (url: string) => url.replace(/\/+$/u, "");
 

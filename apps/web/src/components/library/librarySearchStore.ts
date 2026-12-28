@@ -57,6 +57,8 @@ interface LibrarySearchState {
   readonly scrollTop: number;
   /** The search `rows` answers, as `questionKey` spells it; an earlier one's stay until the next has some. */
   readonly answered: string | null;
+  /** Where `rows` were found, as `placeKey` spells it. */
+  readonly answeredIn: string | null;
   readonly rows: ReadonlyArray<ScopedLibraryEntry>;
   /** Rows found since that belong further up. */
   readonly late: number;
@@ -76,6 +78,7 @@ const EMPTY: LibrarySearchState = {
   opened: null,
   scrollTop: 0,
   answered: null,
+  answeredIn: null,
   rows: [],
   late: 0,
   searched: null,
@@ -85,14 +88,15 @@ const EMPTY: LibrarySearchState = {
 /** Waits before asking again while a server still reads older things; the last one repeats. */
 const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
 
-/** How long the first rows wait for every computer, so a slower one's need not come in above them. */
-const FIRST_ROWS_WITHIN_MS = 300;
+/** How long rows wait for every computer's page, so a slower one's need not come in above them. */
+const ROWS_WITHIN_MS = 300;
 /** How long later rows go to their places by themselves after the first ones, in an untouched list. */
 const SORT_IN_MS = 2_000;
 
 /** A search while a view shows it. */
 interface Run {
   readonly key: string;
+  readonly place: string;
   readonly input: LibrarySearchInput;
   readonly olderInput: LibrarySearchInput | null;
   /** Environments that get `olderInput`. */
@@ -110,6 +114,10 @@ interface Run {
   held: boolean;
   wanted: number;
 }
+
+/** One thread, or all of them. Rows from one place never stand in for another's. */
+export const placeKey = (thread: ScopedThreadRef | null) =>
+  thread === null ? "all" : `${thread.environmentId} ${thread.threadId}`;
 
 export const questionKey = ({ text, kinds, thread, oldest, unanswered }: LibraryQuestion) =>
   JSON.stringify([
@@ -177,6 +185,15 @@ export function createLibrarySearch() {
     const controller = new AbortController();
     current.requests.set(environmentId, controller);
     if (!quiet) setSource(environmentId, { status: "waiting" });
+    // The first page has its own wait, for all computers together.
+    const waited =
+      cursor === null
+        ? undefined
+        : window.setTimeout(() => {
+            setSource(environmentId, { status: "slow" });
+            goOn(current);
+          }, ROWS_WITHIN_MS);
+    controller.signal.addEventListener("abort", () => window.clearTimeout(waited));
     const result = await executeAtomQuery(
       appAtomRegistry,
       orchestrationEnvironment.librarySearch({
@@ -196,6 +213,7 @@ export function createLibrarySearch() {
         signal: controller.signal,
       },
     );
+    window.clearTimeout(waited);
     if (current.requests.get(environmentId) !== controller) return;
     current.requests.delete(environmentId);
     if (result._tag === "Failure") setSource(environmentId, { status: "failed" });
@@ -244,7 +262,7 @@ export function createLibrarySearch() {
       current.held,
       current.oldest,
     );
-    store.setState({ answered: current.key, rows, late });
+    store.setState({ answered: current.key, answeredIn: current.place, rows, late });
     if (rows.length > 0)
       current.sortingIn ??= window.setTimeout(() => {
         current.held = true;
@@ -293,6 +311,7 @@ export function createLibrarySearch() {
       const { text, kinds, thread, oldest, unanswered } = question;
       const current: Run = {
         key,
+        place: placeKey(thread),
         input: {
           kinds,
           pullRequestsApart: true,
@@ -309,7 +328,7 @@ export function createLibrarySearch() {
         firstRows: window.setTimeout(() => {
           current.firstRows = null;
           goOn(current);
-        }, FIRST_ROWS_WITHIN_MS),
+        }, ROWS_WITHIN_MS),
         sortingIn: null,
         // Coming back to a place in the list finds it as it was.
         held: answered === key && scrollTop > 0,

@@ -78,7 +78,7 @@ const addMention = Effect.fnUntraced(function* (
     ordinal: 0,
     kind,
     target,
-    link_key: `${kind}:${target}`,
+    link_key: `${kind === "file" || kind === "ticket" ? kind : "url"}:${target}`,
     occurred_at: iso(minute),
   })}`;
 });
@@ -718,6 +718,62 @@ describe("LibrarySearch", () => {
     Effect.gen(function* () {
       const error = yield* Effect.flip(search({ since: "yesterday" }));
       assert.equal(error.reason, "invalid-date");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "adds up the mentions of a pull request, and counts what a thread lists unmentioned",
+    () =>
+      Effect.gen(function* () {
+        const address = "https://github.com/acme/orders/pull/5";
+        yield* addThread("alpha");
+        yield* addMention("alpha", "github", address, 1);
+        yield* addMention("alpha", "github", `${address}/files`, 2);
+        yield* addMention("alpha", "github", `${address}8`, 3);
+        yield* addMention("alpha", "ticket", "OR-1", 4);
+        yield* addMention("alpha", "web", "https://example.com/hours", 5);
+        const threadId = ThreadId.make("alpha");
+        const { entries } = yield* search({
+          threadId,
+          kinds: ["pull-request"],
+          pullRequestsApart: true,
+        });
+        assert.deepEqual(
+          entries.map(({ target, mentions, linkKeys }) => [target, mentions, linkKeys?.length]),
+          [
+            [`${address}8`, 1, 1],
+            [address, 2, 2],
+          ],
+        );
+        const { counts } = yield* LibrarySearch.LibrarySearch;
+        const also = [
+          { kind: "pull-request", target: `${address}/` },
+          { kind: "pull-request", target: "https://github.com/acme/orders/pull/7" },
+          { kind: "ticket", target: "OR-1" },
+          { kind: "ticket", target: "OR-2" },
+          { kind: "link", target: "https://example.com/hours/" },
+        ] as const;
+        assert.deepInclude(yield* counts({ threadId, also }), {
+          "pull-request": 3,
+          ticket: 2,
+          link: 1,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reads one thread's mentions by their time, without sorting all of them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const after of [sql``, sql`AND (occurred_at, mention_id) < (${iso(9)}, 5)`]) {
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN SELECT * FROM link_mentions
+          WHERE EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = 1)
+            AND thread_id = 'alpha' ${after}
+          ORDER BY occurred_at DESC, mention_id DESC LIMIT 2000`;
+        const steps = plan.map(({ detail }) => detail).join("; ");
+        assert.include(steps, "link_mentions_thread_time_idx");
+        assert.notInclude(steps, "TEMP B-TREE");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 });

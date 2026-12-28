@@ -4,8 +4,14 @@ import {
   LIBRARY_PAGE_ROWS,
   libraryRowId,
   nextLibraryPages,
+  type ScopedLibraryEntry,
 } from "@weave/client-runtime/state/library";
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@weave/contracts";
+import {
+  EnvironmentId,
+  type LibraryCountsInput,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
 import {
   CheckIcon,
@@ -45,6 +51,7 @@ import {
 } from "../ui/menu";
 import { Toggle } from "../ui/toggle";
 import {
+  countedToo,
   countOf,
   libraryItems,
   searchedKinds,
@@ -64,6 +71,7 @@ import {
   type LibraryQuestion,
   librarySearchOf,
   olderInput,
+  placeKey,
   questionKey,
 } from "./librarySearchStore";
 
@@ -117,6 +125,7 @@ const labels = (computers: ReadonlyArray<{ readonly label: string }>) =>
   listed(computers.map(({ label }) => label));
 
 const NO_ROWS: ReadonlyArray<LinkRow> = [];
+const NO_ENTRIES: ReadonlyArray<ScopedLibraryEntry> = [];
 
 /** What the thread itself lists: its tickets, pull requests, environments and related threads. */
 function ThreadRows({
@@ -182,7 +191,8 @@ function LibraryBody({
     oldest,
     opened,
     answered,
-    rows,
+    answeredIn,
+    rows: found,
     late,
     sources,
   } = useStore(store);
@@ -206,6 +216,8 @@ function LibraryBody({
   };
   const computers = useLibraryComputers(question);
   const key = questionKey(question);
+  // The last answer stays until the next one is here, unless it is another thread's.
+  const rows = answeredIn === placeKey(question.thread) ? found : NO_ENTRIES;
   const searchedIds = computers.searched.map(({ environmentId }) => environmentId).join("\n");
   const olderIds = computers.older.map(({ environmentId }) => environmentId).join("\n");
   const offlineIds = computers.offline.map(({ environmentId }) => environmentId).join("\n");
@@ -260,7 +272,12 @@ function LibraryBody({
   }
 
   const settled = answered === key && query === text.trim();
-  const more = settled && nextLibraryPages(sources, oldest).length > 0;
+  const more =
+    settled &&
+    [...sources.values()].some(
+      ({ nextCursor, status }) =>
+        nextCursor !== null && status !== "failed" && status !== "offline",
+    );
   const missing = [
     ...(computers.offline.length > 0
       ? [`${labels(computers.offline)} ${computers.offline.length === 1 ? "is" : "are"} offline.`]
@@ -380,7 +397,7 @@ function LibraryBody({
               .filter((computer) => !computers.older.includes(computer))
               .map(({ environmentId }) => environmentId)
               .join("\n")}
-            related={own.filter(({ kind }) => kind === "thread").length}
+            own={own}
             onChange={(next) => store.setState({ kinds: next, unanswered: false })}
           />
         </div>
@@ -589,16 +606,11 @@ function Elsewhere({
 
 /** How many things of each kind these computers hold; null until all of them said. */
 const countsAtom = Atom.family((key: string) => {
-  const { ids, threadId } = JSON.parse(key) as { ids: string; threadId: ThreadId | null };
+  const { ids, input } = JSON.parse(key) as { ids: string; input: LibraryCountsInput };
   return Atom.make((get) => {
     const answers = splitIds(ids).map((environmentId) =>
       AsyncResult.getOrElse(
-        get(
-          orchestrationEnvironment.libraryCounts({
-            environmentId,
-            input: threadId === null ? {} : { threadId },
-          }),
-        ),
+        get(orchestrationEnvironment.libraryCounts({ environmentId, input })),
         () => null,
       ),
     );
@@ -611,7 +623,7 @@ function KindsMenu({
   unanswered,
   threadRef,
   searchedIds,
-  related,
+  own,
   onChange,
 }: {
   readonly kinds: ReadonlyArray<ShownKind>;
@@ -619,7 +631,7 @@ function KindsMenu({
   /** Null while every thread is searched. */
   readonly threadRef: ScopedThreadRef | null;
   readonly searchedIds: string;
-  readonly related: number;
+  readonly own: ReadonlyArray<LinkRow>;
   readonly onChange: (kinds: ReadonlyArray<ShownKind>) => void;
 }) {
   const label = unanswered
@@ -648,7 +660,7 @@ function KindsMenu({
         <MenuItem onClick={() => onChange([])}>Everything</MenuItem>
         <MenuSeparator />
         {/* Mounted with the menu, so the servers count only for someone who looks. */}
-        <KindChoices {...{ kinds, threadRef, searchedIds, related, onChange }} />
+        <KindChoices {...{ kinds, threadRef, searchedIds, own, onChange }} />
       </MenuPopup>
     </Menu>
   );
@@ -658,21 +670,21 @@ function KindChoices({
   kinds,
   threadRef,
   searchedIds,
-  related,
+  own,
   onChange,
 }: {
   readonly kinds: ReadonlyArray<ShownKind>;
   readonly threadRef: ScopedThreadRef | null;
   readonly searchedIds: string;
-  readonly related: number;
+  readonly own: ReadonlyArray<LinkRow>;
   readonly onChange: (kinds: ReadonlyArray<ShownKind>) => void;
 }) {
-  const counts = useAtomValue(
-    countsAtom(JSON.stringify({ ids: searchedIds, threadId: threadRef?.threadId ?? null })),
-  );
+  const input: LibraryCountsInput =
+    threadRef === null ? {} : { threadId: threadRef.threadId, also: countedToo(own) };
+  const counts = useAtomValue(countsAtom(JSON.stringify({ ids: searchedIds, input })));
   const count = (kind: ShownKind) =>
     kind === "thread"
-      ? related
+      ? own.filter((thing) => thing.kind === "thread").length
       : counts === null
         ? 0
         : counts.reduce((total, answer) => total + countOf(answer, kind), 0);

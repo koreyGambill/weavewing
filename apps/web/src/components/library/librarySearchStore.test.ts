@@ -289,3 +289,16 @@ it("asks an older server only for what it knows, and lists its answer with the o
   ])
     expect(olderInput({ ...question, ...other })).toBeNull();
 });
+
+it("does not let a slow computer's next page hold back what another one sent", async () => {
+  await answer(laptop, [50], "laptop page 2");
+  await answer(desk, [40, 30, 20]);
+  expect(shown().rows).toEqual(["50"]);
+  await vi.advanceTimersByTimeAsync(299);
+  expect(shown().rows).toEqual(["50"]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(shown().rows).toEqual(["50", "40", "30", "20"]);
+  library.hold();
+  await answer(laptop, [45, 10]);
+  expect(shown()).toEqual({ rows: ["50", "40", "30", "20", "10"], late: 1 });
+});

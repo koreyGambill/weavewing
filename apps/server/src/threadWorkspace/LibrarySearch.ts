@@ -93,6 +93,9 @@ function pullRequestOf(target: string) {
   return { url, host, repository, number };
 }
 
+const pullRequestKey = (found: NonNullable<ReturnType<typeof pullRequestOf>>) =>
+  `${found.host}/${found.repository}#${found.number}`.toLowerCase();
+
 /** What a search is limited to, beside its words and kinds. */
 interface Within {
   readonly threadId: string | null;
@@ -258,10 +261,10 @@ const pullRequestEntry = (
   found: NonNullable<ReturnType<typeof pullRequestOf>>,
 ): LibraryEntry => {
   const pullRequest = pullRequestSeen(found, thread);
-  const { host, repository, number } = pullRequest;
+  const { repository, number } = pullRequest;
   return {
     ...mentionEntry({ ...mention, target: found.url }, thread),
-    key: `pull-request:${host}/${repository}#${number}`.toLowerCase(),
+    key: `pull-request:${pullRequestKey(found)}`,
     kind: "pull-request",
     title: pullRequest.title ?? `${repository}#${number}`,
     pullRequest,
@@ -271,7 +274,7 @@ const pullRequestEntry = (
 const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
   key: mention.key,
   kind: mentionKind(mention),
-  linkKey: mention.key,
+  linkKeys: [mention.key],
   title: mention.label ?? indexedLinkTitle(mention.kind, mention.target),
   at: mention.at,
   threadId: ThreadId.make(mention.threadId),
@@ -591,15 +594,29 @@ const make = Effect.gen(function* () {
     entries: ReadonlyArray<LibraryEntry>,
     within: Within,
   ) {
-    const keys = entries.flatMap(({ linkKey }) => linkKey ?? []);
+    const keys = entries.flatMap(({ linkKeys }) => linkKeys ?? []);
     if (keys.length === 0) return entries;
-    const rows = yield* sql<{ readonly key: string; readonly mentions: number }>`
-      SELECT mentions.link_key AS key, COUNT(*) AS mentions
+    // The other addresses of a pull request go on from its own, as do those of number 58 from 5.
+    const addresses = entries.flatMap(({ kind, target }) =>
+      kind === "pull-request" && target !== undefined ? [`url:${target}`] : [],
+    );
+    const rows = yield* sql<{
+      readonly key: string;
+      readonly target: string;
+      readonly mentions: number;
+    }>`
+      SELECT mentions.link_key AS key, mentions.target, COUNT(*) AS mentions
       FROM link_mentions AS mentions
       JOIN orchestration_v2_projection_threads AS threads ON threads.thread_id = mentions.thread_id
       JOIN projection_projects AS projects ON projects.project_id = threads.project_id
       WHERE ${sql.and([
-        sql.in("mentions.link_key", keys),
+        sql.or([
+          sql.in("mentions.link_key", keys),
+          ...addresses.map(
+            (address) =>
+              sql`(mentions.link_key >= ${address} AND mentions.link_key < ${`${address}\u{10ffff}`})`,
+          ),
+        ]),
         sql`threads.deleted_at IS NULL AND projects.deleted_at IS NULL`,
         within.threadId === null
           ? sql`json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -611,10 +628,22 @@ const make = Effect.gen(function* () {
       ])}
       GROUP BY mentions.link_key
     `.pipe(NodeSqliteClient.readOnly);
-    const counts = new Map(rows.map(({ key, mentions }) => [key, mentions]));
+    const byThing = Map.groupBy(rows, ({ key, target }) => {
+      const found = addresses.length > 0 && key.startsWith("url:") ? pullRequestOf(target) : null;
+      return found ? `pull-request:${pullRequestKey(found)}` : key;
+    });
     return entries.map((entry) => {
-      const mentions = counts.get(entry.linkKey ?? "");
-      return mentions === undefined ? entry : { ...entry, mentions: PositiveInt.make(mentions) };
+      const mentioned =
+        byThing.get(entry.kind === "pull-request" ? entry.key : (entry.linkKeys?.[0] ?? "")) ?? [];
+      return mentioned.length === 0
+        ? entry
+        : {
+            ...entry,
+            linkKeys: mentioned.map(({ key }) => key),
+            mentions: PositiveInt.make(
+              mentioned.reduce((total, { mentions }) => total + mentions, 0),
+            ),
+          };
     });
   });
 
@@ -815,31 +844,30 @@ const make = Effect.gen(function* () {
           AND EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = ${LinkIndex.EXTRACTOR_VERSION})
           AND NOT ${unreachableRunMessageCondition(sql, "mentions")}
       `;
-      const rows = yield* sql<{
-        readonly kind: "picture" | "file" | "ticket" | "link";
-        readonly address: string | null;
-        readonly things: number;
-      }>`
-        SELECT
-          CASE
-            WHEN kind = ${LinkIndex.ATTACHED_PICTURE_KIND} OR (kind = 'file' AND ${isPicture})
-              THEN 'picture'
-            WHEN kind IN ('file', 'ticket') THEN kind
-            ELSE 'link'
-          END AS kind,
-          CASE WHEN ${mayBePullRequest} THEN target END AS address,
+      const rows = yield* sql<{ readonly kind: "picture" | "file"; readonly things: number }>`
+        SELECT CASE WHEN kind = 'file' AND NOT ${isPicture} THEN 'file' ELSE 'picture' END AS kind,
           COUNT(DISTINCT link_key) AS things
-        FROM (${visible})
-        GROUP BY 1, 2
+        FROM (${visible}) WHERE kind IN ('file', ${LinkIndex.ATTACHED_PICTURE_KIND})
+        GROUP BY 1
       `.pipe(NodeSqliteClient.readOnly);
-      const pullRequests = new Set<string>();
-      for (const { kind, address, things } of rows) {
-        const found = address === null ? null : pullRequestOf(address);
-        if (found)
-          pullRequests.add(`${found.host}/${found.repository}#${found.number}`.toLowerCase());
-        else counted[kind] += things;
+      for (const { kind, things } of rows) counted[kind] = things;
+      const named = yield* sql<{ readonly kind: string; readonly target: string }>`
+        SELECT kind, MIN(target) AS target FROM (${visible})
+        WHERE kind NOT IN ('file', ${LinkIndex.ATTACHED_PICTURE_KIND})
+        GROUP BY link_key
+      `.pipe(NodeSqliteClient.readOnly);
+      const things = {
+        "pull-request": new Set<string>(),
+        ticket: new Set<string>(),
+        link: new Set<string>(),
+      };
+      for (const { kind, target } of [...named, ...(input.also ?? [])]) {
+        const found = kind === "ticket" ? null : pullRequestOf(target);
+        if (found) things["pull-request"].add(pullRequestKey(found));
+        else things[kind === "ticket" ? "ticket" : "link"].add(target.replace(/\/+$/u, ""));
       }
-      counted["pull-request"] = pullRequests.size;
+      for (const kind of ["pull-request", "ticket", "link"] as const)
+        counted[kind] = things[kind].size;
       return counted;
     },
     Effect.catchTags({

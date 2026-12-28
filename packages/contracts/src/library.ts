@@ -72,8 +72,8 @@ export const LibraryEntry = Schema.Struct({
   unansweredQuestions: Schema.optional(NonNegativeInt),
   /** How often it is mentioned within the search's thread and times. */
   mentions: Schema.optional(PositiveInt),
-  /** The key `links.occurrences` lists the mentions of. */
-  linkKey: Schema.optional(Schema.String),
+  /** The keys `links.occurrences` lists its mentions by: one, or one per address of a pull request. */
+  linkKeys: Schema.optional(Schema.Array(Schema.String)),
   pullRequest: Schema.optional(
     Schema.Struct({
       ...ThreadPullRequestKey.fields,
@@ -108,7 +108,18 @@ export const LibrarySearchResult = Schema.Struct({
 });
 export type LibrarySearchResult = typeof LibrarySearchResult.Type;
 
-export const LibraryCountsInput = Schema.Struct({ threadId: Schema.optional(ThreadId) });
+export const LibraryCountsInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  /** What the thread lists itself, counted once whether or not a message mentions it too. */
+  also: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["link", "pull-request", "ticket"]),
+        target: Schema.String,
+      }),
+    ),
+  ),
+});
 export type LibraryCountsInput = typeof LibraryCountsInput.Type;
 
 /** How many things of each kind there are, with pull requests apart from links. */
