@@ -20,7 +20,9 @@ import {
   AuthStandardClientScopes,
   type ThreadWorkspace,
   type VcsStatusResult,
+  CommandId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadLaunchError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2PrepareSummaryHandoffError,
   CommentId,
@@ -908,6 +910,59 @@ it("an interrupted image-only first send of a new thread says it may not have be
   await expect.element(editor).toHaveFocus();
   expect(router.state.location.pathname).toBe(`/draft/${draftId}`);
   await expect.element(page.getByText("Message may not have been sent")).not.toBeInTheDocument();
+});
+
+it("shows one notice, which brings the message back, for a new thread that failed out of sight", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("thread-in-sight", 1)]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-failed-out-of-sight");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-failed-out-of-sight"),
+    });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+  using launch = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(
+      new OrchestrationV2ThreadLaunchError({
+        commandId: CommandId.make("refused-launch"),
+        projectId: PROJECT_ID,
+        message: "The disk is full.",
+      }),
+    ),
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Start here{Enter}");
+  await launch.called;
+  await userEvent.keyboard("next draft");
+  await expect.element(editor).toHaveTextContent("next draft");
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-in-sight` }));
+  await act(() => launch.release());
+
+  await expect.element(page.getByText("Message not sent", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText(/^New thread: The disk is full\. Your new draft was kept\./))
+    .toBeVisible();
+  expect(page.getByText("Could not start thread").query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Bring it back" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/draft/${draftId}`));
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+      "Start here\n\nnext draft",
+    ),
+  );
 });
 
 it("names a pasted file once, where the cursor stands", async () => {
