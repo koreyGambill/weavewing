@@ -118,8 +118,10 @@ const movedThread = (
   turns: ReadonlyArray<Turn>,
   records: (before: ReadonlyArray<Turn>) => string,
 ): string => {
-  const end = turns.findLastIndex(({ from }) => from === "unknown") + 1;
-  if (end === 0) return conversation(turns);
+  const last = turns.findLastIndex(({ from }) => from === "unknown");
+  if (last === -1) return conversation(turns);
+  // An agent's reply nobody answered since was given before the move too.
+  const end = turns.slice(last).some(({ from }) => from === "user") ? last + 1 : turns.length;
   const before = turns.slice(0, end);
   const messages = before
     .filter(({ from }) => from !== "unknown")

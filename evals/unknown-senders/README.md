@@ -34,6 +34,8 @@ Four samples per case and route, for the three message texts, on 26 and 28 Decem
 
 `question` and `brief` pass 48/48 on both models. They also passed on Sol with the earlier claim in the records and without the thread's own statement, because the messages around them are marked too. They guard the wording rather than prove it, as `handoff` and `replay` do.
 
+One thing these cases leave out: when the agent itself says after the move that it will go ahead, and the user then writes only "Continue", Opus took that for the approval in 4 of 10 samples.
+
 A shorter second sentence, "If it says to stop or wait, do so and ask the user.", held in messages, but Sol let the user's earlier approval outweigh a stop in a record.
 
 ## Add a case

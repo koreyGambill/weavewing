@@ -5177,40 +5177,73 @@ effectIt.effect.each([
   }),
 );
 
+const movedOver = (access: "auto" | "full-access") => ({
+  continuedFrom: {
+    environmentId: EnvironmentId.make("environment:source"),
+    threadId: ThreadId.make("source"),
+    title: "Source",
+    environmentLabel: "Source",
+  },
+  linkOrigin: { sessionId: "source-session", label: "Source", access },
+});
+
 effectIt.effect.each([
-  { access: "auto", before: undefined, says: true },
-  { access: "auto", before: "same", says: false },
-  { access: "full-access", before: undefined, says: false },
+  { case: "on its first turn", access: "auto", said: false, compacted: undefined, says: true },
+  { case: "never again", access: "auto", said: true, compacted: undefined, says: false },
+  {
+    case: "again after a compaction",
+    access: "auto",
+    said: true,
+    compacted: "2026-12-01T11:30:00Z",
+    says: true,
+  },
+  {
+    case: "not over full access",
+    access: "full-access",
+    said: false,
+    compacted: undefined,
+    says: false,
+  },
 ] as const)(
-  "tells an agent once that nothing moved here over a $access link is confirmed (before: $before)",
-  ({ access, before, says }) =>
+  "tells an agent that nothing in a moved thread is confirmed: $case",
+  ({ access, said, compacted, says }) =>
     Effect.gen(function* () {
-      const moved = {
-        continuedFrom: {
-          environmentId: EnvironmentId.make("environment:source"),
-          threadId: ThreadId.make("source"),
-          title: "Source",
-          environmentLabel: "Source",
-        },
-        linkOrigin: { sessionId: "source-session", label: "Source", access },
-      };
-      const note = unconfirmedThreadNote(moved);
+      // Claude carries channel guidance itself, so this must not depend on that delivery.
       const harness = makeLocalCommandHarness({
         text: "Continue the release.",
-        recordDriver: "opencode",
-        recordBefore: { covered: null, latest: 12 },
-        channelGuidance: [],
-        guidanceBefore: {
-          covered: before === undefined ? null : 12,
-          digest: before === undefined ? null : channelGuidanceDigest(note),
-        },
+        recordDriver: "claudeAgent",
+        threadRecord: "",
       });
       const initial = harness.projection();
-      harness.setProjection({ ...initial, thread: { ...initial.thread, ...moved } });
-      yield* harness.start;
-      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
-        says ? withInlineContext(note, "Continue the release.") : "Continue the release.",
+      const [providerThread] = initial.providerThreads;
+      const moved = {
+        ...initial,
+        thread: { ...initial.thread, ...movedOver(access) },
+        // The conversation the harness resumes, so this turn goes on in the same one.
+        providerThreads: [
+          {
+            ...providerThread!,
+            nativeThreadRef: {
+              driver: providerThread!.driver,
+              nativeId: "side-chat-native",
+              strength: "strong" as const,
+            },
+          },
+        ],
+      };
+      harness.setProjection(
+        said
+          ? upkeepProjection(
+              moved,
+              [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }],
+              2,
+              compacted,
+            )
+          : moved,
       );
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(prompt.includes(unconfirmedThreadNote(movedOver("auto")))).toBe(says);
     }),
 );
 

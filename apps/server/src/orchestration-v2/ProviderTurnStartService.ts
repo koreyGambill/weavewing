@@ -3937,10 +3937,7 @@ export const layer: Layer.Layer<
         isDelegatedAppThread(projection.thread)
           ? ""
           : yield* readChannelGuidance(notifications);
-      const inlineGuidance = [unconfirmedThreadNote(projection.thread), channelGuidance]
-        .filter((part) => part !== "")
-        .join("\n\n");
-      const guidanceDigest = inlineGuidance === "" ? "" : channelGuidanceDigest(inlineGuidance);
+      const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
       const brief =
         workspacePreview === undefined
           ? yield* workspaces
@@ -3960,8 +3957,10 @@ export const layer: Layer.Layer<
           session.providerSession.capabilities.tools.supportsMcpTools &&
           goalWritesAllowed,
       });
-      // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
-      const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
+      const unconfirmedNote = unconfirmedThreadNote(projection.thread);
+      // All of these ride a turn whose agent lost its earlier context.
+      const resetContext =
+        briefContext !== "" || goalContext.checkpoint !== "" || unconfirmedNote !== "";
       // A scheduled run has its own prompt, and the opt-in brief refresh is one.
       const upkeepPercent = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.briefRefreshThresholdPercent),
@@ -4347,6 +4346,7 @@ export const layer: Layer.Layer<
             ? ""
             : (waitingContext?.render(questionContextReset, lastOrdinaryPromptAt) ?? "");
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const movedNote = deferred || input.resume || !contextReset ? "" : unconfirmedNote;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
         const transferredIdentityDue =
@@ -4390,7 +4390,7 @@ export const layer: Layer.Layer<
           deliveryState.guidanceCovered === null ||
           recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
-        const guidance = deferred || input.resume || !guidanceDue ? "" : inlineGuidance;
+        const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
         const assemble = (chatReplay: string, upkeepNote: string, attached = "") =>
           (isGoalLookThread(projection.thread.id)
@@ -4400,6 +4400,7 @@ export const layer: Layer.Layer<
                 historicalBrief,
                 chatReplay,
                 input.history,
+                movedNote,
                 rewindSummaryContext,
                 sideChatContext,
                 restartNote,

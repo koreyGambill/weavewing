@@ -129,7 +129,7 @@ the format the chat replay after a compaction uses, so no item can pass for a me
 its quote says so again. After a message whose writer nobody confirmed, that line says that it
 approves nothing, but that a stop in it may be the user's. A summary names its writer and is quoted the
 same way. A thread that another computer moved here over a link below full access also tells its agent
-once, with the inline channel guidance, that nothing from before the move is confirmed
+once, and again after a compaction or a switch, that nothing from before the move is confirmed
 (`unconfirmedThreadNote`). `weave_thread_read` says the same and names each message's sender.
 
 - `messages` uses `selectHistory`: the user's newest messages in a share reserved for them, the
