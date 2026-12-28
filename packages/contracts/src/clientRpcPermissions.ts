@@ -173,6 +173,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A feed link is a credential the server stores and fetches with.
   [WS_METHODS.calendarUpsert]: AuthSettingsWriteScope,
   [WS_METHODS.calendarDelete]: AuthSettingsWriteScope,
+  // A sign-in is a credential the server stores and gives to every agent it starts.
+  [WS_METHODS.mcpSignInBegin]: AuthProvidersManageScope,
+  [WS_METHODS.mcpSignInSignOut]: AuthProvidersManageScope,
   [WS_METHODS.calendarRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: AuthOrchestrationOperateScope,
