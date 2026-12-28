@@ -6,7 +6,7 @@ import {
   type ChannelPostsPage,
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
-import { Schema } from "effect";
+import { Cause, Schema } from "effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import { act, type ReactNode } from "react";
@@ -19,6 +19,8 @@ import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
+import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../state/atom-registry";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
@@ -122,7 +124,22 @@ vi.mock("react-native", () => ({
     </button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
-  TextInput: () => <input />,
+  TextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+  }: {
+    accessibilityLabel?: string;
+    value?: string;
+    onChangeText?: (text: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value ?? ""}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+    />
+  ),
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
@@ -237,6 +254,35 @@ vi.mock("../../lib/clock", async (importOriginal) => ({
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../components/ui/IconButton", () => ({
+  IconButton: (props: { accessibilityLabel: string; disabled?: boolean; onPress?: () => void }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/ErrorBanner", () => ({
+  ErrorBanner: ({ message }: { message: string }) => <p role="alert">{message}</p>,
+}));
+vi.mock("./FeedReachLine", () => ({ FeedReachLine: () => null }));
+vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
+  runAtomCommand: vi.fn(),
+}));
+vi.mock("../../state/use-composer-drafts", async () => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("../../state/atom-registry");
+  const draft = Atom.family((_key: string) => Atom.make("").pipe(Atom.keepAlive));
+  return {
+    getComposerDraftSnapshot: (key: string) => ({ text: appAtomRegistry.get(draft(key)) }),
+    setComposerDraftText: (key: string, text: string) => appAtomRegistry.set(draft(key), text),
+    useComposerDraft: (key: string) => ({ text: useAtomValue(draft(key)) }),
+  };
+});
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
   const queries = Atom.family((key: string) =>
@@ -255,6 +301,7 @@ vi.mock("../../state/feed", async () => {
     }),
   );
   return {
+    feedDispatch: {},
     feedPosts: ({ input }: { input: { channelId: Channel["id"]; before?: number } }) =>
       queries(JSON.stringify(input)),
   };
@@ -294,6 +341,9 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   );
   const timeline = renderToStaticMarkup(
     <FeedTimeline
+      connected
+      openPostId={null}
+      onOpenPost={() => {}}
       channel={channel}
       environmentId={environmentId}
       canManage={false}
@@ -462,6 +512,9 @@ it.each([
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            openPostId={null}
+            onOpenPost={() => {}}
             channel={{ ...alertChannel, readThroughPostId: alertPost.id }}
             environmentId={environmentId}
             canManage
@@ -497,6 +550,9 @@ it("offers the existing snooze durations before dispatching the selected one", a
   await act(async () =>
     root.render(
       <FeedTimeline
+        connected
+        openPostId={null}
+        onOpenPost={() => {}}
         channel={{ ...alertChannel, readThroughPostId: post.id }}
         environmentId={environmentId}
         canManage
@@ -542,6 +598,9 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          openPostId={null}
+          onOpenPost={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -572,6 +631,9 @@ it("shows a folded report's count and last time in its post line", () => {
   const timeline = renderToStaticMarkup(
     <RegistryContext.Provider value={registry}>
       <FeedTimeline
+        connected
+        openPostId={null}
+        onOpenPost={() => {}}
         channel={channel}
         environmentId={EnvironmentId.make("test-environment")}
         canManage={false}
@@ -594,6 +656,9 @@ it("says older pages may hold snoozed alerts when the loaded ones have none", as
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          openPostId={null}
+          onOpenPost={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -626,6 +691,9 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            openPostId={null}
+            onOpenPost={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={environmentId}
             canManage
@@ -704,6 +772,9 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            openPostId={null}
+            onOpenPost={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={EnvironmentId.make("test-environment")}
             canManage={false}
@@ -865,6 +936,9 @@ it("names the post and the channel in their delete confirmations", async () => {
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          openPostId={null}
+          onOpenPost={() => {}}
           channel={channel}
           environmentId={environmentId}
           canManage
@@ -905,6 +979,9 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            openPostId={null}
+            onOpenPost={() => {}}
             channel={shown}
             environmentId={environmentId}
             canManage={canManage}
@@ -943,4 +1020,99 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
   expect(container.textContent).not.toContain("Messages wait.");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("answers a post, keeps the text through a lost connection and clears it once the answer shows", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const reply = {
+    id: 1,
+    author: { kind: "user" as const, id: "local-user" },
+    body: "First answer",
+    createdAt: "2026-12-01T00:05:00Z",
+    origin: "here" as const,
+  };
+  server.set(undefined, { posts: [{ ...post, replies: [reply] }], nextCursor: null });
+  const render = (environments: "here" | "away", revision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={
+              environments === "away"
+                ? []
+                : [
+                    {
+                      environmentId,
+                      label: "Example",
+                      channels: AsyncResult.success([{ ...channel, postsRevision: revision }]),
+                      legacy: false,
+                      canManage: true,
+                      inbox: null,
+                      failed: false,
+                      canUpdate: false,
+                    },
+                  ]
+            }
+            offline={[]}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      (element.textContent || element.ariaLabel || "").includes(label),
+    )!;
+  const field = () =>
+    container.querySelector<HTMLInputElement>('[aria-label="Answer Post **title**"]')!;
+  const type = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field(),
+        text,
+      );
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await render("here", 1);
+  await act(async () => button(channel.name).click());
+  await act(async () => button("1 answer").click());
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+
+  vi.mocked(runAtomCommand).mockResolvedValue(
+    AsyncResult.failure(Cause.fail({ _tag: "RpcClientError" })) as never,
+  );
+  await type("Forty left?");
+  await act(async () => button("Send answer").click());
+  expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
+    environmentId,
+    input: {
+      type: "channel.post-action",
+      channelId: channel.id,
+      postId: post.id,
+      action: { type: "reply", body: "Forty left?" },
+    },
+  });
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("may have arrived");
+
+  // The computer goes away: the post, its answers and the text stay.
+  await render("away", 1);
+  expect(field().value).toBe("Forty left?");
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+
+  // A second try asks first, so one tap never sends it twice.
+  vi.mocked(runAtomCommand).mockClear();
+  await act(async () => button("Send answer").click());
+  expect(runAtomCommand).not.toHaveBeenCalled();
+
+  server.set(undefined, {
+    posts: [{ ...post, replies: [reply, { ...reply, id: 2, body: "Forty left?" }] }],
+    nextCursor: null,
+  });
+  await render("here", 2);
+  expect(field().value).toBe("");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => root.unmount());
 });

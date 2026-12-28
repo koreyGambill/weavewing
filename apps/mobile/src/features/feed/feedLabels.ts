@@ -1,4 +1,4 @@
-import type { ChannelPost } from "@weave/contracts";
+import type { ChannelPost, ChannelReply } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
 
@@ -71,4 +71,23 @@ export function feedDayLabel(createdAt: string, now: Date) {
     day: "numeric",
     ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   });
+}
+
+/** Who wrote an answer. `threadTitle` names the agent's thread, when it is known. */
+export function feedAnswerSender(
+  answer: Pick<ChannelReply, "author" | "postedThrough" | "origin">,
+  threadTitle: string | undefined,
+) {
+  const outside = answer.origin === "outside" || answer.postedThrough !== undefined;
+  if (answer.author.kind === "user" && !outside) return "You";
+  if (answer.author.kind !== "agent") return feedPostSender(answer);
+  const name = threadTitle?.trim() || "An agent";
+  return outside ? `Outside · ${name}` : name;
+}
+
+/** When an answer was written: the time alone on the same day. */
+export function feedAnswerTime(createdAt: string, now: Date) {
+  const time = new Date(createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = feedDayLabel(createdAt, now);
+  return day === "Today" ? time : `${day}, ${time}`;
 }

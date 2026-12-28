@@ -18,6 +18,7 @@ import {
   wakeRefusal,
 } from "./FeedListeners.ts";
 import { addressesFeedName } from "@weave/shared/feedAddress";
+import { type FeedMessageAddress, isForFeedListener } from "@weave/shared/feedListening";
 import { quotedJson, quotedText } from "@weave/provider-core/server/quotedText";
 import { resolveWeaveMcpToolId } from "@weave/shared/weaveMcpToolPresentation";
 import { dropChannelWake, type ChannelWake } from "../notifications/ChannelWakes.ts";
@@ -87,13 +88,8 @@ export interface EventFact {
   readonly channelId?: string;
   readonly post?: ListedPost;
   /** Set on a channel post fact: what decides whether the channel's listening thread hears it. */
-  readonly message?: {
+  readonly message?: FeedMessageAddress & {
     readonly postId: number;
-    readonly answer: boolean;
-    /** Its own words address the owner's feed name. */
-    readonly addressed: boolean;
-    /** An answer by the sender of a post that addressed the owner, or of any post. */
-    readonly followsUp: "addressed" | "any" | null;
     readonly byPerson: boolean;
   };
   /** A channel post fact for a repeat folded into an earlier post; only opted-in tasks see it. */
@@ -239,16 +235,10 @@ export function factFromChannelPost(
   };
 }
 
-/** Whether a message is one the listening thread was asked to hear, whoever wrote it. */
-function isForListener(
+const isForListener = (
   listen: NonNullable<ScheduledTaskEventSchedule["listen"]>,
   { message }: EventFact,
-) {
-  if (message?.addressed === true) return true;
-  return listen === "every"
-    ? message?.answer !== true || message.followsUp !== null
-    : message?.followsUp === "addressed";
-}
+) => message !== undefined && isForFeedListener(listen, message);
 
 /** Thread facts carry the thread's project and its ancestors, nearest first. */
 function matchesEventSchedule(

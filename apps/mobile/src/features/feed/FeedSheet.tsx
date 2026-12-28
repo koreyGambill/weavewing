@@ -38,6 +38,7 @@ export function FeedSheet(props: {
     channelId?: Channel["id"];
   } | null>(null);
   const [settings, setSettings] = useState(false);
+  const [openPostId, setOpenPostId] = useState<number | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
@@ -53,9 +54,23 @@ export function FeedSheet(props: {
   const environment = props.environments.find(
     (item) => item.environmentId === selection?.environmentId,
   );
-  const channel = entries.find(
+  const live = entries.find(
     (item) => item.environment === environment && item.channel.id === selection?.channelId,
-  )?.channel;
+  );
+  // A computer that goes away takes its channels from the list, but not the one being read or
+  // written in: that one stays as it was last seen.
+  const [kept, setKept] = useState<ReturnType<typeof feedEntries>[number] | null>(null);
+  if (live && (live.channel !== kept?.channel || live.environment !== kept.environment))
+    setKept(live);
+  const away = environment === undefined || !AsyncResult.isSuccess(environment.channels);
+  const shown =
+    live ??
+    (away &&
+    kept?.channel.id === selection?.channelId &&
+    kept?.environment.environmentId === selection?.environmentId
+      ? kept
+      : null);
+  const channel = shown?.channel;
   const showSettings =
     settings &&
     environment?.canManage &&
@@ -63,6 +78,10 @@ export function FeedSheet(props: {
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
+    if (openPostId !== null && !settings) {
+      setOpenPostId(null);
+      return;
+    }
     if (!settings || !channel) setSelection(null);
     setSettings(false);
     setChoosingHost(false);
@@ -78,7 +97,7 @@ export function FeedSheet(props: {
   const choosesHost = choosingHost && creatable.length > 1;
   const nested = channel !== undefined || showSettings || choosesHost;
   const headerAction = (() => {
-    if (showSettings || choosesHost) return undefined;
+    if (showSettings || choosesHost || openPostId !== null) return undefined;
     if (channel !== undefined)
       return environment?.canManage
         ? {
@@ -103,7 +122,9 @@ export function FeedSheet(props: {
             : "New channel"
           : choosesHost
             ? "New channel"
-            : (channel?.name ?? "Feed")
+            : channel !== undefined && openPostId !== null
+              ? "Answers"
+              : (channel?.name ?? "Feed")
       }
       action={headerAction}
       open={!leaving}
@@ -111,7 +132,10 @@ export function FeedSheet(props: {
       {...(nested
         ? {
             onBack: back,
-            backLabel: showSettings && channel ? "Back to the posts" : "Back to Feed",
+            backLabel:
+              (showSettings || openPostId !== null) && channel
+                ? "Back to the posts"
+                : "Back to Feed",
           }
         : {})}
     >
@@ -125,12 +149,15 @@ export function FeedSheet(props: {
             setSettings(false);
           }}
         />
-      ) : channel && environment ? (
+      ) : shown ? (
         <FeedTimeline
-          key={`${environment.environmentId}:${channel.id}`}
-          channel={channel}
-          environmentId={environment.environmentId}
-          canManage={environment.canManage}
+          key={`${shown.environment.environmentId}:${shown.channel.id}`}
+          channel={shown.channel}
+          environmentId={shown.environment.environmentId}
+          canManage={shown.environment.canManage}
+          connected={environment !== undefined}
+          openPostId={openPostId}
+          onOpenPost={setOpenPostId}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
       ) : choosesHost ? (
@@ -154,9 +181,10 @@ export function FeedSheet(props: {
           <FeedChannelList
             sections={feedSections(entries)}
             showsComputer={props.environments.length + props.offline.length > 1}
-            onOpen={(host, item) =>
-              setSelection({ environmentId: host.environmentId, channelId: item.id })
-            }
+            onOpen={(host, item) => {
+              setOpenPostId(null);
+              setSelection({ environmentId: host.environmentId, channelId: item.id });
+            }}
           />
           {legacyHosts.length > 0 ? (
             <Button
