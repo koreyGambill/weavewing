@@ -34,9 +34,9 @@ A URL server that asks you to sign in in a browser shows **Sign in** on its row.
 the server's sign-in page and keeps the result on the environment, so one sign-in covers every
 agent it starts there. Agents reach the server through Weavewing and never see the token, and
 Weavewing renews it when it runs out. **Sign out** forgets it. Open threads pick up either change
-after **Restart agent session**. The server has to support OAuth with dynamic client registration;
-for one that doesn't, add its token as an `Authorization` header instead. Signing in needs
-permission to manage providers.
+after **Restart agent session**. The server has to support OAuth with dynamic client registration, and
+its sign-in addresses have to use `https`, or `http` on the same computer. For one that doesn't, add
+its token as an `Authorization` header instead. Signing in needs permission to manage providers.
 
 With a project selected, servers you add belong to that project. Giving one the same name as an
 environment server replaces it for the project, which is how to point a project at a different

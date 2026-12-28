@@ -75,6 +75,10 @@ const proxy = Effect.gen(function* () {
   if (!HttpMethod.isHttpMethod(method)) {
     return HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+  // Checked before the body is read, so only an agent's own session can make the server hold one.
+  if (!(yield* signIn.accepts(request.headers["authorization"]))) {
+    return HttpServerResponse.text("Unauthorized", { status: 401 });
+  }
   const body =
     method === "GET" || method === "HEAD" || method === "DELETE"
       ? Option.some<Uint8Array | undefined>(undefined)

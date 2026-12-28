@@ -16,6 +16,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
+import { isWebUrl } from "../../browser/webUrl";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
@@ -841,7 +842,7 @@ function McpServersPanel({
  * Browser sign-in for a URL server. The environment keeps the tokens and puts itself between
  * its agents and the server, so one sign-in covers every agent.
  */
-function McpSignInControl({
+export function McpSignInControl({
   environmentId,
   name,
   url,
@@ -870,6 +871,15 @@ function McpSignInControl({
     setBusy(false);
     if (result._tag !== "Success") {
       tab?.close();
+      return;
+    }
+    // The blank tab belongs to this app until it has loaded a page of the web.
+    if (!isWebUrl(result.value.authorizationUrl)) {
+      tab?.close();
+      toastManager.add({
+        type: "error",
+        title: "This sign-in link is not a web address, so it was not opened.",
+      });
       return;
     }
     if (tab) {
