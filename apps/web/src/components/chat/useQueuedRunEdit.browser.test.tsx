@@ -28,6 +28,7 @@ import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
   environmentContextReference,
+  pageAnswerContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -42,6 +43,9 @@ interface RunStatus {
   readonly status: string;
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
+  readonly mergedIntoRunId?: RunId;
+  /** The run's message as the thread holds it, for tests that read it after the run left. */
+  readonly message?: unknown;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -88,7 +92,7 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              messages: runs.flatMap((run) => (run.message ? [run.message] : [])),
               contextTransfers: [],
               runtimeRequests: [],
               providerThreads: [],
@@ -514,6 +518,52 @@ describe("useQueuedRunEdit", () => {
         description: "Your unsaved edit is under Stashes, above the composer.",
       }),
     );
+  });
+
+  // Joining another turn and being removed both end the message's own run as cancelled.
+  it.each([
+    { how: "joined the running turn", left: { status: "cancelled" }, runId: "run-active" },
+    {
+      how: "went out together with another",
+      left: { status: "cancelled", mergedIntoRunId: RunId.make("run-active") },
+      runId: RUN,
+    },
+    { how: "started its own turn", left: { status: "running" }, runId: RUN },
+    { how: "was removed", left: { status: "cancelled" }, runId: RUN, keepsAnswer: true },
+  ])("answers once when the message $how", async ({ left, runId, keepsAnswer = false }) => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    const answer = pageAnswerContextRecord({
+      answerId: "palette",
+      pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+      title: "Palette",
+      text: "Palette: Harbor",
+    });
+    const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+    const message = {
+      id: MessageId.make("message-1"),
+      runId,
+      text,
+      attachments: [],
+      context: { version: 1, records: [answer] },
+    };
+    await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    await act(() =>
+      requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+    );
+    await act(() =>
+      useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, `${text} please`),
+    );
+
+    await act(() =>
+      appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [{ id: RUN, ...left, message }]),
+    );
+
+    const [entry] = usePromptStashStore.getState().entries;
+    expect(entry?.prompt).toBe(keepsAnswer ? `${text} please` : "Go with now please");
+    expect(entry?.records ?? []).toEqual(keepsAnswer ? [answer] : []);
   });
 
   // Each case needs its own thread: a stored edit is looked for once per page load.

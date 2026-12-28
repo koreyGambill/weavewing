@@ -247,6 +247,48 @@ it("restores every attachment of a prompt set aside past the limit", async () =>
   expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 
+it.each([
+  { where: "its own thread", threadId: "stash-tracked", tracked: { track: true, discuss: [] } },
+  { where: "another thread", threadId: "stash-elsewhere", tracked: undefined },
+])("restores answer tracking in $where: $tracked", async ({ threadId, tracked }) => {
+  const environmentId = EnvironmentId.make("stash-env");
+  const target = { environmentId, threadId: ThreadId.make(threadId) };
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  usePromptStashStore.getState().stashEntry({
+    id: "tracked",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Which color?",
+    attachments: [],
+    droppedImageNames: [],
+    trackedAnswer: {
+      environmentId,
+      threadId: ThreadId.make("stash-tracked"),
+      draft: { track: true, discuss: [] },
+    },
+  });
+  const promptRef = { current: "" };
+  const input = {
+    ...stashInput({ environmentId, target: DraftId.make("unused"), promptRef }),
+    composerDraftTarget: target,
+  };
+  await using _screen = await render(<Harness input={input} />);
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
+    );
+  });
+  await vi.waitFor(() => expect(promptRef.current).toBe("Which color?"));
+  expect(store.getComposerDraft(target)?.trackedAnswer).toEqual(tracked);
+});
+
 it("keeps the browser's save dialog shut, and the draft, for a chat without a message box", async () => {
   using _stash = {
     [Symbol.dispose]: () => {
