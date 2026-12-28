@@ -34,6 +34,7 @@ import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { FeedPostPage } from "./FeedPostPage";
+import { FeedWoke } from "./FeedWoke";
 import { FeedWritePage } from "./FeedWritePage";
 import { confirmFeedDestination, revealFeedLinkControls } from "./openFeedLink";
 import {
@@ -654,6 +655,7 @@ function PostCard({
         />
       ) : null}
       {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
+      <FeedWoke environmentId={environmentId} message={post} />
       {(long && onToggle) || destination || openThread || acknowledges || showsAnswers ? (
         <View className="flex-row flex-wrap items-center gap-2">
           {acknowledges ? (
@@ -672,16 +674,23 @@ function PostCard({
                   ? `Answer ${post.title}`
                   : `${answers} ${answers === 1 ? "answer" : "answers"} to ${post.title}`
               }
+              tone="outline"
               size="compact"
               onPress={onAnswers}
             />
           ) : null}
           {long && onToggle ? (
-            <Button label={full ? "Show less" : "Show full"} size="compact" onPress={onToggle} />
+            <Button
+              label={full ? "Show less" : "Show full"}
+              tone="outline"
+              size="compact"
+              onPress={onToggle}
+            />
           ) : null}
           {openThread ? (
             <Button
               label={post.reminder ? "Open message" : "Open thread"}
+              tone="outline"
               size="compact"
               onPress={() =>
                 onThread({
@@ -713,6 +722,7 @@ function PostCard({
             <Button
               key={preset.id}
               label={preset.label}
+              tone="outline"
               size="compact"
               onPress={() => {
                 const picked = pickSnoozePreset({

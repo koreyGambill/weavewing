@@ -7,6 +7,8 @@ import {
   feedDayLabel,
   feedPostRepeatLabel,
   feedPostSender,
+  feedRefusedText,
+  feedTakenText,
   offlineFeedText,
 } from "./feedLabels";
 
@@ -127,4 +129,14 @@ it("names an agent by its thread, the user as You, and what came from outside as
   );
   const user = { author: { kind: "user", id: "local-user" }, origin: "here" } as const;
   expect(feedAuthorName(user, undefined)).toBe("You");
+});
+
+it("says who took a post, who got it from there and who was not woken", () => {
+  expect(feedTakenText("Plan the budget", undefined)).toBe("Plan the budget took this.");
+  expect(feedTakenText("Plan the budget", null)).toBe(
+    "Plan the budget took this and passed it to a deleted thread.",
+  );
+  expect(feedRefusedText("Plan the budget")).toBe(
+    "Didn’t wake Plan the budget: its permissions are wider than this agent’s.",
+  );
 });

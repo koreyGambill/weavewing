@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedPublish } from "../../state/feed";
 import { setComposerDraftText, useComposerDraft } from "../../state/use-composer-drafts";
@@ -46,6 +47,7 @@ export function FeedWritePage({
 }) {
   const barOverlap = useBarOverlap();
   const insets = useSafeAreaInsets();
+  const typing = useSoftKeyboardShowing();
   const draftKeys = feedPostDraftKeys(environmentId, channel.id);
   const [titleKey, bodyKey] = draftKeys;
   const title = useComposerDraft(titleKey).text;
@@ -129,11 +131,11 @@ export function FeedWritePage({
             The text is too long. It can hold 16 KB.
           </Text>
         ) : null}
-        <FeedSendingNotice sending={sending} noun="post" />
+        <FeedSendingNotice sending={sending} connected={connected} noun="post" />
       </ScrollView>
       <View
         className="border-t border-border bg-sheet px-4 pt-3"
-        style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+        style={{ paddingBottom: typing ? 12 : Math.max(insets.bottom, 12) }}
       >
         <Button
           label="Send post"

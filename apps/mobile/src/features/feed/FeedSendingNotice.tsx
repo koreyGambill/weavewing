@@ -6,18 +6,24 @@ import type { FeedSending } from "./feedSending";
 /** What became of the last try to send, while it has not arrived. */
 export function FeedSendingNotice({
   sending,
+  connected,
   noun,
 }: {
   readonly sending: FeedSending | null;
+  readonly connected: boolean;
   readonly noun: "answer" | "post";
 }) {
   if (sending === null || sending.status === "sending") return null;
+  // Once the computer is back, there is nothing left to say but Send.
+  if (sending.status === "offline" && connected) return null;
   return (
     <ErrorBanner
       message={
-        sending.status === "refused"
-          ? sending.message
-          : `The connection was lost while sending, so your ${noun} may have arrived. Your text is kept here.`
+        sending.status === "offline"
+          ? "Not sent, because the computer is not connected. Your text is kept here."
+          : sending.status === "refused"
+            ? sending.message
+            : `The connection was lost while sending, so your ${noun} may have arrived. Your text is kept here.`
       }
     />
   );

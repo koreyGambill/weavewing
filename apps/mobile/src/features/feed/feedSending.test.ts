@@ -10,12 +10,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  FEED_OFFLINE_TEXT,
-  feedSendingAtom,
-  sendFeedDrafts,
-  settleFeedSending,
-} from "./feedSending";
+import { feedSendingAtom, sendFeedDrafts, settleFeedSending } from "./feedSending";
 
 const key = "office:feed-answer:reports:1";
 const state = () => appAtomRegistry.get(feedSendingAtom(key));
@@ -52,7 +47,7 @@ it("keeps the text and asks nobody without a connection", async () => {
   expect(await send(answer, false)).toBe(false);
   expect(answer).not.toHaveBeenCalled();
   expect(drafts.get(key)).toBe("Forty left?");
-  expect(state()).toEqual({ status: "refused", message: FEED_OFFLINE_TEXT });
+  expect(state()).toEqual({ status: "offline" });
 });
 
 it("keeps a refused text and says why", async () => {

@@ -267,6 +267,7 @@ vi.mock("../../lib/clock", async (importOriginal) => ({
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
+vi.mock("../keyboard/useSoftKeyboardShowing", () => ({ useSoftKeyboardShowing: () => false }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
@@ -1191,6 +1192,7 @@ it("writes a new post that survives closing the page, and refuses to queue it wi
   expect(field("Text").value).toBe("For food");
 
   await render(true);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
   await act(async () => button("Send post").click());
   expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
     environmentId,

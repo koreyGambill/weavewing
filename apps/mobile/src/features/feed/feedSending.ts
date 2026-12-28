@@ -15,6 +15,8 @@ import { getComposerDraftSnapshot, setComposerDraftText } from "../../state/use-
  */
 export type FeedSending =
   | { readonly status: "sending" }
+  /** Tried without a connection. */
+  | { readonly status: "offline" }
   | { readonly status: "refused"; readonly message: string }
   /** The connection ended before an answer came, so it may have arrived. */
   | { readonly status: "unknown"; readonly texts: readonly string[]; readonly after: number };
@@ -43,9 +45,6 @@ const REFUSED = new Set(["ChannelError", "EnvironmentAuthorizationError"]);
 const tagOf = (error: unknown) =>
   typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : "";
 
-export const FEED_OFFLINE_TEXT =
-  "Not sent, because the computer is not connected. Your text is kept here.";
-
 /** Takes what was sent out of the drafts and leaves what was typed since. */
 export function settleFeedSending(draftKeys: readonly string[], texts: readonly string[]) {
   draftKeys.forEach((key, index) => {
@@ -68,7 +67,7 @@ export async function sendFeedDrafts(input: {
   const sending = feedSendingAtom(input.draftKeys[0]);
   if (appAtomRegistry.get(sending)?.status === "sending") return false;
   if (!input.connected) {
-    appAtomRegistry.set(sending, { status: "refused", message: FEED_OFFLINE_TEXT });
+    appAtomRegistry.set(sending, { status: "offline" });
     return false;
   }
   const texts = input.draftKeys.map((key) => getComposerDraftSnapshot(key).text);
@@ -83,7 +82,7 @@ export async function sendFeedDrafts(input: {
   appAtomRegistry.set(
     sending,
     NOT_SENT.has(tag)
-      ? { status: "refused", message: FEED_OFFLINE_TEXT }
+      ? { status: "offline" }
       : REFUSED.has(tag) && error instanceof Error
         ? { status: "refused", message: `Not sent. ${error.message}` }
         : { status: "unknown", texts, after: input.after },

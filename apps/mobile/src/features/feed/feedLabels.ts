@@ -95,3 +95,12 @@ export function feedAnswerTime(createdAt: string, now: Date) {
   const day = feedDayLabel(createdAt, now);
   return day === "Today" ? time : `${day}, ${time}`;
 }
+
+/** Who a post reached. A null title is a thread that was deleted since; no receiver, not passed on. */
+export const feedTakenText = (taker: string | null, receiver: string | null | undefined) =>
+  `${taker ?? "A deleted thread"} took this${
+    receiver === undefined ? "" : ` and passed it to ${receiver ?? "a deleted thread"}`
+  }.`;
+
+export const feedRefusedText = (thread: string | null) =>
+  `Didn’t wake ${thread ?? "a deleted thread"}: its permissions are wider than this agent’s.`;

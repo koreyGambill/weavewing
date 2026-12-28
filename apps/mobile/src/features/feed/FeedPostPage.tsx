@@ -16,11 +16,13 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useLargeText } from "../../components/ui/useLargeText";
+import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedDispatch } from "../../state/feed";
 import { setComposerDraftText, useComposerDraft } from "../../state/use-composer-drafts";
 import { FeedAuthorName } from "./FeedAuthorName";
 import { FeedPostBody } from "./FeedPostBody";
+import { FeedWoke } from "./FeedWoke";
 import { FeedReachLine } from "./FeedReachLine";
 import { FeedSendingNotice, sendUnlessUnsure } from "./FeedSendingNotice";
 import { feedAnswerTime } from "./feedLabels";
@@ -58,6 +60,7 @@ export function FeedPostPage({
   const replies = post.replies ?? NO_REPLIES;
   const barOverlap = useBarOverlap();
   const insets = useSafeAreaInsets();
+  const typing = useSoftKeyboardShowing();
   const largeText = useLargeText();
   const scroll = useRef<ScrollViewInstance>(null);
   const followsEnd = useRef(false);
@@ -103,10 +106,13 @@ export function FeedPostPage({
       onSent();
     });
   };
+  const showEnd = () => {
+    if (followsEnd.current) scroll.current?.scrollToEnd({ animated: true });
+  };
   const reach = canAnswer ? (
     <FeedReachLine environmentId={environmentId} channel={channel} text={text} answerTo={post} />
   ) : null;
-  const notice = <FeedSendingNotice sending={sending} noun="answer" />;
+  const notice = <FeedSendingNotice sending={sending} connected={connected} noun="answer" />;
   return (
     <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1 bg-sheet">
       <ScrollView
@@ -118,9 +124,8 @@ export function FeedPostPage({
         className="flex-1"
         contentContainerClassName="gap-4 px-4 pb-4"
         contentContainerStyle={{ paddingTop: barOverlap + 12 }}
-        onContentSizeChange={() => {
-          if (followsEnd.current) scroll.current?.scrollToEnd({ animated: true });
-        }}
+        onContentSizeChange={showEnd}
+        onLayout={showEnd}
         onScrollBeginDrag={() => {
           followsEnd.current = false;
         }}
@@ -136,6 +141,7 @@ export function FeedPostPage({
                 {` · ${feedAnswerTime(reply.createdAt, new Date(now))}`}
               </Text>
               <FeedPostBody body={reply.body} />
+              <FeedWoke environmentId={environmentId} message={reply} />
             </View>
           ))
         )}
@@ -150,7 +156,7 @@ export function FeedPostPage({
       {canAnswer ? (
         <View
           className="gap-2 border-t border-border bg-sheet px-4 pt-3"
-          style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          style={{ paddingBottom: typing ? 12 : Math.max(insets.bottom, 12) }}
         >
           {largeText ? null : notice}
           {largeText ? null : reach}
@@ -162,6 +168,10 @@ export function FeedPostPage({
               placeholder="Answer"
               value={text}
               onChangeText={(value) => setComposerDraftText(draftKey, value)}
+              onFocus={() => {
+                // The last answer is what the next one follows, so the keyboard does not cover it.
+                followsEnd.current = replies.length > 0;
+              }}
               className="max-h-36 min-h-12 flex-1"
             />
             <IconButton
