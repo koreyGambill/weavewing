@@ -2751,6 +2751,108 @@ it.each([
   },
 );
 
+/** A running answer with messages waiting behind it, and a film of every frame drawn since. */
+async function answerWithWaitingMessages(name: string, waiting: number) {
+  const thread = threadWithHistory(name, 6);
+  const stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([thread]));
+  stack.use(await openTimelineAtEnd([thread]));
+  const active = runningRun(thread.id, `${name}-new`, 7, `${name}-new-user`);
+  const say = (text: string) =>
+    act(() =>
+      emitThreadEvent(thread.id, {
+        type: "turn-item.updated",
+        payload: assistantItem(thread.id, active.id, `${name}-answer`, 100, text, true),
+      }),
+    );
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  await say("Start.");
+  for (let index = 0; index < waiting; index += 1) {
+    const run = runningRun(thread.id, `${name}-wait-${index}`, 8 + index, `${name}-wait-${index}`);
+    const payload = { ...run, status: "queued" as const, queuePosition: index + 1 };
+    await act(() => emitThreadEvent(thread.id, { type: "run.created", payload }));
+  }
+  const message = await vi.waitFor(() => {
+    const found = timelineScroller().querySelectorAll("[data-thread-queue] li");
+    expect(found.length).toBe(waiting);
+    return found[found.length - 1]!;
+  });
+  await expectSettledAtEnd();
+  const frames: Array<{ bottom: number; fromEnd: number }> = [];
+  let filming = true;
+  stack.defer(() => void (filming = false));
+  const film = () => {
+    if (!filming) return;
+    const drawn = new IntersectionObserver(([entry]) => {
+      drawn.disconnect();
+      if (!filming) return;
+      frames.push({
+        bottom: Math.round(entry!.boundingClientRect.bottom),
+        fromEnd: Math.round(timelineFromEnd()),
+      });
+    });
+    drawn.observe(message);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame drew; the tests wait on the record
+    requestAnimationFrame(film);
+  };
+  film();
+  await vi.waitFor(() => expect(frames.length).toBeGreaterThan(2));
+  return {
+    frames,
+    rest: frames.at(-1)!.bottom,
+    message,
+    say,
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+const CODE_BLOCK = `Start.\n\n\`\`\`ts\n${"const value = compute();\n".repeat(14)}\`\`\``;
+
+it("keeps a waiting message in place while a block of the answer glides in behind it", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-in-place", 1);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() => expect(answer.frames.some(({ fromEnd }) => fromEnd > 200)).toBe(true));
+  await expectSettledAtEnd();
+  expect(new Set(answer.frames.map(({ bottom }) => bottom))).toEqual(new Set([answer.rest]));
+  // The answer came up in steps, not at once.
+  const steps = new Set(answer.frames.map(({ fromEnd }) => fromEnd));
+  expect(steps.size).toBeGreaterThan(5);
+});
+
+it("takes a waiting message along when the reader scrolls up from the end", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-scrolled", 1);
+  timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+  timelineScroller().scrollTop -= 200;
+  await vi.waitFor(() =>
+    expect(Math.round(answer.message.getBoundingClientRect().bottom)).toBe(answer.rest + 200),
+  );
+});
+
+it("lets the end of the chat move along where a theme makes the surface translucent", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-translucent", 1);
+  const surface = timelineScroller().closest<HTMLElement>(".bg-background")!;
+  surface.style.backgroundColor = "rgb(20 40 60 / 50%)";
+  // The surface is read when the end or the view changes its size.
+  await page.viewport(1280, 780);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() =>
+    expect(Math.max(...answer.frames.map(({ bottom }) => bottom))).toBeGreaterThan(
+      answer.rest + 200,
+    ),
+  );
+});
+
+it("lets a tall end of the chat move along, so that it does not cover the answer", async () => {
+  await using answer = await answerWithWaitingMessages("waiting-tall", 3);
+  await answer.say(CODE_BLOCK);
+  await vi.waitFor(() =>
+    expect(Math.max(...answer.frames.map(({ bottom }) => bottom))).toBeGreaterThan(
+      answer.rest + 200,
+    ),
+  );
+  await expectSettledAtEnd();
+  expect(Math.round(answer.message.getBoundingClientRect().bottom)).toBe(answer.rest);
+});
+
 it("selecting a side-chat tab focuses that side chat's composer", async () => {
   const parent = threadWithHistory("focus-parent", 1);
   // Side chats stay in the shell while the server trims older settled top-level rows.

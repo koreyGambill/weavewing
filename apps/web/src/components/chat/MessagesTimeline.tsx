@@ -69,6 +69,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
   type SyntheticEvent,
@@ -252,18 +253,48 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
+// Holds the end of the chat still while an answer above it glides, on the chat's own surface.
+const TIMELINE_LIST_FOOTER_IN_PLACE = {
+  position: "sticky",
+  bottom: 0,
+  background: "var(--background)",
+} as const satisfies CSSProperties;
+// A taller end would cover the answer, so it moves along with it.
+const TIMELINE_FOOTER_IN_PLACE_MAX_SHARE = 1 / 3;
+
 function TimelineListFooter({
   composerInset,
   onGrow,
+  onFitsChange,
   syncStatus,
   children,
 }: {
   readonly composerInset: number;
   readonly syncStatus: ReactNode;
   readonly onGrow: (() => void) | undefined;
+  /** Whether it has content that can stay in place: not too tall, and on an opaque surface. */
+  readonly onFitsChange: (fits: boolean) => void;
   readonly children?: ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer against the view, which only layout knows
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const view = content?.closest<HTMLElement>(".messages-timeline-scroll");
+    if (!content || !view) return;
+    const measure = () => {
+      const height = content.offsetHeight;
+      const room = view.clientHeight - composerInset;
+      const surface = view.closest(".bg-background");
+      // A theme can make the surface translucent, and the answer would show through the footer.
+      const translucent = surface && /rgba|\//.test(getComputedStyle(surface).backgroundColor);
+      onFitsChange(
+        height > 0 && height <= room * TIMELINE_FOOTER_IN_PLACE_MAX_SHARE && !translucent,
+      );
+    };
+    measure();
+    return observeResize([content, view], measure);
+  }, [composerInset, onFitsChange]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reports growth of the footer's content, which the list does not follow
   useLayoutEffect(() => {
     const content = contentRef.current;
@@ -613,6 +644,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () => new Map(),
   );
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const [footerFitsInPlace, setFooterFitsInPlace] = useState(false);
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
@@ -2047,6 +2079,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={inFlow ? undefined : onFooterGrow}
+      onFitsChange={setFooterFitsInPlace}
       syncStatus={syncStatus}
     >
       {footer}
@@ -2069,6 +2102,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ) : null}
     </TimelineListFooter>
   );
+
+  const maintainScrollAtEnd =
+    citationPositioning ||
+    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
+    anchoredEndSpace ||
+    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false
+      : isWorking && !prefersReducedMotion && settlingListIdentity === null
+        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+        : TIMELINE_MAINTAIN_SCROLL_AT_END;
 
   const forwardMinimapWheel = (event: WheelEvent) => {
     const scrollNode = listRef.current?.getScrollableNode();
@@ -2155,17 +2199,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   onLoad={handleListLoad}
                   {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
                   contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-                  maintainScrollAtEnd={
-                    citationPositioning ||
-                    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
-                    anchoredEndSpace ||
-                    !liveFollowEnabled ||
-                    fullscreenAppRowId !== null
-                      ? false
-                      : isWorking && !prefersReducedMotion && settlingListIdentity === null
-                        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-                        : TIMELINE_MAINTAIN_SCROLL_AT_END
-                  }
+                  maintainScrollAtEnd={maintainScrollAtEnd}
                   maintainVisibleContentPosition={
                     findActive ||
                     citationPositioning ||
@@ -2186,6 +2220,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   )}
                   ListHeaderComponent={listHeader}
                   ListFooterComponent={timelineListFooter}
+                  ListFooterComponentStyle={
+                    maintainScrollAtEnd === TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH &&
+                    footerFitsInPlace
+                      ? TIMELINE_LIST_FOOTER_IN_PLACE
+                      : undefined
+                  }
                 />
                 <TimelineMinimap
                   items={markedMinimapItems}
