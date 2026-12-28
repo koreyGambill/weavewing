@@ -79,10 +79,11 @@ export type SpawnRequest = Omit<Extract<ToWorker, { readonly type: "spawn" }>, "
 export interface SpawnHost {
   readonly threadId: number;
   readonly postMessage: (message: ToWorker, transfer?: ReadonlyArray<ArrayBuffer>) => void;
-  readonly on: (
-    event: "message" | "error" | "exit",
-    listener: (value: never) => void,
-  ) => unknown;
+  readonly on: {
+    (event: "message", listener: (message: FromWorker) => void): unknown;
+    (event: "error", listener: (error: Error) => void): unknown;
+    (event: "exit", listener: () => void): unknown;
+  };
   readonly ref: () => void;
   readonly unref: () => void;
   readonly terminate: () => Promise<unknown>;
