@@ -185,7 +185,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     useThreadQuestionsWorkspace: (ref: { threadId: string } | null, enabled: boolean) => {
       if (enabled && ref) workspaceReads(ref.threadId);
       return {
-        workspace: (enabled && ref && workspaces.get(ref.threadId)) as ThreadWorkspace,
+        workspace: (enabled && ref ? workspaces.get(ref.threadId) : null) as ThreadWorkspace,
         loading: false,
         sentNotes: [],
         refresh: workspaceReads,
@@ -988,7 +988,7 @@ it("opens the chosen thread when Answer queues its drafted answers", async () =>
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
   );
-  await screen.getByRole("button", { name: "Answer 1" }).click();
+  await screen.getByRole("button", { name: "Add 1 to message" }).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
 });
 
@@ -1012,7 +1012,7 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
     <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
     { router: "/env-1/thread-a" },
   );
-  await screen.getByRole("button", { name: "Answer 1" }).click();
+  await screen.getByRole("button", { name: "Add 1 to message" }).click();
   await vi.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: "error", title: "An answer did not save" }),
@@ -1023,6 +1023,55 @@ it("reports only the failure when Answer cannot save a drafted answer", async ()
   expect(
     useComposerDraftStore.getState().getComposerDraft(elsewhere)?.artifactAnswers ?? [],
   ).toEqual([]);
+});
+
+it("says on its row what a question was answered, and when the message holds it", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const design = workspaces.get("thread-c") as ThreadWorkspace;
+  workspaces.set("thread-c", {
+    ...design,
+    questions: design.questions.map((entry) =>
+      entry.id === "Q7" ? { ...entry, answer: null } : entry,
+    ),
+  });
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  const row = (ref: string) => screen.getByRole("button", { name: new RegExp(`^${ref} `) });
+  await expect.element(row("Q3")).toHaveAccessibleName(/, drafted: Yes$/);
+  await expect.element(row("Q1")).not.toHaveAccessibleName(/drafted|in message/);
+  // One choice of the design is still to be made, so its row still waits.
+  await expect.element(row("G1")).toHaveAccessibleName(/Settings page: 1 of 2 answered$/);
+
+  const { questions } = workspaces.get("thread-b") as ThreadWorkspace;
+  await act(() =>
+    useComposerDraftStore
+      .getState()
+      .setArtifactAnswers(elsewhere, [threadQuestionAnswerRecord("thread-b", questions[0]!)!]),
+  );
+  await expect.element(row("Q3")).toHaveAccessibleName(/, in message: Yes$/);
+  await expect.element(row("Q3").getByText("In message").first()).toBeInTheDocument();
+});
+
+it("adds each open draft to the message once, a note alone too, and none set aside", async () => {
+  setup();
+  const workspace = workspaces.get("thread-b") as ThreadWorkspace;
+  const draft = { chosenOptionIds: [], notes: "Up to a minute", submittedAt: null };
+  workspaces.set("thread-b", {
+    ...workspace,
+    questions: [
+      { ...question("Q3", "Back off exponentially?"), answer: draft },
+      { ...question("Q8", "Log each delay?"), state: "deferred", answer: draft },
+    ],
+  });
+  await using screen = await render(tool(elsewhere), { router: "/env-1/thread-b" });
+  await screen.getByRole("button", { name: "Add 1 to message" }).click();
+  await expect.element(screen.getByRole("button", { name: "Add to message" })).toBeDisabled();
+  const held = useComposerDraftStore.getState().getComposerDraft(elsewhere);
+  expect(held?.waitingItems.map(({ key }) => key)).toEqual(["Q3"]);
+  expect(held?.artifactAnswers).toEqual([]);
+  await expect
+    .element(screen.getByRole("button", { name: /^Q3 / }))
+    .toHaveAccessibleName(/, in message: Note: Up to a minute$/);
 });
 
 it("steps past the folded Set aside rows with J", async () => {
@@ -1103,7 +1152,7 @@ it("shows a linked question that waits no more by itself, and opens no other in 
   expect(document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')).toHaveLength(0);
 });
 
-it("says once where Answer all put another thread's design answers", async () => {
+it("says once where adding all put another thread's design answers", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   using toast = vi.spyOn(toastManager, "add");
@@ -1112,7 +1161,7 @@ it("says once where Answer all put another thread's design answers", async () =>
     { router: "/env-1/thread-a" },
   );
   await screen.getByRole("button", { name: /^G1 Settings page layout/ }).click();
-  await screen.getByRole("button", { name: "Answer G1" }).click();
+  await screen.getByRole("button", { name: /message: G1$/ }).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-c"));
   expect(toast.mock.calls).toEqual([
     [
