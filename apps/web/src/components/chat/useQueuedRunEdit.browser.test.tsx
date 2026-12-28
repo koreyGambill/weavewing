@@ -35,7 +35,11 @@ import {
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
-import { usePromptStashStore, writePromptStashStorageForTest } from "../../promptStashStore";
+import {
+  PROMPT_STASH_STORAGE_KEY,
+  usePromptStashStore,
+  writePromptStashStorageForTest,
+} from "../../promptStashStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -634,16 +638,35 @@ describe("useQueuedRunEdit", () => {
       writePromptStashStorageForTest("");
       const { hook } = setup();
       queueBoth();
-      await using _screen = await render(view(THREAD_A, "queued", hook));
-      await beginChangedEdit(hook);
+      const answer = pageAnswerContextRecord({
+        answerId: "palette",
+        pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+        title: "Palette",
+        text: "Palette: Harbor",
+      });
+      const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+      const message = {
+        id: MessageId.make("message-1"),
+        runId: RUN,
+        text,
+        attachments: [],
+        context: { version: 1, records: [answer] },
+      };
+      const openFirst = () =>
+        act(() =>
+          requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+        );
+      await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+      await openFirst();
       const target = requireHook(hook).draftTarget;
+      await act(() => useComposerDraftStore.getState().setPrompt(target, `${text} please`));
       let finishUpload = () => {};
       uploads.settled = new Promise((resolve) => (finishUpload = resolve));
       await act(() => addUploadingFile(target));
       await openOther(hook);
       expect(stashedPrompts()).toEqual([]);
 
-      await beginChangedEdit(hook, null);
+      await openFirst();
       await act(async () => {
         finishUpload();
         await uploads.settled;
@@ -651,9 +674,62 @@ describe("useQueuedRunEdit", () => {
 
       const draft = useComposerDraftStore.getState().getComposerDraft(target);
       expect(requireHook(hook).editingRunId).toBe(RUN);
-      expect(draft?.prompt).toContain("changed");
+      // Saving must not take the answer out of a message that still waits.
+      expect(draft?.prompt).toContain(`${text} please`);
+      expect(draft?.pageAnswers).toEqual([answer]);
       expect(draft?.files.map(({ id }) => id)).toEqual(["report"]);
       expect(stashedPrompts()).toEqual([]);
+    });
+
+    it("keeps the first edit whole when browser storage has no room for it", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      const answer = pageAnswerContextRecord({
+        answerId: "palette",
+        pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+        title: "Palette",
+        text: "Palette: Harbor",
+      });
+      const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+      const message = {
+        id: MessageId.make("message-1"),
+        runId: RUN,
+        text,
+        attachments: [],
+        context: { version: 1, records: [answer] },
+      };
+      await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+      using toast = vi.spyOn(toastManager, "add");
+      using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+      await act(() =>
+        requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+      );
+      const target = requireHook(hook).draftTarget;
+      await act(() => useComposerDraftStore.getState().setPrompt(target, `${text} please`));
+      const setItem = Storage.prototype.setItem;
+      using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+        this: Storage,
+        key,
+        value,
+      ) {
+        if (key === PROMPT_STASH_STORAGE_KEY)
+          throw new DOMException("Storage is full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      });
+      await openOther(hook);
+
+      expect(stashedPrompts()).toEqual([]);
+      const draft = useComposerDraftStore.getState().getComposerDraft(target);
+      expect(draft?.prompt).toBe(`${text} please`);
+      expect(draft?.pageAnswers).toEqual([answer]);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: "warning",
+          description: expect.stringContaining("could not be stashed"),
+        }),
+      );
     });
 
     it("claims nothing about an edit cancelled while its file uploads", async () => {

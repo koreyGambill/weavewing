@@ -295,29 +295,28 @@ export function recoverQueuedMessageEdit(input: {
   return recovery;
 }
 
+/** Waits for the files an edit is still uploading, or returns null when there are none. */
+export function queuedEditUploads(target: ComposerThreadTarget): Promise<void> | null {
+  const files = useComposerDraftStore.getState().getComposerDraft(target)?.files ?? [];
+  const uploading = files.filter(({ id }) => readAttachmentUpload(id)?.status === "uploading");
+  return uploading.length > 0 ? awaitAttachmentUploads(uploading.map(({ id }) => id)) : null;
+}
+
 /**
  * Moves an interrupted edit into the prompt stash, once its files are on the server. "unsaved" means
  * that browser storage refused it: the edit stays stored, and the next page load tries again.
- * "superseded" means that nothing was left to move by then: it is open again, or gone.
+ * "superseded" means that nothing was left to move by then.
  */
 export async function stashQueuedEdit(input: {
   readonly editTarget: ComposerThreadTarget;
   readonly thread: ScopedThreadRef;
   /** One id for all windows that set the same edit aside, which then make one entry. */
   readonly entryId: string;
-  /** The user opened this edit again while its files were uploading, so it stays an edit. */
-  readonly isOpenAgain?: () => boolean;
 }): Promise<"stashed" | "stashed-until-reload" | "unsaved" | "superseded"> {
   const { editTarget, thread } = input;
   const store = useComposerDraftStore.getState();
-  const uploading = store.getComposerDraft(editTarget)?.files.filter((file) => {
-    const status = readAttachmentUpload(file.id)?.status;
-    return status !== undefined && status !== "ready" && status !== "failed";
-  });
-  if (uploading?.length) {
-    await awaitAttachmentUploads(uploading.map(({ id }) => id));
-    if (input.isOpenAgain?.()) return "superseded";
-  }
+  const uploads = queuedEditUploads(editTarget);
+  if (uploads) await uploads;
   const draft = store.getComposerDraft(editTarget);
   if (draft === null) return "superseded";
   // A question chip's pictures stay with its question and come back with the chip.

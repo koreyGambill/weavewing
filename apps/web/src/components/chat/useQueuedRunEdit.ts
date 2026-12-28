@@ -83,6 +83,7 @@ import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
   discardQueuedEditDraft,
   messageDraftText,
+  queuedEditUploads,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   restoreMessageDraft,
@@ -425,9 +426,15 @@ export function useQueuedRunEdit(input: {
   };
 
   /** The message still waits, so what it carries goes out with it and is not set aside again. */
-  const setReplacedEditAside = (edit: EditingQueuedRun) => {
+  const setReplacedEditAside = async (edit: EditingQueuedRun) => {
     const threadRef = { environmentId, threadId: edit.threadId };
     const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
+    const uploads = queuedEditUploads(editTarget);
+    if (uploads) {
+      await uploads;
+      if (queuedRunEdits.get(editKey)?.runId === edit.runId) return;
+    }
+    const before = useComposerDraftStore.getState().getComposerDraft(editTarget);
     const recovery = recoverQueuedMessageEdit({
       editTarget,
       threadTarget: null,
@@ -436,19 +443,22 @@ export function useQueuedRunEdit(input: {
       message: messageThatLeft(threadRef, edit),
     });
     if (recovery !== "stash") return;
-    void stashQueuedEdit({
+    const outcome = await stashQueuedEdit({
       editTarget,
       thread: threadRef,
       entryId: randomUUID(),
-      isOpenAgain: () => queuedRunEdits.get(editKey)?.runId === edit.runId,
-    }).then((outcome) => {
-      if (outcome !== "superseded") announceInterruptedEdit(threadRef, "replaced", outcome);
     });
+    // It stays an edit of its message then, so it gets back what only the stash leaves out.
+    if (outcome === "unsaved" && before !== null)
+      useComposerDraftStore.setState(({ draftsByThreadKey }) => ({
+        draftsByThreadKey: { ...draftsByThreadKey, [editTarget]: before },
+      }));
+    if (outcome !== "superseded") announceInterruptedEdit(threadRef, "replaced", outcome);
   };
 
   const openEdit = (request: EditQueuedRunRequest, draft: "from-message" | "stored") => {
     if (activeThreadId === null) return;
-    if (editing !== null && editing.runId !== request.runId) setReplacedEditAside(editing);
+    if (editing !== null && editing.runId !== request.runId) void setReplacedEditAside(editing);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const context = serverProjection?.messages.find(
       (message) => message.id === request.messageId,
