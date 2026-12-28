@@ -266,10 +266,10 @@ export function useThreadListActions(): {
     action: "Settled" | "Snoozed" | "Unpinned",
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
-    message = `${action} thread`,
+    message?: string,
   ) =>
     showThreadUndoNotice({
-      message,
+      message: message ?? `${action} thread`,
       claim,
       undo: async () => {
         try {
