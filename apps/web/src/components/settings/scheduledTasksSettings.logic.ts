@@ -42,6 +42,7 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@weave/shared/projectSettings";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
@@ -769,6 +770,12 @@ export function scheduledTaskDefaultModel(
     )
       return selection;
   }
+  const ready = firstReadyAgentSelection(
+    entries.map((entry) => entry.snapshot),
+    settings,
+    project?.id ?? null,
+  );
+  if (ready !== null) return ready;
   const models = available.flatMap((entry) =>
     entry.models
       .filter((model) => !model.isLegacy)
