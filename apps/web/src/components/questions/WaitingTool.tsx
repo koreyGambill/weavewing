@@ -3,7 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   questionCorrectionChains,
-  threadQuestionHasDraft,
   threadQuestionReplaced,
   withQuestionsRefreshRequest,
 } from "@weave/client-runtime/state/thread-questions";
@@ -18,6 +17,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
   FlagIcon,
   ListFilterIcon,
   MessageCircleIcon,
@@ -68,7 +68,7 @@ import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
 import { ThreadTaskCard } from "../tasks/ThreadTaskCard";
-import { ThreadTitle } from "../ThreadTitle";
+import { ThreadSymbol, ThreadTitle } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -88,11 +88,10 @@ import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
-import {
-  addDraftedAnswersToComposer,
-  noticeQueuedAnswers,
-  useQuestionsInComposer,
-} from "./questionComposer";
+import { addToMessageLabel, openQuestions, useDraftsToAdd } from "./draftsToAdd";
+import { questionStatusLabel, QuestionStatusMark } from "./QuestionStatusBadge";
+import { useRowAnswer } from "./useRowAnswer";
+import { addDraftedAnswersToComposer, noticeQueuedAnswers } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { QuestionDismissedTimelineRow } from "./QuestionDismissedTimelineRow";
 import { onAnswersSent } from "./sentAnswers";
@@ -1001,14 +1000,21 @@ const WaitingRowLine = memo(function WaitingRowLine({
   readonly turns: number | null;
   readonly setAside: boolean;
 }) {
-  const Icon = TAB_ICON[row.tab];
+  const answer = useRowAnswer(row);
+  const status = answer?.status ?? null;
+  const Icon = status === null ? TAB_ICON[row.tab] : CircleCheckIcon;
+  // An answered question no longer waits for the user, so nothing on its row is amber.
+  const blocksThread = row.blocksThread && status === null;
+  // An open row stands right above its card, which says the same.
+  const badge = open ? null : status;
+  const answerText = open ? "" : (answer?.text ?? "");
   const turnLabel = userTurnAgeLabel(turns);
   return (
     <button
       type="button"
       data-waiting-row={row.key}
       aria-expanded={open}
-      aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${turnLabel === null ? "" : `, ${turnLabel.toLowerCase()}`}${row.blocksThread ? ", blocks its thread" : ""}`}
+      aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${turnLabel === null ? "" : `, ${turnLabel.toLowerCase()}`}${blocksThread ? ", blocks its thread" : ""}${status === null ? "" : `, ${questionStatusLabel(status).toLowerCase()}`}${answer?.text ? `: ${answer.text}` : ""}`}
       onClick={() => toggleRow(row.key, open)}
       className={cn(
         "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -1016,14 +1022,29 @@ const WaitingRowLine = memo(function WaitingRowLine({
       )}
     >
       <span className="flex w-full min-w-0 items-baseline gap-1.5">
-        <Icon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 self-center",
+            status === null
+              ? "text-muted-foreground"
+              : status === "drafted"
+                ? "text-foreground"
+                : "text-info-foreground",
+          )}
+        />
         <span className="shrink-0 font-semibold tabular-nums text-info-foreground">{row.ref}</span>
         {row.groupChoices ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
             {row.groupChoices}
           </span>
         ) : null}
-        <span className={open && row.tab === "flags" ? "min-w-0 flex-1 wrap-anywhere" : ROW_TITLE}>
+        <span
+          className={cn(
+            open && row.tab === "flags" ? "min-w-0 flex-1 wrap-anywhere" : ROW_TITLE,
+            status !== null && "text-muted-foreground",
+          )}
+        >
           {open && row.tab === "questions" ? null : row.title}
         </span>
         {row.since ? (
@@ -1039,9 +1060,15 @@ const WaitingRowLine = memo(function WaitingRowLine({
           separated={row.since !== null}
           className="hidden @min-[400px]/side-tool:inline"
         />
-        {row.blocksThread ? (
+        {blocksThread ? (
           <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
         ) : null}
+        {badge === null ? null : (
+          <QuestionStatusMark
+            status={badge}
+            className="hidden shrink-0 @min-[400px]/side-tool:inline-flex"
+          />
+        )}
         {row.flagState === "received" || row.flagState === "dismissed" ? (
           <Badge variant="outline" size="sm" className="shrink-0">
             {row.flagState === "received" ? "Got it" : "Dismissed"}
@@ -1049,14 +1076,28 @@ const WaitingRowLine = memo(function WaitingRowLine({
         ) : null}
       </span>
       <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
-        <ThreadTitle thread={row.thread} className="self-center">
+        {answerText ? (
+          <>
+            <span className="min-w-0 truncate font-medium text-foreground @min-[400px]/side-tool:max-w-[60%] @min-[400px]/side-tool:shrink-0">
+              {answerText}
+            </span>
+            {/* A narrow row has room for the answer, with the symbol alone for its thread. */}
+            <span className="inline-flex shrink-0 self-center @min-[400px]/side-tool:hidden">
+              <ThreadSymbol thread={row.thread} />
+            </span>
+          </>
+        ) : null}
+        <ThreadTitle
+          thread={row.thread}
+          className={cn("self-center", answerText && "hidden @min-[400px]/side-tool:inline-flex")}
+        >
           {row.threadTitle}
         </ThreadTitle>
         {place ? (
           <span
             className={cn(
               "min-w-0 truncate",
-              row.blocksThread && "hidden @min-[400px]/side-tool:inline",
+              (blocksThread || badge !== null) && "hidden @min-[400px]/side-tool:inline",
             )}
           >
             · {place}
@@ -1069,9 +1110,18 @@ const WaitingRowLine = memo(function WaitingRowLine({
         ) : null}
         <TurnAgeLabel
           turns={turns}
-          className="ml-auto shrink-0 text-2xs leading-4 @min-[400px]/side-tool:hidden"
+          className={cn(
+            "ml-auto shrink-0 text-2xs leading-4 @min-[400px]/side-tool:hidden",
+            badge !== null && "hidden",
+          )}
         />
-        {row.blocksThread ? (
+        {badge === null ? null : (
+          <QuestionStatusMark
+            status={badge}
+            className="ml-auto shrink-0 @min-[400px]/side-tool:hidden"
+          />
+        )}
+        {blocksThread ? (
           <BlocksThread
             className={cn(turns === null && "ml-auto", "@min-[400px]/side-tool:hidden")}
           />
@@ -1548,10 +1598,8 @@ function AnswerFooter({
   const [adding, setAdding] = useState(false);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const saveDraft = useSaveQuestionDraft(threadRef);
-  const inComposer = useQuestionsInComposer(threadRef);
-  const toAdd = (workspace?.questions ?? []).filter(
-    (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
-  ).length;
+  const drafts = useDraftsToAdd(threadRef, openQuestions(workspace));
+  const toAdd = drafts.length;
   const addDrafted = async () => {
     setAdding(true);
     const added = await addDraftedAnswersToComposer({
@@ -1560,16 +1608,17 @@ function AnswerFooter({
       writer: questionDraftWriter(scopedThreadKey(threadRef)),
       saveDraft,
       elsewhereTitle,
+      only: new Set(drafts.map(({ id }) => id)),
     });
     setAdding(false);
     if (added && elsewhereTitle !== null) goTo(threadRef);
   };
   return (
     <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">
-      {/* One line that gives way to Answer N, so the button never moves. */}
+      {/* One line that gives way to the button, so the button never moves. */}
       <p className="hidden min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @min-[400px]/side-tool:flex">
         <Kbd>J</Kbd>
-        <Kbd>K</Kbd> move · <Kbd>1</Kbd>–<Kbd>9</Kbd> choose · <Kbd>N</Kbd> defer
+        <Kbd>K</Kbd> move · <Kbd>1</Kbd>–<Kbd>9</Kbd> choose · <Kbd>N</Kbd> snooze
       </p>
       <Tooltip>
         <TooltipTrigger render={<span className="ms-auto inline-flex" />}>
@@ -1579,13 +1628,13 @@ function AnswerFooter({
             disabled={!canAct || toAdd === 0 || adding}
             onClick={() => void addDrafted()}
           >
-            Answer {toAdd}
+            {addToMessageLabel(toAdd)}
           </Button>
         </TooltipTrigger>
         <TooltipPopup side="top" className="max-w-72">
           {toAdd === 0
             ? `Choose an option or add a note to a question in ${threadTitle} first.`
-            : `Queue every draft in ${threadTitle} to go with your next message there. A pick answers its question; a note alone keeps it open to discuss.`}
+            : `Put every draft in ${threadTitle} in your next message there. Nothing is sent until you send it. A pick answers its question; a note alone keeps it open to discuss.`}
         </TooltipPopup>
       </Tooltip>
     </footer>

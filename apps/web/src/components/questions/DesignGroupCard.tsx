@@ -2,7 +2,6 @@ import { Tabs } from "@base-ui/react/tabs";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   questionCorrectionChains,
-  threadQuestionHasDraft,
   threadQuestionReplaced,
 } from "@weave/client-runtime/state/thread-questions";
 import {
@@ -38,7 +37,8 @@ import {
   designStep,
   designToggledPick,
 } from "@weave/client-runtime/design-groups";
-import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
+import { addToMessageLabel, useDraftsToAdd } from "./draftsToAdd";
+import { addDraftedAnswersToComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { CardAge, HelpButton, ThreadCard, ThreadCardHeading } from "./ThreadCardShell";
 import { ThreadQuestionCard, type QuestionOptionsSlot } from "./ThreadQuestionCard";
@@ -80,7 +80,7 @@ export function DesignGroupCard({
   /** Called once answers are in the composer; `announced` when the card already said where. */
   readonly onQueued?: (announced?: boolean) => void;
   readonly openCorrectionSourceInThread?: (reveal: () => void) => void;
-  /** The composer's thread when it is not on screen, so Answer all says where the answers went. */
+  /** The composer's thread when it is not on screen, so adding all says where the answers went. */
   readonly elsewhereTitle?: string | null;
 }) {
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
@@ -90,7 +90,7 @@ export function DesignGroupCard({
   const [overview, setOverview] = useState(false);
   const [adding, setAdding] = useState(false);
   const saveDraft = useSaveQuestionDraft(threadRef);
-  const inComposer = useQuestionsInComposer(threadRef);
+  const toAdd = useDraftsToAdd(threadRef, questions).length;
   if (focusRequest && handled !== focusRequest) {
     const index = questions.findIndex((question) => question.id === focusRequest.questionId);
     if (index !== -1) {
@@ -106,9 +106,6 @@ export function DesignGroupCard({
       ? undefined
       : questionCorrectionChains(workspace.questions).get(current.id);
   const waiting = questions.some((question) => threadQuestionAnswerable(question));
-  const toAdd = questions.filter(
-    (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
-  ).length;
 
   const answerAll = async () => {
     setAdding(true);
@@ -176,15 +173,15 @@ export function DesignGroupCard({
             <HelpButton
               help={
                 toAdd > 0
-                  ? "Put your picks and notes for every choice in the composer. They go with your next message."
+                  ? "Put your picks and notes for every choice in your message. They go with your next message."
                   : "Pick an option or write a note on a choice first."
               }
               variant={toAdd > 0 && !adding ? "default" : "contrast-outline"}
               disabled={adding || toAdd === 0}
-              aria-label={`Answer ${group.id}`}
+              aria-label={`${addToMessageLabel(toAdd)}: ${group.id}`}
               onClick={() => void answerAll()}
             >
-              Answer all
+              {addToMessageLabel(toAdd)}
             </HelpButton>
           ) : null}
         </>

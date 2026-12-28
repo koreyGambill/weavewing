@@ -10,7 +10,7 @@ export type TaskCardStatus =
 
 export const TASK_STATUS_LABELS: Record<TaskCardStatus, string> = {
   open: "Open",
-  "in-composer": "In composer",
+  "in-composer": "In message",
   discussing: "Discussing",
   "done-by-you": "Done by you",
   recorded: "Recorded by the agent",

@@ -534,8 +534,8 @@ is destructive, or when migration history, classification or runtime provenance 
 Additive migrations preserve data and schema the previous build needs. Drops, renames, incompatible
 types and rewrites of existing data require a destructive classification. Older unreviewed migrations
 are classified conservatively. Changed historical migrations, startup helpers or the migration engine
-also require a copy. Other updates copy it only when the newest copy is over 24 hours old or missing;
-see [Database backups](./weavewing-local-install.md#database-backups). Older builds tolerate unknown newer migration IDs
+also require a copy, and so does any edit of the registry other than listing the added migration files.
+Other updates make no copy. See [Database backups](./weavewing-local-install.md#database-backups). Older builds tolerate unknown newer migration IDs
 and warn about them. Rollback then reuses the migrated database.
 Small state files, including settings, keybindings, secrets, environment identity and thread workspaces,
 are always backed up. Windows state still gets a complete backup on full updates. Activation does no
@@ -589,7 +589,7 @@ read-only connection, then copy settings, secrets and thread workspaces. WAL wri
 during the snapshot. Each snapshot helper has a four-minute deadline and removes partial output on
 failure. It excludes `server-owner.sqlite`, the live ownership lock. Activation keeps the WSL snapshot
 on the Linux disk under `~/.local/share/weavewing-update-backups/<commit>-<attempt>` (writing it through
-`/mnt/c` is too slow) and keeps the newest two database copies there. The rollback directory keeps
+`/mnt/c` is too slow). Only a verified update removes copies of its database there. The rollback directory keeps
 only the latest Windows snapshot.
 Keep logs and receipts separate from private state.
 It carries over the install's launchers, closes the main window gracefully, waits for the WSL server

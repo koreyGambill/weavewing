@@ -1339,13 +1339,13 @@ it("offers picked answers until a message takes them, and marks those one left w
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
   const row = page.getByRole("group", { name: "This thread's items" });
-  const add = row.getByRole("button", { name: /^Add \d answers? to message$/ });
+  const add = row.getByRole("button", { name: /^Add \d to message$/ });
 
-  await row.getByRole("button", { name: "Add 2 answers to message" }).click();
+  await row.getByRole("button", { name: "Add 2 to message" }).click();
   await expect.element(add).not.toBeInTheDocument();
   // Taken out before it was sent, the answer waits again.
   act(() => removeQuestionAnswerFromComposer(threadRef, "Q2"));
-  await expect.element(add).toHaveAccessibleName("Add 1 answer to message");
+  await expect.element(add).toHaveAccessibleName("Add 1 to message");
   await expect.element(add).not.toHaveAccessibleDescription();
 
   await page.getByRole("button", { name: "Submit message" }).click();
@@ -1353,12 +1353,10 @@ it("offers picked answers until a message takes them, and marks those one left w
   await expect
     .element(add)
     .toHaveAccessibleDescription("Your last message went out without an answer you picked");
-  await expect.element(add).toHaveAccessibleName("Add 1 answer to message");
+  await expect.element(add).toHaveAccessibleName("Add 1 to message");
   await questions().click();
   await expect
-    .element(
-      area("Questions in this thread").getByRole("button", { name: "Add 1 answer to message" }),
-    )
+    .element(area("Questions in this thread").getByRole("button", { name: "Add 1 to message" }))
     .toBeVisible();
 });
 
