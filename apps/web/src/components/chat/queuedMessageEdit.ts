@@ -7,7 +7,6 @@ import type {
   OrchestrationMessageContext,
   PageAnswerContextRecord,
   GoalContextRecord,
-  RunId,
   ScopedThreadRef,
   ThreadContextRecord,
   WaitingItemContextRecord,
@@ -241,12 +240,13 @@ const chipsAsWords = (prompt: string, contextIds: ReadonlySet<string>) =>
   );
 
 /**
- * Ends an edit whose message left the queue. A changed edit moves into the thread's draft when that
- * is empty; "stash" leaves it where it is for `stashQueuedEdit`, so the other draft stays as it is.
+ * Ends an unsaved edit. A changed one moves into the thread's draft when that is empty; "stash"
+ * leaves it where it is for `stashQueuedEdit`, so the other draft stays as it is.
  */
 export function recoverQueuedMessageEdit(input: {
   readonly editTarget: ComposerThreadTarget;
-  readonly threadTarget: ComposerThreadTarget;
+  /** Null while another edit covers the thread's draft, which then takes nothing. */
+  readonly threadTarget: ComposerThreadTarget | null;
   readonly originalText: string;
   readonly removedExistingAttachment?: boolean;
   readonly message: LeftQueuedMessage;
@@ -281,10 +281,12 @@ export function recoverQueuedMessageEdit(input: {
           added.replyTo !== null)),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      !empty && !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
+      !empty &&
+      input.threadTarget !== null &&
+      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
   if (recovery === "discarded" && !empty) return "stash";
-  if (recovery === "kept") {
+  if (recovery === "kept" && input.threadTarget !== null) {
     store.moveComposerContent(input.editTarget, input.threadTarget);
     store.clearComposerContent(input.editTarget);
   } else {
@@ -296,21 +298,28 @@ export function recoverQueuedMessageEdit(input: {
 /**
  * Moves an interrupted edit into the prompt stash, once its files are on the server. "unsaved" means
  * that browser storage refused it: the edit stays stored, and the next page load tries again.
+ * "superseded" means that nothing was left to move by then: it is open again, or gone.
  */
 export async function stashQueuedEdit(input: {
   readonly editTarget: ComposerThreadTarget;
   readonly thread: ScopedThreadRef;
-  readonly runId: RunId;
-}): Promise<"stashed" | "stashed-until-reload" | "unsaved"> {
+  /** One id for all windows that set the same edit aside, which then make one entry. */
+  readonly entryId: string;
+  /** The user opened this edit again while its files were uploading, so it stays an edit. */
+  readonly isOpenAgain?: () => boolean;
+}): Promise<"stashed" | "stashed-until-reload" | "unsaved" | "superseded"> {
   const { editTarget, thread } = input;
   const store = useComposerDraftStore.getState();
   const uploading = store.getComposerDraft(editTarget)?.files.filter((file) => {
     const status = readAttachmentUpload(file.id)?.status;
     return status !== undefined && status !== "ready" && status !== "failed";
   });
-  if (uploading?.length) await awaitAttachmentUploads(uploading.map(({ id }) => id));
+  if (uploading?.length) {
+    await awaitAttachmentUploads(uploading.map(({ id }) => id));
+    if (input.isOpenAgain?.()) return "superseded";
+  }
   const draft = store.getComposerDraft(editTarget);
-  if (draft === null) return "stashed";
+  if (draft === null) return "superseded";
   // A question chip's pictures stay with its question and come back with the chip.
   const noteImageIds = composerQuestionNoteImageIds(editTarget);
   const images = draft.images.filter((image) => !noteImageIds.has(image.id));
@@ -329,7 +338,7 @@ export async function stashQueuedEdit(input: {
   const stashedFileIds = new Set(files.map(({ id }) => id));
   const lostFiles = draft.files.filter(({ id }) => !stashedFileIds.has(id));
   const { written, durable } = stashPrompt({
-    id: `queued-edit:${input.runId}`,
+    id: input.entryId,
     // The stash holds neither of these, and their chips could not be sent without them.
     prompt: chipsAsWords(
       draft.prompt,

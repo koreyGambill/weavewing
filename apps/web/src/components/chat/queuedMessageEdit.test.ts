@@ -2,7 +2,6 @@ import {
   ComposerContextId,
   EnvironmentId,
   MessageId,
-  RunId,
   ThreadId,
   TurnItemId,
   type ArtifactAnswerContextRecord,
@@ -190,7 +189,7 @@ describe("queued message file edits", () => {
   describe("beside a separate draft", () => {
     const entries = () => usePromptStashStore.getState().entries;
     const setAside = () =>
-      stashQueuedEdit({ editTarget, thread: threadTarget, runId: RunId.make("run:edit") });
+      stashQueuedEdit({ editTarget, thread: threadTarget, entryId: "queued-edit:run" });
 
     beforeEach(() => {
       writePromptStashStorageForTest("");
