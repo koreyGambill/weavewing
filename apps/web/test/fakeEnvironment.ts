@@ -232,6 +232,9 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
+      | "lastVisitedAt"
+      | "settledAt"
+      | "unreadReplyLine"
       | "pullRequests"
       | "automationTaskId"
       | "branch"
