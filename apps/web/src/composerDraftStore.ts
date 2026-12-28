@@ -288,6 +288,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     ])) {
       const draft = local.draftsByThreadKey[key];
       if (Equal.equals(draft, baseline.draftsByThreadKey[key])) continue;
+      composerDraftsBesideOwn.delete(key);
       if (persistedDraftHasContent(draft)) composerDraftsTypedHere.add(key);
       else composerDraftsTypedHere.delete(key);
     }
@@ -5421,12 +5422,20 @@ function draftAttachmentsAreSaved(draft: ComposerThreadDraftState): boolean {
   );
 }
 
-/** Whether `other` held everything `own` does, so whoever sent or cleared it dealt with both. */
-const draftCovers = (other: PersistedDrafts[string], own: PersistedDrafts[string]) =>
-  other.prompt.includes(own.prompt.trim()) &&
-  [...own.attachments, ...(own.files ?? [])].every(({ id }) =>
-    [...other.attachments, ...(other.files ?? [])].some((held) => held.id === id),
+/** Whether `other` is `own` with more added after it, so whoever sent or cleared it saw both. */
+function draftCovers(other: PersistedDrafts[string], own: PersistedDrafts[string]): boolean {
+  const text = own.prompt.trim();
+  const whole = other.prompt.trimStart();
+  const added = whole.slice(text.length);
+  const endsInsideWord = /[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(added);
+  return (
+    whole.startsWith(text) &&
+    !endsInsideWord &&
+    [...own.attachments, ...(own.files ?? [])].every(({ id }) =>
+      [...other.attachments, ...(other.files ?? [])].some((held) => held.id === id),
+    )
   );
+}
 
 /**
  * Takes over drafts another window saved, so text sent there cannot be sent again from here. Text

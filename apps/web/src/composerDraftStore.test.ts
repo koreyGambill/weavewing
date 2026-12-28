@@ -1290,6 +1290,46 @@ describe("composerDraftStore in several windows", () => {
     },
   );
 
+  it.each([
+    ["ok", "look at this", "ok"],
+    ["ok", "okay then", "ok"],
+    ["ok", "ok, and this too", undefined],
+  ])("with %j here, sending %j in the other window leaves %j", async (mine, sent, left) => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+      first!.setPrompt(threadRef, mine);
+      await settle();
+      second!.setPrompt(threadRef, sent);
+      await settle();
+      second!.clearComposerContent(threadRef);
+      await settle();
+      await settle();
+      expect(prompts()[0]).toBe(left);
+      expect(storedPrompt()).toBe(left);
+    });
+  });
+
+  it("removes a later version the other window took over and sent", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+      first!.setPrompt(threadRef, "first thought");
+      second!.setPrompt(threadRef, "other thought");
+      await settle();
+      first!.setPrompt(threadRef, "final thought");
+      await settle();
+      second!.clearComposerContent(threadRef);
+      await settle();
+      first!.setPrompt(other, "elsewhere");
+      await settle();
+      expect(prompts()).toEqual(["final thought", "final thought"]);
+      second!.clearComposerContent(threadRef);
+      await settle();
+      await settle();
+      expect(prompts()).toEqual([undefined, undefined]);
+      expect(storedPrompt()).toBeUndefined();
+    });
+  });
+
   it("keeps an open edit of a queued message when the other window saves it", async () => {
     await withWindows(2, async ({ modules, settle }) => {
       const [first, second] = modules as [DraftModule, DraftModule];
