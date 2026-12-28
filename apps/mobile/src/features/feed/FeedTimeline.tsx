@@ -648,12 +648,16 @@ function PostMenu({
   readonly action: (value: PostAction) => void;
   readonly onSnooze: () => void;
 }) {
-  const set = (label: string, value: PostAction) => ({ label, run: () => action(value) });
+  const set = (label: string, value: PostAction) => ({
+    id: value.type as string,
+    label,
+    run: () => action(value),
+  });
   const snoozed = post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now;
   // An agent's request past the muting can only be acknowledged.
   const changes = canManage && post.alert?.requiresAcknowledgment !== true;
   const actions = [
-    { label: "Copy", run: () => copyTextWithHaptic(`${post.title}\n${post.body}`) },
+    { id: "copy", label: "Copy", run: () => copyTextWithHaptic(`${post.title}\n${post.body}`) },
     ...(changes
       ? [
           ...(post.acknowledgedAt
@@ -669,10 +673,11 @@ function PostMenu({
                   : set("Dismiss", { type: "dismiss" }),
                 snoozed
                   ? set("Unsnooze", { type: "unsnooze" })
-                  : { label: "Snooze", run: onSnooze },
+                  : { id: "snooze", label: "Snooze", run: onSnooze },
               ]
             : []),
           {
+            id: "delete",
             label: "Delete post",
             run: () =>
               Alert.alert("Delete post?", `“${post.title}” will be deleted permanently.`, [
@@ -685,8 +690,9 @@ function PostMenu({
   ];
   return (
     <Menu
-      actions={actions.map(({ label }, index) => ({ id: String(index), title: label }))}
-      onPressAction={({ nativeEvent }) => actions[Number(nativeEvent.event)]?.run()}
+      actions={actions.map(({ id, label }) => ({ id, title: label }))}
+      // The post can change while its menu is open; an action it no longer offers does nothing.
+      onPressAction={({ nativeEvent }) => actions.find(({ id }) => id === nativeEvent.event)?.run()}
       accessible
       accessibilityRole="button"
       accessibilityLabel={`Actions for ${post.title}`}

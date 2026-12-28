@@ -22,6 +22,10 @@ import { updateFeed } from "./updateFeed";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
+/** Each menu's current handler, by its label: an open native menu answers through it. */
+const menus = vi.hoisted(
+  () => new Map<string | undefined, (event: { nativeEvent: { event: string } }) => void>(),
+);
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -122,7 +126,21 @@ vi.mock("react-native", () => ({
     </button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
-  TextInput: () => <input />,
+  TextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+  }: {
+    accessibilityLabel?: string;
+    value?: string;
+    onChangeText?: (text: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value ?? ""}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+    />
+  ),
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
@@ -215,20 +233,29 @@ vi.mock("../../components/ui/Menu", () => ({
     children,
     actions,
     onPressAction,
+    accessibilityLabel,
   }: {
     children?: ReactNode;
+    accessibilityLabel?: string;
     actions: { id: string; title: string }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
-  }) => (
-    <div>
-      {children}
-      {actions.map(({ id, title }) => (
-        <button key={id} onClick={() => onPressAction({ nativeEvent: { event: id } })}>
-          {title}
-        </button>
-      ))}
-    </div>
-  ),
+  }) => {
+    menus.set(accessibilityLabel, onPressAction);
+    return (
+      <div>
+        {children}
+        {actions.map(({ id, title }) => (
+          <button
+            key={id}
+            data-action={id}
+            onClick={() => onPressAction({ nativeEvent: { event: id } })}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("../../lib/clock", async (importOriginal) => ({
@@ -943,4 +970,111 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
   expect(container.textContent).not.toContain("Messages wait.");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("runs what an open menu showed, or nothing when the post no longer offers it", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const show = (acknowledgedAt: string | null, postsRevision: number) => {
+    server.set(undefined, { posts: [{ ...post, acknowledgedAt }], nextCursor: null });
+    return act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={{ ...channel, postsRevision, readThroughPostId: post.id }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const shown = (label: string) =>
+    [...container.querySelectorAll<HTMLElement>("[data-action]")].find(
+      (item) => item.textContent === label,
+    )!.dataset.action!;
+  const tap = (event: string) =>
+    act(async () => menus.get(`Actions for ${post.title}`)!({ nativeEvent: { event } }));
+
+  await show("2026-12-01T01:00:00Z", 1);
+  const [unflag, unacknowledge] = [shown("Undo flag"), shown("Undo acknowledge")];
+  // Another device takes the acknowledgment back while the menu is open.
+  await show(null, 2);
+  vi.mocked(Alert.alert).mockClear();
+  await tap(unflag);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(vi.mocked(updateFeed).mock.calls).toEqual([
+    [environmentId, expect.objectContaining({ action: { type: "unflag" } })],
+  ]);
+  await tap(unacknowledge);
+  expect(updateFeed).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps asking for the computer while one comes and goes, and creates the channel on the chosen one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (...hosts: string[]) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={hosts.map(host)}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const button = (name: string) =>
+    [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === name || item.ariaLabel === name,
+    );
+  const press = (name: string) => act(async () => button(name)!.click());
+  const asks = () => container.textContent.includes("On which computer");
+  const name = () => container.querySelector<HTMLInputElement>('[aria-label="Channel name"]');
+
+  await show("Office", "Garden");
+  await press("New channel");
+  await show("Garden");
+  expect(asks()).toBe(true);
+  expect(button("Office")).toBeUndefined();
+  await press("Header back");
+  await show("Office", "Garden");
+  expect(asks()).toBe(false);
+
+  await press("New channel");
+  await press("Garden");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      name(),
+      "Sensors",
+    );
+    name()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The chosen computer goes and comes back: the form and what was typed stay.
+  await show("Office");
+  await show("Office", "Garden");
+  expect(name()?.value).toBe("Sensors");
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  await press("Create channel");
+  expect(updateFeed).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("Garden"), {
+    type: "channel.create",
+    name: "Sensors",
+  });
+  expect(asks()).toBe(false);
+  await act(async () => root.unmount());
 });

@@ -56,10 +56,14 @@ export function FeedSheet(props: {
   const channel = entries.find(
     (item) => item.environment === environment && item.channel.id === selection?.channelId,
   )?.channel;
-  const showSettings =
+  // The form of a new channel stays while its computer is away, with what was typed in it.
+  const createsChannel =
     settings &&
-    environment?.canManage &&
-    (channel !== undefined || selection?.channelId === undefined);
+    selection !== null &&
+    selection.channelId === undefined &&
+    environment?.canManage !== false;
+  const showSettings =
+    createsChannel || (settings && channel !== undefined && environment?.canManage === true);
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
@@ -75,10 +79,9 @@ export function FeedSheet(props: {
     setSelection({ environmentId: host.environmentId });
     setSettings(true);
   };
-  const choosesHost = choosingHost && creatable.length > 1;
-  const nested = channel !== undefined || showSettings || choosesHost;
+  const nested = channel !== undefined || showSettings || choosingHost;
   const headerAction = (() => {
-    if (showSettings || choosesHost) return undefined;
+    if (showSettings || choosingHost) return undefined;
     if (channel !== undefined)
       return environment?.canManage
         ? {
@@ -101,7 +104,7 @@ export function FeedSheet(props: {
           ? channel
             ? "Channel settings"
             : "New channel"
-          : choosesHost
+          : choosingHost
             ? "New channel"
             : (channel?.name ?? "Feed")
       }
@@ -115,9 +118,9 @@ export function FeedSheet(props: {
           }
         : {})}
     >
-      {showSettings && environment ? (
+      {showSettings && selection ? (
         <FeedSettings
-          environmentId={environment.environmentId}
+          environmentId={selection.environmentId}
           channel={channel}
           onDone={back}
           onDelete={() => {
@@ -133,10 +136,12 @@ export function FeedSheet(props: {
           canManage={environment.canManage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
-      ) : choosesHost ? (
+      ) : choosingHost ? (
         <FitSheet header={null} contentContainerClassName="gap-3 px-4 pt-2">
           <Text className="px-1 text-sm text-foreground-secondary">
-            On which computer should it be?
+            {creatable.length > 0
+              ? "On which computer should it be?"
+              : "No computer is connected right now."}
           </Text>
           <FeedRows>
             {creatable.map((host, index) => (
