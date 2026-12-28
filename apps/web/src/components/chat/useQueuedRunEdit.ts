@@ -527,13 +527,14 @@ export function useQueuedRunEdit(input: {
     focusComposerSoon();
   });
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
-    // The open edit needs the answer to its save before it can be set aside.
+    // The open edit needs its picture, and the answer to its save, before it can be set aside.
     const isOpenEditBusy = () => {
       const open = queuedRunEdits.get(editKey);
       return (
         open !== null &&
         open.runId !== request.runId &&
-        editKey in appAtomRegistry.get(queuedRunEdits.savingAtom)
+        (editKey in appAtomRegistry.get(queuedRunEdits.savingAtom) ||
+          isPreparingPicture(queuedRunEditDraftId(routeThreadRef, open.runId)))
       );
     };
     whenDone(isOpenEditBusy, () => openFromPencil(editKey, request));

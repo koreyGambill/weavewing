@@ -22,6 +22,7 @@ import {
   queuedRunEditDraftId,
   useComposerDraftStore,
   useComposerThreadDraft,
+  type DraftId,
 } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
@@ -35,6 +36,10 @@ import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { usePromptStashStore, writePromptStashStorageForTest } from "../../promptStashStore";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 
@@ -673,6 +678,65 @@ describe("useQueuedRunEdit", () => {
       expect(toast).not.toHaveBeenCalled();
     });
   });
+
+  it.each(["its message starts", "another message is opened"])(
+    "takes a picture along that is still being made smaller when %s",
+    async (interruption) => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      const other = { id: RunId.make("run-2"), status: "queued" };
+      const runs = mocks.threadRuns(runsKey(THREAD_A));
+      appAtomRegistry.set(runs, [{ id: RUN, status: "queued" }, other]);
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+      await beginChangedEdit(hook);
+      const target = requireHook(hook).draftTarget as DraftId;
+      const canvas = new OffscreenCanvas(8, 8);
+      canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
+      const picture = new File([await canvas.convertToBlob()], "shot.png", { type: "image/png" });
+      addPreparingComposerImages(target, [
+        { id: "shot", name: picture.name, file: picture, hidden: false },
+      ]);
+
+      await act(() => {
+        if (interruption === "its message starts")
+          appAtomRegistry.set(runs, [{ id: RUN, status: "running" }, other]);
+        else
+          requireHook(hook).beginEdit({
+            runId: other.id,
+            messageId: MessageId.make("message-2"),
+            text: "second",
+            attachments: [],
+          });
+      });
+      expect(requireHook(hook).editingRunId).toBe(RUN);
+      expect(usePromptStashStore.getState().entries).toEqual([]);
+
+      await act(() => {
+        removePreparingComposerImages(target, new Set(["shot"]));
+        useComposerDraftStore.getState().addImages(target, [
+          {
+            type: "image",
+            id: "shot",
+            name: picture.name,
+            mimeType: picture.type,
+            sizeBytes: picture.size,
+            previewUrl: "",
+            file: picture,
+          },
+        ]);
+      });
+      await expect
+        .poll(() =>
+          usePromptStashStore
+            .getState()
+            .entries.map(({ attachments }) => attachments.map(({ name }) => name)),
+        )
+        .toEqual([["shot.png"]]);
+      expect(promptOf(THREAD_A)).toBe("Separate draft");
+    },
+  );
 
   // Joining another turn and being removed both end the message's own run as cancelled.
   it.each([
