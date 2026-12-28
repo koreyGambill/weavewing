@@ -663,6 +663,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
   const observedEvents = yield* Queue.unbounded<EventId>();
   const closedIdle = yield* Queue.unbounded<{ readonly threadId: string }>();
+  const keptTerminals = yield* Queue.unbounded<boolean | undefined>();
   const scriptRuns =
     yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
 
@@ -768,7 +769,10 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     }),
     Layer.mock(TerminalManager.TerminalManager)({
       closeOnSettle: (input) =>
-        Queue.offer(closedIdle, input).pipe(Effect.andThen(options.onCloseIdle?.() ?? Effect.void)),
+        Queue.offer(keptTerminals, input.keepTerminals).pipe(
+          Effect.andThen(Queue.offer(closedIdle, { threadId: input.threadId })),
+          Effect.andThen(options.onCloseIdle?.() ?? Effect.void),
+        ),
     }),
     Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
       runForThread: (input) =>
@@ -821,6 +825,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     summaryRecovery,
     invalidatedCwds,
     closedIdle,
+    keptTerminals,
     scriptRuns,
     observedEvents,
     publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
@@ -2157,6 +2162,29 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         yield* fixture.publishEvent(settledEvent(settled));
         yield* fixture.publishEvent(settledEvent(marker));
         assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: marker.id });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each([
+    { settleKeepsTerminals: true, label: "keeps terminals by default" },
+    { settleKeepsTerminals: false, label: "closes idle terminals when the setting is off" },
+  ])("$label", ({ settleKeepsTerminals }) =>
+    Effect.gen(function* () {
+      const settled = appThread("settled-thread", "settled");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [settled],
+        ...(settleKeepsTerminals
+          ? {}
+          : { settings: { ...DEFAULT_SERVER_SETTINGS, settleKeepsTerminals: false } }),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(settled));
+        assert.strictEqual(yield* Queue.take(fixture.keptTerminals), settleKeepsTerminals);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

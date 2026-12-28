@@ -1450,6 +1450,42 @@ it.layer(
       }),
   );
 
+  it.effect("stops running commands and keeps every terminal when settling keeps terminals", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, getEvents } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 9001, ppid: 1, name: "zsh" },
+          { pid: 200, ppid: 9001, name: "node" },
+          { pid: 9002, ppid: 1, name: "zsh" },
+          { pid: 9003, ppid: 1, name: "zsh" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      yield* manager.open(openInput({ terminalId: "idle" }));
+      yield* manager.open(openInput({ terminalId: "dev-server" }));
+      yield* manager.open(openInput({ terminalId: "managed", stopOnSettle: true }));
+      yield* manager.open(openInput({ threadId: "thread-2" }));
+
+      yield* manager.closeOnSettle({ threadId: "thread-1", keepTerminals: true });
+
+      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+        false,
+        true,
+        true,
+        false,
+      ]);
+      const sessions = yield* manager.list("thread-1");
+      expect(
+        Object.fromEntries(sessions.map((session) => [session.terminalId, session.status])),
+      ).toEqual({ idle: "running", "dev-server": "exited", managed: "exited" });
+      const events = yield* getEvents;
+      expect(events.filter((event) => event.type === "closed")).toEqual([]);
+      expect(
+        events.filter((event) => event.type === "exited").map((event) => event.terminalId),
+      ).toEqual(["managed", "dev-server"]);
+    }),
+  );
+
   it.effect("keeps a terminal whose shell was replaced by exec open on settlement", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {

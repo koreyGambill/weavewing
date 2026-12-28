@@ -64,8 +64,10 @@ where the row is. To choose the main arc, right-click the thread or choose **Als
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
-An arc is always one line: its name in color, with no symbol before it, so a symbol there always means
-a thread. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
+An arc is always one line: its name in color, with only an arrow before it, so a symbol there always
+means a thread. Choose the name to open the arc beside your thread, and the arrow to fold or unfold its
+threads. With the keyboard, Enter on the name opens the arc, and the left and right arrow keys fold and
+unfold it. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
 has none. Before the ring, a mark shows when something in the arc needs you or is blocked, with a
 number when it is more than one question or goal. A closed arc also shows its threads' symbols where its name
 leaves room. Point at the arc to read its progress, what is asked and why something is blocked.
@@ -607,6 +609,11 @@ any that stop their thread ahead of the rest. A failed check is named under **No
 the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
 
+**Start work** opens a new message in the arc's project with the goal attached. Change the request as you
+like and press Send. Nothing starts before that, and the new thread then joins the goal. If you leave the
+message unsent, **Start work** brings you back to it. While an agent works on the goal, the button reads
+**Start another thread**. A finished or dropped goal has no such button until you **Reopen** it.
+
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,
 installs, and what you answered or decided. Weavewing works the phases out from the turns of the goal's
 threads, so nobody sets a current phase, and several can run at once. A review and a test at the same
@@ -1081,9 +1088,13 @@ and prevents automatic settlement until new activity resumes the usual rules.
 On web and desktop, settling or snoozing the open thread opens the one below it in the list, or else
 the one above. With no other thread to go to, it stays open.
 Manually settling an idle thread dismisses unanswered async questions without
-sending an answer or restarting the agent. Settling also closes the thread's
-terminals that wait at an idle prompt, and keeps their output. A terminal that
-runs a command, such as a dev server, stays open unless its action has **Stop this action
+sending an answer or restarting the agent. Settling, by hand or automatically, also stops
+what the thread's terminals are running, such as a dev server, and keeps each terminal with
+its output so you can read it or restart it. A terminal waiting at a prompt is left alone.
+
+Turn off **Keep terminals when a thread settles** in **Settings → Threads** for the older
+behavior: terminals that wait at an idle prompt close, and their output is kept. A terminal
+that runs a command then stays open unless its action has **Stop this action
 when the thread settles** enabled in Settings > Projects > Actions. You can also set
 `"stopOnSettle": true` on a `weave.json` action and import it there. Start the command through
 that action so Weave can stop its terminal and child processes. Commands started through an

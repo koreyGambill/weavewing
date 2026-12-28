@@ -3,6 +3,7 @@ import { CommandId, GroupId, type ScopedProjectRef, type ThreadId } from "@weave
 import { useRef, useState } from "react";
 import { randomUUID } from "~/lib/utils";
 
+import { useSidebarList } from "../../hooks/useSidebarList";
 import { groupEnvironment } from "../../state/groups";
 import { useGroupMutation } from "./useGroupMutation";
 import { Button } from "../ui/button";
@@ -24,6 +25,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
   const noun = kind === "group" ? "folder" : "arc";
   const canCreate = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
   const dispatch = useGroupMutation(`Could not create ${noun}`);
+  const { list, choose } = useSidebarList();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -77,7 +79,10 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                 },
               });
               setSaving(false);
-              if (result._tag === "Success") props.onClose();
+              if (result._tag !== "Success") return;
+              // A new folder made while folders are hidden would otherwise never appear.
+              if (kind === "group" && !list.folders) choose({ folders: true });
+              props.onClose();
             }}
           >
             <Input

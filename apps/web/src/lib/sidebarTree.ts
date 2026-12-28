@@ -34,6 +34,14 @@ export function installSidebarTree(root: HTMLElement) {
       : null;
   };
 
+  // What folds a row: the row itself, or its arrow where the row opens something instead.
+  const foldOf = (row: HTMLElement) =>
+    row.hasAttribute("aria-expanded")
+      ? row
+      : root.querySelector<HTMLElement>(
+          `[data-sidebar-action-for="${CSS.escape(row.dataset.sidebarRow ?? "")}"][aria-expanded]`,
+        );
+
   const focusRow = (row: HTMLElement) => {
     // Revealing before focusing also materializes content-visibility:auto descendants.
     row.scrollIntoView({ block: "nearest" });
@@ -79,7 +87,7 @@ export function installSidebarTree(root: HTMLElement) {
     focusedIndex = visibleRows().indexOf(row);
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    const row = event.target;
+    const focused = event.target;
     if (
       !event.defaultPrevented &&
       !event.isComposing &&
@@ -87,12 +95,12 @@ export function installSidebarTree(root: HTMLElement) {
       !event.ctrlKey &&
       !event.metaKey &&
       (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
-      row instanceof HTMLElement &&
-      row.matches(ROW)
+      focused instanceof HTMLElement &&
+      focused.matches(ROW)
     ) {
       event.preventDefault();
       event.stopPropagation();
-      contextMenuRow = row;
+      contextMenuRow = focused;
       return;
     }
     if (
@@ -104,7 +112,12 @@ export function installSidebarTree(root: HTMLElement) {
       event.shiftKey
     )
       return;
-    if (!(row instanceof HTMLElement) || !row.matches(ROW)) return;
+    if (!(focused instanceof HTMLElement)) return;
+    // A row's arrow takes the arrow keys as its row does, so a click on it does not end them.
+    const row =
+      focused.matches(ROW) || !focused.hasAttribute("aria-expanded") ? focused : ownerRow(focused);
+    if (!row?.matches(ROW)) return;
+    const fold = foldOf(row);
     const rows = visibleRows();
     const index = rows.indexOf(row);
     if (index < 0) return;
@@ -123,14 +136,14 @@ export function installSidebarTree(root: HTMLElement) {
         target = rows.at(-1);
         break;
       case "ArrowRight":
-        if (row.getAttribute("aria-expanded") === "false") row.click();
+        if (fold?.getAttribute("aria-expanded") === "false") fold.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarParent === row.dataset.sidebarRow,
           );
         break;
       case "ArrowLeft":
-        if (row.getAttribute("aria-expanded") === "true") row.click();
+        if (fold?.getAttribute("aria-expanded") === "true") fold.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,

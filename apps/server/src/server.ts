@@ -102,6 +102,8 @@ import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
 import * as XwingEnvironmentPull from "./peer/XwingEnvironmentPull.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
+import * as McpServerSignInHttp from "./mcp/mcpServerSignInHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as XwingEnvironments from "./xwing/XwingEnvironments.ts";
@@ -875,6 +877,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(TailnetConnect.layer.pipe(Layer.provide(TailscaleClient.layerCli))),
     ),
     DeviceHubProxy.layer,
+    McpServerSignInHttp.layer,
     ServerBrowserStream.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer.pipe(Layer.provide(ExternalDocumentRegistry.layer)),
@@ -1226,6 +1229,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        ),
+      ),
+      Layer.provideMerge(
+        McpServerSignIn.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerServerSettings),
         ),
       ),
       Layer.provide(layerActivation),

@@ -81,10 +81,7 @@ export function useComposerAttachmentIntake(input: {
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (
-    files: ComposerFileAttachment[],
-    appendReference: boolean,
-  ) => {
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -241,11 +238,7 @@ export function useComposerAttachmentIntake(input: {
       const pendingInsertion = options?.replaceEditorSelection
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-      // Text the draft adds redraws the editor, which would lose the selection to replace.
-      const { addedIds, committedIds } = addComposerFilesToDraft(
-        acceptedFiles,
-        pendingInsertion === undefined,
-      );
+      const { addedIds, committedIds } = addComposerFilesToDraft(acceptedFiles);
       const storedIds = new Set(addedIds);
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       stagedCount = committedIds.length;
