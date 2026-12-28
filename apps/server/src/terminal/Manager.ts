@@ -299,7 +299,15 @@ export class TerminalManager extends Context.Service<
       TerminalError | TerminalSessionExistsError | TerminalMoveRefusedError
     >;
 
-    readonly closeOnSettle: (input: { readonly threadId: string }) => Effect.Effect<void>;
+    /**
+     * `keepTerminals` stops what the thread's terminals run and keeps each terminal with its
+     * history. Without it, terminals waiting at a prompt close and running commands carry on,
+     * except those opened with `stopOnSettle`.
+     */
+    readonly closeOnSettle: (input: {
+      readonly threadId: string;
+      readonly keepTerminals?: boolean;
+    }) => Effect.Effect<void>;
 
     /**
      * Closes running shells with no foreground command, keeping their history. `worktreePath`
@@ -4277,9 +4285,71 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
+  // The terminal stays listed as exited, so its output can still be read and it can be restarted.
+  const stopKeepingTerminal = Effect.fn("terminal.stopKeepingTerminal")(function* (
+    session: TerminalSessionState,
+  ) {
+    if (session.status !== "running") return;
+    yield* stopProcess(session);
+    const sequence = yield* modifyManagerState(
+      (state) => [advanceEventSequence(session).sequence, state] as const,
+    );
+    yield* persistHistory(session.threadId, session.terminalId, session.history);
+    yield* publishEvent({
+      type: "exited",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      sequence,
+      exitCode: null,
+      exitSignal: null,
+    });
+  });
+
+  const stopBusyOnSettle = (input: { readonly threadId: string }) =>
+    withThreadLock(
+      input.threadId,
+      Effect.gen(function* () {
+        const running = yield* runningSessions(input);
+        // These need no process lookup, so a failed lookup below cannot spare them.
+        yield* Effect.forEach(
+          running.filter((session) => session.stopOnSettle),
+          stopKeepingTerminal,
+          { discard: true },
+        );
+        const unmarked = running.filter((session) => !session.stopOnSettle);
+        if (unmarked.length === 0) return;
+        const { inspector: inspectorResult } = yield* acquireSubprocessInspector(
+          platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+        );
+        const inspector = yield* Effect.fromResult(inspectorResult);
+        yield* Effect.forEach(
+          unmarked,
+          (session) =>
+            inspector(session.pid, session.shell).pipe(
+              Effect.flatMap((result) =>
+                result.hasRunningSubprocess ? stopKeepingTerminal(session) : Effect.void,
+              ),
+            ),
+          { discard: true },
+        );
+      }),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("failed to stop terminal commands on settle", {
+          threadId: input.threadId,
+          error: error.message,
+        }),
+      ),
+    );
+
   const closeOnSettle = Effect.fn("terminal.closeOnSettle")(function* (input: {
     readonly threadId: string;
+    readonly keepTerminals?: boolean;
   }) {
+    if (input.keepTerminals) {
+      yield* stopBusyOnSettle({ threadId: input.threadId });
+      return;
+    }
     yield* withThreadLock(
       input.threadId,
       Effect.gen(function* () {
@@ -4291,7 +4361,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         );
       }),
     );
-    yield* closeIdle(input);
+    yield* closeIdle({ threadId: input.threadId });
   });
 
   return TerminalManager.of({

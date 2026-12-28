@@ -64,6 +64,7 @@ import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@weave/provider-core/server/mc
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpServerSignIn from "../mcp/McpServerSignIn.ts";
 import * as EventSink from "./EventSink.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -478,6 +479,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const mcpServerSignIn = yield* Effect.serviceOption(McpServerSignIn.McpServerSignIn);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -514,7 +516,7 @@ export const layerWithOptions = (
             };
           const settings = yield* serverSettings.value.getSettings;
           let projectId: ProjectId | null = null;
-          return yield* Effect.gen(function* () {
+          const access = yield* Effect.gen(function* () {
             const thread = yield* projectionStore.getThread(threadId);
             projectId = thread.projectId;
             const entries = Object.values(settings.projectSettingsOverrides);
@@ -584,6 +586,9 @@ export const layerWithOptions = (
               );
             }),
           );
+          if (Option.isNone(mcpServerSignIn)) return access;
+          // Servers the user signed in to are reached through this server, which holds the token.
+          return { ...access, tools: yield* mcpServerSignIn.value.route(access.tools) };
         },
       );
       const readLinkedEnvironments = Effect.gen(function* () {
