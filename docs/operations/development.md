@@ -616,7 +616,8 @@ Failure restores and relaunches the previous app. If the previous app cannot be 
 relaunched instead; the receipt's `installed` (`previous`, `candidate` or `none`) and the notification say
 what is installed. The receipt
 reads `recovering` during every recovery. State snapshots
-are retained for manual recovery; rollback does not overwrite live user data or undo database migrations.
+stay for manual recovery when the new version may have started; the receipt's `keptBackups` names them.
+Rollback does not overwrite live user data or undo database migrations.
 After a healthy full swap, a separate deadline of at most 20 seconds covers both existing Windows/WSL peer
 identities at their saved URLs and a read-only authenticated MCP call from each side. The probes read
 existing peer credentials locally. They never rotate credentials or re-link environments. A failed
@@ -627,7 +628,8 @@ Staging requires payload bytes plus 20 GiB free; this local reserve does not gua
 govern other activity. Preparation uses its own marked sibling `.<install-name>-prepared-<id>` slot.
 Space or copy failure preserves the previous payload. Private state, evidence, unowned slots,
 and running candidates are refused. Activation keeps one marked `.<install-name>-local-update-rollback`
-directory containing the previous app, replacing only its own older rollback.
+directory containing the previous app, replacing only its own older rollback. State copies in it that
+the new update does not replace are kept.
 Check `receipt.json` and `activation.log` in the output directory after restart. Every PowerShell mode
 records exceptions as `failed` with an error message, including setup failures. The detached driver's
 output also points to `detached.stderr` for startup diagnostics.

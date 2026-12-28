@@ -330,7 +330,30 @@ else {
     Assert ($calls.recoveries -eq $(if ($case -in @('unhealthy', 'stop-failed')) { 1 } else { 0 })) 'Runtime recovery was skipped after stopping'
     Write-Host "PASS case: runtime-selection-$case"
   }
-  foreach ($case in @('no-db-rollback', 'prestop-retry', 'installed-changed', 'stopped-throws', 'stopped-transient', 'recovering-save-fails', 'swap-close-throws', 'swap-restore-blocked', 'swapx-installmissing', 'swap-m2fail', 'swap-m2m3fail', 'close-late-exit', 'health-transient', 'desktop-exits', 'desktop-handoff', 'runtime-no-desktop', 'runtime-backup', 'runtime-recovery', 'runtime-recovery-late-exit')) {
+  $slot = Join-Path $root 'rollback-slot'
+  $day = [DateTime]::UtcNow
+  foreach ($copy in @(
+      @{ name = 'backup-windows'; source = 'C:\one\statev2.sqlite'; hours = 1 },
+      @{ name = 'backup-windows-old'; source = 'C:\one\statev2.sqlite'; hours = 25 },
+      @{ name = 'interrupted-state-1\backup-windows'; source = 'C:\two\statev2.sqlite'; hours = 25 },
+      @{ name = 'interrupted-state-2\backup-windows'; source = ''; hours = 25 }
+    )) {
+    $directory = Join-Path $slot $copy.name
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    Set-Content (Join-Path $directory 'statev2.sqlite') $copy.name
+    (Get-Item (Join-Path $directory 'statev2.sqlite')).LastWriteTimeUtc = $day.AddHours(-$copy.hours)
+    if ($copy.source) { @{ database = $copy.source } | ConvertTo-Json | Set-Content (Join-Path $directory 'backup-source.json') }
+  }
+  New-Item -ItemType Directory -Path (Join-Path $slot 'app') | Out-Null
+  $kept = @(Clear-LocalUpdateRollback $slot @{ source = 'C:\one\statev2.sqlite'; databaseBackup = @{ ran = $false } })
+  Assert ((@($kept | ForEach-Object { Get-Content (Join-Path $_.path 'statev2.sqlite') } | Sort-Object) -join ',') -eq 'backup-windows,interrupted-state-1\backup-windows,interrupted-state-2\backup-windows') 'Without a new copy the slot lost a recent copy, another home or an unknown one'
+  Assert (-not (Test-Path (Join-Path $slot 'app')) -and -not (Test-Path (Join-Path $slot 'backup-windows')) -and -not (Test-Path (Join-Path $slot 'backup-windows-old'))) 'The rollback slot was not freed or kept an expired copy'
+  $kept = @(Clear-LocalUpdateRollback $slot @{ source = 'C:\one\statev2.sqlite'; databaseBackup = @{ ran = $true } })
+  Assert ($kept.Count -eq 2 -and $kept.source -notcontains 'C:\one\statev2.sqlite') 'A new copy did not replace only the copy of its own database'
+  Remove-LocalUpdateWindowsCopies $slot 'C:\two\statev2.sqlite'
+  Assert (@(Get-LocalUpdateWindowsCopies $slot).Count -eq 1 -and -not (Get-LocalUpdateWindowsCopies $slot).source) 'Retirement did not stay within one database'
+  Write-Host 'PASS case: windows-copies-by-source'
+  foreach ($case in @('no-db-rollback', 'prestop-retry', 'installed-changed', 'stopped-throws', 'stopped-transient', 'recovering-save-fails', 'swap-close-throws', 'swap-restore-blocked', 'swapx-installmissing', 'swap-m2fail', 'swap-m2m3fail', 'swap-promotion-blocked', 'windows-unhealthy', 'windows-absent', 'windows-other-database', 'windows-other-process', 'command-mismatch', 'close-late-exit', 'health-transient', 'desktop-exits', 'desktop-handoff', 'runtime-no-desktop', 'runtime-backup', 'runtime-stop-refused', 'runtime-replaced', 'runtime-recovery', 'runtime-recovery-late-exit')) {
     $fixture = Join-Path $root ('activation-' + $case)
     $install = Join-Path $fixture 'installed'
     $resources = Join-Path $install 'resources'
@@ -350,6 +373,11 @@ else {
     Set-Content (Join-Path $candidate '.weavewing-stage-owner') $install
     Set-Content (Join-Path $rollback '.weavewing-update-owner') $install
     Set-Content (Join-Path $rollback 'app/previous') 'preserve'
+    $windowsDatabase = Join-Path $fixture 'windows-home\statev2.sqlite'
+    $earlierCopy = Join-Path $rollback 'backup-windows'
+    New-Item -ItemType Directory -Path $earlierCopy | Out-Null
+    Set-Content (Join-Path $earlierCopy 'statev2.sqlite') 'earlier'
+    @{ database = $windowsDatabase } | ConvertTo-Json | Set-Content (Join-Path $earlierCopy 'backup-source.json')
     Copy-Item (Join-Path $PSScriptRoot 'stage-windows-desktop.ps1') (Join-Path $fixture 'stage-windows-desktop.ps1')
     $client = Join-Path $resources 'client'
     $clientSource = Join-Path $fixture 'client-source'
@@ -386,8 +414,9 @@ else {
       $recentCopy = Join-Path $fixture (('a' * 40) + '/backup-wsl/statev2.sqlite')
       New-Item -ItemType Directory -Path (Split-Path $recentCopy) | Out-Null
       Set-Content $recentCopy 'recent-copy'
+      @{ database = (Get-Item (Join-Path $fixtureHome 'userdata/statev2.sqlite')).FullName } | ConvertTo-Json | Set-Content (Join-Path (Split-Path $recentCopy) 'backup-source.json')
     }
-    if ($case -in @('stopped-throws', 'stopped-transient') -or $case -like 'swap*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
+    if ($case -in @('stopped-throws', 'stopped-transient') -or $case -like 'swap*' -or $case -like 'windows-*' -or $case -like 'runtime-*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
     if ($case -eq 'stopped-transient') {
       New-Item -ItemType Directory -Path (Join-Path $fixture 'helpers') | Out-Null
       foreach ($index in 1..60) { @{ pid = $index; platform = 'linux'; role = 'fixture' } | ConvertTo-Json | Set-Content (Join-Path $fixture "helpers/linux-$index.json") }
@@ -398,10 +427,12 @@ else {
     Get-LocalUpdateInstalledManifest $install | Set-Content -LiteralPath (Join-Path $fixture 'installed-digests.json') -Encoding UTF8
     if ($case -eq 'installed-changed') { Set-Content (Join-Path $install 'Weavewing.exe') 'different-install' }
     $invokeWsl = (Get-Item Function:Invoke-LocalUpdateWsl).ScriptBlock
-    $calls = @{ operations = @(); starts = 0; sleeps = 0; closed = 0; health = 0; crashedHealth = 0; stopped = 0; notify = $null; restores = 0; launcherVariables = @() }
+    $calls = @{ operations = @(); starts = 0; sleeps = 0; closed = 0; health = 0; crashedHealth = 0; stopped = 0; notify = $null; retired = $null; windowsChecked = $false; restores = 0; launcherVariables = @() }
     $tmp = $env:TMP
     $env:TMP = $fixture
     function Get-Process {
+      # The started app's Windows server, which has no window of its own.
+      if ($calls.windowsChecked -and $case -ne 'windows-other-process') { [pscustomobject]@{ Path = (Join-Path $install 'Weavewing.exe'); Id = 555; MainWindowHandle = 0 } }
       if ($case -in @('close-late-exit', 'runtime-recovery-late-exit')) {
         $process = [pscustomobject]@{ Path = (Join-Path $install 'Weavewing.exe'); Id = 100; MainWindowHandle = 123 }
         $process | Add-Member ScriptMethod CloseMainWindow { $calls.closed++; return $true }
@@ -431,11 +462,17 @@ else {
         Assert ($RedirectStandardOutput.StartsWith($fixture) -and $RedirectStandardError -and $RedirectStandardInput) 'Desktop output was not captured locally'
         $exited = $case -in @('desktop-exits', 'desktop-handoff') -and $calls.starts -eq 1
         if ($exited -and $case -eq 'desktop-exits') { [IO.File]::WriteAllText($RedirectStandardOutput, "protocol.registerSchemesAsPrivileged should be called before app is ready $([char]0x2026)", [Text.UTF8Encoding]::new($false)) }
-      } else {
+      } elseif ($ArgumentList -contains 'verify-windows') {
+        $calls.windowsChecked = $true
+        if ($case -eq 'windows-absent') { throw 'server-runtime.json is missing' }
+        @{ healthy = ($case -ne 'windows-unhealthy'); pid = 555; source = $(if ($case -eq 'windows-other-database') { 'C:\other-home\statev2.sqlite' } else { $windowsDatabase }) } | ConvertTo-Json | Set-Content $RedirectStandardOutput
+      } elseif ($ArgumentList -contains 'backup-windows') {
         New-Item -ItemType Directory -Path (Join-Path $backupRoot 'backup-windows') | Out-Null
         Set-Content (Join-Path $backupRoot 'backup-windows/saved') 'state'
-        @{ path = (Join-Path $backupRoot 'backup-windows') } | ConvertTo-Json | Set-Content $RedirectStandardOutput
-      }
+        Set-Content (Join-Path $backupRoot 'backup-windows/statev2.sqlite') 'copy'
+        @{ database = $windowsDatabase } | ConvertTo-Json | Set-Content (Join-Path $backupRoot 'backup-windows/backup-source.json')
+        @{ path = (Join-Path $backupRoot 'backup-windows'); source = $windowsDatabase; databaseBackup = @{ ran = $true } } | ConvertTo-Json | Set-Content $RedirectStandardOutput
+      } else { throw "Unexpected process: $FilePath $ArgumentList" }
       $process = [pscustomobject]@{ Id = 999; Handle = 1; ExitCode = $(if ($exited -and $case -eq 'desktop-exits') { 1 } else { 0 }); HasExited = $exited }
       $process | Add-Member ScriptMethod WaitForExit { return $true }
       $process
@@ -444,12 +481,15 @@ else {
       param($distro, $arguments, $label, $seconds, $Invoke)
       if ($label -eq 'validate-prepared') { return @{ verified = $true } }
     $calls.operations += $label
+      if ($label -eq 'retire-backups') { $calls.retired = $arguments[-1] }
+      if ($label -eq 'stop-runtime' -and $case -eq 'runtime-stop-refused') { throw 'Refusing to stop an unverified process' }
       if ($label -eq 'health') {
         $calls.health++
+        if ($case -in @('runtime-stop-refused', 'runtime-replaced')) { return @{ healthy = ($arguments[-1] -eq $oldDigest); pid = 123; start = $(if ($case -eq 'runtime-replaced' -and $calls.operations -contains 'stop-runtime') { 'second' } else { 'first' }); environmentId = 'fixture' } }
         if ($case -eq 'prestop-retry' -and $calls.health -eq 1) { throw 'health exhausted its WSL deadline' }
         if ($case -eq 'health-transient' -and $calls.health -eq 2) { throw 'One slow wsl call' }
         if ($case -eq 'desktop-exits' -and $calls.starts -eq 1) { $calls.crashedHealth++; return @{ healthy = $false; pid = 123 } }
-        if (($case -like 'swap*' -or $case -eq 'no-db-rollback') -and $calls.starts -eq 1) { return @{ healthy = $false; pid = 123 } }
+        if ((($case -like 'swap*' -and $case -ne 'swap-promotion-blocked') -or $case -eq 'no-db-rollback') -and $calls.starts -eq 1) { return @{ healthy = $false; pid = 123 } }
         return @{ healthy = ($case -notin @('runtime-recovery', 'runtime-recovery-late-exit') -or $calls.health -eq 1 -or $calls.starts -gt 0); pid = 123; environmentId = 'fixture' }
       }
       if ($label -eq 'stopped' -and ($case -in @('stopped-throws', 'recovering-save-fails') -or ($case.StartsWith('swap-') -and $calls.starts -gt 0))) { throw (New-LocalUpdateError "WSL distribution 'fixture' is unresponsive; refusing runtime operations. No probe answered.") }
@@ -468,7 +508,7 @@ else {
       }
       if ($label -eq 'backup' -and $case -in @('health-transient', 'runtime-backup')) { return @{ backedUp = $true; path = 'fixture-wsl-backup'; databaseBackup = @{ ran = $false; reason = 'not-enough-space'; warning = 'No copy exists.' } } }
       if ($label -eq 'capture-links') { throw 'No links in fixture' }
-      if ($label -eq 'verify-command') { return @{ matches = $true; retried = $false } }
+      if ($label -eq 'verify-command') { return @{ matches = ($case -ne 'command-mismatch'); retried = $false } }
       return @{ installed = $true; backedUp = $true; stopped = $true; path = 'fixture-wsl-backup' }
     }
     if ($case -eq 'recovering-save-fails') {
@@ -495,6 +535,13 @@ else {
         Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
       }
     }
+    if ($case -eq 'swap-promotion-blocked') {
+      function Move-Item {
+        param($LiteralPath, $Destination, [switch]$Force)
+        if ($LiteralPath -eq $payload) { throw 'Candidate promotion blocked' }
+        Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+      }
+    }
     # A reader left over from a failed launch must not block the recovery relaunch.
     $stdinHolder = $(if ($case -eq 'desktop-exits') { [IO.File]::Open((Join-Path $fixture 'weavewing-desktop-installed.stdin'), 'OpenOrCreate', 'Read', 'Read') })
     try {
@@ -503,7 +550,7 @@ else {
         Assert ((Get-Content -LiteralPath $configPath -Raw) -ceq $sealedConfig) 'Pre-stop failure changed the sealed configuration; retry would refuse it'
         Assert ($calls.closed -eq 0 -and $calls.starts -eq 0) 'Pre-stop failure touched the desktop'
         Invoke-LocalDesktopUpdate $configPath 'Activate'
-      } elseif ($case -in @('no-db-rollback', 'installed-changed', 'stopped-throws', 'recovering-save-fails', 'close-late-exit') -or $case -like 'swap*' -or $case -in @('desktop-exits', 'runtime-no-desktop', 'runtime-recovery', 'runtime-recovery-late-exit')) { Must-Fail { Invoke-LocalDesktopUpdate $configPath 'Activate' } }
+      } elseif ($case -in @('no-db-rollback', 'installed-changed', 'stopped-throws', 'recovering-save-fails', 'close-late-exit') -or $case -like 'swap*' -or $case -in @('desktop-exits', 'runtime-no-desktop', 'runtime-stop-refused', 'runtime-replaced', 'runtime-recovery', 'runtime-recovery-late-exit')) { Must-Fail { Invoke-LocalDesktopUpdate $configPath 'Activate' } }
       else { Invoke-LocalDesktopUpdate $configPath 'Activate' }
     } finally {
       Set-Item Function:Invoke-LocalUpdateWsl $invokeWsl
@@ -531,7 +578,8 @@ else {
       Assert ($receipt.status -eq 'failed' -and $calls.starts -eq 1 -and $receipt.rollbackHealthy) 'Stopped probe failure with an older rollback did not relaunch desktop'
       Assert (-not (Test-Path $backupRoot)) 'Failed update left a retry-blocking Windows backup'
       Assert (Test-Path (Join-Path $rollback 'app/previous')) 'Failure removed the existing rollback app'
-      Assert (@(Get-ChildItem $rollback -Recurse -Filter 'saved').Count -eq 1) 'Failure lost the owned state backup'
+      Assert (@(Get-ChildItem $rollback -Recurse -Filter 'saved').Count -eq 0 -and $calls.retired -eq 'this-update') 'A failure before the new version started kept its backups'
+      Assert ((Get-Content (Join-Path $earlierCopy 'statev2.sqlite')) -eq 'earlier') 'Failure removed the copy of an earlier update'
       $statuses = @(Get-Content (Join-Path $fixture 'activation.log') | ForEach-Object { try { ($_ | ConvertFrom-Json).status } catch {} } | Where-Object { $_ })
       $recovering = [Array]::IndexOf($statuses, 'recovering')
       Assert ($recovering -gt [Array]::IndexOf($statuses, 'waiting-previous-runtime') -and $recovering -lt [Array]::LastIndexOf($statuses, 'failed')) 'Recovery kept showing the phase that failed'
@@ -559,6 +607,20 @@ else {
       Assert ($receipt.installed -eq 'none' -and $receipt.restoreError -match 'put back blocked' -and $receipt.recoveryError -match 'Nothing is installed' -and $calls.starts -eq 1) 'Missing install was misreported or launched'
       Assert ((Get-Content (Join-Path $payload 'Weavewing.exe')) -eq 'new-shell' -and (Get-Content (Join-Path $rollback 'app/Weavewing.exe')) -eq 'fixture-shell') 'Failed restore lost a copy'
       Assert ($calls.notify -match 'Installed app: none\.' -and $calls.notify -match 'Nothing is installed') 'Notification hid the missing install'
+    } elseif ($case -eq 'swap-promotion-blocked') {
+      Assert ($receipt.status -eq 'failed' -and $receipt.installed -eq 'previous' -and $receipt.rollbackHealthy -and $calls.starts -eq 1) 'Blocked promotion did not relaunch the previous app'
+      Assert ($calls.retired -eq 'this-update' -and -not (Test-Path (Join-Path $rollback 'backup-windows')) -and -not $receipt.keptBackups) 'A version that never started left backups behind'
+    } elseif ($case -like 'windows-*') {
+      Assert ($receipt.status -eq 'verified' -and $calls.retired) 'Windows proof changed the Linux result'
+      Assert ((Get-Content (Join-Path $rollback 'backup-windows/statev2.sqlite')) -eq 'copy') "Windows backup was removed without proof: $case"
+      Assert (@($receipt.keptBackups).Count -eq 1 -and $receipt.keptBackups[0].path -eq (Join-Path $rollback 'backup-windows')) 'Receipt did not name the kept Windows backup'
+      Assert ($calls.notify.Contains((Join-Path $rollback 'backup-windows')) -and $calls.notify -match 'Windows server was not confirmed') 'Notification did not say which backup stays and why'
+    } elseif ($case -eq 'command-mismatch') {
+      Assert ($receipt.status -eq 'incomplete' -and -not $calls.retired -and @($receipt.keptBackups | Where-Object { $_.reason -match 'did not finish completely' }).Count -eq 2) 'Incomplete update lost a backup or its explanation'
+    } elseif ($case -in @('runtime-stop-refused', 'runtime-replaced')) {
+      Assert ($receipt.status -eq 'failed' -and $receipt.rollbackHealthy) 'Runtime failure did not confirm the previous version'
+      if ($case -eq 'runtime-stop-refused') { Assert ($calls.retired -eq 'this-update' -and -not $receipt.keptBackups) 'A runtime that never stopped kept its backup' }
+      else { Assert (-not $calls.retired -and $receipt.keptBackups[0].path -eq 'fixture-wsl-backup' -and $calls.notify -match 'fixture-wsl-backup because the runtime was restarted') 'A replaced runtime lost its backup or its explanation' }
     } elseif ($case -eq 'stopped-transient') {
       Assert (@($receipt.helpers).Count -eq 50 -and $receipt.helperCount -ge 60) 'Receipt copied every helper record'
       Assert (-not (Select-String -Path (Join-Path $fixture 'activation.log') -Pattern '"helpers":' -SimpleMatch -Quiet)) 'Activation log repeated helper records'
@@ -607,11 +669,15 @@ else {
     }
     if ($receipt.status -eq 'verified') {
       Assert ($calls.operations -contains 'retire-backups') 'Verified install kept the Linux backup'
-      if (-not $runtimeOnly) {
+      Assert ($calls.retired -ne 'this-update') 'Verified install retired only its own Linux backup'
+      if (-not $runtimeOnly -and $case -notlike 'windows-*') {
         Assert (-not (Test-Path (Join-Path $rollback 'backup-windows'))) 'Verified install kept Windows state'
       }
-    } else {
-      Assert ($calls.operations -notcontains 'retire-backups') 'Unverified install retired its backups'
+    } elseif (-not $runtimeOnly -and $calls.starts -gt 0 -and $case -notin @('stopped-throws', 'recovering-save-fails', 'close-late-exit', 'swap-promotion-blocked', 'command-mismatch')) {
+      Assert ($calls.operations -notcontains 'retire-backups') 'A version that may have opened the database lost its Linux backup'
+      Assert ((Get-Content (Join-Path $rollback 'backup-windows/statev2.sqlite')) -eq 'copy') 'A version that may have opened the database lost its Windows backup'
+      Assert (@($receipt.keptBackups | Where-Object { $_.reason -match 'may have opened the database' }).Count -eq 2) 'Receipt did not say why both backups stay'
+      if ($config.notifyThread) { Assert ($calls.notify -match 'Backup kept: .+ because the new version may have opened the database') 'Notification did not say why the backups stay' }
     }
     Write-Host "PASS case: activation-$case"
   }

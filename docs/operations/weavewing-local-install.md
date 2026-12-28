@@ -108,13 +108,22 @@ Each update has a folder `<commit>-<id>/backup-wsl` under
   the volume is unknown, it checks the installation volume instead. A required copy that
   cannot finish stops activation before the app closes.
 - A replacement snapshot is written separately. Until it succeeds, the previous copy remains
-  recoverable. The updater then keeps only the replacement. Without a replacement, it removes
-  expired WSL copies at the next backup step and retains at most one less than a day old.
-- After a verified activation the updater retires its WSL state snapshots and the full update’s
-  Windows state copy. It leaves the previous application available for rollback. Check the
-  receipt for cleanup warnings. Failed and incomplete updates can leave recovery state.
-  There is no background timer. If no further update runs, check failed attempts manually
-  within a day. Resolve recovery before removing the last needed snapshot.
+  recoverable. The updater then keeps only the replacement. Without a replacement, the next
+  update removes expired copies and retains at most one less than a day old.
+- Each copy records the database it came from in `backup-source.json`, with links resolved.
+  Replacement, expiry and retirement touch only copies of the same database, so an update of
+  one home never removes the copy of another. A copy without that record, such as one from an
+  older updater, is left alone and named in the receipt. Check and remove it by hand.
+- After a verified activation the updater retires its WSL state snapshots. It retires the
+  Windows state copy only after a Windows server from the new app answers for the copied
+  database and every migration is recorded there. An install that runs no Windows server
+  therefore keeps that copy. The previous application stays available for rollback.
+- After a failed update the updater retires that update's copies only when the previous app is
+  healthy again and the new version never started. Otherwise the new version may have opened
+  the database, and the copies stay. An incomplete update keeps them too.
+- `keptBackups` in the receipt, and the notification, give the path of each copy that stays and
+  the reason. There is no background timer, and an interrupted run writes no final receipt. If no
+  further update runs, check these copies within a day, and resolve recovery before removing one.
 - Do not make a second manual migration copy when the updater already protects the change.
   The updater does not manage manual files in `weavewing-builds/database-backups`.
   An activation prepared before this change still uses its packaged worker. Prepare again

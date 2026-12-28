@@ -2,9 +2,12 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -772,22 +775,28 @@ function backupFixture() {
     receipt,
     JSON.stringify({ commit: "installed", digest: artifactDigests([archive])[archive] }),
   );
-  const userdata = NodePath.join(root, "home/userdata");
-  NodeFS.mkdirSync(userdata, { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(userdata, "settings.json"), "{}");
-  const database = NodePath.join(userdata, "statev2.sqlite");
-  const db = new NodeSqlite.DatabaseSync(database);
-  db.exec(
-    "CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (1, 'Initial')",
-  );
-  db.close();
+  const makeHome = (name: string) => {
+    const userdata = NodePath.join(root, name, "userdata");
+    NodeFS.mkdirSync(userdata, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(userdata, "settings.json"), "{}");
+    const database = NodePath.join(userdata, "statev2.sqlite");
+    const db = new NodeSqlite.DatabaseSync(database);
+    db.exec(
+      "CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (1, 'Initial')",
+    );
+    db.close();
+    return database;
+  };
+  const database = makeHome("home");
   const backups = NodePath.join(root, ".local/share/weavewing-update-backups");
   NodeFS.mkdirSync(backups, { recursive: true });
   let updates = 0;
   return {
+    root,
     database,
     backups,
-    retire() {
+    makeHome,
+    retire(...extra: string[]) {
       return NodeChildProcess.spawnSync(
         process.execPath,
         [
@@ -795,14 +804,20 @@ function backupFixture() {
           "--worker",
           "retire-backups",
           NodePath.join(root, "config.json"),
+          ...extra,
         ],
         { encoding: "utf8", env: { ...process.env, HOME: root } },
       );
     },
     /** An earlier update's folder, holding a database copy of the given age unless it has none. */
-    earlier(digit: string, hours?: number) {
+    earlier(digit: string, hours?: number, source: string | null = database) {
       const directory = NodePath.join(backups, digit.repeat(40), "backup-wsl");
       NodeFS.mkdirSync(directory, { recursive: true });
+      if (source !== null)
+        NodeFS.writeFileSync(
+          NodePath.join(directory, "backup-source.json"),
+          JSON.stringify({ database: NodeFS.realpathSync(source) }),
+        );
       const copy = NodePath.join(directory, "statev2.sqlite");
       if (hours !== undefined) {
         NodeFS.writeFileSync(copy, `copy ${digit}`);
@@ -814,6 +829,7 @@ function backupFixture() {
     backUp(
       pending: "additive" | "destructive" | "unclassified" | "none",
       options: {
+        home?: string;
         installedCommit?: string;
         backupTimeoutMs?: number;
         windowsDisk?: { drive: string; freeBytes: number; holdsLinux: boolean };
@@ -843,7 +859,7 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
       NodeFS.writeFileSync(
         config,
         JSON.stringify({
-          wslHome: NodePath.join(root, "home"),
+          wslHome: NodePath.join(root, options.home ?? "home"),
           wslBackupRoot,
           installedReceipt: receipt,
           installedRuntimeArchive: archive,
@@ -945,6 +961,81 @@ it("keeps only the completed replacement and leaves folders it did not make alon
   expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("keep");
   expect(retired.status, retired.stderr).toBe(0);
   expect([result.copy, result.settings, foreign].map(exists)).toEqual([false, false, true]);
+});
+
+it("replaces, expires and retires only copies of its own database", () => {
+  using fixture = backupFixture();
+  const second = fixture.makeHome("second");
+  const failed = fixture.earlier("a", 48, second);
+  const unknown = fixture.earlier("b", 48, null);
+  const own = fixture.earlier("c", 48);
+
+  const made = fixture.backUp("destructive");
+  expect(made.status, made.stderr).toBe(0);
+  expect([own, failed, unknown, made.copy].map(exists)).toEqual([false, true, true, true]);
+  expect(made.receipt.summary).not.toContain(failed);
+  expect(made.receipt.warning).toContain(unknown);
+  expect(made.receipt.warning).not.toContain(failed);
+
+  const retired = fixture.retire();
+  expect(retired.status, retired.stderr).toBe(0);
+  expect([failed, unknown, made.copy].map(exists)).toEqual([true, true, false]);
+});
+
+it("recognizes one database through a linked home", () => {
+  using fixture = backupFixture();
+  NodeFS.symlinkSync(NodePath.join(fixture.root, "home"), NodePath.join(fixture.root, "linked"));
+  const own = fixture.earlier("a", 48);
+  const made = fixture.backUp("destructive", { home: "linked" });
+  expect(made.status, made.stderr).toBe(0);
+  expect([own, made.copy].map(exists)).toEqual([false, true]);
+});
+
+it("retires only its own folder when the new version never opened the database", () => {
+  using fixture = backupFixture();
+  const earlier = fixture.earlier("a", 5);
+  const made = fixture.backUp("additive");
+  const retired = fixture.retire("this-update");
+  expect(retired.status, retired.stderr).toBe(0);
+  expect([earlier, made.settings].map(exists)).toEqual([true, false]);
+});
+
+it.each([
+  ["a server answering for this home on a migrated database", "home-id", "none", true],
+  ["a server of another home", "other-id", "none", false],
+  ["a database this build has not migrated", "home-id", "additive", false],
+] as const)("judges the Windows start by %s", async (_, answered, pending, healthy) => {
+  using fixture = backupFixture();
+  fixture.backUp(pending);
+  const userdata = NodePath.dirname(fixture.database);
+  const server = NodeHttp.createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ environmentId: answered }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    NodeFS.writeFileSync(NodePath.join(userdata, "environment-id"), "home-id");
+    NodeFS.writeFileSync(
+      NodePath.join(userdata, "server-runtime.json"),
+      JSON.stringify({ pid: 4242, port }),
+    );
+    const config = NodePath.join(fixture.root, "windows.json");
+    NodeFS.writeFileSync(config, JSON.stringify({ windowsUserdata: userdata }));
+    const { stdout } = await NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
+      NodePath.join(fixture.root, "worker.mjs"),
+      "--worker",
+      "verify-windows",
+      config,
+    ]);
+    expect(JSON.parse(stdout)).toMatchObject({
+      healthy,
+      pid: 4242,
+      source: NodeFS.realpathSync(fixture.database),
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 it("blocks a required snapshot on low space and skips safe updates", () => {
