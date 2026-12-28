@@ -34,7 +34,7 @@ const post = (changes: Partial<ChannelPost>): ChannelPost => ({
   title: "Groceries",
   body: "Spent 40",
   outcome: "none",
-  author: { kind: "agent", id: "budget" },
+  author: { kind: "agent", id: "groceries" },
   createdAt: "2026-12-01T10:00:00Z",
   flagged: false,
   acknowledgedAt: null,
@@ -88,6 +88,16 @@ it("tells an answer under the user's own post from one under someone else's", ()
   expect(reach([task("addressed")], "And now?", { ...mine, body: "@alex look" }).kind).toBe(
     "wakes",
   );
+});
+
+it("wakes the listening thread from an answer under its own post, without a name", () => {
+  const report = post({ author: { kind: "agent", id: "budget" } });
+  for (const listen of ["every", "addressed"] as const) {
+    expect(reach([task(listen)], "And now?", report)).toEqual({ kind: "wakes", threadId });
+    expect(reach([task(listen)], "And now?", { ...report, origin: "outside" }).kind).toBe(
+      "outside",
+    );
+  }
 });
 
 it("wakes from an answer under a post from outside only where the owner allows it", () => {

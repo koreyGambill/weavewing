@@ -60,6 +60,7 @@ export function feedReach(input: {
       answer: answerTo !== undefined,
       addressed: addressesFeedName(input.text, feedName),
       followsUp: !own ? null : answersAddressed ? "addressed" : "any",
+      answersListener: answerTo?.author.kind === "agent" && answerTo.author.id === threadId,
     });
     if (hears) return { kind: "wakes", threadId };
     if (otherwise.kind === "automation") return otherwise;

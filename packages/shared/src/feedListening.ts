@@ -7,6 +7,8 @@ export interface FeedMessageAddress {
   readonly addressed: boolean;
   /** An answer by the sender of a post that addressed the owner, or of any post. */
   readonly followsUp: "addressed" | "any" | null;
+  /** The user's own answer under a post the listening thread wrote. */
+  readonly answersListener: boolean;
 }
 
 /** Whether a message is one the listening thread was asked to hear, whoever wrote it. */
@@ -14,7 +16,7 @@ export function isForFeedListener(
   listen: NonNullable<ScheduledTaskEventSchedule["listen"]>,
   message: FeedMessageAddress,
 ): boolean {
-  if (message.addressed) return true;
+  if (message.addressed || message.answersListener) return true;
   return listen === "every"
     ? !message.answer || message.followsUp !== null
     : message.followsUp === "addressed";
