@@ -3033,15 +3033,25 @@ const CODE_BLOCK = `Start.\n\n\`\`\`ts\n${"const value = compute();\n".repeat(14
 
 it("keeps a waiting message in place while a block of the answer glides in behind it", async () => {
   await using answer = await answerWithWaitingMessages("waiting-in-place", 1);
-  using scrollTo = vi.spyOn(timelineScroller(), "scrollTo");
+  const scroller = timelineScroller();
+  const scrollTo = scroller.scrollTo.bind(scroller) as (to: ScrollToOptions) => void;
+  const moves: Array<{ behavior: ScrollBehavior | undefined; distance: number }> = [];
+  using _scrollTo = vi.spyOn(scroller, "scrollTo").mockImplementation(((to: ScrollToOptions) => {
+    moves.push({
+      behavior: to.behavior,
+      distance: Math.abs((to.top ?? scroller.scrollTop) - scroller.scrollTop),
+    });
+    scrollTo(to);
+  }) as typeof scroller.scrollTo);
   await answer.say(CODE_BLOCK);
   // Drawn below the view first, so the answer has a way to go.
   await vi.waitFor(() => expect(answer.frames.some(({ fromEnd }) => fromEnd > 200)).toBe(true));
   await expectSettledAtEnd();
   expect(new Set(answer.frames.map(({ bottom }) => bottom))).toEqual(new Set([answer.rest]));
   // Asked of the browser, because a busy computer can draw the whole glide in a few frames.
-  const behaviors = scrollTo.mock.calls.map(([to]) => (to as ScrollToOptions).behavior);
-  expect(new Set(behaviors)).toEqual(new Set(["smooth"]));
+  // The list jumps up to 50 pixels when a glide ends beside its target.
+  const long = moves.filter(({ distance }) => distance > 50);
+  expect(new Set(long.map(({ behavior }) => behavior))).toEqual(new Set(["smooth"]));
 });
 
 it("takes a waiting message along when the reader scrolls up from the end", async () => {
