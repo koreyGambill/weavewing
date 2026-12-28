@@ -103,48 +103,6 @@ function Invoke-LocalUpdateSwap($install, $payload, $rollback, [scriptblock]$Sta
   }
 }
 
-# Every Windows state copy in the rollback directory. Source is empty when the copy does not name its database.
-function Get-LocalUpdateWindowsCopies($rollback) {
-  foreach ($entry in @(Get-ChildItem -LiteralPath $rollback -Directory -Force)) {
-    if ($entry.Name -like 'backup-windows*') { $path = $entry.FullName }
-    elseif ($entry.Name -like 'interrupted-state-*') { $path = Join-Path $entry.FullName 'backup-windows' }
-    else { continue }
-    if (-not (Test-Path -LiteralPath $path)) { continue }
-    $source = try { [string](Get-Content -LiteralPath (Join-Path $path 'backup-source.json') -Raw -ErrorAction Stop | ConvertFrom-Json).database } catch { '' }
-    $database = Get-Item -LiteralPath (Join-Path $path 'statev2.sqlite') -ErrorAction SilentlyContinue
-    [pscustomobject]@{ root = $entry.FullName; path = $path; source = $source; createdAt = $(if ($database) { $database.LastWriteTimeUtc }) }
-  }
-}
-
-# Empties the rollback slot and returns the copies it keeps: those of another or unknown database, and a database
-# copy under a day old that the new state copy does not replace.
-function Clear-LocalUpdateRollback($rollback, $replacement) {
-  $source = [string]$replacement.source
-  $keep = @(Get-LocalUpdateWindowsCopies $rollback | Where-Object {
-      -not $_.source -or $_.source -ne $source -or
-      ($_.createdAt -and -not $replacement.databaseBackup.ran -and $_.createdAt -gt [DateTime]::UtcNow.AddDays(-1))
-    })
-  foreach ($entry in @(Get-ChildItem -LiteralPath $rollback -Force)) {
-    if ($entry.FullName -notin $keep.root) { Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction Stop }
-  }
-  foreach ($copy in $keep) {
-    if ((Split-Path $copy.root -Leaf) -eq 'backup-windows') {
-      $moved = Join-Path $rollback ('backup-windows-' + [guid]::NewGuid().ToString())
-      Move-Item -LiteralPath $copy.root -Destination $moved
-      $copy.root = $moved
-      $copy.path = $moved
-    }
-    $copy
-  }
-}
-
-function Remove-LocalUpdateWindowsCopies($rollback, $source) {
-  if (-not $source) { throw 'The Windows backup does not name its database.' }
-  foreach ($copy in @(Get-LocalUpdateWindowsCopies $rollback | Where-Object { $_.source -eq $source })) {
-    Remove-Item -LiteralPath $copy.root -Recurse -Force -ErrorAction Stop
-  }
-}
-
 # Only timeouts are worth retrying; any other failure repeats identically, so callers stop at once.
 # WSL keeps a distribution's disk in one growing file, often on another drive than the app.
 function Get-LocalUpdateWindowsDisk($distro, $install, [scriptblock]$Distributions = { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty }, [scriptblock]$FreeBytes = { param($drive) [IO.DriveInfo]::new($drive).AvailableFreeSpace }) {
@@ -294,7 +252,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
   $helperReceipts = Join-Path $root 'helpers'
   $modeStarted = [DateTime]::UtcNow
   $details = @{ status = $Mode }
-  $desktop = @{ process = $null; launch = $null; closeStarted = $null; closedAt = $null; candidateStarted = $false }
+  $desktop = @{ process = $null; launch = $null; closeStarted = $null; closedAt = $null }
   function Save-UpdateStatus($status) {
     $details.status = $status
     $details.at = [DateTime]::UtcNow.ToString('o')
@@ -487,33 +445,6 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       } while ([DateTime]::UtcNow -lt $deadline)
       return $false
     }
-    # The WSL runtime can be healthy while the Windows server never starts, so the Windows copy needs its own proof.
-    function Wait-UpdateWindowsStarted([double]$seconds) {
-      $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
-      do {
-        try {
-          $seen = Windows-UpdateWorker 'verify-windows' @() 15
-          $details.windowsHealth = $seen
-          if ($seen.healthy -and $seen.source -and $seen.source -eq $details.windowsBackup.source -and @(Get-UpdateProcesses | Where-Object { $_.Id -eq $seen.pid }).Count -eq 1) { return $true }
-        } catch { $details.windowsHealth = @{ healthy = $false; error = $_.Exception.Message } }
-        Start-Sleep -Seconds 1
-      } while ([DateTime]::UtcNow -lt $deadline)
-      return $false
-    }
-    function Add-UpdateKeptBackup($path, $why) {
-      if ($path) { $details.keptBackups = @($details.keptBackups | Where-Object { $_ }) + @(@{ path = [string]$path; reason = [string]$why }) }
-    }
-    # Empty only when the previous app is healthy and the new version provably never opened a database.
-    function Get-UpdateKeepReason {
-      if ($desktop.candidateStarted) { return 'the new version may have opened the database' }
-      $unhealthy = 'the previous app was not confirmed healthy after the failure'
-      if ($closed) { return $(if ($details.installed -eq 'previous' -and $details.rollbackHealthy) { '' } else { $unhealthy }) }
-      $current = try { Probe-Update 'health' @($oldDigest) } catch { $null }
-      if (-not $current.healthy) { return $unhealthy }
-      # The same process held the home's ownership lock throughout, so no other version could open its database.
-      if ($config.updatePath -eq 'wsl-only' -and -not ($old.start -and $current.pid -eq $old.pid -and $current.start -eq $old.start)) { return 'the runtime was restarted, so the new version may have opened the database' }
-      return ''
-    }
     function Wait-UpdateStopped($processId) {
       Wait-LocalUpdateStopped { param($left) Update-UpdateMarker; Probe-Update 'stopped' @([string]$processId) ([Math]::Min(5.0, $left)) $left }
     }
@@ -597,7 +528,6 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
     $swapStarted = $false
     $stateCreated = $false
     $oldDigest = ''
-    $old = $null
     try {
       if (Test-Path -LiteralPath (Join-Path $root 'prepared.json')) {
         $details.prepared = Probe-Update 'validate-prepared' @() 120
@@ -681,19 +611,15 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       Close-UpdateDesktop
       Save-UpdateStatus 'waiting-previous-runtime'
       Wait-UpdateStopped $old.pid
-      if (Test-Path -LiteralPath $rollback) {
-        foreach ($copy in @(Clear-LocalUpdateRollback $rollback $details.windowsBackup)) {
-          Add-UpdateKeptBackup $copy.path $(if (-not $copy.source) { 'it does not say which database it came from; check and remove it by hand' } elseif ($copy.source -ne $details.windowsBackup.source) { "it belongs to another database: $($copy.source)" } else { 'an earlier update left it less than a day ago and this update made no new copy' })
-        }
-      }
-      New-Item -ItemType Directory -Path $rollback -Force | Out-Null
+      if (Test-Path -LiteralPath $rollback) { Remove-Item -LiteralPath $rollback -Recurse -Force }
+      New-Item -ItemType Directory -Path $rollback | Out-Null
       Set-Content -LiteralPath $marker -Value $install
       Move-Item -LiteralPath (Join-Path $config.backupRootWindows 'backup-windows') -Destination (Join-Path $rollback 'backup-windows')
-      $details.windowsBackup.path = Join-Path $rollback 'backup-windows'
       Remove-Item -LiteralPath $config.backupRootWindows -Recurse -Force
+      $details.windowsBackup.path = Join-Path $rollback 'backup-windows'
       Save-UpdateStatus 'activating'
       $swapStarted = $true
-      Invoke-LocalUpdateSwap $install $payload $rollback { $desktop.candidateStarted = $true; Start-UpdateDesktop; Save-UpdateStatus 'waiting-new-runtime' } {
+      Invoke-LocalUpdateSwap $install $payload $rollback { Start-UpdateDesktop; Save-UpdateStatus 'waiting-new-runtime' } {
         if (Wait-UpdateHealthy $config.digest) { return $true }
         if ($null -ne $desktop.launch.exitCode -and -not $desktop.launch.handedOff) { throw "New desktop exited with code $($desktop.launch.exitCode) before its runtime became healthy; see desktopLaunches in the receipt." }
         return $false
@@ -756,71 +682,44 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       Save-UpdateStatus 'failed'
       throw
     } finally {
-      $keepReason = ''
-      if ($details.status -eq 'incomplete') { $keepReason = 'the update did not finish completely' }
-      elseif ($details.status -ne 'verified' -and ($details.wslBackup -or $details.windowsBackup)) { $keepReason = Get-UpdateKeepReason }
       if ($stateCreated -and (Test-Path -LiteralPath $config.backupRootWindows)) {
         try {
-          if ($closed -and $keepReason) {
+          if ($closed) {
             Assert-UpdateRollback
             New-Item -ItemType Directory -Path $rollback -Force | Out-Null
             Set-Content -LiteralPath $marker -Value $install
             $retained = Join-Path $rollback ('interrupted-state-' + [guid]::NewGuid().ToString())
             Move-Item -LiteralPath $config.backupRootWindows -Destination $retained
             $details.retainedState = $retained
-            if ($details.windowsBackup.path -and -not (Test-Path -LiteralPath $details.windowsBackup.path)) { $details.windowsBackup.path = Join-Path $retained 'backup-windows' }
             Save-UpdateStatus $details.status
           } else { Remove-Item -LiteralPath $config.backupRootWindows -Recurse -Force }
         } catch { $details.backupRecoveryError = $_.Exception.Message; Save-UpdateStatus $details.status }
       }
-      # Cleanup happens after the final receipt. A cleanup failure cannot undo a healthy install.
-      if ($keepReason) {
-        Add-UpdateKeptBackup $details.wslBackup.path $keepReason
-        Add-UpdateKeptBackup $details.windowsBackup.path $keepReason
-      } else {
-        $verified = $details.status -eq 'verified'
-        if ($details.wslBackup) {
+      # Only a verified update removes Linux copies. A cleanup failure cannot undo a healthy install.
+      if ($details.wslBackup) {
+        if ($details.status -eq 'verified') {
           try {
-            $details.backupCleanup = $(if ($verified) { Probe-Update 'retire-backups' } else { Probe-Update 'retire-backups' @('this-update') })
-            if ($details.wslBackup.databaseBackup -and ($verified -or $details.wslBackup.databaseBackup.ran)) {
-              $details.wslBackup.databaseBackup.summary = $(if ($verified) { 'The update was verified and the Linux backup was removed.' } else { 'The new version never opened the database, so the Linux backup was removed.' })
-            }
-          } catch { Add-UpdateKeptBackup $details.wslBackup.path "its cleanup failed: $($_.Exception.Message)" }
+            $details.backupCleanup = Probe-Update 'retire-backups'
+            if ($details.wslBackup.databaseBackup) { $details.wslBackup.databaseBackup.summary = 'The update was verified and the copies of this Linux database were removed.' }
+          } catch { $details.warning = "$($details.warning) Linux backup cleanup failed: $($_.Exception.Message)".Trim() }
         }
-        if ($details.windowsBackup) {
-          try {
-            if ($verified) {
-              # A database copy exists only for a migration, which can outlast the usual start.
-              $seconds = $(if ($details.windowsBackup.databaseBackup.ran) { [double]$config.healthSeconds } else { [Math]::Min(20.0, $config.healthSeconds) })
-              if (Wait-UpdateWindowsStarted $seconds) {
-                Assert-UpdateRollback
-                Remove-LocalUpdateWindowsCopies $rollback $details.windowsBackup.source
-                $details.keptBackups = @($details.keptBackups | Where-Object { $_ -and (-not $_.path.StartsWith($rollback) -or (Test-Path -LiteralPath $_.path)) })
-              } else { Add-UpdateKeptBackup $details.windowsBackup.path 'the Windows server was not confirmed running on its own database' }
-            } elseif (Test-Path -LiteralPath $details.windowsBackup.path) {
-              Remove-Item -LiteralPath $details.windowsBackup.path -Recurse -Force -ErrorAction Stop
-            }
-            $details.windowsBackup | Add-Member -NotePropertyName retired -NotePropertyValue (-not (Test-Path -LiteralPath $details.windowsBackup.path)) -Force
-          } catch { Add-UpdateKeptBackup $details.windowsBackup.path "its cleanup failed: $($_.Exception.Message)" }
-        }
-      }
-      if ($details.wslBackup -or $details.windowsBackup) {
-        try { Save-UpdateStatus $details.status } catch { Add-Content -LiteralPath $log -Value $_ -ErrorAction SilentlyContinue }
+        $kept = @($details.wslBackup.databaseBackup.copies | Where-Object { $_ })
+        if ($kept.Count -and -not $details.backupCleanup) { $details.warning = "$($details.warning) Linux database copy kept until the next verified update removes it: $($kept -join ', ').".Trim() }
+        try { Save-UpdateStatus $details.status } catch { $details.statusError = $_.Exception.Message }
       }
       if ($config.notifyThread) {
         # Quote-UpdateArgument refuses double quotes and newlines.
         function Format-UpdateNotice($text) {
           $flat = ([string]$text -replace '\s+', ' ') -replace '"', "'"
-          return $flat.Substring(0, [Math]::Min(300, $flat.Length))
+          return $flat.Substring(0, [Math]::Min(600, $flat.Length))
         }
         $reason = ''
         if ($details.error) { $reason += ' Error: ' + (Format-UpdateNotice $details.error) }
         if ($details.installed) { $reason += " Installed app: $($details.installed)." }
         if ($null -ne $details.rollbackHealthy) { $reason += " Relaunched app healthy: $($details.rollbackHealthy)." }
-        foreach ($kept in @($details.keptBackups | Where-Object { $_ })) { $reason += " Backup kept: $(Format-UpdateNotice $kept.path) because $(Format-UpdateNotice $kept.reason)." }
         if ($details.recoveryError) { $reason += ' Recovery error: ' + (Format-UpdateNotice $details.recoveryError) }
         try {
-          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
+          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning -replace '"', "'" -replace '\s+', ' ') $($details.reloadHint)") | Out-Null
           $details.notification = @{ sent = $true }
         } catch {
           $details.notification = @{ sent = $false; error = $_.Exception.Message }

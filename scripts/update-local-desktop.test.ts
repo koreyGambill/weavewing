@@ -2,12 +2,9 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeHttp from "node:http";
-import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import * as NodeUtil from "node:util";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -616,7 +613,15 @@ it("backs up the database unless installed and candidate migrations are provably
     await git("init");
     const persistence = NodePath.join(root, "apps/server/src/persistence");
     NodeFS.mkdirSync(NodePath.join(persistence, "Migrations"), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(persistence, "Migrations.ts"), "registry");
+    const registryFile = NodePath.join(persistence, "Migrations.ts");
+    const registry = (imports: string, entries: string, startup = "start();") =>
+      NodeFS.writeFileSync(
+        registryFile,
+        `import Migration0001 from "./Migrations/001_Initial.ts";\n${imports}\nconst entries = [\n  [1, "Initial", Migration0001, true],\n${entries}];\n${startup}\n`,
+      );
+    const newImport = 'import Migration0002 from "./Migrations/002_New.ts";\n';
+    const newEntry = '  [2, "New", Migration0002, false],\n';
+    registry("", "");
     const lockfile = NodePath.join(root, "pnpm-lock.yaml");
     NodeFS.writeFileSync(
       lockfile,
@@ -671,6 +676,8 @@ it("backs up the database unless installed and candidate migrations are provably
       "importers:\n  apps/server:\n    dependencies:\n      effect:\n        specifier: 4.1.3\n        version: 4.1.3\n",
     );
     NodeFS.writeFileSync(NodePath.join(persistence, "Migrations/002_New.ts"), "new migration");
+    NodeFS.writeFileSync(NodePath.join(persistence, "Migrations/002_New.test.ts"), "its test");
+    registry(newImport, newEntry);
     const added = await commit();
     expect(await databaseBackupDecision(git, installed, added)).toMatchObject({
       required: true,
@@ -681,19 +688,26 @@ it("backs up the database unless installed and candidate migrations are provably
       reason: "migration-set-changed",
     });
     expect(await databaseBackupDecision(git, added, installed)).toMatchObject({ required: true });
+    for (const [imports, entries, code] of [
+      [newImport, newEntry, "rewriteData();"],
+      [newImport, newEntry, "start();\nrewriteData();"],
+      [newImport, '  [2, "Other", Migration0002, false],\n', undefined],
+      [newImport, "", undefined],
+    ] as const) {
+      registry(imports, entries, code);
+      expect(await databaseBackupDecision(git, startup, await commit())).toMatchObject({
+        required: true,
+        reason: "migration-runtime-changed",
+      });
+    }
+    registry(newImport, newEntry);
     NodeFS.writeFileSync(migration, "edited historical migration");
     const edited = await commit();
     expect(await databaseBackupDecision(git, added, edited)).toMatchObject({
       required: true,
       reason: "migration-runtime-changed",
     });
-    NodeFS.writeFileSync(NodePath.join(persistence, "Migrations.ts"), "changed registry");
-    const registry = await commit();
-    expect(await databaseBackupDecision(git, edited, registry)).toMatchObject({
-      required: true,
-      reason: "migration-set-changed",
-    });
-    NodeFS.rmSync(NodePath.join(persistence, "Migrations.ts"));
+    NodeFS.rmSync(registryFile);
     const missing = await commit();
     expect(await databaseBackupDecision(git, missing, missing)).toMatchObject({
       required: true,
@@ -788,15 +802,15 @@ function backupFixture() {
     return database;
   };
   const database = makeHome("home");
-  const backups = NodePath.join(root, ".local/share/weavewing-update-backups");
-  NodeFS.mkdirSync(backups, { recursive: true });
+  const backups = NodePath.join(root, "backups");
+  NodeFS.mkdirSync(backups);
   let updates = 0;
   return {
     root,
     database,
     backups,
     makeHome,
-    retire(...extra: string[]) {
+    retire() {
       return NodeChildProcess.spawnSync(
         process.execPath,
         [
@@ -804,9 +818,8 @@ function backupFixture() {
           "--worker",
           "retire-backups",
           NodePath.join(root, "config.json"),
-          ...extra,
         ],
-        { encoding: "utf8", env: { ...process.env, HOME: root } },
+        { encoding: "utf8" },
       );
     },
     /** An earlier update's folder, holding a database copy of the given age unless it has none. */
@@ -815,7 +828,7 @@ function backupFixture() {
       NodeFS.mkdirSync(directory, { recursive: true });
       if (source !== null)
         NodeFS.writeFileSync(
-          NodePath.join(directory, "backup-source.json"),
+          NodePath.join(backups, digit.repeat(40), "backup-source.json"),
           JSON.stringify({ database: NodeFS.realpathSync(source) }),
         );
       const copy = NodePath.join(directory, "statev2.sqlite");
@@ -832,6 +845,7 @@ function backupFixture() {
         home?: string;
         installedCommit?: string;
         backupTimeoutMs?: number;
+        nodeOptions?: string;
         windowsDisk?: { drive: string; freeBytes: number; holdsLinux: boolean };
       } = {},
     ) {
@@ -874,7 +888,10 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
       const result = NodeChildProcess.spawnSync(
         process.execPath,
         [NodePath.join(root, "worker.mjs"), "--worker", "backup", config],
-        { encoding: "utf8" },
+        {
+          encoding: "utf8",
+          env: { ...process.env, NODE_OPTIONS: options.nodeOptions ?? "" },
+        },
       );
       return {
         status: result.status,
@@ -907,18 +924,16 @@ it.each([
     expect(result.status, result.stderr).toBe(0);
     expect(result.receipt).toMatchObject({ ran, reason });
     expect(exists(result.copy)).toBe(ran);
-    expect(exists(recent)).toBe(!ran);
+    expect(exists(recent)).toBe(true);
   },
 );
 
 it("keeps the last database copy through updates that make none, and says where it is", () => {
   using fixture = backupFixture();
   const last = fixture.earlier("a", 5);
-  const withoutCopy = fixture.earlier("b");
   fixture.backUp("additive");
   const { receipt, settings } = fixture.backUp("none");
   expect(NodeFS.readFileSync(last, "utf8")).toBe("copy a");
-  expect(exists(NodePath.dirname(withoutCopy))).toBe(false);
   expect(exists(settings)).toBe(true);
   const at = NodeFS.statSync(last).mtime.toISOString().slice(0, 16).replace("T", " ");
   expect(receipt.summary).toBe(
@@ -927,115 +942,77 @@ it("keeps the last database copy through updates that make none, and says where 
   expect(receipt.warning).toBeUndefined();
 });
 
-it.each(["additive", "none"] as const)("never refreshes a database snapshot for %s", (pending) => {
+it("keeps the copy from before a migration until an update is verified", () => {
   using fixture = backupFixture();
-  const expired = fixture.earlier("a", 25);
-  for (let run = 0; run < 2; run++) {
-    const result = fixture.backUp(pending);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.receipt.ran).toBe(false);
-    expect(exists(result.copy)).toBe(false);
-    expect(exists(expired)).toBe(false);
-    expect(exists(result.settings)).toBe(true);
-    expect(result.receipt.warning).toBeUndefined();
-  }
+  const first = fixture.backUp("destructive");
+  expect(first.status, first.stderr).toBe(0);
+  const twoDaysAgo = NodeFS.statSync(first.copy).mtimeMs / 1000 - 48 * 3600;
+  NodeFS.utimesSync(first.copy, twoDaysAgo, twoDaysAgo);
+  const db = new NodeSqlite.DatabaseSync(fixture.database);
+  db.exec("INSERT INTO effect_sql_migrations VALUES (2, 'New')");
+  db.close();
+
+  const retry = fixture.backUp("destructive");
+  expect(retry.receipt).toMatchObject({ ran: false, copies: [first.copy] });
+  const before = new NodeSqlite.DatabaseSync(first.copy, { readOnly: true });
+  expect(before.prepare("SELECT name FROM effect_sql_migrations").all()).toEqual([
+    { name: "Initial" },
+  ]);
+  before.close();
+
+  const replaced = fixture.backUp("unclassified");
+  expect(replaced.receipt.copies).toEqual([replaced.copy, first.copy]);
+  const retired = fixture.retire();
+  expect(retired.status, retired.stderr).toBe(0);
+  expect([first.copy, retry.settings, replaced.copy].map(exists)).toEqual([false, false, false]);
 });
 
-it("keeps only the completed replacement and leaves folders it did not make alone", () => {
+it("removes only copies of its own database", () => {
   using fixture = backupFixture();
-  const oldest = fixture.earlier("a", 72);
-  const newer = fixture.earlier("b", 48);
-  const unrelated = NodePath.join(fixture.backups, "b".repeat(40), "operator-note");
-  NodeFS.writeFileSync(unrelated, "keep");
+  const other = fixture.earlier("a", 48, fixture.makeHome("second"));
+  const unknown = fixture.earlier("b", 48, null);
   const foreign = NodePath.join(fixture.backups, "database-backups/statev2.sqlite");
   NodeFS.mkdirSync(NodePath.dirname(foreign));
   NodeFS.writeFileSync(foreign, "made by hand");
-  const result = fixture.backUp("destructive");
-  expect([oldest, newer, result.copy, foreign].map(exists)).toEqual([false, false, true, true]);
-  expect(result.receipt.summary).not.toContain(newer);
-  expect(result.receipt.summary).not.toContain("database-backups");
-  const db = new NodeSqlite.DatabaseSync(result.copy, { readOnly: true });
-  expect(db.prepare("SELECT name FROM effect_sql_migrations").all()).toEqual([{ name: "Initial" }]);
-  db.close();
-  const retired = fixture.retire();
-  expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("keep");
-  expect(retired.status, retired.stderr).toBe(0);
-  expect([result.copy, result.settings, foreign].map(exists)).toEqual([false, false, true]);
-});
-
-it("replaces, expires and retires only copies of its own database", () => {
-  using fixture = backupFixture();
-  const second = fixture.makeHome("second");
-  const failed = fixture.earlier("a", 48, second);
-  const unknown = fixture.earlier("b", 48, null);
-  const own = fixture.earlier("c", 48);
-
   const made = fixture.backUp("destructive");
-  expect(made.status, made.stderr).toBe(0);
-  expect([own, failed, unknown, made.copy].map(exists)).toEqual([false, true, true, true]);
-  expect(made.receipt.summary).not.toContain(failed);
+  expect(made.receipt.copies).toEqual([made.copy]);
   expect(made.receipt.warning).toContain(unknown);
-  expect(made.receipt.warning).not.toContain(failed);
-
+  expect(made.receipt.warning).not.toContain(other);
   const retired = fixture.retire();
   expect(retired.status, retired.stderr).toBe(0);
-  expect([failed, unknown, made.copy].map(exists)).toEqual([true, true, false]);
+  expect([other, unknown, foreign, made.copy].map(exists)).toEqual([true, true, true, false]);
 });
 
-it("recognizes one database through a linked home", () => {
+it("removes nothing when the home leads to another database by then", () => {
   using fixture = backupFixture();
-  NodeFS.symlinkSync(NodePath.join(fixture.root, "home"), NodePath.join(fixture.root, "linked"));
-  const own = fixture.earlier("a", 48);
+  const linked = NodePath.join(fixture.root, "linked");
+  NodeFS.symlinkSync(NodePath.join(fixture.root, "home"), linked);
+  const other = fixture.earlier("a", 5, fixture.makeHome("second"));
   const made = fixture.backUp("destructive", { home: "linked" });
   expect(made.status, made.stderr).toBe(0);
-  expect([own, made.copy].map(exists)).toEqual([false, true]);
+  NodeFS.unlinkSync(linked);
+  NodeFS.symlinkSync(NodePath.join(fixture.root, "second"), linked);
+  const retired = fixture.retire();
+  expect(retired.status).not.toBe(0);
+  expect(retired.stderr).toContain("leads to another database");
+  expect([other, made.copy].map(exists)).toEqual([true, true]);
 });
 
-it("retires only its own folder when the new version never opened the database", () => {
+it("does not count an interrupted copy", () => {
   using fixture = backupFixture();
-  const earlier = fixture.earlier("a", 5);
-  const made = fixture.backUp("additive");
-  const retired = fixture.retire("this-update");
-  expect(retired.status, retired.stderr).toBe(0);
-  expect([earlier, made.settings].map(exists)).toEqual([true, false]);
-});
-
-it.each([
-  ["a server answering for this home on a migrated database", "home-id", "none", true],
-  ["a server of another home", "other-id", "none", false],
-  ["a database this build has not migrated", "home-id", "additive", false],
-] as const)("judges the Windows start by %s", async (_, answered, pending, healthy) => {
-  using fixture = backupFixture();
-  fixture.backUp(pending);
-  const userdata = NodePath.dirname(fixture.database);
-  const server = NodeHttp.createServer((_request, response) => {
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ environmentId: answered }));
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  try {
-    const { port } = server.address() as NodeNet.AddressInfo;
-    NodeFS.writeFileSync(NodePath.join(userdata, "environment-id"), "home-id");
-    NodeFS.writeFileSync(
-      NodePath.join(userdata, "server-runtime.json"),
-      JSON.stringify({ pid: 4242, port }),
-    );
-    const config = NodePath.join(fixture.root, "windows.json");
-    NodeFS.writeFileSync(config, JSON.stringify({ windowsUserdata: userdata }));
-    const { stdout } = await NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
-      NodePath.join(fixture.root, "worker.mjs"),
-      "--worker",
-      "verify-windows",
-      config,
-    ]);
-    expect(JSON.parse(stdout)).toMatchObject({
-      healthy,
-      pid: 4242,
-      source: NodeFS.realpathSync(fixture.database),
-    });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
+  // Kills the worker once the database is copied and the settings are next.
+  const preload = NodePath.join(fixture.root, "preload.mjs");
+  NodeFS.writeFileSync(
+    preload,
+    'import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.cpSync = () => process.kill(process.pid, "SIGKILL"); syncBuiltinESMExports();',
+  );
+  const interrupted = fixture.backUp("destructive", { nodeOptions: `--import=${preload}` });
+  expect(interrupted.status).toBeNull();
+  expect(exists(`${interrupted.copy}.partial`)).toBe(true);
+  const next = fixture.backUp("additive");
+  expect(next.receipt.copies).toEqual([]);
+  expect(fixture.retire().status).toBe(0);
+  expect(exists(`${interrupted.copy}.partial`)).toBe(false);
 });
 
 it("blocks a required snapshot on low space and skips safe updates", () => {
@@ -1049,10 +1026,12 @@ it("blocks a required snapshot on low space and skips safe updates", () => {
   expect(exists(blocked.copy)).toBe(false);
 });
 
-it("retains the last good snapshot when a required replacement fails", () => {
+it("names the earlier copy when a required new one fails", () => {
   using fixture = backupFixture();
   const old = fixture.earlier("a", 48);
-  expect(fixture.backUp("destructive", { backupTimeoutMs: 1 }).status).not.toBe(0);
+  const failed = fixture.backUp("destructive", { backupTimeoutMs: 1 });
+  expect(failed.status).not.toBe(0);
+  expect(failed.stderr).toContain(`verified update removes it: ${old}`);
   expect(exists(old)).toBe(true);
 });
 
