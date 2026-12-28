@@ -2,6 +2,7 @@ import { channelBellAttention } from "../components/channels/channelAttention";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
+  ThreadId,
   type Channel,
   type EnvironmentId,
 } from "@weave/contracts";
@@ -10,11 +11,15 @@ import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@weave/client-runtime/state/runtime";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { isThreadWorking } from "@weave/client-runtime/state/thread-inbox";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import type { IncidentWorkers, WorkerThread } from "../components/channels/incidentView";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
+import { environmentThreadShells } from "./threads";
 
 const channelList = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "channels-list",
@@ -74,6 +79,38 @@ export const channelAlertSignalAtom = Atom.make((get) => {
           : null,
   };
 });
+
+/** The threads that agents took incidents on with or wrote from, as the threads themselves stand. */
+export const incidentWorkersAtom = Atom.make((get): IncidentWorkers => {
+  const workers = new Map<string, WorkerThread>();
+  for (const { channel, environmentId } of get(channelsAtom))
+    for (const { workerThreadId, saidBy } of channel.incidents ?? [])
+      for (const threadId of new Set([
+        workerThreadId,
+        saidBy.kind === "agent" ? saidBy.threadId : null,
+      ])) {
+        if (threadId === null) continue;
+        const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
+        const shell = get(environmentThreadShells.threadShellAtom(ref));
+        if (shell === null) continue;
+        workers.set(scopedThreadKey(ref), {
+          title: shell.title,
+          working: isThreadWorking(shell),
+          stoppedAt: shell.latestRun?.completedAt ?? null,
+        });
+      }
+  return workers;
+});
+
+/** The incident of one post, open or lately ended; the key is environment, channel and post. */
+export const postIncidentAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    for (const entry of get(channelsAtom))
+      for (const incident of entry.channel.incidents ?? [])
+        if (`${entry.key}:${incident.postId}` === key) return { entry, incident };
+    return null;
+  }),
+);
 
 const channelRevision = Atom.family((key: `${EnvironmentId}:${Channel["id"]}`) =>
   Atom.make((get) => {
