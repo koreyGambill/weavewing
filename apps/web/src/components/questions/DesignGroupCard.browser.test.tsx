@@ -170,7 +170,7 @@ it("switches the mock with its tab, and puts a pick and note in the composer wit
     .element(screen.getByRole("button", { name: "Choice 1: How should sections sit?, picked" }))
     .toBeVisible();
   await userEvent.type(screen.getByRole("textbox", { name: "Note for Q1" }), "Keep it short.");
-  await userEvent.click(screen.getByRole("button", { name: "Answer G1" }));
+  await userEvent.click(screen.getByRole("button", { name: /message: G1$/ }));
 
   await vi.waitFor(() =>
     expect(
@@ -210,7 +210,7 @@ it("puts the group's age on the line under its title, as a question card does", 
   expect(age.getBoundingClientRect().top).toBeGreaterThanOrEqual(
     header.getBoundingClientRect().bottom,
   );
-  await expect.element(screen.getByRole("button", { name: "Answer G1" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /message: G1$/ })).toBeVisible();
 });
 
 it("compares a choice's options side by side, and a pick there saves like a pick in a tab", async () => {
@@ -304,7 +304,7 @@ it("lists every choice with its pick in All choices, and a row opens that choice
     .element(screen.getByTestId("mock-frame"))
     .toHaveAttribute("data-attachment", "thread-1-scroll-html");
   await expect.element(screen.getByRole("tab", { name: /Tabs/ })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Answer G1" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /message: G1$/ })).toBeVisible();
 
   await userEvent.click(
     screen.getByRole("button", { name: /How should sections sit\?\s*One scroll/ }),

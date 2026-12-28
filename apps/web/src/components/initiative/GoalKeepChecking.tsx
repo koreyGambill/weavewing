@@ -1,4 +1,3 @@
-import { scopeProjectRef } from "@weave/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   brokenFinding,
@@ -8,14 +7,9 @@ import {
   type GoalKeepChecking as Watch,
   type Group,
 } from "@weave/contracts";
-import {
-  formatComposerContextReference,
-  goalContextRecord,
-} from "@weave/shared/composerContextReferences";
+import { goalContextRecord } from "@weave/shared/composerContextReferences";
 import { CheckIcon, CircleHelpIcon, ClockIcon, PauseIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { useComposerDraftStore } from "../../composerDraftStore";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
 import { useEnvironment, type EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
@@ -44,6 +38,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AnswerRow, GoalAge } from "./GoalAnswers";
+import { useNewGoalThread } from "./StartGoalWork";
 import { useGoalMutation } from "./state";
 
 const DEFAULT_LOOK = "The project, its history and its latest test results.";
@@ -362,7 +357,7 @@ function FixButton({
   initiative: Group;
   environmentId: EnvironmentId;
 }) {
-  const newThread = useNewThreadHandler();
+  const newGoalThread = useNewGoalThread();
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const finding = goalLookFinding(goal);
   if (!canSend || finding === undefined) return null;
@@ -374,20 +369,17 @@ function FixButton({
     // Beside the message, because an agent wrote it.
     finding,
   });
-  const prompt = `This goal no longer holds: ${formatComposerContextReference(record)}
-Please find out why and fix it.
-`;
   return (
     <Button
       size="xs"
       variant="outline"
-      onClick={async () => {
-        const opened = await newThread(
-          scopeProjectRef(goal.homeProject.environmentId, goal.homeProject.projectId),
-          { prompt, groupSource: { groupId: goal.id } },
-        );
-        if (opened) useComposerDraftStore.getState().setGoals(opened.draftId, [record]);
-      }}
+      onClick={() =>
+        void newGoalThread(
+          goal.homeProject,
+          record,
+          (cited) => `This goal no longer holds: ${cited}\nPlease find out why and fix it.\n`,
+        )
+      }
     >
       Start a thread to fix it
     </Button>

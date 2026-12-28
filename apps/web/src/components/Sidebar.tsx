@@ -3287,6 +3287,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       stopCommand();
     };
   }, [openNextNeed]);
+  const openArc = useStableCallback((arc: SidebarArc<EnvironmentThreadShell>) => {
+    if (isMobile) setOpenMobile(false);
+    openInitiative(arc.group.homeProject.environmentId, arc.id);
+  });
   const handleArcContextMenu = useStableCallback(
     (arc: SidebarArc<EnvironmentThreadShell>, position: { x: number; y: number }) => {
       const api = readLocalApi();
@@ -3347,7 +3351,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         switch (clicked.value) {
           case "open":
-            openInitiative(arc.group.homeProject.environmentId, arc.id);
+            openArc(arc);
             return;
           case "only":
             setInitiativeFilter(arc.id);
@@ -5680,6 +5684,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             waitingCards={waitingCardsEnvironments}
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}
                             onToggle={toggleArc}
+                            onOpen={openArc}
                             onOpenThread={openArcThread}
                             dropGroup={arcDropId(arc.id)}
                             onContextMenu={handleArcContextMenu}

@@ -695,11 +695,23 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           } else { Remove-Item -LiteralPath $config.backupRootWindows -Recurse -Force }
         } catch { $details.backupRecoveryError = $_.Exception.Message; Save-UpdateStatus $details.status }
       }
+      # Only a verified update removes Linux copies. A cleanup failure cannot undo a healthy install.
+      if ($details.wslBackup) {
+        if ($details.status -eq 'verified') {
+          try {
+            $details.backupCleanup = Probe-Update 'retire-backups'
+            if ($details.wslBackup.databaseBackup) { $details.wslBackup.databaseBackup.summary = 'The update was verified and the copies of this Linux database were removed.' }
+          } catch { $details.warning = "$($details.warning) Linux backup cleanup failed: $($_.Exception.Message)".Trim() }
+        }
+        $kept = @($details.wslBackup.databaseBackup.copies | Where-Object { $_ })
+        if ($kept.Count -and -not $details.backupCleanup) { $details.warning = "$($details.warning) Linux database copy kept until the next verified update removes it: $($kept -join ', ').".Trim() }
+        try { Save-UpdateStatus $details.status } catch { $details.statusError = $_.Exception.Message }
+      }
       if ($config.notifyThread) {
         # Quote-UpdateArgument refuses double quotes and newlines.
         function Format-UpdateNotice($text) {
           $flat = ([string]$text -replace '\s+', ' ') -replace '"', "'"
-          return $flat.Substring(0, [Math]::Min(300, $flat.Length))
+          return $flat.Substring(0, [Math]::Min(600, $flat.Length))
         }
         $reason = ''
         if ($details.error) { $reason += ' Error: ' + (Format-UpdateNotice $details.error) }
@@ -707,7 +719,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         if ($null -ne $details.rollbackHealthy) { $reason += " Relaunched app healthy: $($details.rollbackHealthy)." }
         if ($details.recoveryError) { $reason += ' Recovery error: ' + (Format-UpdateNotice $details.recoveryError) }
         try {
-          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
+          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning -replace '"', "'" -replace '\s+', ' ') $($details.reloadHint)") | Out-Null
           $details.notification = @{ sent = $true }
         } catch {
           $details.notification = @{ sent = $false; error = $_.Exception.Message }
