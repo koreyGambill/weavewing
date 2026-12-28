@@ -641,7 +641,11 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 100 });
+      assert.deepStrictEqual(created.settings, {
+        ...settings,
+        postsPerHour: 100,
+        banner: { size: "off", color: "neutral", priority: "normal" },
+      });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -749,6 +753,10 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     }
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    // Its incident goes on, so a repeat stays read until the incident is over.
+    yield* service.raise(input);
+    assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    yield* service.dispatchChannel({ ...target, action: { type: "end-incident" } }, author);
     yield* service.raise(input);
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
@@ -924,7 +932,10 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
     assert.notStrictEqual(other.id, first.id);
     yield* TestClock.adjust("24 hours");
     const later = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
-    assert.notStrictEqual(later.id, first.id);
+    assert.strictEqual(later.id, first.id);
+    yield* service.resolveAlert({ dedupeKey: "build", title: "Build works" }, "mcp:client-a");
+    const next = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
+    assert.notStrictEqual(next.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -1745,6 +1756,7 @@ it.effect("creates Progress once on the first finished goal and posts it about t
       ...eventSettings,
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
+      banner: { size: "off", color: "neutral", priority: "normal" },
     });
     const [post] = (yield* service.pageChannel({ channelId: progress.id })).posts;
     assert.deepInclude(post, {

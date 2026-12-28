@@ -45,6 +45,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as NotificationService from "./notifications/NotificationService.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
@@ -81,6 +82,7 @@ it.effect.each([
     };
     const imports = { importedThreadCount: 0, importedMessageCount: 0 };
     const dependencies = Layer.mergeAll(
+      Layer.mock(NotificationService.NotificationService)({}),
       Layer.mock(ThreadWorkspace.ThreadWorkspace)({
         followQuestionDeliveries: Effect.void,
       }),

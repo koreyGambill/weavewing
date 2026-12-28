@@ -89,6 +89,15 @@ export const ChannelSubscription = Schema.Struct({
 export type ChannelSubscription = typeof ChannelSubscription.Type;
 export const MAX_CHANNEL_SUBSCRIPTIONS = 20;
 
+/** How a feed shows an open incident across the app. Amber is no choice: it means "needs you". */
+export const ChannelBanner = Schema.Struct({
+  size: Schema.Literals(["off", "compact", "large"]),
+  color: Schema.Literals(["red", "neutral"]),
+  /** Which incident stands in front when several are open. */
+  priority: Schema.Literals(["high", "normal"]),
+});
+export type ChannelBanner = typeof ChannelBanner.Type;
+
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
@@ -102,6 +111,8 @@ const ChannelSettings = Schema.Struct({
   subscriptions: Schema.optionalKey(
     Schema.Array(ChannelSubscription).check(Schema.isMaxLength(MAX_CHANNEL_SUBSCRIPTIONS)),
   ),
+  /** Always sent by a server that knows banners. Left out of a change, it stays as it is. */
+  banner: Schema.optionalKey(ChannelBanner),
 });
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),
@@ -123,6 +134,43 @@ const ChannelBody = Schema.String.check(
     expected: "at most 16 KiB of UTF-8 text",
   }),
 );
+
+const MAX_INCIDENT_NEED = 200;
+/** What the user has to do, in one line. */
+export const IncidentNeed = Schema.String.check(SingleParagraph).pipe(
+  Schema.decodeTo(
+    TrimmedNonEmptyString.check(SingleParagraph, Schema.isMaxLength(MAX_INCIDENT_NEED)),
+  ),
+);
+
+/** Something that went wrong and is not over until its sender, its worker or the user says so. */
+export const ChannelIncident = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** The post that opened it, or its latest one. It may be gone by now. */
+  postId: ChannelPostId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  summary: Schema.String.check(Schema.isMaxLength(2000)),
+  /** Who wrote the text last. A program's name is its own claim, so clients call it a program. */
+  saidBy: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("user") }),
+    Schema.Struct({ kind: Schema.Literal("agent"), threadId: ChannelThreadId }),
+    /** The name is null for a script on this machine. */
+    Schema.Struct({ kind: Schema.Literal("program"), name: Schema.NullOr(Schema.String) }),
+  ]),
+  /** Null while nobody said that the user is needed. */
+  need: Schema.NullOr(Schema.String.check(Schema.isMaxLength(MAX_INCIDENT_NEED))),
+  /** The agent that took it on. Whether it still works is for the thread's own state to say. */
+  workerThreadId: Schema.NullOr(ChannelThreadId),
+  openedAt: Timestamp,
+  updatedAt: Timestamp,
+  /** When the user was last newly needed or things got worse; a hidden banner then comes back. */
+  loudAt: Timestamp,
+  /** When the user acknowledged, dismissed or snoozed its alert; null while it waits to be seen. */
+  seenAt: Schema.NullOr(Timestamp),
+  endedAt: Schema.NullOr(Timestamp),
+});
+export type ChannelIncident = typeof ChannelIncident.Type;
+export const MAX_CHANNEL_INCIDENTS = 20;
 
 /** Channel metadata and the retained unread count for this environment. */
 export const Channel = Schema.Struct({
@@ -148,6 +196,10 @@ export const Channel = Schema.Struct({
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
+  /** Open incidents and those that ended lately, newest first. Absent when there are none. */
+  incidents: Schema.optionalKey(
+    Schema.Array(ChannelIncident).check(Schema.isMaxLength(MAX_CHANNEL_INCIDENTS)),
+  ),
 });
 export type Channel = typeof Channel.Type;
 
@@ -254,6 +306,7 @@ export const ChannelPost = Schema.Struct({
       snoozedUntil: Schema.NullOr(Timestamp),
       repeatCount: NonNegativeInt,
       requiresAcknowledgment: Schema.optionalKey(Schema.Literal(true)),
+      need: Schema.optionalKey(Schema.String),
     }),
   ),
   /**
@@ -302,8 +355,24 @@ export const ChannelPostInput = Schema.Struct({
   outcome: Schema.optionalKey(ChannelOutcome),
   importance: Schema.optionalKey(Schema.Literals(["urgent", "important"])),
   dedupeKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** What the user has to do about the incident this reports. */
+  need: Schema.optionalKey(IncidentNeed),
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
+
+/** What an agent's thread says about the open incident of a post. It names that post. */
+export const ChannelIncidentUpdate = Schema.Struct({
+  channelId: ChannelId,
+  postId: ChannelPostId,
+  /** Puts the calling thread on it. */
+  takeOn: Schema.optionalKey(Schema.Boolean),
+  title: Schema.optionalKey(postFields.title),
+  body: Schema.optionalKey(ChannelBody),
+  /** Null: the user is not needed any more. */
+  need: Schema.optionalKey(Schema.NullOr(IncidentNeed)),
+  resolved: Schema.optionalKey(Schema.Boolean),
+});
+export type ChannelIncidentUpdate = typeof ChannelIncidentUpdate.Type;
 
 export const ChannelPostsInput = Schema.Struct({
   channelId: ChannelId,
@@ -356,6 +425,7 @@ export const ChannelDispatchInput = Schema.Union([
           "dismiss",
           "restore",
           "unsnooze",
+          "end-incident",
         ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
@@ -395,6 +465,9 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "storage",
     "channel-not-allowed",
     "poster-rate-limited",
+    "incident-over",
+    "incident-taken",
+    "not-your-incident",
   ]),
   // Set on rate-limited, so the message can name the channel and its limit.
   channel: Schema.optionalKey(ChannelName),
@@ -428,6 +501,12 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
         return "The built-in alerts channel cannot be deleted.";
       case "invalid-input":
         return "The channel input is invalid.";
+      case "incident-over":
+        return "This alert has no open incident. It is over, or it never was one.";
+      case "incident-taken":
+        return "Another agent is on this alert and still working.";
+      case "not-your-incident":
+        return "Only its sender and the agent that took it on may do that. Take it on first.";
       case "storage":
         return "The channel data could not be saved or read.";
     }

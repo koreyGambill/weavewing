@@ -4,6 +4,8 @@ import {
   MAX_CHANNEL_BODY_BYTES,
   ChannelDispatchInput,
   ChannelError,
+  type ChannelIncident,
+  ChannelIncidentUpdate,
   ChannelPost,
   ChannelPostEvent,
   ChannelPostInput,
@@ -13,6 +15,7 @@ import {
   ChannelReply,
   ChannelSubscription,
   type ChannelEventKind,
+  ChannelBanner,
   ChannelPostGoalCheck,
   type ChannelList,
   type ChannelPostsPage,
@@ -69,6 +72,17 @@ import {
   threadMessages,
 } from "../scheduledTasks/FeedListeners.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
+import {
+  defaultBanner,
+  ENDED_INCIDENT_SHOWN_MS,
+  incidentRefusal,
+  incidentStore,
+  isLoudNews,
+  WORKER_FAILED_NEED,
+  toIncident,
+  type IncidentNews,
+  type IncidentRow,
+} from "./Incidents.ts";
 
 export const ALERTS_POSTS_PER_HOUR = 20;
 const WAKE_RETRY = Duration.minutes(1);
@@ -100,6 +114,8 @@ export interface RaiseInput {
    * new row. A repeat keeps the delivered row's verification.
    */
   readonly verification?: NotificationVerification | undefined;
+  /** What the user has to do. A repeat without it keeps what was said before. */
+  readonly need?: string | undefined;
 }
 
 /** A server event to post to every channel that subscribes to it. */
@@ -216,6 +232,35 @@ export class NotificationService extends Context.Service<
       RaiseResult,
       NotificationError | NotificationRateLimitedError | NotificationInvalidError
     >;
+    /**
+     * An alert's sender says that its incident is over. Null when none is open, which is no error:
+     * a program may say so after every run that went well.
+     */
+    readonly resolveAlert: (
+      input: {
+        readonly dedupeKey: string;
+        readonly title: string;
+        readonly body?: string | undefined;
+      },
+      sourceIdentity: string,
+    ) => Effect.Effect<ChannelPost | null, ChannelError>;
+    /**
+     * The one way an agent takes an incident on, adds news to it or ends it. The caller has checked
+     * that the thread is this environment's own; `works` tells whether another thread still works.
+     */
+    readonly updateIncident: (
+      input: ChannelIncidentUpdate,
+      threadId: ThreadId,
+      works: (threadId: ThreadId) => Effect.Effect<boolean>,
+    ) => Effect.Effect<ChannelIncident, ChannelError>;
+    /**
+     * How the turn of an agent goes that may be on an incident. A turn that failed, or that a usage
+     * limit cut off, calls the user once; one that starts again takes that call back.
+     */
+    readonly incidentWorkerRan: (
+      threadId: ThreadId,
+      turn: "failed" | "running",
+    ) => Effect.Effect<void>;
     readonly taskRunFinished: (taskId: ScheduledTaskId) => Effect.Effect<void>;
     readonly update: (
       input: NotificationUpdateInput,
@@ -271,8 +316,15 @@ interface Row {
   readonly page_json: string | null;
   readonly taken_json: string | null;
   readonly refused_by: string | null;
+  readonly need: string | null;
+  readonly dedupe_key: string;
 }
 
+const bannerJson = Schema.fromJsonString(ChannelBanner);
+const decodeBanner = Schema.decodeUnknownEffect(bannerJson);
+const encodeBanner = Schema.encodeEffect(bannerJson);
+const isChannelError = Schema.is(ChannelError);
+const decodeIncidentUpdate = Schema.decodeUnknownEffect(ChannelIncidentUpdate);
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
 const channelAuthorJson = Schema.fromJsonString(ChannelPost.fields.author);
 const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
@@ -322,6 +374,8 @@ const FEED_POSTS_PER_HOUR = 100;
 /** How often one Post-to-feeds grant may post, across all its feeds. */
 export const FEED_GRANT_POSTS_PER_HOUR = 30;
 export const THREAD_EVENT_POSTS_PER_HOUR = 10;
+/** How much news one incident takes, so a runaway agent cannot keep the banner moving. */
+const INCIDENT_UPDATES_PER_HOUR = 60;
 const PROGRESS = { slug: "progress", name: "Progress" } as const;
 const EVENT_AUTHOR_ID = "weave";
 
@@ -360,6 +414,7 @@ const isDelivered = (verification: NotificationVerification | undefined) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
+  const incidents = yield* incidentStore.pipe(withSql);
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
@@ -408,6 +463,7 @@ const make = Effect.gen(function* () {
       snoozedUntil: row.snoozed_until,
       ...(verification === undefined ? {} : { verification }),
       repeatCount: row.repeat_count,
+      ...(row.need === null ? {} : { need: row.need }),
     });
   });
   // One row that no longer decodes must not hide the others, so it is logged and left out.
@@ -642,6 +698,50 @@ const make = Effect.gen(function* () {
   const scheduleWake = FiberHandle.run(wakes, wakeLoop).pipe(Effect.asVoid);
   yield* scheduleWake;
 
+  const showsBanner = Effect.fnUntraced(function* (channelId: string) {
+    const [row] = yield* sql`SELECT 1 FROM channels WHERE id = ${channelId}
+      AND CASE WHEN json_valid(banner_json) THEN json_extract(banner_json, '$.size') <> 'off' ELSE 0 END`;
+    return row !== undefined;
+  });
+
+  /** Opens the incident of a stored report, or tells the open one what the report says. */
+  const followIncident = Effect.fnUntraced(function* (
+    row: Row | undefined,
+    open: IncidentRow | undefined,
+    report: {
+      readonly title: string;
+      readonly body?: string | undefined;
+      readonly need?: string | undefined;
+    },
+    now: string,
+  ) {
+    if (row === undefined) return;
+    // An alert that still waits to be checked shows nowhere yet.
+    const [shows] = yield* sql`SELECT 1 FROM notifications WHERE id = ${row.id} AND ${delivered}`;
+    if (shows === undefined) return;
+    const { title, body, need } = report;
+    if (open === undefined)
+      yield* incidents.open(
+        {
+          id: `incident:${yield* random.uuidV4()}`,
+          channelId: row.channel_id,
+          postId: row.channel_sequence,
+          key: row.dedupe_key,
+          title,
+          summary: body ?? "",
+          saidBy: row.source_json,
+          need: need ?? null,
+        },
+        now,
+      );
+    else
+      yield* incidents.change(
+        open,
+        { title, summary: body, need, saidBy: row.source_json, postId: row.channel_sequence },
+        now,
+      );
+  });
+
   const validate = Effect.fn("NotificationService.validate")(function* (input: RaiseInput) {
     // Warning means important; critical means urgent. Routine work belongs in its thread.
     if (
@@ -678,6 +778,7 @@ const make = Effect.gen(function* () {
       projectId: checked.projectId,
       dedupeKey: input.dedupeKey,
       verification: checked.verification,
+      need: input.need,
     } satisfies RaiseInput;
   });
 
@@ -697,12 +798,18 @@ const make = Effect.gen(function* () {
           : yield* encodeVerification(input.verification).pipe(Effect.mapError(failed("encode")));
       const { notification, displaced, repeated } = yield* sql.withTransaction(
         Effect.gen(function* () {
+          const incident = yield* incidents.openByKey(ALERTS_ID, dedupeKey);
+          const quiet = incident !== undefined && !isLoudNews(incident, input);
+          // While its incident is open an alert takes repeats however old it is.
           const [existing] = yield* sql<{ id: string; pending: number }>`SELECT id,
             (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
-            WHERE dedupe_key = ${dedupeKey} AND channel_id = ${ALERTS_ID} AND created_at > ${windowStart} AND ${delivered}
+            WHERE dedupe_key = ${dedupeKey} AND channel_id = ${ALERTS_ID} AND ${delivered}
+              AND (created_at > ${windowStart} OR channel_sequence = ${incident?.channel_sequence ?? null})
             ORDER BY created_at DESC LIMIT 1`;
           const victim =
-            existing?.pending === 1 ? undefined : yield* backlogVictim(ALERTS_ID, input.severity);
+            quiet || existing?.pending === 1
+              ? undefined
+              : yield* backlogVictim(ALERTS_ID, input.severity);
           if (victim === null) {
             return yield* new NotificationInvalidError({
               detail: "Acknowledge existing alerts before posting more.",
@@ -715,17 +822,25 @@ const make = Effect.gen(function* () {
           const displaced = yield* displace(victim, nowIso);
           const id = existing?.id ?? `notification:${yield* random.uuidV4()}`;
           if (existing === undefined) {
-            yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count)
-            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0)`;
+            yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count, need)
+            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0, ${input.need ?? null})`;
+          } else if (quiet) {
+            yield* sql`UPDATE notifications SET title = ${input.title},
+              body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
+              thread_id = ${input.threadId}, project_id = ${input.projectId},
+              repeat_count = repeat_count + 1 WHERE id = ${id}`;
           } else {
             // New activity resurfaces a dismissed one but keeps a snooze; unread, it keeps its highest severity.
             yield* sql`UPDATE notifications SET updated_at = ${nowIso},
             severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
             title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
             thread_id = ${input.threadId}, project_id = ${input.projectId},
+            need = coalesce(${input.need ?? null}, need),
             read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
           }
           const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
+          if (input.severity === "critical" || incident !== undefined)
+            yield* followIncident(rows[0], incident, input, nowIso);
           const [notification] = yield* toNotifications(rows);
           if (notification === undefined)
             return yield* new NotificationError({ operation: "raise" });
@@ -748,6 +863,180 @@ const make = Effect.gen(function* () {
       } satisfies RaiseResult;
     },
     Effect.catchTags({ SqlError: raiseFailed }),
+  );
+
+  const channelStorageError = () => new ChannelError({ reason: "storage" });
+  const failChannelStorage = (operation: string) => (error: { readonly _tag: string }) =>
+    Effect.logWarning("Channel storage operation failed", {
+      operation,
+      errorTag: error._tag,
+      ...("reason" in error &&
+      typeof error.reason === "object" &&
+      error.reason !== null &&
+      "_tag" in error.reason
+        ? { storageReason: error.reason._tag }
+        : {}),
+    }).pipe(Effect.andThen(Effect.fail(channelStorageError())));
+
+  /** Keeps a refusal a caller can act on, and reports anything else as storage. */
+  const failChannelStorageUnlessKnown =
+    (operation: string) =>
+    (error: { readonly _tag: string }): Effect.Effect<never, ChannelError> =>
+      isChannelError(error) ? Effect.fail(error) : failChannelStorage(operation)(error);
+
+  /** Says on the incident's own post how it stands, and tells every client. */
+  const publishIncident = Effect.fnUntraced(function* (channelId: string, postId: number) {
+    const rows = yield* sql<Row>`SELECT * FROM notifications
+      WHERE channel_id = ${channelId} AND channel_sequence = ${postId}`;
+    if (channelId === ALERTS_ID) yield* publish(yield* toNotifications(rows), true);
+    else yield* publishChannelSnapshot();
+    return rows[0];
+  });
+
+  const endIncident = Effect.fnUntraced(function* (
+    open: IncidentRow,
+    news: IncidentNews & { readonly saidBy?: string | undefined },
+    now: string,
+  ) {
+    yield* incidents.end(open, news, now);
+    // Nothing waits for the user any more, so the alert stops asking for them.
+    yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}), need = NULL
+      WHERE channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
+    yield* sql`UPDATE channels SET posts_revision = posts_revision + 1 WHERE id = ${open.channel_id}`;
+  });
+
+  const resolveAlert = Effect.fn("NotificationService.resolveAlert")(
+    function* (
+      raw: {
+        readonly dedupeKey: string;
+        readonly title: string;
+        readonly body?: string | undefined;
+      },
+      sourceIdentity: string,
+    ) {
+      const { title, body } = yield* decodePostInput({
+        name: "alerts",
+        title: raw.title,
+        ...(raw.body === undefined ? {} : { body: raw.body }),
+      }).pipe(Effect.mapError(() => new ChannelError({ reason: "invalid-input" })));
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const open = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const open = yield* incidents.openByKey(
+            ALERTS_ID,
+            `${sourceIdentity}\n${raw.dedupeKey.trim()}`,
+          );
+          if (open !== undefined) yield* endIncident(open, { title, summary: body }, now);
+          return open;
+        }),
+      );
+      if (open === undefined) return null;
+      const row = yield* publishIncident(ALERTS_ID, open.channel_sequence);
+      return row === undefined ? null : yield* toPost(row);
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorageUnlessKnown("resolve"))),
+  );
+
+  const updateIncident = Effect.fn("NotificationService.updateIncident")(
+    function* (
+      raw: ChannelIncidentUpdate,
+      threadId: ThreadId,
+      works: (threadId: ThreadId) => Effect.Effect<boolean>,
+    ) {
+      const input = yield* decodeIncidentUpdate(raw).pipe(
+        Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
+      );
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const ended = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const open = yield* incidents.openByPost(input.channelId, input.postId);
+          if (open === undefined) return yield* new ChannelError({ reason: "incident-over" });
+          const worker =
+            open.worker_thread_id === null ? null : ThreadId.make(open.worker_thread_id);
+          const refusal = incidentRefusal({
+            step: input.takeOn === true ? "take-on" : input.resolved === true ? "end" : "news",
+            threadId,
+            isSender: [`agent:${threadId}\n`, `report:agent:${threadId}\n`].some((sender) =>
+              open.incident_key.startsWith(sender),
+            ),
+            workerThreadId: worker,
+            workerWorks: worker !== null && worker !== threadId && (yield* works(worker)),
+          });
+          if (refusal !== null) return yield* new ChannelError({ reason: refusal });
+          yield* reservePost(`incident:${open.id}`, INCIDENT_UPDATES_PER_HOUR).pipe(
+            Effect.mapError(
+              () =>
+                new ChannelError({
+                  reason: "rate-limited",
+                  channel: "This alert",
+                  postsPerHour: INCIDENT_UPDATES_PER_HOUR,
+                }),
+            ),
+          );
+          const says = input.title !== undefined || input.body !== undefined;
+          const news = {
+            title: input.title,
+            summary: input.body,
+            need: input.need,
+            // Taking an alert on says nothing, so its text stays its sender's.
+            ...(says ? { saidBy: yield* encodeSource({ kind: "agent", threadId }) } : {}),
+          };
+          const { loud } = yield* incidents.change(
+            open,
+            { ...news, ...(input.takeOn === true ? { workerThreadId: threadId } : {}) },
+            now,
+          );
+          if (input.resolved === true) {
+            yield* endIncident(open, news, now);
+            return open;
+          }
+          if (input.need !== undefined)
+            yield* sql`UPDATE notifications SET need = ${input.need}
+              WHERE channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
+          if (loud)
+            yield* sql`UPDATE notifications SET updated_at = ${now}, read_at = NULL,
+              acknowledged_by = NULL, dismissed_at = NULL
+              WHERE channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
+          return open;
+        }),
+      );
+      yield* publishIncident(ended.channel_id, ended.channel_sequence);
+      const [row] =
+        yield* sql<IncidentRow>`SELECT *, NULL AS seen_at FROM incidents WHERE id = ${ended.id}`;
+      if (row === undefined) return yield* channelStorageError();
+      return yield* toIncident(row);
+    },
+    (effect) =>
+      serialized(Effect.uninterruptible(effect)).pipe(
+        Effect.catch(failChannelStorageUnlessKnown("update incident")),
+      ),
+  );
+
+  const incidentWorkerRan = Effect.fn("NotificationService.incidentWorkerRan")(
+    function* (threadId: ThreadId, turn: "failed" | "running") {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      for (const open of yield* incidents.openByWorker(threadId)) {
+        const alert = sql`channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
+        if (turn === "running") {
+          if (open.need !== WORKER_FAILED_NEED) continue;
+          yield* incidents.change(open, { need: null }, now);
+          yield* sql`UPDATE notifications SET need = NULL WHERE ${alert}`;
+        } else {
+          // What the agent asked for before it failed still has to be done.
+          const need = open.need ?? WORKER_FAILED_NEED;
+          yield* incidents.ring(open.id, need, now);
+          yield* sql`UPDATE notifications SET need = ${need}, updated_at = ${now}, read_at = NULL,
+            acknowledged_by = NULL, dismissed_at = NULL WHERE ${alert}`;
+        }
+        yield* publishIncident(open.channel_id, open.channel_sequence);
+      }
+    },
+    (effect) =>
+      serialized(Effect.uninterruptible(effect)).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not follow the agent on an incident", { cause }),
+        ),
+      ),
   );
 
   const taskRunFinished = Effect.fn("NotificationService.taskRunFinished")(
@@ -874,19 +1163,6 @@ const make = Effect.gen(function* () {
     (effect) => serialized(effect).pipe(Effect.mapError(failed("revise"))),
   );
 
-  const channelStorageError = () => new ChannelError({ reason: "storage" });
-  const failChannelStorage = (operation: string) => (error: { readonly _tag: string }) =>
-    Effect.logWarning("Channel storage operation failed", {
-      operation,
-      errorTag: error._tag,
-      ...("reason" in error &&
-      typeof error.reason === "object" &&
-      error.reason !== null &&
-      "_tag" in error.reason
-        ? { storageReason: error.reason._tag }
-        : {}),
-    }).pipe(Effect.andThen(Effect.fail(channelStorageError())));
-
   /** Where a stored message came from, as far as it was recorded; an older one may not say. */
   const recordedOrigin = (source: NotificationSource, byServer: boolean) => {
     // Only the server writes event posts, and every kind but a report and an agent's alert.
@@ -965,6 +1241,7 @@ const make = Effect.gen(function* () {
               dismissedAt: row.dismissed_at,
               snoozedUntil: row.snoozed_until,
               repeatCount: row.repeat_count,
+              ...(row.need === null ? {} : { need: row.need }),
               ...(row.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX)
                 ? { requiresAcknowledgment: true }
                 : {}),
@@ -1001,7 +1278,7 @@ const make = Effect.gen(function* () {
       SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
-      c.subscriptions_json, c.listener_messages, c.listener_outside_thread_id,
+      c.subscriptions_json, c.banner_json, c.listener_messages, c.listener_outside_thread_id,
       ${threadMessages(sql, sql`c.id`)} AS thread_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
@@ -1025,6 +1302,12 @@ const make = Effect.gen(function* () {
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
       const withoutFolder = yield* feedsWithoutFolder().pipe(withSql);
+      const shown = yield* incidents.shown(
+        DateTime.formatIso(
+          DateTime.subtract(yield* DateTime.now, { milliseconds: ENDED_INCIDENT_SHOWN_MS }),
+        ),
+        now,
+      );
       return yield* Effect.forEach(rows, (row) =>
         Effect.gen(function* () {
           const subscriptions =
@@ -1043,7 +1326,12 @@ const make = Effect.gen(function* () {
               mustAcknowledge: row.must_acknowledge === 1,
               postsPerHour: row.posts_per_hour,
               ...(row.guidance === null ? {} : { guidance: row.guidance }),
+              banner:
+                typeof row.banner_json === "string"
+                  ? yield* decodeBanner(row.banner_json)
+                  : defaultBanner(row.kind === "alerts" && row.raise_bell === 1),
             },
+            ...(shown.has(String(row.id)) ? { incidents: shown.get(String(row.id)) } : {}),
             unreadHasIssues: Number(row.unreadIssues) > 0,
             ...(Number(row.listener_messages) >= MAX_LISTENER_MESSAGES
               ? { listenerPausedAfter: MAX_LISTENER_MESSAGES }
@@ -1306,15 +1594,17 @@ const make = Effect.gen(function* () {
             latestReport.outcome === outcome
               ? latestReport.id
               : undefined;
+          const incident = isAlert ? yield* incidents.openByKey(ALERTS_ID, dedupeKey) : undefined;
+          const quiet = incident !== undefined && !isLoudNews(incident, input);
           const [repeat] = isAlert
             ? yield* sql<{ id: string; pending: number }>`SELECT id,
                 (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
-                WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey}
-                  AND created_at > ${windowStart} AND ${delivered}
+                WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey} AND ${delivered}
+                  AND (created_at > ${windowStart} OR channel_sequence = ${incident?.channel_sequence ?? null})
                 ORDER BY created_at DESC LIMIT 1`
             : [];
           const victim =
-            existing === undefined || repeat?.pending === 1 || fold !== undefined
+            existing === undefined || quiet || repeat?.pending === 1 || fold !== undefined
               ? undefined
               : yield* backlogVictim(existing.id, severity);
           if (existing === undefined) yield* requireChannelCapacity();
@@ -1345,13 +1635,20 @@ const make = Effect.gen(function* () {
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json,
               dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed,
-              page_json
+              page_json, need
             ) VALUES (
               ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
               ${sourceJson}, ${dedupeKey}, ${existing?.id ?? channelId},
               ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false},
-              ${pageColumn}
+              ${pageColumn}, ${feedGrant === undefined ? (input.need ?? null) : null}
             )`;
+          } else if (quiet) {
+            yield* sql`UPDATE notifications SET title = ${input.title},
+              body = coalesce(${input.body ?? null}, body),
+              source_url = coalesce(${input.link ?? null}, source_url),
+              source_label = coalesce(${input.linkLabel ?? null}, source_label),
+              repeat_count = repeat_count + 1 WHERE id = ${postId}`;
+            yield* sql`UPDATE channels SET posts_revision = posts_revision + 1 WHERE id = ${ALERTS_ID}`;
           } else {
             yield* sql`UPDATE notifications SET updated_at = ${now},
               severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[severity]}
@@ -1360,11 +1657,30 @@ const make = Effect.gen(function* () {
               source_url = coalesce(${input.link ?? null}, source_url),
               source_label = coalesce(${input.linkLabel ?? null}, source_label),
               channel_notify_suppressed = ${options?.suppressNotification ?? false},
+              need = coalesce(${input.need ?? null}, need),
               read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL,
               repeat_count = repeat_count + 1 WHERE id = ${postId}`;
           }
           const [row] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${postId}`;
           if (row === undefined) return yield* channelStorageError();
+          // An outside poster's grant never raises an alert of the owner's, so no banner either.
+          if (feedGrant === undefined && options?.suppressNotification !== true) {
+            if (isAlert) {
+              if (severity === "critical" || incident !== undefined)
+                yield* followIncident(row, incident, input, now);
+            } else if (existing !== undefined && (outcome === "fail" || outcome === "ok")) {
+              const key = `${identity}\n${input.link ?? input.title}`;
+              const open = yield* incidents.openByKey(existing.id, key);
+              if (outcome === "ok" && open !== undefined)
+                yield* incidents.end(
+                  open,
+                  { title: input.title, summary: input.body, saidBy: row.source_json },
+                  now,
+                );
+              else if (outcome === "fail" && (yield* showsBanner(existing.id)))
+                yield* followIncident({ ...row, dedupe_key: key }, open, input, now);
+            }
+          }
           yield* pruneChannel(row.channel_id, now);
           const post = yield* toPost(row);
           const tasksChanged = author.kind === "user" && (yield* resumeListener(post.channelId));
@@ -1581,12 +1897,13 @@ const make = Effect.gen(function* () {
         const subscriptions = yield* subscriptionsColumn(settings?.subscriptions);
         const created = yield* sql`INSERT INTO channels (
           id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour, guidance,
-          subscriptions_json
+          subscriptions_json, banner_json
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
           ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
           ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}, ${settings?.guidance ?? null},
-          ${subscriptions}
+          ${subscriptions},
+          ${settings?.banner === undefined ? null : yield* encodeBanner(settings.banner)}
         WHERE NOT EXISTS (
           SELECT 1 FROM channels WHERE name = ${input.name} COLLATE NOCASE
             OR slug = ${slug} OR name = ${slug} COLLATE NOCASE
@@ -1663,7 +1980,8 @@ const make = Effect.gen(function* () {
           posts_per_hour = coalesce(${settings.postsPerHour ?? null}, posts_per_hour),
           guidance = ${settings.guidance ?? null},
           subscriptions_json = CASE WHEN ${settings.subscriptions === undefined}
-            THEN subscriptions_json ELSE ${subscriptions} END
+            THEN subscriptions_json ELSE ${subscriptions} END,
+          banner_json = coalesce(${settings.banner === undefined ? null : yield* encodeBanner(settings.banner)}, banner_json)
           WHERE id = ${input.channelId}`;
               yield* pruneChannel(input.channelId, now);
             }),
@@ -1717,7 +2035,23 @@ const make = Effect.gen(function* () {
               yield* sql`UPDATE notifications SET flagged = ${action.type === "flag"} WHERE id = ${row.id}`;
               break;
             case "delete":
-              yield* sql`DELETE FROM notifications WHERE id = ${row.id}`;
+              yield* sql.withTransaction(
+                Effect.andThen(
+                  incidents.forget(input.channelId, input.postId),
+                  sql`DELETE FROM notifications WHERE id = ${row.id}`,
+                ),
+              );
+              break;
+            case "end-incident":
+              if (author.kind !== "user")
+                return yield* new ChannelError({ reason: "invalid-input" });
+              yield* sql.withTransaction(
+                Effect.andThen(
+                  incidents.forget(input.channelId, input.postId),
+                  sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}), need = NULL
+                    WHERE id = ${row.id}`,
+                ),
+              );
               break;
             case "dismiss":
             case "restore":
@@ -1925,6 +2259,9 @@ const make = Effect.gen(function* () {
     raise: Effect.fnUntraced(function* (input: RaiseInput) {
       return yield* serialized(raise(input));
     }),
+    resolveAlert,
+    updateIncident,
+    incidentWorkerRan,
     taskRunFinished,
     update,
     markAllRead,

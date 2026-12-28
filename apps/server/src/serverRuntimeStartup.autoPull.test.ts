@@ -31,6 +31,7 @@ import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as NotificationService from "./notifications/NotificationService.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
@@ -76,6 +77,7 @@ it.effect("parks automatic pull until activation without delaying command readin
     const dependencies: Layer.Layer<
       Layer.Services<ReturnType<typeof ServerRuntimeStartup.layerWithOptions>>
     > = Layer.mergeAll(
+      Layer.mock(NotificationService.NotificationService)({}),
       Layer.mock(ThreadWorkspace.ThreadWorkspace)({
         followQuestionDeliveries: Effect.void,
       }),
