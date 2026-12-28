@@ -10,7 +10,7 @@ import type { feedSections } from "./feed.logic";
 
 const COUNT_TONE = { acknowledge: "needs-you", unread: "new", quiet: "quiet" } as const;
 const COUNT_STYLE = {
-  "needs-you": { pill: "bg-warning/20", text: "text-warning-foreground" },
+  "needs-you": { pill: "bg-adaptive-amber-500-a12-a16", text: "text-warning-foreground" },
   new: { pill: "bg-primary/15", text: "text-primary-text" },
   quiet: { pill: "bg-subtle", text: "text-foreground-muted" },
 };

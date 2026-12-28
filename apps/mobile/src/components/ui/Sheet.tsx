@@ -76,14 +76,6 @@ export function Sheet(props: SheetProps) {
                   : []
               }
               headerRightBarButtonItems={[
-                {
-                  type: "button",
-                  icon: { name: "xmark", type: "sfSymbol" },
-                  accessibilityLabel: `Close ${props.title}`,
-                  identifier: `app-sheet-close-${screenId}`,
-                  disabled: props.dismissDisabled,
-                  onPress: close,
-                },
                 ...(props.action === undefined
                   ? []
                   : [
@@ -102,6 +94,14 @@ export function Sheet(props: SheetProps) {
                         onPress: props.action.onPress,
                       },
                     ]),
+                {
+                  type: "button",
+                  icon: { name: "xmark", type: "sfSymbol" },
+                  accessibilityLabel: `Close ${props.title}`,
+                  identifier: `app-sheet-close-${screenId}`,
+                  disabled: props.dismissDisabled,
+                  onPress: close,
+                },
               ]}
             />
           </NativeScreen>
