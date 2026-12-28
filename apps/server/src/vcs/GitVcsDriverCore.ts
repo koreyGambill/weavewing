@@ -58,6 +58,7 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WorktreeRemovalOwnership } from "./worktreeRemoval.ts";
+import { gitOutcomeUnknown } from "../process/GitStarter.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -1153,7 +1154,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 (cause) =>
                   new GitCommandError({
                     ...gitCommandContext(commandInput),
-                    detail: "Failed to read Git process exit code.",
+                    detail: gitOutcomeUnknown(cause) ?? "Failed to read Git process exit code.",
                     cause,
                   }),
               ),

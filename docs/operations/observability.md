@@ -186,7 +186,23 @@ a 95th percentile about 160.
   app reports to its own local server, also while it shows a thread of another one, so look in the desktop
   app's own `action-times/`. With the local server turned off, and on the hosted site, nothing is reported.
 - The server writes every 10 minutes and when it stops, so a crash loses at most the last 10 minutes.
-  Days are in UTC. Files older than 90 days are removed, and a day keeps the last 10 versions.
+  Days are in UTC. Files older than 90 days are removed, and a day keeps the last 20 entries.
+- While the trial setting `gitStarter` is `on` or `compare`, a version has separate entries that end in
+  `| git starter on` and `| git starter off`.
+
+#### Start Git through a helper process (trial)
+
+On Linux, each start of a program copies the server's memory tables, which stops a server of 800 MB for
+about 50 to 70 ms. With `"gitStarter": "on"` in the server's `settings.json`, a small helper process starts
+Git instead. `"compare"` switches the helper on and off by the hour, so that the action times show what it
+gains. The default is `"off"`.
+
+- The server reads the setting when it starts. On Windows, on macOS and without GNU `env -C` it does
+  nothing, and the server's log says so.
+- If the helper ends, the server starts Git itself until the next helper is ready, and after three failures
+  until it restarts. A command that was running is only run again if it reads, had no input and gave no
+  output. Any other finishes by itself, and its caller gets an error that its outcome is unknown.
+- If the server ends, so does the helper. Git commands still running finish by themselves.
 
 ### Metrics
 
