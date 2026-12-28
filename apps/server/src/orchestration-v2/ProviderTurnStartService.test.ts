@@ -144,6 +144,8 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
+// The replay has its own tests; here it would only add chat to every prompt after a compaction.
+const WITHOUT_REPLAY = { chatReplayTokens: null };
 const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   worktreeProvider: "weave" | "xwing" | "off" = "weave",
@@ -152,7 +154,7 @@ const layerWorktreeLocation = (
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest({ ...settings, worktreeProvider }),
+    ServerSettings.layerTest({ ...WITHOUT_REPLAY, ...settings, worktreeProvider }),
   );
 
 function startWithMissingWorktree(
@@ -540,7 +542,7 @@ it.each([
               baseDir: "/tmp/weave-home",
               worktreesDir: managedWorktreesDir,
             } as ServerConfig.ServerConfig["Service"]),
-            ServerSettings.layerTest(),
+            ServerSettings.layerTest(WITHOUT_REPLAY),
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1875,7 +1877,7 @@ function layerStartEffectWorker(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
         Layer.mock(EventSink.EventSinkV2)({}),
         IdAllocator.layer,
-        ServerSettings.layerTest(),
+        ServerSettings.layerTest(WITHOUT_REPLAY),
         Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({}),
         SqlitePersistence.layerMemory,
       ),
@@ -2200,7 +2202,7 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
                 harness.setProjection({ ...harness.projection(), providerTurns: [providerTurn] });
               }).pipe(Effect.andThen(Deferred.succeed(turnIngested, undefined)), Effect.as([])),
           }),
-          ServerSettings.layerTest(),
+          ServerSettings.layerTest(WITHOUT_REPLAY),
         ),
       ),
     );

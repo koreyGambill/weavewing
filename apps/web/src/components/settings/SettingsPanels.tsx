@@ -2484,7 +2484,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayTokens"]}
           {...searchableSetting("chat-replay")}
-          description="Choose how much recent chat the first turn after a compaction includes, whoever starts it. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
+          description="How much recent chat the first turn after a compaction includes, whoever starts it: 5k tokens by default. Steering an active turn leaves it for the next turn. See estimated turns in Context > Handoff."
           resetAction={
             settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
               <SettingResetButton
@@ -2535,7 +2535,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayPriority"]}
           {...searchableSetting("chat-replay-priority")}
-          description="What a chat replay keeps when it cannot keep everything: the newest stretch of chat, or your messages and answered questions before the agent's replies."
+          description="What a chat replay keeps when it cannot keep everything: your messages and answered questions before the agent's replies, the default, or the newest stretch of chat."
           resetAction={
             settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority ? (
               <SettingResetButton
@@ -2559,7 +2559,7 @@ export function ThreadsSettingsPanel() {
               <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Chat replay priority">
                 <SelectValue>
                   {(value: string) =>
-                    value === "user_first" ? "Your messages first (experiment)" : "Chronological"
+                    value === "user_first" ? "Your messages first" : "Chronological"
                   }
                 </SelectValue>
               </SelectTrigger>
@@ -2568,7 +2568,7 @@ export function ThreadsSettingsPanel() {
                   Chronological
                 </SelectItem>
                 <SelectItem hideIndicator value="user_first">
-                  Your messages first (experiment)
+                  Your messages first
                 </SelectItem>
               </SelectPopup>
             </Select>
