@@ -596,6 +596,13 @@ import {
   CalendarSubscriptionUpsertInput,
 } from "./calendar.ts";
 import {
+  McpSignInBeginInput,
+  McpSignInBeginResult,
+  McpSignInError,
+  McpSignInServer,
+  McpSignInStatus,
+} from "./mcpSignIn.ts";
+import {
   BitwingError,
   BitwingGroupList,
   BitwingGroupListInput,
@@ -930,6 +937,9 @@ export const WS_METHODS = {
   calendarDelete: "calendar.delete",
   calendarRefresh: "calendar.refresh",
   calendarAgenda: "calendar.agenda",
+  mcpSignInSubscribe: "mcpSignIn.subscribe",
+  mcpSignInBegin: "mcpSignIn.begin",
+  mcpSignInSignOut: "mcpSignIn.signOut",
   bitwingTickets: "bitwing.tickets",
   bitwingTicket: "bitwing.ticket",
   bitwingGroups: "bitwing.groups",
@@ -3167,6 +3177,23 @@ const WsCalendarAgendaRpc = Rpc.make(WS_METHODS.calendarAgenda, {
   error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
 
+const WsMcpSignInSubscribeRpc = Rpc.make(WS_METHODS.mcpSignInSubscribe, {
+  payload: Schema.Struct({}),
+  success: McpSignInStatus,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsMcpSignInBeginRpc = Rpc.make(WS_METHODS.mcpSignInBegin, {
+  payload: McpSignInBeginInput,
+  success: McpSignInBeginResult,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+});
+const WsMcpSignInSignOutRpc = Rpc.make(WS_METHODS.mcpSignInSignOut, {
+  payload: McpSignInServer,
+  success: Schema.Void,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+});
+
 const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
   payload: BitwingTicketListInput,
   success: BitwingTicketList,
@@ -3373,6 +3400,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsCalendarDeleteRpc,
   WsCalendarRefreshRpc,
   WsCalendarAgendaRpc,
+  WsMcpSignInSubscribeRpc,
+  WsMcpSignInBeginRpc,
+  WsMcpSignInSignOutRpc,
   WsBitwingTicketsRpc,
   WsBitwingTicketRpc,
   WsBitwingGroupsRpc,

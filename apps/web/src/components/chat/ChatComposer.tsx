@@ -1466,16 +1466,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
     addComposerDraftImages(attachmentDraftTarget, images);
 
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[], appendReference = true) =>
+  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
-      appendReference: appendReference && questionAttachmentTarget === null,
+      appendReference: questionAttachmentTarget === null,
     });
 
-  const stageComposerFilesInDraft = (
-    files: ComposerFileAttachment[],
-    appendReference?: boolean,
-  ) => {
-    const addedIds = addComposerFilesToDraft(files, appendReference);
+  // The caller puts the reference at the cursor in the same tick; the draft would add a second one.
+  const stageComposerFilesInDraft = (files: ComposerFileAttachment[]) => {
+    const addedIds = addComposerDraftFiles(attachmentDraftTarget, files);
     // A reattached file uses its old slot and does not insert another inline reference.
     const draftFileIds = new Set(
       useComposerDraftStore

@@ -2120,6 +2120,10 @@ export function useComposerSend(input: ComposerSendInput) {
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
       let restLeft = false;
+      let offersToBringBack = false;
+      const newThreadOutOfSight =
+        draftId !== null &&
+        (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey);
       if (
         composerDraftHasUserContent(
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -2137,6 +2141,17 @@ export function useComposerSend(input: ComposerSendInput) {
         // An image-only message has nothing to copy, but its failure still needs a notice. A
         // message of answers alone has one, and its answers are kept on their questions.
         if (!onlyAnswers) {
+          offersToBringBack = true;
+          const error = failure === null ? null : squashAtomCommandFailure(failure);
+          // A new thread keeps its error only while it is open, so the notice gives the reason.
+          const reason =
+            newThreadOutOfSight &&
+            !stoppedBeforeDispatch &&
+            error instanceof Error &&
+            failure !== null &&
+            !isAtomCommandInterrupted(failure)
+              ? error.message.replace(/[.\s]*$/, ".")
+              : null;
           // Read at the click: an answer can go out from another window or message meanwhile.
           const isSettled = (questionId: string) => {
             const waiting = readThreadShell(sendThreadRef)?.waiting;
@@ -2175,7 +2190,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 : failure !== null && isAtomCommandInterrupted(failure)
                   ? "Message may not have been sent"
                   : "Message not sent",
-              description: `${readThreadShell(sendThreadRef)?.title ?? "New thread"}: your new draft was kept. Bring the failed message back to send both together.`,
+              description: `${readThreadShell(sendThreadRef)?.title ?? "New thread"}: ${reason === null ? "your" : `${reason} Your`} new draft was kept. Bring the failed message back to send both together.`,
               // The toast holds the only trace of the failed message, so it stays until dismissed.
               timeout: 0,
               actionProps: {
@@ -2235,7 +2250,9 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         if (
           draftId &&
-          (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
+          newThreadOutOfSight &&
+          // That notice opens the draft too, and this one would lie on top of it.
+          !offersToBringBack
         ) {
           toastManager.add(
             stackedThreadToast({

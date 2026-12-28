@@ -484,6 +484,8 @@ export interface ComposerDraft {
 export interface FeedRequest {
   readonly id: string;
   readonly texts: ReadonlyArray<string>;
+  /** Whether the server that got the first try kept its id; an older one left no trace of it. */
+  readonly remembered?: boolean | undefined;
 }
 
 export interface ComposerDraftProject {
@@ -560,7 +562,11 @@ const ComposerDraftSchema = Schema.Struct({
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   feedRequest: Schema.optional(
-    Schema.Struct({ id: Schema.String, texts: Schema.Array(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      texts: Schema.Array(Schema.String),
+      remembered: Schema.optional(Schema.Boolean),
+    }),
   ),
 });
 

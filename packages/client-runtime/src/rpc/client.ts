@@ -62,6 +62,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerConfig
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.calendarSubscribe
+  | typeof WS_METHODS.mcpSignInSubscribe
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.scheduledTasksSubscribeSummaries
   | typeof WS_METHODS.notificationsSubscribe

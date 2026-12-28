@@ -404,7 +404,7 @@ it("adds a note with nothing picked as a discussion, with no Discuss button", as
   await expect.element(screen.getByRole("button", { name: /Discuss/ })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("checkbox", { name: "Keep open" })).not.toBeInTheDocument();
 
-  await expect.element(screen.getByText("In composer")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("In message")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await vi.waitFor(() =>
     expect(composerResponses()).toEqual([
@@ -412,7 +412,7 @@ it("adds a note with nothing picked as a discussion, with no Discuss button", as
       ["Q8", "discussion"],
     ]),
   );
-  await expect.element(screen.getByText("In composer")).toBeVisible();
+  await expect.element(screen.getByText("In message")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
   await vi.waitFor(() =>

@@ -145,6 +145,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   rewindWithSummary: Schema.optionalKey(Schema.Literal(true)),
   /** Serves the `calendar.*` methods and the `calendar_agenda` tool; hide Calendar where absent. */
   calendarSubscriptions: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `mcpSignIn.*` methods; hide Sign in on URL servers where absent. */
+  mcpServerSignIn: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),

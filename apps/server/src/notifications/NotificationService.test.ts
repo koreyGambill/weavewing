@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ChannelDispatchInput,
+  type ChannelError,
+  type ChannelPost,
   GroupId,
   MonitoringFindingId,
   NotificationId,
@@ -2369,13 +2371,13 @@ it.effect("a repeated send of the same request stores one post and one answer", 
     const post = yield* service.postChannel(input, owner, { requestId });
     const { channelId } = post;
     assert.strictEqual((yield* service.postChannel(input, owner, { requestId })).id, post.id);
-    const answer = (id: string) =>
+    const answer = (id: string, { postId = post.id, body = "And rent?" } = {}) =>
       service.dispatchChannel(
         {
           type: "channel.post-action",
           channelId,
-          postId: post.id,
-          action: { type: "reply", body: "And rent?", requestId: id },
+          postId,
+          action: { type: "reply", body, requestId: id },
         },
         owner,
       );
@@ -2385,14 +2387,28 @@ it.effect("a repeated send of the same request stores one post and one answer", 
     assert.strictEqual(page.posts.length, 1);
     assert.strictEqual(page.posts[0]?.replies?.length, 1);
 
-    // Another channel's request is refused instead of showing what it stored.
-    const elsewhere = yield* service.postChannel({ ...input, name: "garden" }, owner).pipe(
-      Effect.flatMap((other) =>
-        service.postChannel(input, owner, { channelId: other.channelId, requestId }),
-      ),
-      Effect.flip,
+    // An id that stood for something else is refused, so no new words get lost as a repeat.
+    const refused = (effect: Effect.Effect<ChannelPost | void, ChannelError>) =>
+      effect.pipe(
+        Effect.flip,
+        Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
+      );
+    const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
+    const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
+    yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));
+    yield* refused(service.postChannel(input, owner, { channelId: other.channelId, requestId }));
+    yield* refused(service.postChannel(input, owner, { requestId: answerId }));
+    yield* refused(answer(answerId, { body: "And food?" }));
+    yield* refused(answer(answerId, { postId: second.id }));
+    yield* refused(answer(requestId));
+    const after = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      after.posts.map(({ id, replies }) => [id, replies?.length ?? 0]),
+      [
+        [second.id, 0],
+        [post.id, 1],
+      ],
     );
-    assert.strictEqual(elsewhere.reason, "invalid-input");
 
     // A repeat does not bring back a post that was deleted since.
     yield* service.dispatchChannel(
@@ -2401,6 +2417,10 @@ it.effect("a repeated send of the same request stores one post and one answer", 
     );
     const deleted = yield* service.postChannel(input, owner, { requestId }).pipe(Effect.flip);
     assert.strictEqual(deleted.reason, "post-not-found");
-    assert.deepStrictEqual((yield* service.pageChannel({ channelId })).posts, []);
+    const { posts } = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      posts.map(({ id }) => id),
+      [second.id],
+    );
   }).pipe(Effect.provide(testLayer)),
 );

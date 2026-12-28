@@ -12,7 +12,7 @@ const noticeText = (sending: Exclude<FeedSending, { status: "sending" }>, noun: 
     case "unknown":
       return sending.safe
         ? `The connection was lost while sending, and your text is kept here. Send it again: if your ${noun} arrived the first time, it will not appear twice.`
-        : `The connection was lost while sending, so your ${noun} may have arrived. Your text is kept here.`;
+        : `An earlier try to send your ${noun} may have arrived. Your text is kept here.`;
   }
 };
 

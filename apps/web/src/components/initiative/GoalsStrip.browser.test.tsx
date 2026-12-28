@@ -4167,7 +4167,7 @@ it.effect("stops promising phases once a goal nobody worked on is dropped", () =
     using fixture = yield* setup();
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.otherId));
-      const promise = page.getByText(/^No work yet\. Phases appear here/);
+      const promise = page.getByText(/^No work yet\./);
       await expect.element(promise).toBeVisible();
       await goalAction("Other goal", "Drop");
       await expect
@@ -4218,7 +4218,7 @@ it.effect("reads an open goal's phases again for a report, and when the arc's le
     const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
     yield* Effect.addFinalizer(() => Effect.promise(() => app[Symbol.asyncDispose]()));
     const settled = page.getByText(
-      "No work yet. Phases appear here once an agent works on this goal.",
+      "No work yet. Press Start work to write to an agent. What it does appears here.",
     );
     yield* Effect.promise(async () => {
       await expect.element(settled).toBeVisible();

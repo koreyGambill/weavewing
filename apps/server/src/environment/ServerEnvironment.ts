@@ -238,6 +238,7 @@ export const make = Effect.gen(function* () {
       rewindToReply: true,
       rewindWithSummary: true,
       calendarSubscriptions: true,
+      mcpServerSignIn: true,
       automations: true,
       automationRunHistory: true,
       automationTriggerProjects: true,

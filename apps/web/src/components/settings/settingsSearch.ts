@@ -711,6 +711,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "keep-terminals-on-settle",
+    title: "Keep terminals when a thread settles",
+    to: "/settings/threads",
+    searchTerms: ["terminal shell history close stop command dev server settle"],
+    requiresThreadAutoSettlement: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "keep-threads-with-pull-requests",
     title: "Keep threads with a PR",
     to: "/settings/threads",

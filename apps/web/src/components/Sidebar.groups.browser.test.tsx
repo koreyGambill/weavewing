@@ -570,6 +570,20 @@ it("keeps the folder dialog and its name when creating it fails", async () => {
   expect(mutations).toHaveBeenCalledTimes(1);
 });
 
+it("shows folders again when one is made while they are hidden", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountGroupsFixture(stack);
+  await expect.element(folder("Demo")).toBeVisible();
+  await page.getByRole("button", { name: "Thread list options" }).click();
+  await page.getByRole("group", { name: "Folders" }).getByRole("button", { name: "Hide" }).click();
+  await expect.element(folder("Demo")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "New folder", exact: true }).click();
+  await page.getByRole("textbox", { name: "Folder name" }).fill("Errands");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.element(folder("Errands")).toBeVisible();
+  await expect.element(folder("Demo")).toBeVisible();
+});
+
 it("shows one initiative row per membership with a keyboard-accessible remove action", async () => {
   await using stack = new AsyncDisposableStack();
   await mountGroupsFixture(stack, { moreInitiatives: true, demoInitiative: true });
