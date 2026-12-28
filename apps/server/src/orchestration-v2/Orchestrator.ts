@@ -280,6 +280,7 @@ import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { answersAlreadySent } from "../threadWorkspace/questionDelivery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -379,6 +380,17 @@ export class OrchestratorGoalLookClosedError extends Schema.TaggedError<Orchestr
 ) {
   override get message(): string {
     return "This thread takes one look at a finished goal and takes no messages. Write on the goal instead.";
+  }
+}
+
+/** Another message already carries these answers, often from the same user's other window. */
+export class OrchestratorAnswersAlreadySentError extends Schema.TaggedError<OrchestratorAnswersAlreadySentError>()(
+  "OrchestratorAnswersAlreadySentError",
+  { commandId: CommandId, threadId: ThreadId, questionIds: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    const ids = this.questionIds.join(", ");
+    return `${this.questionIds.length === 1 ? `Your answer to ${ids} is` : `Your answers to ${ids} are`} already in another message, so this one was not sent.`;
   }
 }
 
@@ -580,6 +592,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorGoalLookClosedError,
+  OrchestratorAnswersAlreadySentError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadBusyError,
@@ -9068,6 +9081,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
+  /**
+   * Two windows can hold the same answer in their message boxes, and each checks only its own copy
+   * of the thread. Here, where messages are accepted one by one, the second is refused. It reads
+   * nothing itself: a copy from before the thread's last compaction is not in `projection`.
+   */
+  const refuseSentAnswers = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+  ) {
+    if (command.createdBy !== "user" || command.origin.kind !== "user") return;
+    const questionIds = answersAlreadySent(
+      { id: command.messageId, context: command.context, text: command.text },
+      projection,
+    );
+    if (questionIds.length > 0)
+      return yield* new OrchestratorAnswersAlreadySentError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        questionIds,
+      });
+  });
+
   /** The run a runtime mode change restarts: any run already committed to running, even before its first provider-turn event. */
   const activeRunForRuntimeModeChange = Effect.fn("Orchestrator.activeRunForRuntimeModeChange")(
     function* (command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>) {
@@ -9232,6 +9267,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    yield* refuseSentAnswers(command, projection);
     if (
       command.context?.sideChatRefresh !== undefined ||
       command.context?.sideChatRefreshBefore !== undefined ||
@@ -20018,10 +20054,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on what the user can change, such as a mode or a queued message; a
+          // recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorApprovalWaitingError" ||
+            cause._tag === "OrchestratorAnswersAlreadySentError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleCheckinSkippedError" ||
             cause._tag === "OrchestratorAdvisorySkippedError" ||

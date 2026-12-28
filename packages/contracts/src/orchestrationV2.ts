@@ -6109,6 +6109,11 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * the transfer again with `workspace: "skip"` moves the conversation alone.
      */
     conversationOnly: Schema.optionalKey(Schema.String),
+    /**
+     * Set when a message was refused because another one already carries these questions' answers,
+     * by question id. An older client shows `message`, which says so too.
+     */
+    answersAlreadySent: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

@@ -1609,7 +1609,10 @@ it("sends every kind of composer chip with its content, none of it unavailable",
   editor
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(page.getByRole("img", { name: "image.png" }).first()).toBeVisible();
+  // Its tile above the text shows only while it is prepared; its mark in the text stays.
+  await expect
+    .element(editor.getByRole("button", { name: /^Image attachment, image\.png/ }))
+    .toBeVisible();
   await userEvent.keyboard(" is clearer");
 
   await page.getByRole("button", { name: "Submit message" }).click();
@@ -1897,6 +1900,53 @@ it("says once that an answer sent alone was refused, while a new draft stands in
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("My next thought");
 });
 
+it("drops an answer that another window has sent, and keeps the text written beside it", async () => {
+  using answering = await answerChipScene("thread-answer-other-window", "open", "answer", [
+    threadWithHistory("thread-read-meanwhile", 1),
+  ]);
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-read-meanwhile` }));
+  await expect.element(chip).not.toBeInTheDocument();
+  await act(() => rejectPendingCommand("Q1 has its answer.", { answersAlreadySent: ["Q1"] }));
+
+  const notice = page
+    .getByRole("dialog")
+    .filter({ hasText: "Your answer to Q1 is already in another message" });
+  await expect
+    .element(notice.getByText(/^Look in Thread thread-answer-other-window: .* still waits there/))
+    .toBeVisible();
+  await expect.element(notice.getByText(/The rest of this one was not sent/)).toBeVisible();
+  expect(page.getByText("Your answer to Q1 was not sent").query()).toBeNull();
+  await userEvent.click(notice.getByRole("button", { name: "Open thread" }));
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${scene.thread.id}`),
+  );
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Here is my answer");
+  await expect.element(chip).not.toBeInTheDocument();
+
+  // What is left goes out as a message of its own, without the answer.
+  scene.holdMessage = false;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command] : [],
+    );
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]!.text.trim()).toBe("Here is my answer");
+  expect(sent()[1]!.context?.records ?? []).toEqual([]);
+});
+
 it("says that an answer stayed when its thread was left before it could go out", async () => {
   using answering = await answerChipScene("thread-answer-left", "open", "answer", [
     threadWithHistory("thread-gone-to", 1),
@@ -1916,6 +1966,7 @@ it("says that an answer stayed when its thread was left before it could go out",
   );
   await userEvent.click(page.getByRole("button", { name: "Submit message" }));
   await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-gone-to` }));
+  await expect.element(chip).not.toBeInTheDocument();
   await act(() => save());
   await expect.element(page.getByText("Your answer to Q1 was not sent")).toBeVisible();
   expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);

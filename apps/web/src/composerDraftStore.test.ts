@@ -1202,6 +1202,134 @@ describe("composerDraftStore in several windows", () => {
     },
   );
 
+  const storedPrompt = () => {
+    const stored = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!);
+    return stored.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt;
+  };
+  const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-thread"));
+
+  it("saves a sent draft while an answer keeps redrawing the message box", async () => {
+    await withWindows(1, async ({ modules, settle }) => {
+      const store = modules[0]!.useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "ship it");
+      store.setPrompt(other, "later");
+      await settle();
+      store.clearComposerContent(threadRef);
+      for (let redraw = 0; redraw < 10; redraw += 1) {
+        store.clearPersistedAttachments(other);
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(storedPrompt()).toBeUndefined();
+    });
+  });
+
+  // regression: BW-4814 a window that saved in the moment the other one sent kept the sent text
+  it.each(["one", "both"])(
+    "empties for good when %s of two windows sends as the other saves",
+    async (sends) => {
+      await withWindows(2, async ({ modules, prompts, settle }) => {
+        const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+        first!.setPrompt(threadRef, "ship it");
+        await settle();
+        await settle();
+        expect(prompts()).toEqual(["ship it", "ship it"]);
+        first!.clearComposerContent(threadRef);
+        if (sends === "both") second!.clearComposerContent(threadRef);
+        else second!.setPrompt(other, "typed elsewhere");
+        await settle();
+        await settle();
+        expect(prompts()).toEqual([undefined, undefined]);
+        expect(storedPrompt()).toBeUndefined();
+      });
+    },
+  );
+
+  it("removes both when each window sends its own text", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+      first!.setPrompt(threadRef, "answer");
+      await settle();
+      second!.setPrompt(threadRef, "answer and text");
+      await settle();
+      first!.clearComposerContent(threadRef);
+      second!.setPrompt(threadRef, "text");
+      second!.clearComposerContent(threadRef);
+      await settle();
+      await settle();
+      expect(prompts()).toEqual([undefined, undefined]);
+      expect(storedPrompt()).toBeUndefined();
+    });
+  });
+
+  it("removes the sent text when the window closes right after sending", async () => {
+    await withWindows(1, async ({ modules, settle }) => {
+      const store = modules[0]!.useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "ship it");
+      await settle();
+      store.clearComposerContent(threadRef);
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(storedPrompt()).toBeUndefined();
+    });
+  });
+
+  it.each(["sends", "deletes"])(
+    "keeps and saves text typed here when the other window %s different text",
+    async (does) => {
+      await withWindows(2, async ({ modules, prompts, settle }) => {
+        const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+        first!.setPrompt(threadRef, "mine, not sent");
+        second!.setPrompt(threadRef, "yours");
+        await settle();
+        if (does === "sends") second!.clearComposerContent(threadRef);
+        else second!.setPrompt(threadRef, "");
+        await settle();
+        expect(prompts()[0]).toBe("mine, not sent");
+        await settle();
+        expect(storedPrompt()).toBe("mine, not sent");
+      });
+    },
+  );
+
+  it.each([
+    ["ok", "look at this", "ok"],
+    ["ok", "okay then", "ok"],
+    ["ok", "ok, and this too", undefined],
+  ])("with %j here, sending %j in the other window leaves %j", async (mine, sent, left) => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+      first!.setPrompt(threadRef, mine);
+      await settle();
+      second!.setPrompt(threadRef, sent);
+      await settle();
+      second!.clearComposerContent(threadRef);
+      await settle();
+      await settle();
+      expect(prompts()[0]).toBe(left);
+      expect(storedPrompt()).toBe(left);
+    });
+  });
+
+  it("removes a later version the other window took over and sent", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules.map((module) => module.useComposerDraftStore.getState());
+      first!.setPrompt(threadRef, "first thought");
+      second!.setPrompt(threadRef, "other thought");
+      await settle();
+      first!.setPrompt(threadRef, "final thought");
+      await settle();
+      second!.clearComposerContent(threadRef);
+      await settle();
+      first!.setPrompt(other, "elsewhere");
+      await settle();
+      expect(prompts()).toEqual(["final thought", "final thought"]);
+      second!.clearComposerContent(threadRef);
+      await settle();
+      await settle();
+      expect(prompts()).toEqual([undefined, undefined]);
+      expect(storedPrompt()).toBeUndefined();
+    });
+  });
+
   it("keeps an open edit of a queued message when the other window saves it", async () => {
     await withWindows(2, async ({ modules, settle }) => {
       const [first, second] = modules as [DraftModule, DraftModule];

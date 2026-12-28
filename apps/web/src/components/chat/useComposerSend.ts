@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { isClearComposerCommand, parseSideChatCommand } from "@weave/shared/composerTrigger";
 import {
   awaitPendingRuntimeModeApply,
@@ -31,6 +32,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
@@ -163,7 +165,8 @@ import {
 } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { prepareQuestionSend, type QuestionSendPrepared } from "../questions/prepareQuestionSend";
-import { noticeAnswersNotSent } from "../questions/answersNotSentNotice";
+import { noticeAnswersAlreadySent, noticeAnswersNotSent } from "../questions/answersNotSentNotice";
+import { removeQuestionAnswerFromComposer } from "../questions/questionComposer";
 import { markAnswersSent, markAnswersUnsent, questionsInMessage } from "../questions/sentAnswers";
 import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
@@ -322,6 +325,18 @@ const NO_DISCUSS_NOTES: ReadonlyMap<string, string> = new Map();
 
 function showApprovalNotice(title: string) {
   toastManager.add({ type: "info", title, description: "Send again when it's ready." });
+}
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** The questions a refused send named as answered by another message; none from an older server. */
+function answersAlreadySent(
+  failure: AtomCommandResult<unknown, unknown> | null,
+): ReadonlyArray<string> {
+  if (failure === null || failure._tag !== "Failure" || isAtomCommandInterrupted(failure))
+    return [];
+  const error = squashAtomCommandFailure(failure);
+  return isDispatchCommandError(error) ? (error.answersAlreadySent ?? []) : [];
 }
 
 export function useComposerSend(input: ComposerSendInput) {
@@ -2050,10 +2065,16 @@ export function useComposerSend(input: ComposerSendInput) {
 
     if (failure !== null || stoppedBeforeDispatch) {
       markAnswersUnsent(sendThreadRef, messageIdForSend);
-      const answersNotSent = questionsInMessage(sendThreadRef, {
-        artifactAnswers: composerArtifactAnswersSnapshot,
-        waitingItems: composerWaitingItemsSnapshot,
-      });
+      // Another message, often from the user's other window, already took these answers along.
+      const alreadySent = answersAlreadySent(failure);
+      const answersNotSent = new Set(
+        [
+          ...questionsInMessage(sendThreadRef, {
+            artifactAnswers: composerArtifactAnswersSnapshot,
+            waitingItems: composerWaitingItemsSnapshot,
+          }),
+        ].filter((id) => !alreadySent.includes(id)),
+      );
       if (!stoppedBeforeDispatch && failure !== null) {
         const error = squashAtomCommandFailure(failure);
         noticeAnswersNotSent(
@@ -2084,6 +2105,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
+      let restLeft = false;
       if (
         composerDraftHasUserContent(
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -2093,7 +2115,11 @@ export function useComposerSend(input: ComposerSendInput) {
         const failedText = sendSnapshot.draftText;
         const hasText = failedText.trim().length > 0;
         const ownText = replaceComposerContextReferences(failedText, () => "").trim();
-        const onlyAnswers = answersNotSent.size > 0 && ownText === "" && !stoppedBeforeDispatch;
+        const onlyAnswers =
+          answersNotSent.size + alreadySent.length > 0 &&
+          ownText === "" &&
+          composerAttachmentsSnapshot.length === 0 &&
+          !stoppedBeforeDispatch;
         // An image-only message has nothing to copy, but its failure still needs a notice. A
         // message of answers alone has one, and its answers are kept on their questions.
         if (!onlyAnswers)
@@ -2141,8 +2167,18 @@ export function useComposerSend(input: ComposerSendInput) {
             detectTrigger: true,
           });
         }
+        // What went out with the other message leaves this one; the rest stays to be sent.
+        for (const id of alreadySent)
+          removeQuestionAnswerFromComposer(sendThreadRef, id, composerDraftTarget);
+        restLeft = composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        );
       }
-      if (!stoppedBeforeDispatch && failure !== null && !isAtomCommandInterrupted(failure)) {
+      if (alreadySent.length > 0)
+        noticeAnswersAlreadySent(sendThreadRef, alreadySent, restLeft, () =>
+          goToThread(sendThreadRef),
+        );
+      else if (!stoppedBeforeDispatch && failure !== null && !isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
