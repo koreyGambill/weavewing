@@ -529,6 +529,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? ["Auto-settle merged threads"]
       : []),
+    ...(settings.settleKeepsTerminals !== DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals
+      ? ["Keep terminals when a thread settles"]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? ["Resume after usage limits"]
       : []),
@@ -729,6 +732,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      settleKeepsTerminals: DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2149,6 +2153,34 @@ export function ThreadsSettingsPanel() {
               }
             />
           ) : null}
+          <SettingsRow
+            serverScoped
+            settingKeys={["settleKeepsTerminals"]}
+            {...searchableSetting("keep-terminals-on-settle")}
+            description="Settling stops what a thread's terminals are running and keeps each terminal with its history. Off closes terminals waiting at a prompt and leaves running commands alone."
+            resetAction={
+              settings.settleKeepsTerminals !== DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals ? (
+                <SettingResetButton
+                  label="keep terminals when a thread settles"
+                  onClick={() =>
+                    updateSettings({
+                      settleKeepsTerminals: DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["settleKeepsTerminals"]}
+                checked={settings.settleKeepsTerminals}
+                onCheckedChange={(checked) =>
+                  updateSettings({ settleKeepsTerminals: Boolean(checked) })
+                }
+                aria-label="Keep terminals when a thread settles"
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 
