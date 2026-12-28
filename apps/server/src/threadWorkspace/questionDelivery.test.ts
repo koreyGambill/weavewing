@@ -17,7 +17,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   answersAlreadySent,
   citedDiscussNotes,
-  messagesWithSameAnswers,
   questionDeliveries,
   questionDiscussions,
   questionSentNotes,
@@ -504,22 +503,21 @@ describe("answersAlreadySent", () => {
   /** Asks whether `again` is held back by `sent`, on runs whose attempts took a turn or not. */
   const heldBack = (
     sent: ReturnType<typeof message>,
-    runs: Parameters<typeof answersAlreadySent>[2],
+    runs: Parameters<typeof answersAlreadySent>[1]["runs"],
     attempts: ReadonlyArray<{ readonly runId: string; readonly accepted: boolean }>,
   ) =>
-    answersAlreadySent(
-      again,
-      messagesWithSameAnswers(again, [sent, again]),
+    answersAlreadySent(again, {
+      messages: [sent, again],
       runs,
-      attempts.map(({ runId }, index) => ({
+      attempts: attempts.map(({ runId }, index) => ({
         id: RunAttemptId.make(`attempt-${index}`),
         runId: RunId.make(runId),
         attemptOrdinal: index + 1,
       })),
-      attempts.flatMap(({ accepted }, index) =>
+      providerTurns: attempts.flatMap(({ accepted }, index) =>
         accepted ? [{ runAttemptId: RunAttemptId.make(`attempt-${index}`) }] : [],
       ),
-    );
+    });
   const outline = (
     status: OrchestrationV2Run["status"],
     extra: { readonly userMessageId?: string; readonly inputMessageIds?: string[] } = {},
@@ -559,8 +557,7 @@ describe("answersAlreadySent", () => {
 
   it("names only the answers that are already on their way", () => {
     const both = message("both", [record("Q1"), record("Q2")]);
-    expect(
-      answersAlreadySent(both, messagesWithSameAnswers(both, [sent]), [outline("queued")], [], []),
-    ).toEqual(["Q1"]);
+    const thread = { messages: [sent], runs: [outline("queued")], attempts: [], providerTurns: [] };
+    expect(answersAlreadySent(both, thread)).toEqual(["Q1"]);
   });
 });

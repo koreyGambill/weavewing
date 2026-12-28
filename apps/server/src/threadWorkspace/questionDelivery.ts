@@ -193,29 +193,6 @@ const answerKey = (answer: ArtifactAnswerContextRecord) =>
   JSON.stringify([answer.questionId, answer.answerRevision, answer.choice, answer.note]);
 
 /**
- * The user's messages that carry one of these very answers, by draft revision and content. A
- * changed answer and one to a reopened question have a new revision.
- */
-export function messagesWithSameAnswers<M extends Message>(
-  message: Pick<Message, "id" | "context" | "text">,
-  messages: ReadonlyArray<M>,
-): ReadonlyArray<M> {
-  const keys = new Set(questionAnswers(message).map(answerKey));
-  if (keys.size === 0) return [];
-  return messages.filter(
-    (sent) =>
-      sent.id !== message.id &&
-      sent.role === "user" &&
-      sent.createdBy === "user" &&
-      questionAnswers(sent).some((answer) => keys.has(answerKey(answer))),
-  );
-}
-
-/** Whether a message answers any question with a saved draft. */
-export const answersQuestions = (message: Pick<Message, "context" | "text">) =>
-  questionAnswers(message).length > 0;
-
-/**
  * Whether a message is on its way to the agent or surely reached it. A message that joined or
  * restarted a turn did not if the turn ended first, though an earlier attempt was accepted. When
  * in doubt it did not, since an answer sent twice does less harm than one held back.
@@ -247,22 +224,36 @@ function surelyReaches(
   });
 }
 
-/** The questions whose very answer in `message` another of `same` already takes to the agent. */
+/**
+ * The questions whose very answer in `message`, by draft revision and content, another of the
+ * user's messages already takes to the agent. A changed answer and one to a reopened question
+ * have a new revision.
+ */
 export function answersAlreadySent(
-  message: Pick<Message, "context" | "text">,
-  same: ReadonlyArray<Message>,
-  ...records: [
-    runs: Parameters<typeof surelyReaches>[1],
-    attempts: Parameters<typeof surelyReaches>[2],
-    providerTurns: Parameters<typeof surelyReaches>[3],
-  ]
+  message: Pick<Message, "id" | "context" | "text">,
+  thread: {
+    readonly messages: ReadonlyArray<Message>;
+    readonly runs: ReadonlyArray<Run>;
+    readonly attempts: Parameters<typeof surelyReaches>[2];
+    readonly providerTurns: Parameters<typeof surelyReaches>[3];
+  },
 ): ReadonlyArray<string> {
+  const answers = questionAnswers(message);
+  if (answers.length === 0) return [];
+  const keys = new Set(answers.map(answerKey));
   const taken = new Set(
-    same
-      .filter((sent) => surelyReaches(sent, ...records))
-      .flatMap((sent) => questionAnswers(sent).map(answerKey)),
+    thread.messages.flatMap((sent) => {
+      if (sent.id === message.id || sent.role !== "user" || sent.createdBy !== "user") return [];
+      const same = questionAnswers(sent)
+        .map(answerKey)
+        .filter((key) => keys.has(key));
+      return same.length > 0 &&
+        surelyReaches(sent, thread.runs, thread.attempts, thread.providerTurns)
+        ? same
+        : [];
+    }),
   );
-  return questionAnswers(message)
+  return answers
     .filter((answer) => taken.has(answerKey(answer)))
     .map((answer) => answer.questionId);
 }

@@ -280,12 +280,7 @@ import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  answersAlreadySent,
-  answersQuestions,
-  messagesWithSameAnswers,
-  runsOfMessages,
-} from "../threadWorkspace/questionDelivery.ts";
+import { answersAlreadySent } from "../threadWorkspace/questionDelivery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -9088,38 +9083,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Two windows can hold the same answer in their message boxes, and each checks only its own copy
-   * of the thread. Here, where messages are accepted one by one, the second is refused.
+   * of the thread. Here, where messages are accepted one by one, the second is refused. It reads
+   * nothing itself: a copy from before the thread's last compaction is not in `projection`.
    */
-  const refuseSentAnswers = Effect.fn("Orchestrator.refuseSentAnswers")(function* (
+  const refuseSentAnswers = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "messages" | "runs" | "attempts" | "providerTurns"
+    >,
   ) {
     if (command.createdBy !== "user" || command.origin.kind !== "user") return;
-    if (!answersQuestions(command)) return;
-    const { threadId } = command;
-    const message = { id: command.messageId, context: command.context, text: command.text };
-    const questionIds = yield* Effect.gen(function* () {
-      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user"],
-        messagesWithContextOnly: true,
-      });
-      // Nearly always none, so an ordinary answer reads no more than that.
-      const same = messagesWithSameAnswers(message, messages);
-      if (same.length === 0) return [];
-      const runs = yield* projectionStore.getRunOutlines(threadId);
-      const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
-        attemptRunIds: runsOfMessages(same, runs),
-      });
-      const { providerTurns } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerTurns"],
-        { providerTurnAttemptIds: attempts.map((attempt) => attempt.id) },
-      );
-      return answersAlreadySent(message, same, runs, attempts, providerTurns);
-    }).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const questionIds = answersAlreadySent(
+      { id: command.messageId, context: command.context, text: command.text },
+      projection,
+    );
     if (questionIds.length > 0)
       return yield* new OrchestratorAnswersAlreadySentError({
         commandId: command.commandId,
-        threadId,
+        threadId: command.threadId,
         questionIds,
       });
   });
@@ -9288,6 +9270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    yield* refuseSentAnswers(command, projection);
     if (
       command.context?.sideChatRefresh !== undefined ||
       command.context?.sideChatRefreshBefore !== undefined ||
@@ -19609,7 +19592,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (command.onlyWhenIdle) yield* assertThreadIdle(command);
         if (command.onlyIfOpen) yield* assertOpen(command);
         yield* refuseNativeSubagentMessage(command);
-        yield* refuseSentAnswers(command);
         const dispatched = yield* applyRuntimeModeToMessage(command, events, effects);
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
