@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -64,6 +64,12 @@ it.each(
   ).flatMap((each) => (["click", "keyboard"] as const).map((by) => ({ ...each, by }))),
 )("choosing a $name at the end of a long list by $by leaves the page alone", async (c) => {
   await using screen = await renderList(c.control, c.name === "radio");
+  // The page can slip and be pulled back by the control's own focus, so its last place is no proof.
+  const slips = vi.fn();
+  using listening = new DisposableStack();
+  const onScroll = (event: Event) => event.target === document && slips();
+  document.addEventListener("scroll", onScroll);
+  listening.defer(() => document.removeEventListener("scroll", onScroll));
   const last = screen.getByRole(c.name, { name: `Option ${LAST}`, exact: true });
   if (c.by === "click") {
     await userEvent.click(screen.getByText(`Option ${LAST}`, { exact: true }));
@@ -77,6 +83,7 @@ it.each(
   }
   await expect.element(last).toBeChecked();
   expect(pageScroll().scrollTop).toBe(0);
+  expect(slips).not.toHaveBeenCalled();
   const list = screen.getByTestId("list").element();
   expect(list.scrollTop).toBeGreaterThan(2_000);
 });
