@@ -13,7 +13,7 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
@@ -31,6 +31,7 @@ const bin = NodePath.join(import.meta.dirname, "../bin.ts");
 const pipes: Array<"pipe" | "ignore"> = ["pipe", "pipe", "pipe"];
 const cleanups: Array<() => void> = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
@@ -154,6 +155,41 @@ describe.runIf(linux)("GitStarter", () => {
     const missing = starter.spawn("/nowhere/git", ["status"], { stdio: pipes });
     const [error] = await once(missing as EventEmitter, "error");
     expect(error).toMatchObject({ code: "ENOENT", syscall: "spawn /nowhere/git" });
+  });
+
+  it("gives Git what the server gives it when a command leaves its options open", async () => {
+    const { starter, helper } = await start();
+    const native = new GitStarter();
+    const git = fakeGit(
+      [
+        "env | sort; pwd; umask; nice; ulimit -a; id",
+        "cat /proc/self/oom_score_adj /proc/self/cgroup; grep -E '^(Sig(Ign|Blk)|Cap)' /proc/self/status",
+        "cut -d' ' -f5,6 /proc/$$/stat; ls /proc/$$/fd; echo parent $PPID",
+      ].join("\n"),
+    );
+    const seen = async (from: GitStarter, detached?: boolean) => {
+      const options = { stdio: pipes, ...(detached === undefined ? {} : { detached }) };
+      const child = from.spawn(git, [], options);
+      const { stdout } = await result(child);
+      return stdout.replaceAll(String(child.pid), "itself");
+    };
+    for (const [value, detached] of [
+      ["first", undefined],
+      ["second", undefined],
+      ["second", false],
+      ["second", true],
+    ] as const) {
+      // The server's environment can change between two commands.
+      vi.stubEnv("GIT_STARTER_TEST", value);
+      const [direct, through] = await Promise.all([
+        seen(native, detached),
+        seen(starter, detached),
+      ]);
+      expect(direct).toContain(`GIT_STARTER_TEST=${value}\n`);
+      expect(direct).toContain(`\nPATH=${process.env.PATH}\n`);
+      expect(direct).toContain(`\nparent ${process.pid}\n`);
+      expect(through).toBe(direct.replace(/parent \d+/, `parent ${helper.pid}`));
+    }
   });
 
   it("leaves everything but Git, and Git while it is off, to the server", async () => {
