@@ -1014,6 +1014,15 @@ export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]
   }
 }
 
+/** Reports new agent statuses, as a finished status check does. */
+export function setFakeProviders(providers: ReadonlyArray<unknown>) {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  setFakeServerSettings({});
+}
+
 export function setFakeAutoLoadRemoteMedia(enabled: boolean) {
   setFakeServerSettings({ autoLoadRemoteMedia: enabled });
 }

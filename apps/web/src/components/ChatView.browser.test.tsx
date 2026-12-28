@@ -74,10 +74,13 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openRevertConfirm } from "~/components/chat/ChatOverlayHosts";
 import { composerRowPickerBranchAtom } from "~/components/chat/composerRowPickerBranch";
+import { readEnvironmentProviders } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -95,6 +98,7 @@ import {
   runningRun,
   threadWithHistory,
   threadWithQuestion,
+  setFakeProviders,
   setFakeServerSettings,
   userItem,
   type FakeDriver,
@@ -854,6 +858,55 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("a draft shows the first agent that is ready, and keeps it once the user has begun", async () => {
+  const signedOut = {
+    ...CODEX_PROVIDER,
+    status: "warning",
+    auth: { status: "unauthenticated" },
+  };
+  const unchecked = {
+    ...CLAUDE_PROVIDER,
+    installed: false,
+    status: "warning",
+    auth: { status: "unknown" },
+  };
+  using _environment = installFakeEnvironment([], { providers: [signedOut, unchecked] });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-first-ready-agent");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-first-ready-agent"),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  const picker = (model: string) => page.getByRole("button", { name: new RegExp(model) });
+  await expect.element(picker("GPT-5.4")).toBeVisible();
+
+  await act(() => setFakeProviders([signedOut, CLAUDE_PROVIDER]));
+  await expect.element(picker("Claude Opus 4.6")).toBeVisible();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("Start here");
+  await expect.element(editor).toHaveTextContent("Start here");
+  await act(() => setFakeProviders([CODEX_PROVIDER, CLAUDE_PROVIDER]));
+  await vi.waitFor(() =>
+    expect(readEnvironmentProviders(ENVIRONMENT_ID)?.map(({ status }) => status)).toEqual([
+      "ready",
+      "ready",
+    ]),
+  );
+  await expect.element(picker("Claude Opus 4.6")).toBeVisible();
 });
 
 it("an interrupted image-only first send of a new thread says it may not have been sent", async () => {

@@ -1002,7 +1002,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Chat replay priority",
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: ["handoff compaction replay chronological user messages first experiment"],
+    searchTerms: ["handoff compaction replay chronological user messages first"],
   },
   {
     id: "thread-title-instructions",

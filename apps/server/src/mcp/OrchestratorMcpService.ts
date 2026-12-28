@@ -127,6 +127,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave
 import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
@@ -2028,12 +2029,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = resolveProjectSettings(settings, project.id, project).settings
-      .defaultModelSelection;
+    const selection =
+      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection ??
+      firstReadyAgentSelection(yield* providerRegistry.getProviders, settings, project.id);
     if (selection === null)
       return yield* failure(
         "invalid_request",
-        `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
+        `Project ${project.id} has no default model and no provider is ready, so this caller cannot pick one for it.`,
       );
     return selection;
   });

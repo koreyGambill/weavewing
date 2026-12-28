@@ -838,7 +838,9 @@ const threadStartCommand = Command.make("start", {
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Defaults to the project's default model."),
+    Flag.withDescription(
+      "Model slug. Defaults to the project's default model, or the first agent that is ready.",
+    ),
     Flag.optional,
   ),
   worktree: Flag.String("worktree").pipe(

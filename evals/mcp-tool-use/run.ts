@@ -4900,7 +4900,7 @@ export const evalCommand = Effect.fnUntraced(function* (
       "without-brief-upkeep": { type: "boolean", default: false },
       // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
       "without-brief-map": { type: "boolean", default: false },
-      // Post-compaction cases as Weave ran them with chat replay off, its default.
+      // Post-compaction cases as Weave runs them with chat replay off.
       "without-chat-replay": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
