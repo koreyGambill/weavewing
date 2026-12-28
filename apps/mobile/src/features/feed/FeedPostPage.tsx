@@ -17,6 +17,7 @@ import { IconButton } from "../../components/ui/IconButton";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useLargeText } from "../../components/ui/useLargeText";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
+import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedDispatch } from "../../state/feed";
 import { setComposerDraftText, useComposerDraft } from "../../state/use-composer-drafts";
@@ -172,7 +173,7 @@ export function FeedPostPage({
                 // The last answer is what the next one follows, so the keyboard does not cover it.
                 followsEnd.current = replies.length > 0;
               }}
-              className="max-h-36 min-h-12 flex-1"
+              className={cn("max-h-36 flex-1", largeText ? "min-h-24" : "min-h-12")}
             />
             <IconButton
               variant="primary"
