@@ -2116,7 +2116,10 @@ export function useComposerSend(input: ComposerSendInput) {
         const hasText = failedText.trim().length > 0;
         const ownText = replaceComposerContextReferences(failedText, () => "").trim();
         const onlyAnswers =
-          answersNotSent.size + alreadySent.length > 0 && ownText === "" && !stoppedBeforeDispatch;
+          answersNotSent.size + alreadySent.length > 0 &&
+          ownText === "" &&
+          composerAttachmentsSnapshot.length === 0 &&
+          !stoppedBeforeDispatch;
         // An image-only message has nothing to copy, but its failure still needs a notice. A
         // message of answers alone has one, and its answers are kept on their questions.
         if (!onlyAnswers)

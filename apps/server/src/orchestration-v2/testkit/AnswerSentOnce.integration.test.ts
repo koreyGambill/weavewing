@@ -168,7 +168,10 @@ describe("an answer that stands in two windows", () => {
       Effect.gen(function* () {
         assert.equal(yield* send("window-a", answer(3)), "sent");
         yield* waitForIdle(threadId);
-        assert.match(yield* send("window-b", answer(3)), /^refused/);
+        assert.match(
+          yield* send("window-b", answer(3)),
+          /^refused: Your answer to Q1 is already in another message/,
+        );
         yield* waitForIdle(threadId);
         assert.deepEqual(yield* answersStored, [MessageId.make("message:window-a")]);
       }),
@@ -198,7 +201,10 @@ describe("an answer that stands in two windows", () => {
           yield* Deferred.await(holding);
           assert.equal(yield* send("window-a", answer(3)), "sent");
           // Still waiting its turn, the message can reach the agent.
-          assert.match(yield* send("window-b", answer(3)), /^refused/);
+          assert.match(
+            yield* send("window-b", answer(3)),
+            /^refused: Your answer to Q1 is already in another message/,
+          );
           const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
             (run) => run.status === "queued",
           );
@@ -208,7 +214,8 @@ describe("an answer that stands in two windows", () => {
             threadId,
             runId: queued!.id,
           });
-          assert.equal(yield* send("window-b-again", answer(3)), "sent");
+          // The very same command: a refusal must not use up its id.
+          assert.equal(yield* send("window-b", answer(3)), "sent");
         }),
         holding,
       );

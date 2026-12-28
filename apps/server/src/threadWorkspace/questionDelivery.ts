@@ -174,47 +174,96 @@ export function questionDeliveries(
   return deliveries;
 }
 
-const questionAnswers = (message: Pick<Message, "context">) =>
-  (message.context?.records ?? []).filter(
+/** The saved answers a message carries. One its text no longer cites never reaches the agent. */
+function questionAnswers({ context, text }: Pick<Message, "context" | "text">) {
+  const records = (context?.records ?? []).filter(
     (record): record is ArtifactAnswerContextRecord =>
       record.kind === "artifact-answer" &&
       "artifactId" in record &&
       record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID,
   );
+  if (records.length === 0) return records;
+  const cited = new Set(
+    collectComposerContextReferences(text).map((occurrence) => occurrence.contextId),
+  );
+  return records.filter((record) => cited.has(record.contextId));
+}
+
+const answerKey = (answer: ArtifactAnswerContextRecord) =>
+  JSON.stringify([answer.questionId, answer.answerRevision, answer.choice, answer.note]);
+
+/**
+ * The user's messages that carry one of these very answers, by draft revision and content. A
+ * changed answer and one to a reopened question have a new revision.
+ */
+export function messagesWithSameAnswers<M extends Message>(
+  message: Pick<Message, "id" | "context" | "text">,
+  messages: ReadonlyArray<M>,
+): ReadonlyArray<M> {
+  const keys = new Set(questionAnswers(message).map(answerKey));
+  if (keys.size === 0) return [];
+  return messages.filter(
+    (sent) =>
+      sent.id !== message.id &&
+      sent.role === "user" &&
+      sent.createdBy === "user" &&
+      questionAnswers(sent).some((answer) => keys.has(answerKey(answer))),
+  );
+}
 
 /** Whether a message answers any question with a saved draft. */
-export const answersQuestions = (message: Pick<Message, "context">) =>
+export const answersQuestions = (message: Pick<Message, "context" | "text">) =>
   questionAnswers(message).length > 0;
 
 /**
- * The questions whose very answer in `message`, by draft revision and content, another of the
- * thread's user messages already carries to the agent. A change or a reopened question has a new
- * revision. A message that was cancelled, taken back or never started holds back no answer.
+ * Whether a message is on its way to the agent or surely reached it. A message that joined or
+ * restarted a turn did not if the turn ended first, though an earlier attempt was accepted. When
+ * in doubt it did not, since an answer sent twice does less harm than one held back.
  */
-export function answersAlreadySent(
-  message: Pick<Message, "id" | "context">,
-  messages: ReadonlyArray<Message>,
+function surelyReaches(
+  message: Pick<Message, "id">,
   runs: ReadonlyArray<Run>,
-  accepted: ReadonlySet<RunId>,
+  attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "runId" | "attemptOrdinal">>,
+  providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "runAttemptId">>,
+): boolean {
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  return runs.some((run) => {
+    if (run.userMessageId !== message.id && !run.inputMessageIds?.includes(message.id))
+      return false;
+    let target: Run | undefined = run;
+    for (let depth = 0; target?.mergedIntoRunId !== undefined && depth <= 8; depth++)
+      target = byId.get(target.mergedIntoRunId);
+    if (target === undefined || target.mergedIntoRunId !== undefined) return false;
+    if (IN_PROGRESS.has(target.status) || target.status === "completed") return true;
+    if (target.status === "rolled_back" || target.userMessageId !== message.id) return false;
+    const last = attempts
+      .filter((attempt) => attempt.runId === target.id)
+      .reduce<(typeof attempts)[number] | undefined>(
+        (latest, attempt) =>
+          latest === undefined || attempt.attemptOrdinal > latest.attemptOrdinal ? attempt : latest,
+        undefined,
+      );
+    return last !== undefined && providerTurns.some((turn) => turn.runAttemptId === last.id);
+  });
+}
+
+/** The questions whose very answer in `message` another of `same` already takes to the agent. */
+export function answersAlreadySent(
+  message: Pick<Message, "context" | "text">,
+  same: ReadonlyArray<Message>,
+  ...records: [
+    runs: Parameters<typeof surelyReaches>[1],
+    attempts: Parameters<typeof surelyReaches>[2],
+    providerTurns: Parameters<typeof surelyReaches>[3],
+  ]
 ): ReadonlyArray<string> {
-  const kept = runs.filter((run) => run.status !== "rolled_back");
+  const taken = new Set(
+    same
+      .filter((sent) => surelyReaches(sent, ...records))
+      .flatMap((sent) => questionAnswers(sent).map(answerKey)),
+  );
   return questionAnswers(message)
-    .filter((answer) =>
-      messages.some(
-        (sent) =>
-          sent.id !== message.id &&
-          sent.role === "user" &&
-          sent.createdBy === "user" &&
-          questionAnswers(sent).some(
-            (other) =>
-              other.questionId === answer.questionId &&
-              other.answerRevision === answer.answerRevision &&
-              other.choice === answer.choice &&
-              other.note === answer.note,
-          ) &&
-          messageReach(sent, kept, accepted) !== "none",
-      ),
-    )
+    .filter((answer) => taken.has(answerKey(answer)))
     .map((answer) => answer.questionId);
 }
 

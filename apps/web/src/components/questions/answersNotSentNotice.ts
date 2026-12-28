@@ -26,8 +26,8 @@ export function noticeAnswersAlreadySent(
   toastManager.add(
     stackedThreadToast({
       type: restLeft ? "warning" : "info",
-      title: `${refs.join(", ")} already ${refs.length === 1 ? "has its answer" : "have their answers"}`,
-      description: `${shell?.title ?? "Its thread"}: ${refs.length === 1 ? "it" : "they"} went out with another message, maybe from another window.${restLeft ? " The rest of your message was not sent. It is still here for you to send." : ""}`,
+      title: `${refs.length === 1 ? "Your answer" : "Your answers"} to ${refs.join(", ")} ${refs.length === 1 ? "is" : "are"} already in another message`,
+      description: `${shell?.title ?? "Its thread"}: maybe you sent ${refs.length === 1 ? "it" : "them"} from another window.${restLeft ? " The rest of your message was not sent. It is still here for you to send." : ""}`,
       ...(restLeft ? { timeout: 0 } : {}),
     }),
   );

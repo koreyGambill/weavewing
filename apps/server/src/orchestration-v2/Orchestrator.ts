@@ -283,8 +283,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   answersAlreadySent,
   answersQuestions,
+  messagesWithSameAnswers,
   runsOfMessages,
-  runsWithProviderTurn,
 } from "../threadWorkspace/questionDelivery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -395,7 +395,7 @@ export class OrchestratorAnswersAlreadySentError extends Schema.TaggedError<Orch
 ) {
   override get message(): string {
     const ids = this.questionIds.join(", ");
-    return `${ids} already ${this.questionIds.length === 1 ? "has its answer" : "have their answers"} from another message, so this one was not sent.`;
+    return `${this.questionIds.length === 1 ? `Your answer to ${ids} is` : `Your answers to ${ids} are`} already in another message, so this one was not sent.`;
   }
 }
 
@@ -9096,27 +9096,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.createdBy !== "user" || command.origin.kind !== "user") return;
     if (!answersQuestions(command)) return;
     const { threadId } = command;
-    const message = { id: command.messageId, context: command.context };
+    const message = { id: command.messageId, context: command.context, text: command.text };
     const questionIds = yield* Effect.gen(function* () {
       const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user"],
         messagesWithContextOnly: true,
       });
+      // Nearly always none, so an ordinary answer reads no more than that.
+      const same = messagesWithSameAnswers(message, messages);
+      if (same.length === 0) return [];
       const runs = yield* projectionStore.getRunOutlines(threadId);
       const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
-        attemptRunIds: runsOfMessages(messages.filter(answersQuestions), runs),
+        attemptRunIds: runsOfMessages(same, runs),
       });
       const { providerTurns } = yield* projectionStore.getThreadRecords(
         threadId,
         ["providerTurns"],
         { providerTurnAttemptIds: attempts.map((attempt) => attempt.id) },
       );
-      return answersAlreadySent(
-        message,
-        messages,
-        runs,
-        runsWithProviderTurn(attempts, providerTurns),
-      );
+      return answersAlreadySent(message, same, runs, attempts, providerTurns);
     }).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     if (questionIds.length > 0)
       return yield* new OrchestratorAnswersAlreadySentError({

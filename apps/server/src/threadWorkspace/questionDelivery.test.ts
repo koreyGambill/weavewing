@@ -15,7 +15,9 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  answersAlreadySent,
   citedDiscussNotes,
+  messagesWithSameAnswers,
   questionDeliveries,
   questionDiscussions,
   questionSentNotes,
@@ -494,5 +496,71 @@ describe("citedDiscussNotes", () => {
     const records = [q1, q2, q3, record("Q3")];
     const text = [q1, q3].map((entry) => formatComposerContextReference(entry)).join(" ");
     expect(citedDiscussNotes(text, { records })).toEqual([{ questionId: "Q1", note: "why?" }]);
+  });
+});
+
+describe("answersAlreadySent", () => {
+  const again = message("again", [record("Q1")]);
+  /** Asks whether `again` is held back by `sent`, on runs whose attempts took a turn or not. */
+  const heldBack = (
+    sent: ReturnType<typeof message>,
+    runs: Parameters<typeof answersAlreadySent>[2],
+    attempts: ReadonlyArray<{ readonly runId: string; readonly accepted: boolean }>,
+  ) =>
+    answersAlreadySent(
+      again,
+      messagesWithSameAnswers(again, [sent, again]),
+      runs,
+      attempts.map(({ runId }, index) => ({
+        id: RunAttemptId.make(`attempt-${index}`),
+        runId: RunId.make(runId),
+        attemptOrdinal: index + 1,
+      })),
+      attempts.flatMap(({ accepted }, index) =>
+        accepted ? [{ runAttemptId: RunAttemptId.make(`attempt-${index}`) }] : [],
+      ),
+    );
+  const outline = (
+    status: OrchestrationV2Run["status"],
+    extra: { readonly userMessageId?: string; readonly inputMessageIds?: string[] } = {},
+  ) => ({
+    id: RunId.make("run"),
+    status,
+    userMessageId: MessageId.make(extra.userMessageId ?? "sent"),
+    inputMessageIds: (extra.inputMessageIds ?? [extra.userMessageId ?? "sent"]).map((id) =>
+      MessageId.make(id),
+    ),
+  });
+  const sent = message("sent", [record("Q1")]);
+  const joined = { userMessageId: "earlier", inputMessageIds: ["earlier", "sent"] };
+
+  it.each([
+    ["waits in the queue", outline("queued"), [], true],
+    ["is being worked on", outline("running"), [true], true],
+    ["was worked on to the end", outline("completed"), [true], true],
+    ["was stopped after the agent had it", outline("interrupted"), [true], true],
+    ["was stopped before the agent had it", outline("interrupted"), [false], false],
+    ["restarted a turn that ended before the new attempt", outline("failed"), [true, false], false],
+    ["joined a turn that is still running", outline("running", joined), [true], true],
+    ["joined a turn that was stopped", outline("interrupted", joined), [true], false],
+    ["was cancelled", outline("cancelled"), [], false],
+    ["was taken back", outline("rolled_back"), [true], false],
+  ] as const)("the same answer whose message %s", (_name, run, accepted, held) => {
+    const attempts = accepted.map((taken) => ({ runId: "run", accepted: taken }));
+    expect(heldBack(sent, [run], attempts)).toEqual(held ? ["Q1"] : []);
+  });
+
+  it("holds back nothing for an answer whose mention was taken out of its message", () => {
+    const edited = message("sent", [record("Q1")], "user", { text: "Only these words are left" });
+    expect(heldBack(edited, [outline("completed")], [{ runId: "run", accepted: true }])).toEqual(
+      [],
+    );
+  });
+
+  it("names only the answers that are already on their way", () => {
+    const both = message("both", [record("Q1"), record("Q2")]);
+    expect(
+      answersAlreadySent(both, messagesWithSameAnswers(both, [sent]), [outline("queued")], [], []),
+    ).toEqual(["Q1"]);
   });
 });

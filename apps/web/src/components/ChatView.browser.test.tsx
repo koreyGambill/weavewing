@@ -1912,7 +1912,9 @@ it("drops an answer that another window has sent, and keeps the text written bes
   );
   await act(() => rejectPendingCommand("Q1 has its answer.", { answersAlreadySent: ["Q1"] }));
 
-  const notice = page.getByRole("dialog").filter({ hasText: "Q1 already has its answer" });
+  const notice = page
+    .getByRole("dialog")
+    .filter({ hasText: "Your answer to Q1 is already in another message" });
   await expect.element(notice.getByText(/The rest of your message was not sent/)).toBeVisible();
   expect(page.getByText("Your answer to Q1 was not sent").query()).toBeNull();
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Here is my answer");
