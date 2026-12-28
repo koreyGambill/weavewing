@@ -254,6 +254,24 @@ function mergeComposerDraftStates(
   };
 }
 
+/** What another tab saved stays unseen here until it is adopted, though this tab's save kept it. */
+function seenDrafts(
+  merged: PersistedDrafts,
+  stored: PersistedComposerDraftStoreState | null,
+  known: PersistedDrafts,
+): PersistedDrafts {
+  const seen = { ...merged };
+  if (stored === null) return seen;
+  for (const key of new Set([...Object.keys(stored.draftsByThreadKey), ...Object.keys(known)])) {
+    const saved = stored.draftsByThreadKey[key];
+    if (merged[key] !== saved || Equal.equals(saved, known[key])) continue;
+    const before = known[key];
+    if (before) seen[key] = before;
+    else delete seen[key];
+  }
+  return seen;
+}
+
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
   const state = value.state;
   const local =
@@ -277,7 +295,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, known) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = {
-    write: { text, local, merged, known: merged.draftsByThreadKey },
+    write: { text, local, merged, known: seenDrafts(merged.draftsByThreadKey, stored, known) },
     version: value.version,
     stored: stored ?? baseline,
   };
@@ -370,7 +388,7 @@ function writeComposerDraft(name: string, text: string): void {
         ...write,
         text: reduced,
         merged,
-        known: merged.draftsByThreadKey,
+        known: seenDrafts(merged.draftsByThreadKey, stored, write.known),
       };
       reportComposerDraftStoragePressure(stage);
       return;
@@ -5176,6 +5194,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          // The message box asks at every redraw, and each change starts the wait for a save anew.
+          const draft = get().draftsByThreadKey[threadKey];
+          if (
+            draft === undefined ||
+            (draft.persistedAttachments.length === 0 && draft.nonPersistedImageIds.length === 0)
+          )
+            return;
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -5402,7 +5427,7 @@ function draftAttachmentsAreSaved(draft: ComposerThreadDraftState): boolean {
 function adoptDraftsFromOtherWindows(): void {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
-  if (typeof text !== "string" || text === composerDraftLastWrite?.text || !baseline) return;
+  if (typeof text !== "string" || !baseline) return;
   const known = composerDraftLastWrite?.known ?? baseline.draftsByThreadKey;
   const stored = readStoredComposerDraftState();
   if (!stored) return;
