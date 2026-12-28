@@ -22,6 +22,10 @@ import { updateFeed } from "./updateFeed";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
+/** Each menu's current handler, by its label: an open native menu answers through it. */
+const menus = vi.hoisted(
+  () => new Map<string | undefined, (event: { nativeEvent: { event: string } }) => void>(),
+);
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -108,11 +112,35 @@ vi.mock("react-native", () => ({
     </div>
   ),
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
-    <button onClick={onPress}>{children}</button>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button aria-label={accessibilityLabel} onClick={onPress}>
+      {children}
+    </button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
-  TextInput: () => <input />,
+  TextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+  }: {
+    accessibilityLabel?: string;
+    value?: string;
+    onChangeText?: (text: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value ?? ""}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+    />
+  ),
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
@@ -162,13 +190,25 @@ vi.mock("@legendapp/list/react-native", () => ({
   ),
 }));
 vi.mock("../../components/ui/Sheet", () => ({
-  Sheet: ({ children, onBack }: { children?: ReactNode; onBack?: () => void }) => (
+  Sheet: ({
+    children,
+    onBack,
+    action,
+  }: {
+    children?: ReactNode;
+    onBack?: () => void;
+    action?: { accessibilityLabel: string; onPress: () => void };
+  }) => (
     <>
+      {action ? <button onClick={action.onPress}>{action.accessibilityLabel}</button> : null}
       {onBack ? <button onClick={onBack}>Header back</button> : null}
       <section data-sheet>{children}</section>
     </>
   ),
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/useLargeText", () => ({ useLargeText: () => false }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -193,20 +233,29 @@ vi.mock("../../components/ui/Menu", () => ({
     children,
     actions,
     onPressAction,
+    accessibilityLabel,
   }: {
     children?: ReactNode;
+    accessibilityLabel?: string;
     actions: { id: string; title: string }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
-  }) => (
-    <div>
-      {children}
-      {actions.map(({ id, title }) => (
-        <button key={id} onClick={() => onPressAction({ nativeEvent: { event: id } })}>
-          {title}
-        </button>
-      ))}
-    </div>
-  ),
+  }) => {
+    menus.set(accessibilityLabel, onPressAction);
+    return (
+      <div>
+        {children}
+        {actions.map(({ id, title }) => (
+          <button
+            key={id}
+            data-action={id}
+            onClick={() => onPressAction({ nativeEvent: { event: id } })}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("../../lib/clock", async (importOriginal) => ({
@@ -327,7 +376,9 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(preview?.closest('[aria-hidden="true"]')).toBeNull();
   expect(container.textContent).toContain("Needs acknowledgment");
   expect(container.textContent).not.toContain("Settings");
-  expect(container.textContent).not.toContain("Actions");
+  expect(container.textContent).toContain("Copy");
+  expect(container.textContent).not.toContain("Delete post");
+  expect(container.textContent).not.toContain("Acknowledge");
   expect(updateFeed).not.toHaveBeenCalled();
   await render(environment.channels, true);
   expect(updateFeed).toHaveBeenCalledWith(environmentId, {
@@ -335,6 +386,11 @@ it("keeps the read-only timeline visible without write controls or a read dispat
     channelId: channel.id,
     postId: post.id,
   });
+  expect(container.textContent).toContain("Delete post");
+  // What the post waits for is a button on it, so its menu does not repeat it.
+  expect(
+    [...container.querySelectorAll("button")].filter((item) => item.textContent === "Acknowledge"),
+  ).toHaveLength(1);
   await render(AsyncResult.success([]), false);
   expect(container.textContent).not.toContain("Back");
   await act(async () => root.unmount());
@@ -385,20 +441,18 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
     expect(target).toBeDefined();
     await act(async () => target?.click());
   };
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   expect(container.textContent).not.toContain("Header back");
   await click(channel.name);
   expect(page()?.textContent).not.toContain("Back");
-  expect(pinned()?.textContent).toContain("Back");
-  expect(pinned()?.textContent).toContain("Settings");
+  expect(pinned()?.textContent).not.toContain("Settings");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Settings");
   expect(page()?.getAttribute("data-avoids-keyboard")).toBe("true");
-  expect(page()?.textContent).toContain("Back");
   await click("Header back");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Header back");
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   await act(async () => root.unmount());
 });
 
@@ -724,6 +778,59 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   registry.dispose();
 });
 
+it("reads a channel as one sentence and asks for the computer of a new one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string, over: Partial<typeof channel>) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([{ ...channel, ...over }]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (environments: ReturnType<typeof host>[], offline: string[] = []) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={environments}
+          offline={offline.map((label) => ({
+            environmentId: EnvironmentId.make(label),
+            label,
+            lastKnown: null,
+          }))}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const labels = () =>
+    [...container.querySelectorAll("[data-scroll] button")].map((item) =>
+      item.getAttribute("aria-label"),
+    );
+  const press = (name: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === name)?.click(),
+    );
+  const office = host("Office", { name: "Budget", unacknowledgedCount: 2 });
+  const garden = host("Garden", { name: "Sensors", unacknowledgedCount: 0 });
+  // With one computer its name would only lengthen every row; a saved one that is off counts too.
+  await show([office]);
+  expect(labels()).toEqual(["Budget, 2 to acknowledge"]);
+  await show([office], ["Garden"]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge"]);
+  await show([office, garden]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge", "Sensors on Garden"]);
+  await press("New channel");
+  expect(labels()).toContain("Office");
+  expect(labels()).toContain("Garden");
+  await press("Garden");
+  expect(container.querySelector("[data-avoids-keyboard]")).not.toBeNull();
+  await act(async () => root.unmount());
+});
+
 it("names an unreachable computer instead of asking to connect one", () => {
   const html = renderToStaticMarkup(
     <FeedSheet
@@ -797,7 +904,6 @@ it("names the post and the channel in their delete confirmations", async () => {
   await act(async () =>
     root.render(
       <FeedSettings
-        navigation={null}
         environmentId={environmentId}
         channel={channel}
         onDone={() => {}}
@@ -864,4 +970,111 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
   expect(container.textContent).not.toContain("Messages wait.");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("runs what an open menu showed, or nothing when the post no longer offers it", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const show = (acknowledgedAt: string | null, postsRevision: number) => {
+    server.set(undefined, { posts: [{ ...post, acknowledgedAt }], nextCursor: null });
+    return act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={{ ...channel, postsRevision, readThroughPostId: post.id }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const shown = (label: string) =>
+    [...container.querySelectorAll<HTMLElement>("[data-action]")].find(
+      (item) => item.textContent === label,
+    )!.dataset.action!;
+  const tap = (event: string) =>
+    act(async () => menus.get(`Actions for ${post.title}`)!({ nativeEvent: { event } }));
+
+  await show("2026-12-01T01:00:00Z", 1);
+  const [unflag, unacknowledge] = [shown("Undo flag"), shown("Undo acknowledge")];
+  // Another device takes the acknowledgment back while the menu is open.
+  await show(null, 2);
+  vi.mocked(Alert.alert).mockClear();
+  await tap(unflag);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(vi.mocked(updateFeed).mock.calls).toEqual([
+    [environmentId, expect.objectContaining({ action: { type: "unflag" } })],
+  ]);
+  await tap(unacknowledge);
+  expect(updateFeed).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps asking for the computer while one comes and goes, and creates the channel on the chosen one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (...hosts: string[]) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={hosts.map(host)}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const button = (name: string) =>
+    [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === name || item.ariaLabel === name,
+    );
+  const press = (name: string) => act(async () => button(name)!.click());
+  const asks = () => container.textContent.includes("On which computer");
+  const name = () => container.querySelector<HTMLInputElement>('[aria-label="Channel name"]');
+
+  await show("Office", "Garden");
+  await press("New channel");
+  await show("Garden");
+  expect(asks()).toBe(true);
+  expect(button("Office")).toBeUndefined();
+  await press("Header back");
+  await show("Office", "Garden");
+  expect(asks()).toBe(false);
+
+  await press("New channel");
+  await press("Garden");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      name(),
+      "Sensors",
+    );
+    name()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The chosen computer goes and comes back: the form and what was typed stay.
+  await show("Office");
+  await show("Office", "Garden");
+  expect(name()?.value).toBe("Sensors");
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  await press("Create channel");
+  expect(updateFeed).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("Garden"), {
+    type: "channel.create",
+    name: "Sensors",
+  });
+  expect(asks()).toBe(false);
+  await act(async () => root.unmount());
 });

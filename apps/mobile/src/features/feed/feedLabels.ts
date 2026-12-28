@@ -1,15 +1,6 @@
-import type { Channel, ChannelPost } from "@weave/contracts";
+import type { ChannelPost } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
-
-export function feedChannelCount(channel: Channel) {
-  if (channel.kind === "alerts" || channel.settings.mustAcknowledge) {
-    return channel.unacknowledgedCount > 0 ? `${channel.unacknowledgedCount} to acknowledge` : null;
-  }
-  return channel.settings.unreadDot !== "muted" && channel.unreadCount > 0
-    ? `${channel.unreadCount} unread`
-    : null;
-}
 
 export function feedBellLabel(
   { urgent, important, unread, legacyUnread }: FeedAttention,
@@ -64,4 +55,20 @@ export function feedPostRepeatLabel(post: Pick<ChannelPost, "createdAt" | "repea
   const time = last.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const sameDay = last.toDateString() === new Date(post.createdAt).toDateString();
   return `Posted ${post.repeat.occurrences} times, last ${sameDay ? time : `${last.toLocaleDateString()} ${time}`}`;
+}
+
+/** The day a post is from, as someone would say it. */
+export function feedDayLabel(createdAt: string, now: Date) {
+  const at = new Date(createdAt);
+  const midnight = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const daysAgo = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  if (daysAgo === 0) return "Today";
+  if (daysAgo === 1) return "Yesterday";
+  return at.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
 }
