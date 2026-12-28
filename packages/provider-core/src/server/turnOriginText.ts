@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ConversationMessage,
   OUTSIDE_PROGRAM_EVENT,
+  UNKNOWN_SENDER_EVENT,
   type TurnOrigin,
 } from "@weave/contracts";
 import { isRestartNotice, numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -14,9 +15,6 @@ export type SentMessage = Pick<
 
 /** The system event of a message in which Weavewing passes on what the user answered. */
 export const REVIEW_ANSWER_EVENT = "review answer";
-
-/** The system event of a message moved from a computer that did not say who wrote it. */
-export const UNKNOWN_SENDER_EVENT = "sender unknown";
 
 /**
  * What an agent is told about a message whose sender is unknown. Without its second sentence, models

@@ -577,8 +577,9 @@ sender, and questions you answered or snoozed are open again. Tasks you closed
 stay closed but no longer count as closed by you. Every brief and decision says
 first that nobody confirmed it, and the agent is told that nothing from before
 the move approves anything. What you had answered, noted or decided stays
-readable; where a text is too long to be marked whole, the thread's notes keep
-all of it. A link whose URL names a different pull request than it
+readable. The text for helpers is marked too. A brief or decision too long for
+its mark loses its middle, and the thread's notes keep all of it. Those notes
+begin with a line that says they came with the move. A link whose URL names a different pull request than it
 claims stays behind, and the destination says how many. The thread stays open
 on the source when its records change while they are sent, or when the
 destination already holds other records for it. Message attachments and turn checkpoints stay on the source

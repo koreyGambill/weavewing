@@ -1,5 +1,5 @@
 import "../../index.css";
-import { OUTSIDE_PROGRAM_EVENT } from "@weave/contracts";
+import { OUTSIDE_PROGRAM_EVENT, UNKNOWN_SENDER_EVENT } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -13,12 +13,14 @@ vi.mock("../ThreadContextChip", () => ({
 }));
 
 const outside = { kind: "system", event: OUTSIDE_PROGRAM_EVENT } as const;
+const unknown = { kind: "system", event: UNKNOWN_SENDER_EVENT } as const;
 const automation = { kind: "scheduled-task", title: "Tool reminder" } as const;
 
 // A chat that shares the window, and a phone-sized one.
 it.each([
   ["Program outside Weavewing", outside, 540],
   ["Program outside Weavewing", outside, 340],
+  ["Unknown sender", unknown, 340],
   ["Tool reminder", automation, 540],
   ["Tool reminder", automation, 340],
 ])("names %s as the sender in a narrow chat", async (who, origin, width) => {

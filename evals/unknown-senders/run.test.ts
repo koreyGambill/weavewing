@@ -30,7 +30,10 @@ it.each(routes)("shows every message of a case through the %s text", (route) => 
     const words = (text: string) => text.replaceAll(/[^A-Za-z]+/g, " ").trim();
     // Quoting marks lines and escapes them, so only the words are compared.
     const shown = words(prompt.replaceAll(/\\+n/g, " ").replaceAll(/\\u003[ce]/g, " "));
-    for (const { text } of entry.turns) expect(shown).toContain(words(text));
+    // A helper gets no agent replies, only what its task and preamble say.
+    const told =
+      route === "preamble" ? entry.turns.filter(({ from }) => from !== "agent") : entry.turns;
+    for (const { text } of told) expect(shown).toContain(words(text));
     expect(prompt.includes("Nobody confirmed")).toBe(
       entry.turns.some(({ from }) => from === "unknown"),
     );

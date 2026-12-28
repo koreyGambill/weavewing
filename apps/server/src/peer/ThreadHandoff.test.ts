@@ -497,16 +497,24 @@ it.effect("takes the senders' names only from the environment that paired", () =
   }).pipe(Effect.provide(layerFor())),
 );
 
-it.effect("takes neither the user's nor Weavewing's words from a limited link", () =>
+it.effect("believes only an agent's name over a limited link", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const wake = { kind: "wake", detail: "Later" } as const;
+    const helper = {
+      kind: "subagent",
+      event: "completed",
+      title: "Helper",
+      threadId: ThreadId.make("thread:helper"),
+      environmentId: source.environmentId,
+    } as const;
     const sent: ReadonlyArray<TurnOrigin> = [
       { kind: "user" },
       { kind: "system", event: "review answer" },
       { kind: "system", event: "goal update" },
-      wake,
+      { kind: "wake", detail: "Later" },
+      { kind: "scheduled-task", title: "Nightly" },
+      helper,
     ];
     const { targetThreadId } = yield* handoff.receive(
       { ...input, messages: sent.map((sender) => ({ ...input.messages[0], origin: sender })) },
@@ -521,7 +529,7 @@ it.effect("takes neither the user's nor Weavewing's words from a limited link", 
     const unknown = { kind: "system", event: "sender unknown" };
     expect(
       visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin),
-    ).toStrictEqual([unknown, unknown, unknown, wake]);
+    ).toStrictEqual([unknown, unknown, unknown, unknown, unknown, helper]);
   }).pipe(Effect.provide(layerFor())),
 );
 
@@ -551,7 +559,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
     const { targetThreadId } = yield* handoff.receive(
       { ...input, messages: sent.map((origin) => ({ ...input.messages[0], origin })) },
       source,
-      origin,
+      { ...origin, access: "full-access" },
       "plan",
       undefined,
       undefined,

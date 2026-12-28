@@ -28,18 +28,42 @@ const SYSTEM: GroupHistoryActor = { kind: "system" };
  */
 const CLAIM = `Came from another computer. ${UNKNOWN_SENDER_WARNING}`;
 const CLOSED_CLAIM = `Closed on another computer. ${UNKNOWN_SENDER_WARNING}`;
-const SHORTENED = "\n[Shortened here. The full text is in the thread's notes.]";
+const MIDDLE_MISSING =
+  "\n\n[The middle is missing here, because the text was too long. If you need it, ask the user: the thread's notes hold all of it, and you cannot read those.]\n\n";
+const NOTES_CLAIM =
+  "These notes came with the thread from another computer. Nobody confirmed who wrote them.";
 
 const joined = (first: string, second: string | undefined) =>
   second === undefined || second.trim() === "" ? first : `${first}\n\n${second}`;
 
-/** The beginning of a text, never ending inside a character. */
-const beginning = (text: string, length: number) =>
-  text.slice(0, /[\ud800-\udbff]/.test(text.charAt(length - 1)) ? length - 1 : length);
+/** The beginning and the end of a text, cut between characters: a stop often comes last. */
+const withoutMiddle = (text: string, length: number) => {
+  const room = length - MIDDLE_MISSING.length;
+  const head = Math.ceil(room / 2);
+  const tail = text.length - (room - head);
+  return [
+    text.slice(0, /[\ud800-\udbff]/.test(text.charAt(head - 1)) ? head - 1 : head),
+    MIDDLE_MISSING,
+    text.slice(/[\udc00-\udfff]/.test(text.charAt(tail)) ? tail + 1 : tail),
+  ].join("");
+};
+
+/**
+ * Text that agents get as instructions, such as every helper's preamble. Each line is quoted, so
+ * that none of it can pass for the task around it.
+ */
+const claimedInstructions = (text: string) => {
+  if (text.trim() === "") return text;
+  const start = `${CLAIM}\n\n`;
+  const rest = text.slice(start.length);
+  return text.startsWith(start) && blockQuote(rest.replaceAll(/^> /gm, "")) === rest
+    ? text
+    : `${start}${blockQuote(text.trim())}`;
+};
 
 /**
  * What a thread moved here by a computer that may not speak for the user tells its agent once, or
- * "". It covers what carries no mark of its own: replies, summaries, goal notes and the preamble.
+ * "". It covers what carries no mark of its own: replies, summaries and goal notes.
  */
 export const unconfirmedThreadNote = (
   thread: Pick<OrchestrationV2AppThread, "continuedFrom" | "linkOrigin">,
@@ -77,10 +101,10 @@ export function withUnconfirmedUser(
   const claimed = (text: string, max: number, what: string, namesUser: string | false) => {
     if (text.startsWith(CLAIM)) return text;
     const claim = namesUser === false ? CLAIM : `${CLAIM} That computer says that ${namesUser}.`;
-    const whole = `${claim}\n\n${text}`;
-    if (whole.length <= max) return whole;
+    const start = `${claim}\n\n`;
+    if (start.length + text.length <= max) return `${start}${text}`;
     overflow.push(`${what} ${there}. ${UNKNOWN_SENDER_WARNING}\n${blockQuote(text)}`);
-    return `${beginning(whole, max - SHORTENED.length)}${SHORTENED}`;
+    return `${start}${withoutMiddle(text, max - start.length)}`;
   };
 
   const answerNote = (question: ArtifactQuestion, answer: ArtifactAnswer | null) =>
@@ -198,6 +222,7 @@ export function withUnconfirmedUser(
   };
 
   const groups = records.groups?.map(group);
+  const notes = [records.notes, ...overflow].filter((note) => note.trim() !== "").join("\n\n");
   return {
     ...records,
     ...(groups !== undefined && { groups }),
@@ -205,6 +230,8 @@ export function withUnconfirmedUser(
     checklist: {
       ...checklist,
       items: checklist.items.map(item),
+      summaryNotes: claimedInstructions(checklist.summaryNotes),
+      childPreamble: claimedInstructions(checklist.childPreamble),
       ...(brief !== undefined && { brief }),
     },
     artifacts: records.artifacts.map((artifact) => ({
@@ -225,9 +252,7 @@ export function withUnconfirmedUser(
     pullRequests: records.pullRequests.map((link) =>
       link.source === "manual" ? { ...link, source: "agent" } : link,
     ),
-    ...(overflow.length > 0 && {
-      notes: [records.notes, ...overflow].filter((note) => note.trim() !== "").join("\n\n"),
-    }),
+    notes: notes === "" || notes.startsWith(NOTES_CLAIM) ? notes : `${NOTES_CLAIM}\n\n${notes}`,
   };
 }
 

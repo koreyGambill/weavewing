@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type TurnOrigin,
   ProjectId,
+  UNKNOWN_SENDER_EVENT,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderSessionId,
@@ -134,11 +135,7 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import {
-  messageSender,
-  renderTurnOriginText,
-  UNKNOWN_SENDER_EVENT,
-} from "@weave/provider-core/server/turnOriginText";
+import { messageSender, renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { peerText } from "./peerText.ts";
 import { withoutUsersChoice, withUnconfirmedUser } from "./unconfirmedRecords.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
@@ -464,9 +461,12 @@ const mayNameUser = (
   paired: EnvironmentId | undefined,
 ) => paired === source && !linkOriginIsFenced(origin);
 
-/** Whether a message counts as words of the user's or of Weavewing's own. */
+/**
+ * Whether a sender says more than which agent wrote the message. Weavewing speaks for schedules and
+ * wakes too, and a stop of the user's named as one would not make an agent ask first.
+ */
 const claimsTrust = (origin: TurnOrigin | undefined) =>
-  origin?.kind === "user" || origin?.kind === "system";
+  origin?.kind !== "thread" && origin?.kind !== "subagent";
 
 /** What decides a carried session's outcome, so a retry with the same session replays it. */
 function nativeSessionIdentity(session: ThreadHandoffNativeSession) {
