@@ -322,6 +322,76 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect(
+    "sees a changed, added or removed remote at the next lookup, and else starts nothing",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "weave-repository-identity-changed-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:acme/first.git"]);
+
+        const started: Array<string> = [];
+        const real = yield* ProcessRunner.ProcessRunner;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            ...real,
+            run: (input) =>
+              Effect.andThen(
+                Effect.sync(() => started.push(input.command)),
+                real.run(input),
+              ),
+          }),
+        );
+        const look = resolver
+          .resolve(cwd, { refresh: "if-config-changed" })
+          .pipe(
+            Effect.map((identity) => [identity?.canonicalKey, started.splice(0).length] as const),
+          );
+        expect(yield* look).toEqual(["github.com/acme/first", 3]);
+        expect(yield* look).toEqual(["github.com/acme/first", 0]);
+
+        // The new address has the old one's length.
+        yield* git(cwd, ["remote", "set-url", "origin", "git@github.com:acme/other.git"]);
+        expect(yield* look).toEqual(["github.com/acme/other", 3]);
+        yield* git(cwd, ["remote", "add", "upstream", "git@github.com:acme/parent.git"]);
+        yield* git(cwd, ["config", "remote.upstream.gh-resolved", "base"]);
+        expect(yield* look).toEqual(["github.com/acme/parent", 3]);
+        yield* git(cwd, ["remote", "remove", "upstream"]);
+        expect(yield* look).toEqual(["github.com/acme/other", 3]);
+        expect(yield* look).toEqual(["github.com/acme/other", 0]);
+
+        // Without a host it knows, every lookup reads again.
+        yield* git(cwd, ["remote", "remove", "origin"]);
+        expect(yield* look).toEqual([undefined, 3]);
+        expect((yield* look)[1]).toBe(3);
+
+        // A worktree's settings are elsewhere, so it is read every time.
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:acme/first.git"]);
+        yield* git(cwd, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "First",
+        ]);
+        const worktree = `${cwd}/worktree`;
+        yield* git(cwd, ["worktree", "add", worktree]);
+        const lookInWorktree = resolver
+          .resolve(worktree, { refresh: "if-config-changed" })
+          .pipe(
+            Effect.map((identity) => [identity?.canonicalKey, started.splice(0).length] as const),
+          );
+        expect(yield* lookInWorktree).toEqual(["github.com/acme/first", 3]);
+        expect(yield* lookInWorktree).toEqual(["github.com/acme/first", 3]);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect("identifies a fork by its origin, not its upstream", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

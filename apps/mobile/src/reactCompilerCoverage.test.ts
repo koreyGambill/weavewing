@@ -182,6 +182,22 @@ describe("React Compiler coverage", () => {
     ).toEqual([true]);
   });
 
+  // The compiler once silently dropped this cache, so every render of a chat gave its list new rows.
+  it("caches the chat's feed", () => {
+    expect(
+      compilerCachedCalls("src/state/use-thread-composer-state.ts", "buildThreadFeed"),
+    ).toEqual([true]);
+  });
+
+  // Every row of the thread list takes these, so uncached ones redrew the whole list each time.
+  it("caches the thread list's row actions", () => {
+    expect(compilerCachedCalls("src/features/home/useThreadListActions.ts", "offerUndo")).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
   it("caches the new-task model options and host environments", () => {

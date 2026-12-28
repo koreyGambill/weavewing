@@ -18,6 +18,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import { deriveThreadCheckpointSummaries } from "@weave/client-runtime/state/thread-checkpoints";
+import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { summarizeToolGroup } from "@weave/client-runtime/work-log/presentation";
 import { getReviewSectionIdForCheckpoint } from "../features/review/reviewModel";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +39,7 @@ import {
   type ThreadFeedCache,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
+  threadHasUnfinishedRun,
 } from "./threadActivity";
 
 const threadId = ThreadId.make("thread-1");
@@ -1107,6 +1109,20 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("names an edited file from the project folder on", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("absolute-file-change", "2026-06-20T00:00:04.000Z", 3),
+      type: "file_change",
+      fileName: "/home/alex/projects/app/src/math.ts",
+    };
+    const { workEntry } = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/app/")).toBe("src/math.ts");
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/ap")).toBe(item.fileName);
+    expect(workEntryRowLabel(workEntry)).toBe(item.fileName);
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
@@ -1229,6 +1245,14 @@ describe("buildThreadFeed", () => {
         entry.type === "activity-group" ? entry.activities[0]?.attemptId : null,
       ),
     ).toEqual(["attempt-1", "attempt-2"]);
+
+    // An earlier page brings items without their nodes; with one attempt they still belong together.
+    const [firstAttempt] = attempts;
+    const paged = { ...firstCommand, nodeId: NodeId.make("node-not-loaded") };
+    const shown = { ...secondCommand, nodeId: firstRootNodeId };
+    expect(
+      buildThreadFeed([projected(paged, 0), projected(shown, 1)], { attempts: [firstAttempt!] }),
+    ).toHaveLength(1);
   });
 
   it("retains inherited and synthetic rows with their original projected identity", () => {
@@ -1398,6 +1422,29 @@ describe("buildThreadFeed", () => {
       createdAt: "2026-06-20T00:00:01.500Z",
       label: "Worked for 2s",
     });
+    const older = deriveThreadFeedPresentation(
+      feed,
+      { ...latestRun, runId: RunId.make("run-next") },
+      new Set(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        runTimes: new Map([[runId, { ...latestRun, completedAt: "2026-06-20T00:00:08.000Z" }]]),
+      },
+    );
+    expect(older[1]).toMatchObject({ type: "run-fold", label: "Worked for 7s" });
+    for (const [status, cutShortBy, label] of [
+      ["interrupted", "user", "You stopped after 2s"],
+      ["cancelled", "restart", "Cut off by a restart after 2s"],
+      ["interrupted", "other", "Stopped after 2s"],
+    ] as const)
+      expect(
+        deriveThreadFeedPresentation(feed, { ...latestRun, status, cutShortBy }, new Set())[1],
+      ).toMatchObject({ type: "run-fold", label });
 
     // Time spent waiting for an answer is not work, so the total says what it is.
     const approval = {
@@ -1458,6 +1505,53 @@ describe("buildThreadFeed", () => {
       "message-middle",
       "message-assistant",
     ]);
+  });
+
+  it("keeps earlier rows through a run update that finishes no turn, and times one that does", () => {
+    const nextRunId = RunId.make("run-next");
+    const nextPrompt = {
+      ...userMessage(),
+      id: TurnItemId.make("item-user-next"),
+      messageId: MessageId.make("message-user-next"),
+      runId: nextRunId,
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(assistantMessage(), 2),
+      projected(nextPrompt, 3),
+    ]);
+    const cache = createThreadFeedCache();
+    const present = (completedAt: string | null) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId: nextRunId, status: "running", startedAt: null, completedAt: null },
+        new Set(),
+        undefined,
+        undefined,
+        undefined,
+        cache,
+        {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          runTimes: finishedRunTimes([
+            {
+              id: runId,
+              startedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+              completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
+            },
+          ]),
+        },
+      ).find((entry) => entry.type === "run-fold");
+
+    expect(present(null)).not.toMatchObject({ label: "Worked for 42s" });
+    const finished = present("2026-06-20T00:00:43.000Z");
+    expect(finished).toMatchObject({ label: "Worked for 42s" });
+    // Fold rows are cached on their own, so what was kept shows in where a rebuild may start.
+    const [firstTurn] = cache.presentation!.restarts;
+    expect(present("2026-06-20T00:00:43.000Z")).toBe(finished);
+    expect(cache.presentation!.restarts).toHaveLength(2);
+    expect(cache.presentation!.restarts[0]).toBe(firstTurn);
   });
 
   it("keeps trailing consecutive assistant messages visible when a response has no tool calls", () => {
@@ -2821,4 +2915,24 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+describe("an empty feed", () => {
+  it.each([
+    ["queued", true],
+    ["preparing", true],
+    ["starting", true],
+    ["running", true],
+    ["waiting", true],
+    ["cancelled", false],
+    ["completed", false],
+    ["rolled_back", false],
+  ] as const)("still has a message of its own while its run is %s: %s", (status, expected) => {
+    expect(threadHasUnfinishedRun([{ status }])).toBe(expected);
+  });
+
+  it("is an empty chat without any run", () => {
+    expect(threadHasUnfinishedRun([])).toBe(false);
+    expect(threadHasUnfinishedRun(undefined)).toBe(false);
+  });
 });

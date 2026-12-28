@@ -22,13 +22,14 @@ import {
 } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Menu } from "../../../components/ui/Menu";
 import { Notice } from "../../../components/ui/Notice";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { cn } from "../../../lib/cn";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
@@ -39,6 +40,8 @@ import {
 } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
+import { useChatFormField } from "../chatFormField";
+import { CustomSnoozeSheet } from "../CustomSnoozeSheet";
 import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
@@ -231,6 +234,7 @@ export function OptionRow(props: {
 function SnoozeButton(props: {
   readonly questionId: string;
   readonly disabled: boolean;
+  readonly onPickTime: () => void;
   readonly onSnooze: (wake: ThreadQuestionSnoozeWake) => void;
 }) {
   if (props.disabled)
@@ -240,8 +244,12 @@ function SnoozeButton(props: {
       accessible
       accessibilityRole="button"
       accessibilityLabel={`Snooze ${props.questionId}`}
-      actions={QUESTION_SNOOZE_CHOICES.map((choice) => ({ id: choice.id, title: choice.title }))}
+      actions={[...QUESTION_SNOOZE_CHOICES, { id: "custom", title: "Until this time…" }]}
       onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "custom") {
+          props.onPickTime();
+          return;
+        }
         const wake = snoozeChoiceWake(nativeEvent.event, new Date());
         if (wake !== null) props.onSnooze(wake);
       }}
@@ -358,6 +366,7 @@ function QuestionCard(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [pickingTimeFor, setPickingTimeFor] = useState<string | null>(null);
 
   // The shared saver still holds edits an earlier mount made, or a failed write keeps for retry.
   const unsaved = draft.pending();
@@ -372,6 +381,7 @@ function QuestionCard(props: {
   const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
+  const form = useChatFormField(editable);
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
   const outcome = closedQuestionOutcome(question);
   // What was typed and refused stays readable once the question closed under it.
@@ -415,6 +425,7 @@ function QuestionCard(props: {
     if (flushed === null) setError(refusedError());
     return flushed;
   };
+  const largeText = useLargeText();
   const changeState = async (
     state: "open" | "deferred" | "withdrawn",
     snooze?: { readonly wake: ThreadQuestionSnoozeWake },
@@ -446,7 +457,9 @@ function QuestionCard(props: {
     setError(null);
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
-    if (latest !== null) addQuestionResponseToComposer(threadRef, latest);
+    // The message box waits below the keyboard, and shows the chip once the keyboard closes.
+    if (latest !== null && addQuestionResponseToComposer(threadRef, latest, original.id))
+      Keyboard.dismiss();
   };
 
   const reopenable = question.state === "answered" || question.state === "withdrawn";
@@ -549,8 +562,11 @@ function QuestionCard(props: {
   }
 
   const heading = (
-    <View className="flex-row items-start gap-2">
-      <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
+    <View className={largeText ? "items-start gap-2" : "flex-row items-start gap-2"}>
+      <Text
+        selectable
+        className={cn("min-w-0 font-weave-bold text-base text-foreground", !largeText && "flex-1")}
+      >
         <Text className="text-foreground-muted">{threadQuestionRefLabel(original)} </Text>
         {question.prompt}
       </Text>
@@ -601,7 +617,11 @@ function QuestionCard(props: {
         setPendingNotes(next);
         edit({ notes: next }, NOTE_SAVE_DELAY_MS);
       }}
-      onBlur={() => void flush()}
+      onFocus={form.field.onFocus}
+      onBlur={() => {
+        form.field.onBlur();
+        void flush();
+      }}
     />
   );
   const carryNote =
@@ -645,9 +665,34 @@ function QuestionCard(props: {
       {threadQuestionSnoozeLabel(question.snooze?.wake)}
     </Text>
   ) : null;
+  const addAction = (
+    <View className={largeText ? undefined : "flex-[1.6]"}>
+      <Button
+        fullWidth
+        size="row"
+        tone={staged || !canAdd ? "secondary" : "primary"}
+        label={staged ? "Cancel" : "Add to message"}
+        accessibilityLabel={
+          staged ? `Take ${original.id} out of your message` : `Add ${original.id} to your message`
+        }
+        accessibilityHint={
+          staged
+            ? "Your choices and note stay on the question"
+            : reopenFirst
+              ? "Reopen it to add it to your message"
+              : "Stays on this question. Later edits update the message."
+        }
+        disabled={!canAdd}
+        onPress={() =>
+          staged ? removeQuestionResponseFromComposer(threadRef, question.id) : void addToMessage()
+        }
+      />
+    </View>
+  );
   const actions = (
-    <View className="flex-row gap-2">
-      <View className="flex-1">
+    <View className={largeText ? "gap-2" : "flex-row gap-2"} {...form.actions}>
+      {largeText ? addAction : null}
+      <View className={largeText ? undefined : "flex-1"}>
         {deferred ? (
           <Button
             fullWidth
@@ -660,12 +705,13 @@ function QuestionCard(props: {
         ) : (
           <SnoozeButton
             questionId={original.id}
+            onPickTime={() => setPickingTimeFor(original.id)}
             disabled={!usable || agentWithdrew}
             onSnooze={(wake) => void changeState("deferred", { wake })}
           />
         )}
       </View>
-      <View className="flex-1">
+      <View className={largeText ? undefined : "flex-1"}>
         <Button
           fullWidth
           size="row"
@@ -676,32 +722,16 @@ function QuestionCard(props: {
           onPress={() => void changeState("withdrawn")}
         />
       </View>
-      <View className="flex-[1.6]">
-        <Button
-          fullWidth
-          size="row"
-          tone={staged || !canAdd ? "secondary" : "primary"}
-          label={staged ? "Cancel" : "Add to message"}
-          accessibilityLabel={
-            staged
-              ? `Take ${original.id} out of your message`
-              : `Add ${original.id} to your message`
-          }
-          accessibilityHint={
-            staged
-              ? "Your choices and note stay on the question"
-              : reopenFirst
-                ? "Reopen it to add it to your message"
-                : "Stays on this question. Later edits update the message."
-          }
-          disabled={!canAdd}
-          onPress={() =>
-            staged
-              ? removeQuestionResponseFromComposer(threadRef, question.id)
-              : void addToMessage()
-          }
+      {largeText ? null : addAction}
+      {pickingTimeFor === original.id && usable && !agentWithdrew && !deferred ? (
+        <CustomSnoozeSheet
+          title="Snooze until"
+          confirmLabel="Until this time"
+          dateOnly
+          onClose={() => setPickingTimeFor(null)}
+          onSnooze={(at) => void changeState("deferred", { wake: { until: "time", at } })}
         />
-      </View>
+      ) : null}
     </View>
   );
 

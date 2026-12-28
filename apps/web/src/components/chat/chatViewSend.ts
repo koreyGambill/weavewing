@@ -21,6 +21,11 @@ import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
+import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
+import {
+  removeInlineContextReference,
+  type ComposerContextReference,
+} from "../../lib/composerContextReferences";
 import { findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -33,6 +38,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
+import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 import { createModelSelection } from "@weave/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -237,8 +243,42 @@ export async function rewindToMessage(input: {
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     });
+    const images: ComposerImageAttachment[] = [];
+    const restoredFiles: ComposerFileAttachment[] = [];
+    const references = new Map<string, ComposerContextReference>();
+    files.forEach((file, index) => {
+      const sent = message.attachments?.[index];
+      const contextId = message.context?.records.find(
+        (record) =>
+          (record.kind === "image" || record.kind === "file") &&
+          "attachmentId" in record &&
+          record.attachmentId === sent?.id,
+      )?.contextId;
+      const attachment = {
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+      };
+      if (sent?.type === "image") {
+        const image: ComposerImageAttachment = {
+          ...attachment,
+          type: "image",
+          previewUrl: URL.createObjectURL(file),
+        };
+        images.push(image);
+        if (contextId) references.set(contextId, imageContextReference(image));
+      } else {
+        const restoredFile: ComposerFileAttachment = { ...attachment, type: "file" };
+        restoredFiles.push(restoredFile);
+        if (contextId) references.set(contextId, fileContextReference(restoredFile));
+      }
+    });
+    store.addImages(draftTarget, images, { allowDuplicates: true });
+    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
+    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, references);
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
@@ -251,24 +291,6 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
-    const images: ComposerImageAttachment[] = [];
-    const restoredFiles: ComposerFileAttachment[] = [];
-    files.forEach((file, index) => {
-      const attachment = {
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      };
-      if (message.attachments?.[index]?.type === "image") {
-        images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
-      } else {
-        restoredFiles.push({ ...attachment, type: "file" });
-      }
-    });
-    store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Failed to revert thread state." };
@@ -300,6 +322,84 @@ export function restoreComposerDraft(
   store.setGoals(draftTarget, snapshot.goals);
   store.setArtifactAnswers(draftTarget, snapshot.artifactAnswers);
   return images;
+}
+
+/** `failed` in front of `now`, without what the draft holds already. */
+const inFront = <T>(
+  failed: ReadonlyArray<T>,
+  now: ReadonlyArray<T> | undefined,
+  key: (entry: T) => string,
+): T[] => {
+  const held = new Set((now ?? []).map(key));
+  return [...failed.filter((entry) => !held.has(key(entry))), ...(now ?? [])];
+};
+const contextIdOf = (record: { readonly contextId: string }) => record.contextId;
+const idOf = (entry: { readonly id: string }) => entry.id;
+
+/**
+ * Puts a failed message in front of the draft typed since, with an empty line between them, and
+ * leaves the draft as it is. Files go in past the limit, since here the failed message holds
+ * their only copy. An answer that `isSettled`, or that the draft gives anew, stays out.
+ */
+export function bringBackMessage(
+  draftTarget: ScopedThreadRef | DraftId,
+  snapshot: ComposerSendSnapshot,
+  isSettled: (questionId: string) => boolean,
+) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(draftTarget);
+  const answeredNow = new Set(
+    draft?.artifactAnswers.filter(isThreadQuestionRecord).map((record) => record.questionId),
+  );
+  const answers = snapshot.artifactAnswers.filter(
+    (record) =>
+      !isThreadQuestionRecord(record) ||
+      (!isSettled(record.questionId) && !answeredNow.has(record.questionId)),
+  );
+  const failedText = snapshot.artifactAnswers
+    .filter((record) => !answers.includes(record))
+    .reduce(
+      (text, record) => removeInlineContextReference(text, record.contextId).prompt,
+      snapshot.draftText,
+    );
+  const text = draft?.prompt ?? "";
+  store.setPrompt(
+    draftTarget,
+    failedText.trim() === "" ? text : text.trim() === "" ? failedText : `${failedText}\n\n${text}`,
+  );
+  if (!draft?.replyTo) store.setReplyTo(draftTarget, snapshot.replyTo);
+  store.addImages(draftTarget, snapshot.images.map(cloneComposerImageForRetry), {
+    allowDuplicates: true,
+    pastLimit: true,
+  });
+  store.addFiles(draftTarget, snapshot.files, { allowDuplicates: true, pastLimit: true });
+  store.setTerminalContexts(
+    draftTarget,
+    inFront(snapshot.terminalContexts, draft?.terminalContexts, idOf),
+  );
+  store.setPreviewAnnotations(
+    draftTarget,
+    inFront(snapshot.previewAnnotations, draft?.previewAnnotations, idOf),
+  );
+  store.setReviewComments(
+    draftTarget,
+    inFront(snapshot.reviewComments, draft?.reviewComments, idOf),
+  );
+  store.setThreadContexts(
+    draftTarget,
+    inFront(snapshot.threadContexts, draft?.threadContexts, contextIdOf),
+  );
+  store.setEnvironmentContexts(
+    draftTarget,
+    inFront(snapshot.environmentContexts, draft?.environmentContexts, contextIdOf),
+  );
+  store.setWaitingItems(
+    draftTarget,
+    inFront(snapshot.waitingItems, draft?.waitingItems, contextIdOf),
+  );
+  store.setPageAnswers(draftTarget, inFront(snapshot.pageAnswers, draft?.pageAnswers, contextIdOf));
+  store.setGoals(draftTarget, inFront(snapshot.goals, draft?.goals, contextIdOf));
+  store.setArtifactAnswers(draftTarget, inFront(answers, draft?.artifactAnswers, contextIdOf));
 }
 
 export interface MultipleModelTarget {

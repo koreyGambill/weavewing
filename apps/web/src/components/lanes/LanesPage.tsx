@@ -16,7 +16,7 @@ import { emptyMessage, unreachable } from "../initiative/arcPage.logic";
 import { keepArcViews, type ArcView, type createArcViews } from "../initiative/arcView.logic";
 import type { InitiativeSection } from "../initiative/initiativeBrowser.logic";
 import { useGoalRequestScope } from "../initiative/state";
-import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { SidebarNeedLine, useThreadStates } from "../sidebar/SidebarArcs";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
@@ -109,7 +109,7 @@ export function LanesPage({
     const environment = environments.find(({ environmentId }) => environmentId === id);
     if (!environment) return undefined;
     // Two servers can share a name, and then each says what tells it apart.
-    const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+    const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
     return secondary ? `${primary} · ${secondary}` : primary;
   };
   const sources = connected.flatMap(({ environmentId, state }) => {
@@ -320,7 +320,7 @@ function arcsWithCards(
 }
 
 function arcSectionOf(
-  { section }: ArcView,
+  { section, stop }: ArcView,
   hue: number,
   cards: readonly LaneCard[],
   query: string,
@@ -340,6 +340,12 @@ function arcSectionOf(
         {environmentLabel && (
           <span className="min-w-0 truncate text-2xs text-muted-foreground">
             {environmentLabel}
+          </span>
+        )}
+        {stop && (
+          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+            <WorkStatusMark status="paused" size="xs" decorative />
+            {stop.text}
           </span>
         )}
         {dropped > 0 && (

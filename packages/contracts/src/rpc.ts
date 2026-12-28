@@ -14,6 +14,8 @@ import {
   GroupError,
   GroupHistoryInput,
   GroupHistoryPage,
+  GroupSearchInput,
+  GroupSearchResult,
   GroupOpenGoalsInput,
   GroupTicketStates,
   GoalPhases,
@@ -393,6 +395,8 @@ import {
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
+  OrchestrationV2AskThreadsError,
+  OrchestrationV2SettleFinishedDelegatesError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2RewindWithSummaryError,
   OrchestrationV2SetThreadToolOverridesError,
@@ -752,6 +756,7 @@ export const WS_METHODS = {
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
   groupsHistory: "groups.history",
+  groupsSearch: "groups.search",
   groupsOpenGoals: "groups.openGoals",
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
@@ -2190,6 +2195,11 @@ const WsGroupsHistoryRpc = Rpc.make(WS_METHODS.groupsHistory, {
   success: GroupHistoryPage,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsSearchRpc = Rpc.make(WS_METHODS.groupsSearch, {
+  payload: GroupSearchInput,
+  success: GroupSearchResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsOpenGoalsRpc = Rpc.make(WS_METHODS.groupsOpenGoals, {
   payload: GroupOpenGoalsInput,
   success: GroupOpenGoals,
@@ -2951,6 +2961,24 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2AskThreadsRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.askThreads, {
+  payload: OrchestrationV2RpcSchemas.askThreads.input,
+  success: OrchestrationV2RpcSchemas.askThreads.output,
+  error: Schema.Union([OrchestrationV2AskThreadsError, EnvironmentAuthorizationError]),
+});
+
+const WsOrchestrationV2SettleFinishedDelegatesRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates,
+  {
+    payload: OrchestrationV2RpcSchemas.settleFinishedDelegates.input,
+    success: OrchestrationV2RpcSchemas.settleFinishedDelegates.output,
+    error: Schema.Union([
+      OrchestrationV2SettleFinishedDelegatesError,
+      EnvironmentAuthorizationError,
+    ]),
+  },
+);
+
 const WsOrchestrationV2RewindWithSummaryRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
   {
@@ -3479,6 +3507,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,
+  WsGroupsSearchRpc,
   WsGroupsOpenGoalsRpc,
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,
@@ -3584,6 +3613,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
+  WsOrchestrationV2AskThreadsRpc,
+  WsOrchestrationV2SettleFinishedDelegatesRpc,
   WsOrchestrationV2RewindWithSummaryRpc,
   WsOrchestrationV2SetThreadToolOverridesRpc,
   WsOrchestrationV2ListThreadMcpServersRpc,

@@ -34,6 +34,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
+import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -111,6 +112,7 @@ const ProjectDeleteTool = Tool.make("weave_project_delete", {
     ...shared.dependencies,
     ProjectCloneTracker.ProjectCloneTracker,
     ManagedProjectFolders.ManagedProjectFolders,
+    ScheduledTasks.ScheduledTaskService,
   ],
 }).annotate(Tool.Destructive, true);
 const ProjectCloneTool = Tool.make("weave_project_clone", {

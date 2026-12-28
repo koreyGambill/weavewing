@@ -85,7 +85,7 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
   }
 }
 
-/** A command planned against a running run that ended before the command committed. */
+/** A command planned against a run that left the needed status before the command committed. */
 export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRunNotRunningError>()(
   "EventSinkRunNotRunningError",
   {
@@ -94,7 +94,16 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   },
 ) {
   override get message(): string {
-    return `Run ${this.runId} stopped running before command ${this.commandId} committed.`;
+    return `Run ${this.runId} moved on before command ${this.commandId} committed.`;
+  }
+}
+
+export class EventSinkThreadChangedError extends Schema.TaggedError<EventSinkThreadChangedError>()(
+  "EventSinkThreadChangedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} changed before command ${this.commandId} committed.`;
   }
 }
 
@@ -130,6 +139,7 @@ const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
+const isEventSinkThreadChangedError = Schema.is(EventSinkThreadChangedError);
 
 export const EventSinkV2Error = Schema.Union([
   EventSinkWriteError,
@@ -308,6 +318,10 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
     /** Fails with EventSinkRunNotRunningError, writing nothing, unless these runs are still running. */
     readonly requireRunsRunning?: ReadonlyArray<RunId>;
+    /** The same for runs whose workspace must still be in preparation. */
+    readonly requireRunsPreparing?: ReadonlyArray<RunId>;
+    /** Fails with EventSinkThreadChangedError, writing nothing, once the thread has a later event. */
+    readonly expectedThreadSequence?: number;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -317,6 +331,7 @@ export interface EventSinkV2Shape {
     },
     | EventSinkV2Error
     | EventSinkRunNotRunningError
+    | EventSinkThreadChangedError
     | EventSinkGoalLookOverError
     | EventSinkProviderSwitchStaleError
     | GroupError
@@ -1083,12 +1098,23 @@ const layerBase: Layer.Layer<
           }
           yield* checkNewThreadIds(createdThreadIds(input.events));
 
-          for (const runId of input.requireRunsRunning ?? []) {
+          if (
+            input.expectedThreadSequence !== undefined &&
+            (yield* eventStore.latestSequence({ threadId: input.threadId })) !==
+              input.expectedThreadSequence
+          ) {
+            return yield* new EventSinkThreadChangedError(input);
+          }
+
+          for (const [runId, status] of [
+            ...(input.requireRunsRunning ?? []).map((id) => [id, "running"] as const),
+            ...(input.requireRunsPreparing ?? []).map((id) => [id, "preparing"] as const),
+          ]) {
             const rows = yield* sql<{ readonly status: string }>`
               SELECT status FROM orchestration_v2_projection_runs
               WHERE run_id = ${runId} AND thread_id = ${input.threadId}
             `;
-            if (rows[0]?.status !== "running") {
+            if (rows[0]?.status !== status) {
               return yield* new EventSinkRunNotRunningError({ commandId: input.commandId, runId });
             }
           }
@@ -1589,6 +1615,7 @@ const layerBase: Layer.Layer<
             isEventSinkWriteError(cause) ||
             isEventSinkThreadIdConflictError(cause) ||
             isEventSinkRunNotRunningError(cause) ||
+            isEventSinkThreadChangedError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
             isGroupError(cause)
               ? cause

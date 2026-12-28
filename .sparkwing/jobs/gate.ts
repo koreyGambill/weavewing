@@ -50,7 +50,8 @@ function pipelineDepsMatchLockfile(root: string): boolean {
 const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
 
 /** The environment check:changed runs with, which the key covers. */
-const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, WEAVE_THREAD_ID: "" };
+// check:changed's own record of a pass knows less than this pipeline's key and would answer --no-memo.
+const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, CHECK_CHANGED_CACHE: "off", WEAVE_THREAD_ID: "" };
 const checksEnv = (co: Checkout) => ({ ...process.env, ...co.env, ...checkChangedEnv });
 
 definePipeline({

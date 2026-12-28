@@ -341,7 +341,7 @@ function BitwingBrowser({
           <SideToolEmpty icon={<TicketIcon />}>
             {thread.pending
               ? "Loading this thread's tickets…"
-              : "This thread has no ticket in its checklist links or messages yet."}
+              : "This thread's links and messages name no ticket yet."}
           </SideToolEmpty>
         )
       ) : rows.length === 0 ? (

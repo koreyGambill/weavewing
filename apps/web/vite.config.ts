@@ -262,6 +262,18 @@ function resolveDevProxyTarget(
 
 const devProxyTarget = resolveDevProxyTarget(process.env.WEAVE_PORT, configuredWsUrl);
 
+// Dev servers on localhost share one set of cookies, and Node refuses more than 16 KB of them. The
+// app's own server accepts this much too.
+function sharedCookiesPlugin(): Plugin {
+  return {
+    name: "weave:shared-cookies",
+    apply: "serve",
+    configureServer(server) {
+      if (server.httpServer) Object.assign(server.httpServer, { maxHeaderSize: 128 * 1024 });
+    },
+  };
+}
+
 // Brotli quality 5 encodes in hundreds of ms; default quality 11 would replace transfer stalls with encode stalls.
 function devCompressionPlugin(): Plugin {
   return {
@@ -365,6 +377,7 @@ export default defineConfig(({ command }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      sharedCookiesPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
       builtDev
@@ -455,6 +468,9 @@ export default defineConfig(({ command }) => {
     // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
     css: {
       devSourcemap: buildSourcemap !== false,
+      // Lightning CSS's Features.LightDark. Its fallback reads the window's color scheme, so
+      // light-dark() colors would ignore a tile with a theme of its own.
+      lightningcss: { exclude: 1048576 },
     },
     build: {
       outDir: "dist",

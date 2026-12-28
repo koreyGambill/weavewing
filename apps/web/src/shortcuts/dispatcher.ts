@@ -3,7 +3,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@weave/contra
 import { createLeaderHandler } from "./leader";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
-import { isEditableFocused } from "../lib/editableFocus";
+import { isEditableFocused, isTextFieldFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -36,14 +36,27 @@ export interface CommandScopeOptions {
   readonly observe?: (event: KeyboardEvent, consumed: boolean) => void;
 }
 
+let leaderWaiting = false;
+const leaderWaitingListeners = new Set<() => void>();
+/** Whether the leader key was pressed and the key after it has not come yet. */
+export const isLeaderWaiting = () => leaderWaiting;
+export function subscribeLeaderWaiting(listener: () => void): () => void {
+  leaderWaitingListeners.add(listener);
+  return () => leaderWaitingListeners.delete(listener);
+}
+
 const leaderEvents = new WeakSet<KeyboardEvent>();
 export const isLeaderSequenceEvent = (event: KeyboardEvent) => leaderEvents.has(event);
+const readKeybindings = () =>
+  captureScopes.findLast((scope) => scope.options.keybindings)?.options.keybindings?.() ??
+  appAtomRegistry.get(primaryServerKeybindingsAtom);
 const leader = createLeaderHandler({
-  keybindings: () =>
-    captureScopes.findLast((scope) => scope.options.keybindings)?.options.keybindings?.() ??
-    appAtomRegistry.get(primaryServerKeybindingsAtom),
+  keybindings: readKeybindings,
   platform: () => navigator.platform,
-  changed: () => {},
+  changed: (active) => {
+    leaderWaiting = active;
+    for (const listener of leaderWaitingListeners) listener();
+  },
 });
 
 interface CommandScope {
@@ -117,8 +130,20 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
   return false;
 }
 
+/** A key with a command stays one where its handler declines, such as `h` in the leftmost tile. */
+const isTextAfterLeader = (event: KeyboardEvent) =>
+  isTextFieldFocused(event.target) &&
+  resolveShortcutCommand(event, readKeybindings(), {
+    leader: true,
+    readContext: () => readFocusContext(event),
+  }) === null;
+
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.isComposing) return;
+  if (event.defaultPrevented) return;
+  if (event.isComposing) {
+    if (isTextFieldFocused(event.target)) leader.cancel();
+    return;
+  }
   if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
     // A recorder owns every key, including ones bound to palette and app shortcuts.
     leader.cancel();
@@ -132,11 +157,16 @@ function dispatchCaptureKeyDown(event: KeyboardEvent): void {
     runScopes(captureScopes, event);
     return;
   }
-  const result = leader.handle(event);
+  let result = leader.handle(event);
   if (result === "passthrough") return;
   if (result === "sequence") {
     leaderEvents.add(event);
-    if (!runScopes(captureScopes, event)) runScopes(globalScopes, event);
+    const ran = runScopes(captureScopes, event) || runScopes(globalScopes, event);
+    if (!ran && isTextAfterLeader(event)) {
+      // The leader has stopped waiting, so this is an ordinary key from here on.
+      leaderEvents.delete(event);
+      result = null;
+    }
   }
   if (result !== null) {
     event.preventDefault();

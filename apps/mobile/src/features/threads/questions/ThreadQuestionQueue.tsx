@@ -9,7 +9,7 @@ import {
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -17,6 +17,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { useBarOverlap } from "../../../components/ui/useBarInset";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { cn } from "../../../lib/cn";
 import {
   useThreadQuestionsWorkspace,
@@ -57,12 +58,15 @@ export function ThreadQuestionQueue(props: {
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
   readonly onRevealCorrectionSource?: () => void;
+  /** The chat the questions are from, for a place that does not already show it. */
+  readonly threadTitle?: string;
   /** Opens the questions the queue leaves out, such as a list of every question. */
   readonly onShowOthers?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
   const barOverlap = useBarOverlap();
+  const largeText = useLargeText();
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
   const records = workspace?.questions ?? [];
   const questions = currentThreadQuestions(records);
@@ -126,72 +130,94 @@ export function ThreadQuestionQueue(props: {
       : position === -1
         ? null
         : `${position + 1} of ${stepIds.length}`;
+  const chatName =
+    props.threadTitle === undefined ? null : (
+      <Text className="font-sans text-sm text-foreground-secondary" numberOfLines={2}>
+        {props.threadTitle}
+      </Text>
+    );
   const header = (
-    <View
-      className="flex-row items-center border-b border-border bg-sheet px-2"
-      style={{ paddingTop: barOverlap }}
-    >
-      {props.onShowOthers !== undefined && others > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Answered and deferred (${others})`}
-          accessibilityHint="Shows the list of questions"
-          onPress={props.onShowOthers}
-          disabled={sending}
-          className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
-        >
-          <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
-        </Pressable>
-      ) : null}
-      <View
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
-        className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
-      >
-        {title === null ? null : (
-          <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
-        )}
-        {progressParts.length > 0 ? (
-          <Text className="font-sans text-xs tabular-nums text-foreground-muted">
-            {progressParts.join(" · ")}
-          </Text>
+    <View className="border-b border-border bg-sheet" style={{ paddingTop: barOverlap }}>
+      {largeText || chatName === null ? null : <View className="px-4 pt-1">{chatName}</View>}
+      <View className="flex-row items-center px-2">
+        {props.onShowOthers !== undefined && others > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Answered and deferred (${others})`}
+            accessibilityHint="Shows the list of questions"
+            onPress={props.onShowOthers}
+            disabled={sending}
+            className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
+          >
+            <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
+          </Pressable>
         ) : null}
+        <View
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
+          className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
+        >
+          {title === null ? null : (
+            <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
+          )}
+          {progressParts.length > 0 ? (
+            <Text className="font-sans text-xs tabular-nums text-foreground-muted">
+              {progressParts.join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+        <StepButton
+          symbol="chevron.left"
+          label="Previous question"
+          disabled={previousStep === null || sending}
+          onPress={() => goTo(previousStep)}
+        />
+        <StepButton
+          symbol="chevron.right"
+          label={nextStep === "review" ? "Review answers" : "Next question"}
+          disabled={nextStep === null || sending}
+          onPress={() => goTo(nextStep)}
+        />
       </View>
-      <StepButton
-        symbol="chevron.left"
-        label="Previous question"
-        disabled={previousStep === null || sending}
-        onPress={() => goTo(previousStep)}
-      />
-      <StepButton
-        symbol="chevron.right"
-        label={nextStep === "review" ? "Review answers" : "Next question"}
-        disabled={nextStep === null || sending}
-        onPress={() => goTo(nextStep)}
-      />
     </View>
   );
 
   if (current !== undefined) {
+    // Large text would leave the chat name and a pinned footer most of the screen, so there both
+    // scroll with the body.
+    // There the note can also sit where the keyboard opens, so the scroll view brings it up.
+    const QuestionScrollView = largeText ? KeyboardAwareScrollView : ScrollView;
     const frame = (body: ReactNode, footer: ReactNode | null) => (
       <View className="flex-1">
         {header}
         {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
             inset of its own, or the two offsets would stack. */}
-        <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+        <KeyboardAvoidingView
+          enabled={!largeText}
+          automaticOffset
+          behavior="padding"
+          className="flex-1"
+        >
           <QuestionQueueSwipe enabled onSwipe={swipe}>
-            <ScrollView
+            <QuestionScrollView
               className="flex-1"
               contentInsetAdjustmentBehavior="never"
               keyboardShouldPersistTaps="always"
               keyboardDismissMode="interactive"
-              contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
+              contentContainerStyle={{
+                gap: 12,
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                paddingBottom: footer === null || largeText ? Math.max(12, insets.bottom) : 12,
+              }}
             >
+              {largeText ? chatName : null}
               {body}
-            </ScrollView>
+              {largeText ? footer : null}
+            </QuestionScrollView>
           </QuestionQueueSwipe>
-          {footer === null ? null : (
+          {footer === null || largeText ? null : (
             <View
               className="border-t border-border px-4 pt-3"
               style={{ paddingBottom: Math.max(12, insets.bottom) }}

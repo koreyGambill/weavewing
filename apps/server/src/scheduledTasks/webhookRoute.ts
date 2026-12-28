@@ -4,11 +4,13 @@ import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as Metrics from "../observability/Metrics.ts";
+import * as ServerConfig from "../config.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 export const WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
@@ -32,6 +34,7 @@ export const layer = HttpApiBuilder.group(
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const respond = (
       result: ScheduledTaskService.WebhookTriggerResult | { readonly _tag: "error" },
     ) => {
@@ -122,10 +125,25 @@ export const layer = HttpApiBuilder.group(
         .pipe(Effect.catchCause(failed(params.hookId)));
       return respond(result);
     });
+    const handleWithoutCredential = (input: Parameters<typeof handler>[0]) =>
+      handler(input).pipe(
+        Effect.tap((response) =>
+          Option.exists(config, (value) => value.logWebSocketEvents)
+            ? Effect.logInfo("Sent webhook response").pipe(
+                Effect.annotateLogs({
+                  hookId: input.params.hookId,
+                  "http.method": input.request.method,
+                  "http.status": response.status,
+                }),
+              )
+            : Effect.void,
+        ),
+        HttpMiddleware.withLoggerDisabled,
+      );
     return handlers
-      .handleRaw("webhookPost", handler)
-      .handleRaw("webhookPut", handler)
-      .handleRaw("webhookPatch", handler)
-      .handleRaw("webhookGet", handler);
+      .handleRaw("webhookPost", handleWithoutCredential)
+      .handleRaw("webhookPut", handleWithoutCredential)
+      .handleRaw("webhookPatch", handleWithoutCredential)
+      .handleRaw("webhookGet", handleWithoutCredential);
   }),
 );

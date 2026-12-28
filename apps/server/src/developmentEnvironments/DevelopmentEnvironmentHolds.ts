@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { makeFirstEnds } from "../orchestration-v2/firstEnds.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
@@ -62,7 +63,10 @@ export const reconcileRetryDelay = (failures: number) =>
   );
 
 // Changes that can start or end a thread's claim on an environment.
-const changesHolds = (event: OrchestrationV2DomainEvent) => {
+const changesHolds = (
+  event: OrchestrationV2DomainEvent,
+  isFirstEnd: ReturnType<typeof makeFirstEnds>,
+) => {
   switch (event.type) {
     case "thread.created":
     case "thread.deleted":
@@ -73,7 +77,7 @@ const changesHolds = (event: OrchestrationV2DomainEvent) => {
     case "thread.guest-share-updated":
       return true;
     case "subagent.updated":
-      return !isOrchestrationV2WorkActive(event.payload.status);
+      return isFirstEnd(event.payload.id, !isOrchestrationV2WorkActive(event.payload.status));
     default:
       return false;
   }
@@ -296,8 +300,9 @@ const make = Effect.gen(function* () {
   const follow: DevelopmentEnvironmentHolds["Service"]["follow"] = Effect.fn(
     "DevelopmentEnvironmentHolds.follow",
   )(function* (events) {
+    const isFirstEnd = makeFirstEnds();
     yield* Stream.runForEach(events, (event) =>
-      changesHolds(event) ? requestReconcile : Effect.void,
+      changesHolds(event, isFirstEnd) ? requestReconcile : Effect.void,
     ).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Development environment hold events stopped", { cause }),

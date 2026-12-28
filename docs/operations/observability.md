@@ -137,17 +137,56 @@ They are measured only while the app is in front, the thread is on screen and it
 connected. The app sends each one at once, over that connection and only to that environment, at most
 ten of a kind per minute. It keeps none, so what can't be sent is lost.
 
-The spans are in the environment's trace file, with `service.name` set to `weave-mobile`. They hold a
-kind, a time, a length and how the thread was loaded, and nothing else: no text, title, thread id, path
-or version of the app. The server refuses a message with any other field, dates it with its own clock,
-and reads the setting again right before it writes. Unlike other spans, these and the request that
-brought them are never part of a trace or metrics export.
+The spans are in `phone-timings.ndjson`, next to the environment's trace file, which rotates too soon
+to compare days. The file holds 2 MB, about 5,000 spans, and has one rotated backup
+(`phone-timings.ndjson.1`). To summarize both, name the file:
 
-The times can still be matched to a thread: the same file holds the server's own spans, and those for
-`orchestration.subscribeThread` name the thread that was opened around then. What these spans add to
-what the server already knew is when the screen was touched or the app was busy, and how fast the
-phone was. If you turn the setting off and soon on again, a delayed message measured before or in
-between can still be written.
+```bash
+WEAVE_TRACE_FILE=~/.weave/userdata/logs/phone-timings.ndjson weave trace summary
+```
+
+A span holds a kind, a time, a length and how the thread was loaded, and nothing else: no text, title,
+thread id, path or version of the app. The server refuses a message with any other field, dates it with
+its own clock, and reads the setting again right before it writes. Unlike other spans, these and the
+request that brought them are never part of a trace or metrics export.
+
+Turning the setting off stops the recording at once and keeps the file. Its newest part then stays until
+you delete it, while the cleanup of rotated logs can remove the backup.
+
+The times can still be matched to a thread: the server's own spans for `orchestration.subscribeThread`
+name the thread that was opened around then, for as long as the trace file reaches back. What these
+spans add to what the server already knew is when the screen was touched or the app was busy, and how
+fast the phone was. If you turn the setting off and soon on again, a delayed message measured before or
+in between can still be written.
+
+#### Compare versions over days
+
+The trace file rotates too soon to show that an action got slower, so the server also counts how long
+each action took, in one file per day under `action-times/`, next to the trace file. To see what got
+slower in the newest version:
+
+```bash
+node apps/server/scripts/compare-action-times.ts ~/.weave/userdata/logs/action-times
+```
+
+It compares with the version before, or with the newest earlier one whose version or commit contains a
+second argument. It says "too few" instead of guessing: a median needs about 20 times on each side, and
+a 95th percentile about 160.
+
+- A file holds the names in `apps/server/src/observability/ActionTimes.ts`, counts per length of time, the
+  app's version and commit, and the average load of the computer. It holds nothing else from a span, and
+  no export reads it.
+- The times come from spans that are recorded anyway. Most cover the server alone, and cancelled or failed
+  requests are left out. With `WEAVE_TRACE_MIN_LEVEL` above `Info` the server's own spans are not
+  recorded, so only the page's are counted.
+- "Only slow ones" are the [slow inputs and long frames](#slow-inputs-and-long-frames) of the page. Quick
+  ones are never reported, so the script shows their number and does not compare their times. A zero can
+  also mean that the older version did not count them yet.
+- The page reports to the server it was loaded from, and the file is on that server's computer. A desktop
+  app reports to its own local server, also while it shows a thread of another one, so look in the desktop
+  app's own `action-times/`. With the local server turned off, and on the hosted site, nothing is reported.
+- The server writes every 10 minutes and when it stops, so a crash loses at most the last 10 minutes.
+  Days are in UTC. Files older than 90 days are removed, and a day keeps the last 10 versions.
 
 ### Metrics
 

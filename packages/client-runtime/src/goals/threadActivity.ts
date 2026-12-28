@@ -1,9 +1,16 @@
-import type { EnvironmentId, Group, GroupProjection } from "@weave/contracts";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type EnvironmentId,
+  type Group,
+  type GroupProjection,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import { arcStoppedAt } from "@weave/shared/goalStop";
 
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
-import { threadWaitingAttention } from "../waitingAttention.ts";
+import { HELD_BY_RESTART_TEXT, threadWaitingAttention } from "../waitingAttention.ts";
 import {
   goalAsks,
   goalStops,
@@ -28,7 +35,14 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalLinkedThreads, initiativeGoals, type InitiativeGoalRow } from "./goals.ts";
+import {
+  goalLinkedThreads,
+  initiativeGoals,
+  initiativeGoalTree,
+  sameThread,
+  STOPPED_BY_YOU,
+  type InitiativeGoalRow,
+} from "./goals.ts";
 
 /**
  * What a thread and the helpers under it are doing, counted together as an opened goal counts them.
@@ -97,6 +111,7 @@ type NeedingThread = Partial<
     | "pendingSubagentRequest"
     | "waiting"
     | "waitingCounts"
+    | "heldByRestart"
     | "runtime"
     | "latestRun"
   >
@@ -132,6 +147,13 @@ function failedOnUser({
 export interface ArcAttention {
   readonly needsYou: readonly string[];
   readonly blocked: readonly string[];
+  /** The user's stop that the arc still stands at, and how it reads. */
+  readonly stop: ArcStop | null;
+}
+
+export interface ArcStop {
+  readonly text: string;
+  readonly at: string;
 }
 
 export interface ArcNeeds extends ArcAttention {
@@ -139,7 +161,7 @@ export interface ArcNeeds extends ArcAttention {
   readonly own: readonly GoalAsk[];
 }
 
-export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [] };
+export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [], stop: null };
 
 /**
  * What threads ask for, each thing once: approvals, open questions and tasks, answers to read, and
@@ -169,7 +191,10 @@ export function threadAsks(
     context,
   );
   for (const shell of threads) {
-    if (failedOnUser(shell))
+    // A message that never went out is one ask, though the failed setup before it is news as well.
+    const setupFailed =
+      shell.runtime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE;
+    if (failedOnUser(shell) && !(setupFailed && shell.heldByRestart !== undefined))
       asks.push(
         plainAsk(
           shell,
@@ -178,6 +203,10 @@ export function threadAsks(
             ? `${shell.title} hit a usage limit`
             : `${shell.title} stopped on an error`,
         ),
+      );
+    if (shell.heldByRestart !== undefined)
+      asks.push(
+        plainAsk(shell, "held", `${shell.title}: ${HELD_BY_RESTART_TEXT[shell.heldByRestart]}`),
       );
     asks.push(...waitingAsks(shell, context, known));
   }
@@ -234,6 +263,58 @@ export function knownGroups(
       groups.map(({ id }) => groupKey(environmentId, id)),
     ),
   );
+}
+
+/** The user's stop of the arc's lead or of its helpers through it, while nobody in it has gone on. */
+export function arcStop(
+  projection: GroupProjection,
+  environmentId: EnvironmentId,
+  arc: Group,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  live: ReadonlySet<EnvironmentId>,
+): ArcStop | null {
+  const { leadThread } = arc;
+  // A shell from a computer out of reach says how it last was, not how it is.
+  if (!leadThread || !live.has(leadThread.environmentId)) return null;
+  const index = threadIndex(threads);
+  const member = (thread: ScopedThreadRef) => {
+    const shell = index.shells.get(scopedThreadKey(thread)) as EnvironmentThreadShell | undefined;
+    if (!shell) return [];
+    const status = assignmentState(shell);
+    return [
+      {
+        helper: true,
+        elsewhere: thread.environmentId !== environmentId,
+        joinedAt: arc.createdAt,
+        live: assignmentIsLive(status),
+        endedAt: assignmentAt(shell, status),
+        status,
+        stoppedAt: shell.latestRunStoppedByUserAt ?? null,
+      },
+    ];
+  };
+  const [own] = member(leadThread);
+  const leadShell = index.shells.get(scopedThreadKey(leadThread)) as EnvironmentThreadShell;
+  // A lead that waits for its helpers has ended its turn, so the stop cut only them.
+  const cutHelpersAt = leadShell?.latestRunHelpersStoppedByUserAt;
+  const lead =
+    own && cutHelpersAt ? { ...own, status: "interrupted", stoppedAt: cutHelpersAt } : own;
+  if (!lead?.stoppedAt) return null;
+  const others = new Map(
+    [leadThread, ...goalLinkedThreads(projection, arc)].flatMap((ref) => [
+      ...threadFamily(ref, index),
+    ]),
+  );
+  const reports = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)]
+    .flatMap((group) => group.reportedAt ?? [])
+    .sort((a, b) => Date.parse(b) - Date.parse(a));
+  const reportedAt = reports[0];
+  const at = arcStoppedAt(
+    { status: arc.status, ...(reportedAt === undefined ? {} : { reportedAt }) },
+    lead,
+    [...others.values()].filter((ref) => !sameThread(ref, leadThread)).flatMap(member),
+  );
+  return at === null ? null : { text: STOPPED_BY_YOU, at };
 }
 
 /**
@@ -302,6 +383,7 @@ export function arcNeeds(
     needsYou: [...ofGoals, ...own.keys(), ...unexplained.map(({ goal }) => goal.id)],
     blocked,
     own: [...own.values()],
+    stop: arcStop(projection, environmentId, arc, threads, scope.live),
   };
 }
 
@@ -314,7 +396,7 @@ export function arcAttention(
   known: ReadonlySet<string>,
 ): ArcAttention {
   const rows = initiativeGoals(projection, environmentId, arc, threads, scope);
-  const { needsYou, blocked } = arcNeeds(
+  const { needsYou, blocked, stop } = arcNeeds(
     projection,
     environmentId,
     arc,
@@ -323,5 +405,7 @@ export function arcAttention(
     scope,
     known,
   );
-  return needsYou.length + blocked.length === 0 ? NO_ATTENTION : { needsYou, blocked };
+  return needsYou.length + blocked.length === 0 && stop === null
+    ? NO_ATTENTION
+    : { needsYou, blocked, stop };
 }

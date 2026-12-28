@@ -1,8 +1,10 @@
+import { compactEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { untilLabel } from "@weave/client-runtime/relative-time";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
@@ -39,6 +41,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -138,9 +143,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const filtering = search.trim() !== "" || status !== "all";
   const finishedExpanded = showFinished || search.trim() !== "";
   const multipleEnvironments = connected.length > 1;
-  const environmentLabels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
+  const environmentLabels = compactEnvironmentLabels(environments);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the detail from anywhere in the tool or its side panel, including after focus fell back to the page.
   useEffect(() => {
@@ -318,6 +321,12 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       </div>
     );
 
+  const templateItems = AUTOMATION_TEMPLATES.map((template) => (
+    <MenuItem key={template.label} onClick={() => openNew(template.preset)}>
+      {template.label}
+    </MenuItem>
+  ));
+
   return (
     <Tabs.Root
       ref={rootRef}
@@ -415,13 +424,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
                 </TooltipTrigger>
                 <TooltipPopup>New from template</TooltipPopup>
               </Tooltip>
-              <MenuPopup align="end">
-                {AUTOMATION_TEMPLATES.map((template) => (
-                  <MenuItem key={template.label} onClick={() => openNew(template.preset)}>
-                    {template.label}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
+              <MenuPopup align="end">{templateItems}</MenuPopup>
             </Menu>
             <Button variant="outline" size="sm" disabled={!canCreate} onClick={() => openNew()}>
               <PlusIcon />
@@ -434,6 +437,10 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             <MenuItem disabled={!canCreate} onClick={() => openNew()}>
               New automation
             </MenuItem>
+            <MenuSub>
+              <MenuSubTrigger disabled={!canCreate}>New from template</MenuSubTrigger>
+              <MenuSubPopup>{templateItems}</MenuSubPopup>
+            </MenuSub>
             <MenuCheckboxItem checked={utc} onCheckedChange={setUtc}>
               Show times in UTC
             </MenuCheckboxItem>
@@ -514,10 +521,10 @@ function ScheduledMessageRow(props: {
         <ThreadTitle thread={thread}>{props.title}</ThreadTitle>
         <Tooltip>
           <TooltipTrigger render={<span className="truncate text-xs text-muted-foreground" />}>
-            {when} · {task.prompt}
+            {when} · {readableMessageText(task.prompt)}
           </TooltipTrigger>
           <TooltipPopup className="max-w-80 whitespace-pre-wrap">
-            {task.message?.text ?? task.prompt}
+            {readableMessageText(task.message?.text ?? task.prompt)}
           </TooltipPopup>
         </Tooltip>
       </div>

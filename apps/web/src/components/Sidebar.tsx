@@ -57,7 +57,8 @@ import {
   type ShownOrder,
 } from "@weave/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@weave/shared/paletteSearch";
-import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
+import { openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
@@ -128,6 +129,8 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
+import { openAskThreads } from "./AskThreadsDialog";
+import { askCandidates } from "./askThreads.logic";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -183,7 +186,10 @@ import {
 import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
+import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
 import { openThreadQuestions } from "./questions/openThreadQuestions";
+import { isTypingMessage } from "./questions/questionComposer";
+import { focusOpenQuestionCard } from "./questions/waitingToolState";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useConnectedEnvironmentIds,
@@ -306,7 +312,7 @@ import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchP
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
 import { useLongSilences } from "../state/silentEnvironments";
 import { useRemoveEnvironment } from "./settings/environments/useRemoveEnvironment";
-import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
 import { EnvironmentAccentDot } from "./EnvironmentAccent";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -1370,6 +1376,19 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
   };
 }
 
+/** The open thread, when it can collect the replies to a message for several threads. */
+function readAskCollector(
+  openThread: ScopedThreadRef | null,
+  serverConfigs: ReturnType<typeof useServerConfigs>,
+): ScopedThreadRef | null {
+  return openThread !== null &&
+    serverConfigs.get(openThread.environmentId)?.environment.capabilities.threadAskSeveral ===
+      true &&
+    readThreadShell(openThread) !== null
+    ? openThread
+    : null;
+}
+
 function canOperateThreads(
   threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId">>,
 ): boolean {
@@ -1554,7 +1573,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }, [prunedEnvironmentScopeIds, setPersistedEnvironmentScopeIds]);
   const computerFilterServers = filterEnvironments.map((environment) => {
-    const { primary, secondary, short } = settingsScopeEnvironmentLabels(
+    const { primary, secondary, short } = distinctEnvironmentLabels(
       environment,
       filterEnvironments,
     );
@@ -3202,6 +3221,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   });
   const liveEnvironments = useLiveShellEnvironments();
+  /** Opens the thread with its first question ready to answer from the keyboard. */
+  const openNeedToAnswer = (thread: EnvironmentThreadShell) => {
+    const typing = isTypingMessage();
+    openArcNeed(thread);
+    if ((thread.waitingCounts?.question ?? 0) === 0) return;
+    // The question takes the keyboard instead of the panel's heading, unless the user is typing a
+    // message: then the message box keeps it.
+    takeSideAreaFocusRequest(sideAreaOpenRequests());
+    if (!typing) focusOpenQuestionCard(scopeThreadRef(thread.environmentId, thread.id));
+  };
   const openNextNeed = useStableCallback(() => {
     const visited = useUiStateStore.getState().threadLastVisitedAtById;
     const threadsInOrder = new Map(needOrder);
@@ -3236,9 +3265,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timeout: 2000,
       });
       if (isMobile) setOpenMobile(false);
+      const here = key === null ? undefined : threadsInOrder.get(key);
+      if (here && (here.waitingCounts?.question ?? 0) > 0) openNeedToAnswer(here);
       return;
     }
-    openArcNeed(threadsInOrder.get(key)!);
+    openNeedToAnswer(threadsInOrder.get(key)!);
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this list's step to the next thread in need for the shortcut and the command palette
   useEffect(() => {
@@ -3247,7 +3278,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       "waiting.next": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openNextNeed();
+        // Held, it would run through every thread.
+        if (!event.repeat) openNextNeed();
       },
     });
     return () => {
@@ -3360,6 +3392,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const readReplyCollector = useStableCallback(() =>
+    readAskCollector(routeThreadRef, serverConfigs),
+  );
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -4311,6 +4346,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const pinnedSelectedThreads = selectedThreads.filter(
         (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
       );
+      const collector = readReplyCollector();
+      const askable = collector === null ? [] : askCandidates(selectedThreads, collector).reachable;
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
         pinnedCount: pinnedSelectedThreads.length,
       });
@@ -4367,6 +4404,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             { id: "mark-unread", label: `Mark unread (${count})` },
             {
+              id: "ask",
+              label: askable.length === 0 ? "Message…" : `Message (${askable.length})…`,
+              ...(collector === null ? { detail: "Open a thread for the replies first" } : {}),
+              disabled: askable.length === 0 || !canOperateThreads(askable),
+            },
+            {
               id: "delete",
               label: `Delete (${count})`,
               destructive: true,
@@ -4377,6 +4420,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (clicked.value === "ask") {
+        if (collector !== null)
+          openAskThreads({ collector, threads: selectedThreads, picked: true });
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads

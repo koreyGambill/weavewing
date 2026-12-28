@@ -1,4 +1,10 @@
-import type { ChannelReply, EnvironmentId } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  ThreadId,
+  type ChannelPostTaken,
+  type ChannelReply,
+  type EnvironmentId,
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { ArrowUpIcon, BotIcon, ChevronDownIcon, GlobeIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
@@ -21,6 +27,8 @@ export function ChannelPostReplies({
   postTitle,
   postedAt,
   replies,
+  taken,
+  refusedBy,
   open,
   setOpen,
   canWrite,
@@ -31,6 +39,9 @@ export function ChannelPostReplies({
   postTitle: string;
   postedAt: string;
   replies: readonly ChannelReply[];
+  taken: ChannelPostTaken | undefined;
+  /** The listening thread the post did not wake, because that thread may do more than its author. */
+  refusedBy: string | undefined;
   open: boolean;
   setOpen: (open: boolean) => void;
   canWrite: boolean;
@@ -40,23 +51,38 @@ export function ChannelPostReplies({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const utc = useSideToolPreferences((state) => state.utc);
-  const titles = useThreadTitles(
-    replies.flatMap(({ author }) => channelSenderThread(author, environmentId) ?? []),
+  const takers = [taken?.threadId, taken?.passedTo].flatMap((id) =>
+    id === undefined ? [] : [{ environmentId, threadId: ThreadId.make(id) }],
+  );
+  const titles = useThreadTitles([
+    ...replies.flatMap(({ author }) => channelSenderThread(author, environmentId) ?? []),
+    ...takers,
+    ...[refusedBy, ...replies.map((reply) => reply.refusedBy)].flatMap((id) =>
+      id === undefined ? [] : [{ environmentId, threadId: ThreadId.make(id) }],
+    ),
+  ]);
+  const refusal = (threadId: string) => {
+    const thread = { environmentId, threadId: ThreadId.make(threadId) };
+    const name = titles.get(scopedThreadKey(thread)) ?? "a deleted thread";
+    return `Didn’t wake ${name}: its permissions are wider than this agent’s.`;
+  };
+  const [taker, receiver] = takers.map(
+    (thread) => titles.get(scopedThreadKey(thread)) ?? "A deleted thread",
   );
   const tasks = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   const rows = replies.map((reply) => {
-    const sender = channelSender(reply.author, environmentId, titles, tasks, reply.postedThrough);
+    const sender = channelSender(reply.author, environmentId, titles, tasks, reply);
     return {
       reply,
       thread: sender.kind === "Agent" ? channelSenderThread(reply.author, environmentId) : null,
-      outside: sender.kind === "Outside",
+      outside: sender.outside,
       name: sender.kind === "User" ? "You" : sender.name,
       Icon: sender.kind === "Outside" ? GlobeIcon : sender.kind === "User" ? UserIcon : BotIcon,
       time: channelPostTime(reply.createdAt, utc, postedAt),
     };
   });
   const last = rows.at(-1);
-  if (!last && !open) return null;
+  if (!last && !open && taker === undefined && refusedBy === undefined) return null;
   const submit = async () => {
     const body = draft.trim();
     if (!body || sending) return;
@@ -69,6 +95,14 @@ export function ChannelPostReplies({
   };
   return (
     <div className="mt-2">
+      {taker === undefined ? null : (
+        <p className="mb-1 text-xs text-muted-foreground">
+          {taker} took this{receiver === undefined ? "" : ` and passed it to ${receiver}`}.
+        </p>
+      )}
+      {refusedBy === undefined ? null : (
+        <p className="mb-1 text-xs text-muted-foreground">{refusal(refusedBy)}</p>
+      )}
       {last ? (
         <button
           type="button"
@@ -117,6 +151,9 @@ export function ChannelPostReplies({
                   onOpenUntrustedLink={onOpenLink}
                 />
               </div>
+              {reply.refusedBy === undefined ? null : (
+                <p className="mt-0.5 text-xs text-muted-foreground">{refusal(reply.refusedBy)}</p>
+              )}
             </div>
           ))}
           {canWrite ? (

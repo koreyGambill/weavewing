@@ -67,6 +67,75 @@ it.each([
   }
 });
 
+const paragraph = (text: string) => ({
+  type: "paragraph",
+  ...(text === "" ? {} : { content: [{ type: "text", text }] }),
+});
+
+it.each([
+  { place: "between a word and a space", before: "Please paint", after: " now" },
+  { place: "behind a space", before: "Please paint ", after: "now" },
+  { place: "between two spaces", before: "Please paint ", after: " now" },
+  { place: "at the start", before: "", after: "Please paint" },
+  { place: "at the start, before a space", before: "", after: " now" },
+  { place: "at the end", before: "Please paint", after: "" },
+  { place: "in an empty text", before: "", after: "" },
+  { place: "before punctuation", before: "Please paint", after: ", now" },
+  { place: "before a line break", before: "Please paint", after: "", next: "now" },
+  { place: "over a selection", before: "Please ", selected: "paint", after: " now" },
+])("leaves the caret behind the references $place", ({ before, selected = "", after, next }) => {
+  for (const references of [[image], [image, { ...image, contextId: "image_second" }]]) {
+    const editor = createEditor({
+      type: "doc",
+      content: [
+        paragraph(before + selected + after),
+        ...(next === undefined ? [] : [paragraph(next)]),
+      ],
+    });
+    try {
+      using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+      const start = before.length + 1;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.create(editor.state.doc, start, start + selected.length),
+        ),
+      );
+      expect(captureComposerAttachmentInsertion(editor).insert(references)).toBe(true);
+      editor.view.dispatch(editor.state.tr.insertText("Q"));
+
+      const marks = references.map(formatInlineContextReference).join(" ");
+      const lead = before === "" || before.endsWith(" ") ? before : `${before} `;
+      const rest = after.startsWith(" ") ? after.slice(1) : after;
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(
+        `${lead}${marks} Q${rest}${next === undefined ? "" : `\n${next}`}`,
+      );
+    } finally {
+      editor.destroy();
+    }
+  }
+});
+
+it("leaves a caret that moved elsewhere where it is", () => {
+  const editor = createEditor({ type: "doc", content: [paragraph("Please paint now")] });
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    const caretAt = (position: number) =>
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, position)),
+      );
+    caretAt("Please paint".length + 1);
+    const insertion = captureComposerAttachmentInsertion(editor);
+    caretAt("Please".length + 1);
+    expect(insertion.insert([image])).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("Q"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      `PleaseQ paint ${formatInlineContextReference(image)} now`,
+    );
+  } finally {
+    editor.destroy();
+  }
+});
+
 it("maps source-marker rewrites before the paste point when the caret enters styled text", () => {
   const editor = createEditor(
     {

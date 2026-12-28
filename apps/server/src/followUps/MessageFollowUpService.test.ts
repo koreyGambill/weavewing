@@ -118,6 +118,37 @@ it.effect("flags with a server-side excerpt and walks every reverse state", () =
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("names a message's picture, also in a row saved with its address", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const address = "Paint the door ![blue-door.png](weave-context://v1/image/image_door)";
+    yield* sql`UPDATE orchestration_v2_projection_messages
+      SET payload_json = ${JSON.stringify({ text: `${address} now` })} WHERE message_id = 'm3'`;
+    const flagged = yield* update("t2", "m3", "flag");
+    assert.strictEqual(flagged?.excerpt, "Paint the door blue-door.png now");
+
+    const events = yield* inbox;
+    yield* sql`UPDATE message_bookmarks SET excerpt = ${`${address.slice(0, -12)}…`}`;
+    assert.deepStrictEqual(
+      (yield* list("t2")).map((item) => item.excerpt),
+      ["Paint the door blue-door.png…"],
+    );
+    yield* update("t2", "m3", "remind", {
+      bookmarkId: flagged!.id!,
+      remindAt: yield* inHours(1),
+    });
+    yield* TestClock.adjust("1 hour");
+    const [due] = (yield* Queue.take(events)).items;
+    assert.deepStrictEqual(due?.source, {
+      kind: "bookmark",
+      bookmarkId: flagged!.id!,
+      messageId: MessageId.make("m3"),
+      excerpt: "Paint the door blue-door.png…",
+    });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.effect("lists open follow-ups across live threads, newest first", () =>
   Effect.gen(function* () {
     yield* seed;
@@ -390,6 +421,7 @@ it.effect("raises a generic due reminder even when the thread title comes from t
       kind: "bookmark",
       bookmarkId: saved!.id!,
       messageId: MessageId.make("m1"),
+      excerpt: saved!.excerpt,
     });
     assert.strictEqual(due?.threadId, "t1");
     assert.strictEqual(due?.severity, "warning");
@@ -400,7 +432,14 @@ it.effect("raises a generic due reminder even when the thread title comes from t
     yield* TestClock.adjust("1 hour");
     assert.deepStrictEqual(
       (yield* Queue.take(events)).items.map((item) => item.source),
-      [{ kind: "bookmark", bookmarkId: fence!.id!, messageId: MessageId.make("m3") }],
+      [
+        {
+          kind: "bookmark",
+          bookmarkId: fence!.id!,
+          messageId: MessageId.make("m3"),
+          excerpt: fence!.excerpt,
+        },
+      ],
     );
     assert.isTrue((yield* list(undefined, true)).every((item) => item.remindAt === undefined));
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -424,7 +463,14 @@ it.effect("raises neither a removed bookmark's reminder nor one in a deleted thr
     yield* TestClock.adjust("2 hours");
     assert.deepStrictEqual(
       (yield* Queue.take(events)).items.map((item) => item.source),
-      [{ kind: "bookmark", bookmarkId: fence!.id!, messageId: MessageId.make("m3") }],
+      [
+        {
+          kind: "bookmark",
+          bookmarkId: fence!.id!,
+          messageId: MessageId.make("m3"),
+          excerpt: fence!.excerpt,
+        },
+      ],
     );
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
@@ -450,6 +496,7 @@ it.effect("raises a reminder that came due while the server was stopped", () =>
         kind: "bookmark",
         bookmarkId: saved!.id!,
         messageId: MessageId.make("m2"),
+        excerpt: saved!.excerpt,
       });
     }).pipe(Effect.provide(Service.layer));
   }).pipe(Effect.scoped, Effect.provide(inboxLayer)),

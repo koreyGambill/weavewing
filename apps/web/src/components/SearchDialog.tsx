@@ -4,6 +4,7 @@ import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/proj
 import { rankPickerProjects } from "@weave/client-runtime/project-picker";
 import { selectProjectGroupingSettings } from "@weave/client-runtime/state/project-grouping";
 import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
+import { isMacPlatform } from "@weave/shared/keybindings";
 import {
   foldSearchQuery,
   messageSearchTokens,
@@ -40,6 +41,7 @@ import {
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { buildLookInCommandsItem } from "./lookInCommandsItem";
 import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
 
 const PAGE_SIZE = 10;
 
@@ -204,11 +206,32 @@ export function SearchDialog(props: {
     setHighlighted(null);
   };
 
+  const canSwitchMachine =
+    tab !== "files" && connected.length > 1 && preferredEnvironmentId !== null;
+  const switchMachine = () => {
+    setAllMachines(!allMachines);
+    setShown(PAGE_SIZE);
+  };
+
   return (
     <div
       className="contents"
       onKeyDownCapture={(event) => {
         if (event.nativeEvent.isComposing) return;
+        // By place, not letter: Option+M types a character on a Mac.
+        if (
+          canSwitchMachine &&
+          event.code === "KeyM" &&
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) switchMachine();
+          return;
+        }
         const next = searchTabForKey(tab, event);
         if (!next) return;
         event.preventDefault();
@@ -268,17 +291,10 @@ export function SearchDialog(props: {
                     : "New thread"
           }
           footerTrailing={
-            connected.length > 1 && preferredEnvironmentId !== null ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-pressed={allMachines}
-                onClick={() => {
-                  setAllMachines(!allMachines);
-                  setShown(PAGE_SIZE);
-                }}
-              >
+            canSwitchMachine ? (
+              <Button size="xs" variant="ghost" aria-pressed={allMachines} onClick={switchMachine}>
                 {allMachines ? "All connected machines" : "Current machine"}
+                <Kbd>{isMacPlatform(navigator.platform) ? "⌥M" : "Alt+M"}</Kbd>
               </Button>
             ) : null
           }

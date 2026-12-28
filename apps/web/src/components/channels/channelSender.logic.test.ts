@@ -17,48 +17,97 @@ it("resolves report and alert authors using the destination environment's titles
     [laptop, new Map([[taskId, "Laptop nightly backup"]])],
     [remote, new Map([[taskId, "Remote nightly backup"]])],
   ]);
+  const here = { origin: "here" } as const;
   const agent = { kind: "agent", id: threadId } as const;
   const agentAlert = { kind: "agent", id: `agent:${threadId}` } as const;
   const task = { kind: "system", id: `task:${taskId}` } as const;
 
-  expect(channelSender(agent, laptop, threadTitles, taskTitles)).toEqual({
+  expect(channelSender(agent, laptop, threadTitles, taskTitles, here)).toEqual({
     kind: "Agent",
     name: "Laptop backup agent",
     id: threadId,
+    outside: false,
   });
-  expect(channelSender(agentAlert, remote, threadTitles, taskTitles)).toEqual({
+  expect(channelSender(agentAlert, remote, threadTitles, taskTitles, here)).toEqual({
     kind: "Agent",
     name: "Remote backup agent",
     id: agentAlert.id,
+    outside: false,
   });
-  expect(channelSender(task, laptop, threadTitles, taskTitles).name).toBe("Laptop nightly backup");
-  expect(channelSender(task, remote, threadTitles, taskTitles)).toEqual({
+  expect(channelSender(task, laptop, threadTitles, taskTitles, here).name).toBe(
+    "Laptop nightly backup",
+  );
+  expect(channelSender(task, remote, threadTitles, taskTitles, here)).toEqual({
     kind: "Automation",
     name: "Remote nightly backup",
     id: task.id,
+    outside: false,
   });
-  expect(channelSender(agent, unknown, threadTitles, taskTitles).name).toBe("Unknown agent");
-  expect(channelSender(task, unknown, threadTitles, taskTitles).name).toBe("Unknown automation");
+  expect(channelSender(agent, unknown, threadTitles, taskTitles, here).name).toBe("Unknown agent");
+  expect(channelSender(task, unknown, threadTitles, taskTitles, here).name).toBe(
+    "Unknown automation",
+  );
   expect(
-    channelSender({ kind: "user", id: "Ada Rivera" }, laptop, threadTitles, taskTitles).name,
+    channelSender({ kind: "user", id: "Ada Rivera" }, laptop, threadTitles, taskTitles, here).name,
   ).toBe("Ada Rivera");
   expect(
-    channelSender({ kind: "system", id: "Backup reporter" }, laptop, threadTitles, taskTitles).name,
+    channelSender({ kind: "system", id: "Backup reporter" }, laptop, threadTitles, taskTitles, here)
+      .name,
   ).toBe("Backup reporter");
 });
 
-it("names a post from a Post to feeds grant as from outside, not as a local script", () => {
+it.each([
+  { origin: "here", expected: { kind: "System", name: "Your reminder", outside: false } },
+  { origin: undefined, expected: { kind: "Unknown", name: "Unknown sender", outside: false } },
+  { origin: "outside", expected: { kind: "Outside", name: "bookmark:5ba6c1f0", outside: true } },
+] as const)("names a due reminder only on a post from here: $origin", ({ origin, expected }) => {
+  const reminder = { kind: "system", id: "bookmark:5ba6c1f0" } as const;
+  expect(
+    channelSender(
+      reminder,
+      EnvironmentId.make("laptop"),
+      new Map(),
+      new Map(),
+      origin === undefined ? {} : { origin },
+    ),
+  ).toEqual({ ...expected, id: null });
+});
+
+it("marks what came from outside, and claims nothing when that was not recorded", () => {
   const environmentId = EnvironmentId.make("laptop");
-  const author = { kind: "system", id: "Sam's agents" } as const;
-  expect(channelSender(author, environmentId, new Map(), new Map())).toEqual({
+  const sender = (
+    kind: "agent" | "system",
+    id: string,
+    from: Parameters<typeof channelSender>[4],
+  ) => channelSender({ kind, id }, environmentId, new Map(), new Map(), from);
+  expect(sender("system", "Sam's agents", { origin: "here" })).toMatchObject({
     kind: "System",
-    name: "Sam's agents",
-    id: null,
+    outside: false,
   });
   expect(
-    channelSender(author, environmentId, new Map(), new Map(), {
-      kind: "feed-grant",
-      name: "Sam's agents",
+    sender("system", "Sam's agents", {
+      origin: "outside",
+      postedThrough: { kind: "feed-grant", name: "Sam's agents" },
     }),
-  ).toEqual({ kind: "Outside", name: "Sam's agents", id: null });
+  ).toEqual({ kind: "Outside", name: "Sam's agents", id: null, outside: true });
+  // A program cannot pass for Weavewing, or for a task, by the name it signs in under.
+  for (const name of ["weave", "task:scheduled-task:nightly"]) {
+    expect(sender("system", name, { origin: "outside" })).toEqual({
+      kind: "Outside",
+      name,
+      id: null,
+      outside: true,
+    });
+    expect(sender("system", name, {})).toEqual({
+      kind: "Unknown",
+      name: "Unknown sender",
+      id: null,
+      outside: false,
+    });
+  }
+  expect(sender("system", "Backup reporter", {})).toMatchObject({ name: "Backup reporter" });
+  expect(sender("agent", "thread:linked", { origin: "outside" })).toMatchObject({
+    kind: "Agent",
+    outside: true,
+  });
 });

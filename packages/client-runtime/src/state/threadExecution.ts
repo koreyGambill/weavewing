@@ -45,6 +45,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type RunCutShortBy,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -124,6 +125,34 @@ function providerStartingLabel(
   return name === undefined ? "Starting" : `Starting ${name}`;
 }
 
+// The server derives this notice's id from the run it ended.
+const RESTART_NOTICE_ID_SUFFIX = ":signal:server-recovery";
+
+function runCutShortBy(
+  projection: Pick<ThreadStructure, "turnItems">,
+  run: Pick<OrchestrationV2Run, "id" | "status">,
+): RunCutShortBy | undefined {
+  if (run.status !== "interrupted" && run.status !== "cancelled") return undefined;
+  let restarted = false;
+  for (const item of projection.turnItems) {
+    if (item.runId !== run.id) continue;
+    if (item.type === "run_interrupt_request" && item.byUserAt !== undefined) return "user";
+    restarted ||= item.type === "system_notice" && item.id.endsWith(RESTART_NOTICE_ID_SUFFIX);
+  }
+  return restarted ? "restart" : "other";
+}
+
+/** How a turn that was cut short reads in the chat; null for one that was not. */
+export function cutShortRunLabel(
+  run: Pick<ThreadRunSummary, "status" | "cutShortBy"> | null,
+  durationMs: number | null,
+): string | null {
+  if (run?.status !== "interrupted" && run?.status !== "cancelled") return null;
+  const after = durationMs === null ? "" : ` after ${formatDuration(durationMs)}`;
+  if (run.cutShortBy === "user") return after ? `You stopped${after}` : "You stopped this response";
+  return run.cutShortBy === "restart" ? `Cut off by a restart${after}` : `Stopped${after}`;
+}
+
 function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ClientThreadProjection["runs"][number],
@@ -131,11 +160,19 @@ function summarizeThreadRun(
   const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
     : undefined;
+  const cutShortBy = runCutShortBy(projection, run);
+  // The server writes a run's message to the chat as it sends the run off.
+  const startingAt =
+    run.startedAt === null && ACTIVITY_RUN_STATUSES.has(run.status)
+      ? projection.turnItems.find((item) => item.runId === run.id && item.startedAt !== null)
+          ?.startedAt
+      : undefined;
   return {
     runId: run.id,
     status: run.status,
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
+    ...(startingAt == null ? {} : { startingAt: DateTime.formatIso(startingAt) }),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
     assistantMessageId:
       projection.messages.findLast(
@@ -150,8 +187,59 @@ function summarizeThreadRun(
       : turnStatus === "pending" || turnStatus === "running"
         ? {}
         : { turnEnded: true }),
+    ...(cutShortBy === undefined ? {} : { cutShortBy }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
+}
+
+type TimedRun = Pick<OrchestrationV2Run, "id" | "startedAt" | "completedAt">;
+
+export type FinishedRunTimes = ReadonlyMap<
+  RunId,
+  { readonly startedAt: string; readonly completedAt: string }
+>;
+
+const finishedRunTimesByRuns = new WeakMap<ReadonlyArray<TimedRun>, FinishedRunTimes>();
+
+/**
+ * When each finished run started and ended, so a turn keeps its time once it is no longer the
+ * latest. The same runs return the same map, which lets a streaming update reuse built rows.
+ */
+export function finishedRunTimes(runs: ReadonlyArray<TimedRun>): FinishedRunTimes {
+  const known = finishedRunTimesByRuns.get(runs);
+  if (known !== undefined) return known;
+  const times: FinishedRunTimes = new Map(
+    runs.flatMap(({ id, startedAt, completedAt }) =>
+      startedAt === null || completedAt === null
+        ? []
+        : [
+            [
+              id,
+              {
+                startedAt: DateTime.formatIso(startedAt),
+                completedAt: DateTime.formatIso(completedAt),
+              },
+            ] as const,
+          ],
+    ),
+  );
+  finishedRunTimesByRuns.set(runs, times);
+  return times;
+}
+
+/** Whether two maps say the same, as after a run update that finishes no run. */
+export function sameFinishedRunTimes(
+  left: FinishedRunTimes | undefined,
+  right: FinishedRunTimes | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.size !== right.size) return false;
+  for (const [runId, times] of left) {
+    const other = right.get(runId);
+    if (times.startedAt !== other?.startedAt || times.completedAt !== other.completedAt)
+      return false;
+  }
+  return true;
 }
 
 function presentedUsageLimitRun(
@@ -956,6 +1044,7 @@ export function notificationChildThreadId(
       return source.childThreadId;
     case "thread_reply":
       return source.threadId;
+    case "thread_replies":
     case "command":
     case "monitor":
     case "background_task":

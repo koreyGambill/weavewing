@@ -39,7 +39,11 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import {
+  useUsage,
+  useUsagePriceRefreshFailed,
+  type EnvironmentUsageStatus,
+} from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   enumerateDays,
@@ -78,6 +82,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { AppSpendSection } from "./AppSpendSection";
+import { figureClass } from "./figureClass";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -661,6 +666,9 @@ function UsageOverview({
         ) ?? [],
     ),
   );
+  const priceRefreshFailed = useUsagePriceRefreshFailed(
+    selectedEnvironments.map(({ environmentId }) => environmentId),
+  );
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
@@ -685,6 +693,12 @@ function UsageOverview({
           {message}
         </p>
       ))}
+      {metric === "cost" && priceRefreshFailed && !refreshingUsage ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          The price list could not be fetched, so these sums use the earlier prices. Try Refresh
+          again in a minute.
+        </p>
+      ) : null}
       <section className="grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
@@ -707,9 +721,9 @@ function UsageOverview({
                 </span>
                 {metric === "cost" &&
                   (nothingPriced
-                    ? " · no list price for these models"
+                    ? " · no list price for these models. Refresh updates the prices."
                     : somethingUnpriced
-                      ? ` · API estimate · leaves out ${formatPercent(merged.costQuality.unpricedShare)} of records, which have no list price`
+                      ? ` · API estimate · leaves out ${formatPercent(merged.costQuality.unpricedShare)} of records, which have no list price. Refresh updates the prices.`
                       : " · API estimate")}
               </span>
             </p>
@@ -823,6 +837,7 @@ function UsageOverview({
           hiddenProviders={hiddenProviders}
           days={days}
           hour12={hour12}
+          refreshing={loadingPartial}
         />
       ) : null}
 
@@ -1106,10 +1121,6 @@ function providersWithoutPrices(models: MergedUsage["models"]): ReadonlySet<Usag
       .filter(([, count]) => count.records > 0 && count.unpriced >= count.records)
       .map(([provider]) => provider),
   );
-}
-
-function figureClass(loading: boolean) {
-  return cn("transition-opacity", loading && "opacity-40 delay-150");
 }
 
 function Metric({

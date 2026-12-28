@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@weave/contracts";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Atom from "effect/reactivity/Atom";
@@ -11,8 +12,8 @@ import {
   ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
+  type ReviewDraftTarget,
 } from "./pullRequestReviewDrafts";
-import type { PullRequestParams } from "./usePullRequestDiff";
 
 const state = Atom.make<{
   drafts: Record<string, ReviewDraft>;
@@ -21,6 +22,8 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false, error: null }).pipe(Atom.keepAlive);
 const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
 const queue = new SerializedAsyncQueue();
+const hasContent = (draft: ReviewDraft) =>
+  draft.summary !== "" || draft.comment !== "" || draft.comments.length > 0;
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let savedDrafts: Record<string, ReviewDraft> | null = null;
@@ -56,9 +59,7 @@ async function persist() {
     if (!current.ready || current.drafts === savedDrafts) return;
     try {
       const drafts = Object.fromEntries(
-        Object.entries(current.drafts).filter(
-          ([, draft]) => draft.summary || draft.comment || draft.comments.length,
-        ),
+        Object.entries(current.drafts).filter(([, draft]) => hasContent(draft)),
       );
       await writeFileAtomically(await draftFile(), JSON.stringify({ version: 1, drafts }));
       savedDrafts = current.drafts;
@@ -72,7 +73,33 @@ async function persist() {
     }
   });
 }
-export function usePullRequestReviewDraft(params: PullRequestParams) {
+/** The stored drafts, or an error when they could not be read. */
+async function loadedDrafts(): Promise<Record<string, ReviewDraft>> {
+  await load();
+  const { drafts, ready, error } = appAtomRegistry.get(state);
+  if (!ready) throw new Error(error ?? "Could not restore review drafts.");
+  return drafts;
+}
+const isDraftOf = (key: string, environmentId: EnvironmentId) =>
+  key.startsWith(`[${JSON.stringify(environmentId)},`);
+
+export async function countPullRequestReviewDrafts(environmentId: EnvironmentId): Promise<number> {
+  return Object.entries(await loadedDrafts()).filter(
+    ([key, draft]) => isDraftOf(key, environmentId) && hasContent(draft),
+  ).length;
+}
+
+export async function clearPullRequestReviewDrafts(environmentId: EnvironmentId): Promise<void> {
+  const drafts = Object.fromEntries(
+    Object.entries(await loadedDrafts()).filter(([key]) => !isDraftOf(key, environmentId)),
+  );
+  appAtomRegistry.set(state, { ...appAtomRegistry.get(state), drafts });
+  await persist();
+  const { error } = appAtomRegistry.get(state);
+  if (error !== null) throw new Error(error);
+}
+
+export function usePullRequestReviewDraft(params: ReviewDraftTarget) {
   const snapshot = useAtomValue(state);
   const key = pullRequestReviewKey(params);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- loads review drafts from disk and persists them when AppState leaves active and on unmount

@@ -529,15 +529,22 @@ export const make = Effect.gen(function* () {
     });
 
   const readRemotes = (cwd: string) =>
-    Effect.all([
-      gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-    ]).pipe(
-      Effect.orElseSucceed(() => [null, null] as const),
-      Effect.map(([remotes, resolved]) => ({
-        remotes: remotes?.exitCode === 0 ? remotes.stdout : "",
-        resolved: resolved?.exitCode === 0 ? resolved.stdout : "",
-      })),
+    Effect.flatMap(SourceControlProvider.RememberRemoteListing, (remember) =>
+      remember(
+        cwd,
+        Effect.all([
+          gitRead(cwd, ["remote", "-v"]),
+          gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+        ]).pipe(
+          Effect.map(([remotes, marks]) => ({
+            remotes: remotes.exitCode === 0 ? remotes.stdout : "",
+            marks: marks.exitCode === 0 ? marks.stdout : "",
+          })),
+        ),
+      ),
+    ).pipe(
+      Effect.orElseSucceed(() => ({ remotes: "", marks: "" })),
+      Effect.map(({ remotes, marks }) => ({ remotes, resolved: marks })),
     );
 
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(

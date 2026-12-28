@@ -1,3 +1,4 @@
+import { arrayElementsEqual } from "@weave/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
 import { waitingItemReferenceIndex } from "@weave/client-runtime/state/waiting-item-references";
 import type { WaitingReferences } from "./timelineRowContext";
@@ -63,6 +64,11 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import type { ThreadRunSummary } from "@weave/client-runtime/state/shell";
+import {
+  cutShortRunLabel,
+  type FinishedRunTimes,
+  sameFinishedRunTimes,
+} from "@weave/client-runtime/state/thread-execution";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { resolveWeaveMcpToolDefinition } from "@weave/shared/weaveMcpToolPresentation";
 import { compactDynamicToolOutput } from "@weave/shared/toolOutput";
@@ -541,7 +547,7 @@ function maxIsoTimestamp(a: string | null, b: string | null): string | null {
 
 export type TimelineLatestRun = Pick<
   ThreadRunSummary,
-  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
+  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "cutShortBy"
 >;
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
@@ -1267,6 +1273,7 @@ function deriveTurnFolds(input: {
   terminalAssistantMessageIds: ReadonlySet<string>;
   trailingAssistantEntryIds: ReadonlySet<string>;
   latestRun: TimelineLatestRun | null;
+  runTimes?: FinishedRunTimes | undefined;
   unfoldedRunIds: ReadonlySet<RunId>;
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
@@ -1428,13 +1435,13 @@ function deriveTurnFolds(input: {
     }
 
     const latestRun = input.latestRun?.runId === runId ? input.latestRun : null;
-    const isLatestInterruptedTurn = latestRun?.status === "interrupted";
     // A turn cut short by a steer leaves trailing work entries behind its
     // terminal message — take whichever ended last.
     const lastEntryEnd = timelineEntryEnd(lastEntry);
+    const ownTimes = latestRun ?? input.runTimes?.get(runId);
     const runTimes =
-      latestRun?.startedAt && latestRun.completedAt
-        ? { start: latestRun.startedAt, end: latestRun.completedAt }
+      ownTimes?.startedAt && ownTimes.completedAt
+        ? { start: ownTimes.startedAt, end: ownTimes.completedAt }
         : null;
 
     // The work after a steer folds below that steer, keyed apart from the run so each segment
@@ -1498,9 +1505,10 @@ function deriveTurnFolds(input: {
         );
         const elapsedMs = computeElapsedMs(foldStart, end);
         const duration = elapsedMs !== null ? formatDuration(elapsedMs) : null;
-        const isTurnStop =
-          isLatestInterruptedTurn && segmentIndex === 0 && index === foldedParts.length - 1;
-        const turnMs = isTurnStop ? computeElapsedMs(segment.start, segment.end) : null;
+        const cutShortLabel =
+          segmentIndex === 0 && index === foldedParts.length - 1
+            ? cutShortRunLabel(latestRun, computeElapsedMs(segment.start, segment.end))
+            : null;
         const startsSegment = entries[0] === segment.entries[0];
         const anchorEntryId = (startsSegment ? segment.anchorEntryId : undefined) ?? entries[0]!.id;
         const key = index === 0 ? segment.key : RunId.make(`${segment.key}:part:${anchorEntryId}`);
@@ -1512,15 +1520,13 @@ function deriveTurnFolds(input: {
             entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
           ),
           entryIds: new Set(entries.map((entry) => entry.id)),
-          label: isTurnStop
-            ? turnMs !== null
-              ? `You stopped after ${formatDuration(turnMs)}`
-              : "You stopped this response"
-            : duration
+          label:
+            cutShortLabel ??
+            (duration
               ? timed.some(timelineEntryWaitsForUser)
                 ? `${segment.verb}, ${duration} in total`
                 : `${segment.verb} for ${duration}`
-              : segment.verb,
+              : segment.verb),
         });
         foldStart = end;
       }
@@ -1865,6 +1871,8 @@ export function deriveMessagesTimelineRows(input: {
   /** A discussed approval keeps its card in view, as a waiting one does, while the agent explains it. */
   discussingApprovalRequestId?: RuntimeRequestId | null;
   latestRun?: TimelineLatestRun | null;
+  /** A run missing here is timed by its messages. */
+  runTimes?: FinishedRunTimes | undefined;
   runningRunId?: RunId | null;
   expandedRunIds?: ReadonlySet<RunId>;
   expandedAttemptIds?: ReadonlySet<RunAttemptId>;
@@ -1972,6 +1980,7 @@ export function deriveMessagesTimelineRows(input: {
             terminalAssistantMessageIds,
           ),
           latestRun: input.latestRun ?? null,
+          runTimes: input.runTimes,
           unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
           runlessWorkActive,
           liveSubagentEntryIds,
@@ -3034,6 +3043,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries: previousEntries,
     latestRun: previousRun,
+    runTimes: previousRunTimes,
     turnDiffSummaries: previousCheckpoints,
     expandedRunIds: previousExpandedRuns,
     expandedAttemptIds: previousExpandedAttempts,
@@ -3046,6 +3056,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries,
     latestRun,
+    runTimes,
     turnDiffSummaries,
     expandedRunIds,
     expandedAttemptIds,
@@ -3060,6 +3071,7 @@ function replaceStreamingMessageRows(
     timelineEntries.length !== previousEntries.length ||
     !shallow(previousContext, context) ||
     !shallow(previousRun, latestRun) ||
+    !sameFinishedRunTimes(previousRunTimes, runTimes) ||
     !shallow(previousExpandedRuns, expandedRunIds) ||
     !shallow(previousExpandedAttempts, expandedAttemptIds) ||
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
@@ -3494,25 +3506,28 @@ export function sameRowsInput(
   return Object.keys(left).length === Object.keys(right).length;
 }
 
-// One index per rows array, so every card in the timeline reads the same one.
-const waitingReferencesByRows = new WeakMap<
-  ReadonlyArray<MessagesTimelineRow>,
-  WaitingReferences
->();
+export interface TimelineWaitingReferences {
+  readonly messages: ReadonlyArray<ChatMessage>;
+  readonly value: WaitingReferences;
+}
 
-/** The loaded user messages indexed by the waiting items they speak about, built once per rows. */
+/**
+ * The loaded user messages indexed by the waiting items they speak about. Every row reads the
+ * index, so it stays the same object until a user message changes.
+ */
 export function timelineWaitingReferences(
   rows: ReadonlyArray<MessagesTimelineRow>,
-): WaitingReferences {
-  const cached = waitingReferencesByRows.get(rows);
-  if (cached !== undefined) return cached;
+  previous: TimelineWaitingReferences | null,
+): TimelineWaitingReferences {
   const messages = rows.flatMap((row) =>
     row.kind === "message" && row.message.role === "user" ? [row.message] : [],
   );
-  const value: WaitingReferences = {
-    index: waitingItemReferenceIndex(messages),
-    messageOrder: new Map(messages.map((message, index) => [message.id, index])),
+  if (previous !== null && arrayElementsEqual(previous.messages, messages)) return previous;
+  return {
+    messages,
+    value: {
+      index: waitingItemReferenceIndex(messages),
+      messageOrder: new Map(messages.map((message, index) => [message.id, index])),
+    },
   };
-  waitingReferencesByRows.set(rows, value);
-  return value;
 }

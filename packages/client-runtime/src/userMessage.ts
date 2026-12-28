@@ -1,4 +1,5 @@
 import {
+  isCommentCheckMessage,
   type ChatAttachment,
   type TurnOrigin,
   type ChatFileAttachment,
@@ -81,6 +82,9 @@ export function resolveUserMessagePresentation(message: {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
   }
+  // Stored as the user's, who never wrote it.
+  if (isCommentCheckMessage(message))
+    return { text: message.text, attribution: "weave", scheduledTaskId: undefined };
   // A server without structured origins still names a linked environment's sending thread.
   const origin =
     message.origin ??
@@ -208,8 +212,10 @@ function senderOriginLabel(
       };
     case "scheduled-task":
       return { label: "Automation", name: origin.title };
-    case "wake":
-      return origin.detail ? { label: "Wake", name: origin.detail } : { label: "Wake" };
+    case "wake": {
+      const label = "Agent's own wake";
+      return origin.detail ? { label, name: origin.detail } : { label };
+    }
     case "system":
       return {
         label:
@@ -220,6 +226,15 @@ function senderOriginLabel(
               : `${PRODUCT_NAME} · ${origin.event}`,
       };
   }
+}
+
+const COMMENT_CHECK_EVENT = "comment check";
+
+/** The prompt opens with the comments so far; what it asks for comes last. */
+function commentCheckPreview(origin: Exclude<TurnOrigin, { kind: "user" }>, text: string) {
+  if (origin.kind !== "system" || origin.event !== COMMENT_CHECK_EVENT) return null;
+  const number = /\nYou are a background check for comment #(\d+)\./.exec(text)?.[1];
+  return number === undefined ? null : `Check the answer to comment #${number}`;
 }
 
 /** The first nonempty line used by collapsed message summaries. */
@@ -240,13 +255,15 @@ export function senderCardDetails(
 ) {
   return {
     ...senderOriginLabel(origin, receiver, senderParent),
-    preview: summary || messageFirstLine(text),
+    preview: summary || commentCheckPreview(origin, text) || messageFirstLine(text),
   };
 }
 
 export function nonUserMessageOrigin(
   message: Parameters<typeof resolveUserMessagePresentation>[0],
 ): Exclude<TurnOrigin, { kind: "user" }> | null {
+  if (message.role === "user" && isCommentCheckMessage(message))
+    return { kind: "system", event: COMMENT_CHECK_EVENT };
   if (message.origin !== undefined) return message.origin.kind === "user" ? null : message.origin;
   const presentation = resolveUserMessagePresentation(message);
   if (presentation.sender !== undefined) return presentation.sender;

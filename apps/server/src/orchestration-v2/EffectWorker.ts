@@ -1,4 +1,5 @@
 import { CommandId, type RunId } from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +24,7 @@ import {
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -37,7 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { isLookAwaited } from "./groups/GroupStore.ts";
 import { isOverrideSteer } from "./overrideSteer.ts";
-import { continueRestartedRun } from "./RestartContinuation.ts";
+import { continueRestartedRun, republishDeclinedContinuation } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -98,6 +100,8 @@ export interface OrchestrationEffectExecutorV2Shape {
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+  /** Runs once the outbox row says the effect has ended, for what reads that row. Never fails. */
+  readonly settled?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<void>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -119,6 +123,8 @@ export const layerExecutor: Layer.Layer<
   | CommentService.CommentService
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
+  | EventSink.EventSinkV2
+  | IdAllocator.IdAllocatorV2
   | ServerSettings.ServerSettingsService
   | SqlClient.SqlClient
 > = Layer.effect(
@@ -211,7 +217,26 @@ export const layerExecutor: Layer.Layer<
       // The check can end while the agent is prepared. The start then stopped short of it.
       yield* endedStaleLook(effect, runId);
     });
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ids = yield* IdAllocator.IdAllocatorV2;
     return OrchestrationEffectExecutorV2.of({
+      settled: Effect.fnUntraced(function* (effect) {
+        if (effect.request.type !== "provider-runtime.continue") return;
+        yield* republishDeclinedContinuation({
+          threadId: effect.threadId,
+          sourceRunId: effect.request.sourceRunId,
+        }).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          Effect.provideService(EventSink.EventSinkV2, eventSink),
+          Effect.provideService(IdAllocator.IdAllocatorV2, ids),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not tell open lists that a turn stays cut off", {
+              threadId: effect.threadId,
+              cause,
+            }),
+          ),
+        );
+      }),
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -441,6 +466,13 @@ export const layerExecutor: Layer.Layer<
                     }
                     if (message === undefined || run === undefined || message.origin === undefined)
                       return yield* error;
+                    // The next server's recovery took it from this one, and only its Send now sends it.
+                    if (run.queueHeld === true && run.heldByRestart !== undefined) {
+                      return yield* Effect.logInfo(
+                        "orchestration-v2.effect-worker.steer-held-by-restart",
+                        { threadId: effect.threadId, messageId },
+                      );
+                    }
                     // Notifications must be queued messages.
                     const queued =
                       message.delegatedCompletion !== undefined ||
@@ -965,6 +997,9 @@ export const layerWithOptions = (
           })
           .pipe(
             retryWhileLocked,
+            Effect.tap((failed) =>
+              failed ? (executor.settled?.(effect) ?? Effect.void) : Effect.void,
+            ),
             Effect.flatMap((failed) =>
               failed
                 ? Effect.logError("Terminalized process-bound effect after settlement failure", {
@@ -1064,6 +1099,7 @@ export const layerWithOptions = (
                   cause: "The worker no longer owns the effect lease.",
                 });
               }
+              yield* executor.settled?.(effect) ?? Effect.void;
               return true;
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
@@ -1084,9 +1120,12 @@ export const layerWithOptions = (
             : effect.attemptCount >= maxAttempts &&
                 (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause)) &&
                 !checkpointReleaseFailed(exit.cause)
-              ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
-                  .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+              ? yield* outbox.fail({ effectId: effect.id, workerId, error }).pipe(
+                  Effect.onError((cause) => terminalizeClaim(effect, cause)),
+                  Effect.tap((failed) =>
+                    failed ? (executor.settled?.(effect) ?? Effect.void) : Effect.void,
+                  ),
+                )
               : yield* outbox
                   .retry({
                     effectId: effect.id,

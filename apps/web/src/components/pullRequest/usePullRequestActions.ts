@@ -333,14 +333,14 @@ export function usePullRequestHandoffs({
     if (!detail || handoff !== null) return;
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
-    let cancelled = false;
+    const checkout = { cancelled: false };
     // Explicit timeouts survive toast updates and would pin the result after loading.
     const toastId = toastManager.add({
       type: "loading",
       title: `Preparing the ${terminology.singular} checkout...`,
       data: {
         onClose: () => {
-          cancelled = true;
+          checkout.cancelled = true;
         },
       },
     });
@@ -350,7 +350,7 @@ export function usePullRequestHandoffs({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (checkout.cancelled) {
       setHandoff(null);
       return;
     }
@@ -368,7 +368,7 @@ export function usePullRequestHandoffs({
       mode,
       threadId: opened.threadId,
     });
-    if (cancelled) {
+    if (checkout.cancelled) {
       setHandoff(null);
       return;
     }
@@ -391,7 +391,7 @@ export function usePullRequestHandoffs({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (checkout.cancelled) {
       setHandoff(null);
       return;
     }

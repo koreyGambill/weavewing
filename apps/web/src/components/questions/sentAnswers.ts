@@ -63,19 +63,37 @@ export function settleSentAnswers(
   }));
 }
 
-/** Records which drafts a message takes along from its composer; it leaves the others behind. */
-export function markAnswersSent(
+type AnswersSentListener = (threadRef: ScopedThreadRef, questionIds: ReadonlySet<string>) => void;
+const answersSentListeners = new Set<AnswersSentListener>();
+
+/** Calls `listener` as a message leaves with answers to a thread's questions. */
+export function onAnswersSent(listener: AnswersSentListener): () => void {
+  answersSentListeners.add(listener);
+  return () => {
+    answersSentListeners.delete(listener);
+  };
+}
+
+/** The questions a composer's message answers or discusses. */
+export const questionsInMessage = (
   threadRef: ScopedThreadRef,
-  messageId: MessageId,
   composer: {
     readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
     readonly waitingItems: ReadonlyArray<WaitingItemContextRecord>;
   },
-) {
-  const sent = new Set([
+): ReadonlySet<string> =>
+  new Set([
     ...threadQuestionsInComposer(composer.artifactAnswers, threadRef.threadId).keys(),
     ...composer.waitingItems.flatMap((item) => (item.itemKind === "question" ? [item.key] : [])),
   ]);
+
+/** Records which drafts a message takes along from its composer; it leaves the others behind. */
+export function markAnswersSent(
+  threadRef: ScopedThreadRef,
+  messageId: MessageId,
+  composer: Parameters<typeof questionsInMessage>[1],
+) {
+  const sent = questionsInMessage(threadRef, composer);
   update(threadRef, ({ drafts, onTheWay }) => {
     const taken = [...drafts].filter(([id]) => sent.has(id));
     const next = new Map([
@@ -88,6 +106,7 @@ export function markAnswersSent(
       leftOut: keepWhere(drafts, (id, version) => next.get(id)?.version !== version),
     };
   });
+  if (sent.size > 0) for (const listener of answersSentListeners) listener(threadRef, sent);
 }
 
 /** Forgets a message that failed or was taken back, so its answers wait again. */

@@ -1339,6 +1339,7 @@ function makeLocalCommandHarness(input: {
   const noteGuidanceDelivery = vi.fn<ThreadRecord["Service"]["noteGuidanceDelivery"]>(
     () => Effect.void,
   );
+  const reusedBaselines: (number | undefined)[] = [];
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
   const goalCurationContext = vi.fn<GroupService["Service"]["goalCurationContext"]>(() =>
     input.goalContextFailure !== undefined
@@ -1767,7 +1768,11 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({
           startRootRun,
-          forkBaseline: () => Effect.succeed(Effect.void),
+          forkBaseline: (baseline) =>
+            Effect.sync(() => {
+              reusedBaselines.push(baseline.reuseOrdinalWithinScope);
+              return Effect.void;
+            }),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
           runStarted: () => Effect.void,
@@ -1803,6 +1808,7 @@ function makeLocalCommandHarness(input: {
     notePromptDelivery,
     noteDecisionDelivery,
     noteGuidanceDelivery,
+    reusedBaselines,
     decisionDelivery,
     goalCurationContext,
     forkThread,
@@ -1867,6 +1873,8 @@ function layerStartEffectWorker(
         Layer.mock(CommentService.CommentService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(EventSink.EventSinkV2)({}),
+        IdAllocator.layer,
         ServerSettings.layerTest(),
         Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({}),
         SqlitePersistence.layerMemory,
@@ -5662,6 +5670,20 @@ effectIt.effect("names results that a working group holds back, each once", () =
     expect(named).toContain("failed or was stopped");
     expect(named).not.toContain("their group");
     expect(after).toBe("What's done?");
+    // Tasks that share a report are all named, with one to read; the unread ones do not come up again.
+    const joined = ["cart", "receipt"].map((name) =>
+      task(name, "completed", {
+        completionDelivery: { state: "pending", observedByRunId: null, startFailed: true },
+        sharesReportOf: lost.id,
+      }),
+    );
+    const readOne = { ...lost, completionDelivery: read.completionDelivery };
+    const [shared, later] = yield* prompts([lost, ...joined], [readOne, ...joined]);
+    expect(shared).toContain(
+      '- "review" completed (taskId task:review; the same report also answers task:cart, task:receipt, so read only this one)',
+    );
+    expect(shared!.match(/completed \(/gu)).toHaveLength(1);
+    expect(later).toBe("What's done?");
   }),
 );
 
@@ -6454,8 +6476,7 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
   "starts %s turns from persisted links without waiting for Xwing and isolates sandboxed scratch cwd",
   (runtimeMode) =>
     Effect.gen(function* () {
-      const refreshStarted = yield* Deferred.make<void>();
-      const releaseRefresh = yield* Deferred.make<void>();
+      const order: string[] = [];
       const roots = vi.fn(() => Effect.succeed(["/tmp/linked-worktree"]));
       const harness = makeLocalCommandHarness({
         text: "Continue",
@@ -6463,16 +6484,19 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         scratch: true,
         discovery: {
           refresh: () =>
-            Deferred.succeed(refreshStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseRefresh)),
-            ),
+            Effect.sync(() => order.push("refresh")).pipe(Effect.andThen(Effect.never)),
           writableRoots: roots,
         },
       });
       harness.resolveRuntimePolicy.mockReturnValue(
         Effect.succeed({ cwd: "/home/user/code", runtimeMode, interactionMode: "default" }),
       );
+      // Yields first, so a search that started before the prompt would come first here.
+      harness.startRootRun.mockImplementation(() =>
+        Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void order.push("prompt")))),
+      );
       yield* harness.start;
+      expect(order).toEqual(["prompt", "refresh"]);
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
       expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy).toMatchObject({
         cwd: runtimeMode === "full-access" ? "/home/user/code" : "/tmp/isolated-scratch/thread",
@@ -6483,8 +6507,36 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy.writableRoots).toEqual([
           "/tmp/linked-worktree",
         ]);
-      yield* Deferred.succeed(releaseRefresh, undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("starts from the last turn's checkpoint after a message that never started", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    const initial = harness.projection();
+    const [previous, current] = initial.runs.toSorted(
+      (left, right) => left.ordinal - right.ordinal,
+    );
+    harness.setProjection({
+      ...initial,
+      runs: [
+        { ...previous!, ordinal: 4 },
+        {
+          ...previous!,
+          id: RunId.make("run-skipped"),
+          ordinal: 5,
+          status: "cancelled",
+          startedAt: null,
+        },
+        { ...current!, ordinal: 6 },
+      ],
+    });
+    yield* harness.start;
+    expect(harness.reusedBaselines).toEqual([4]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 effectIt.effect("starts again under a runtime mode the thread changed to during startup", () =>

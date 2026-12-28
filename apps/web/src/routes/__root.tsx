@@ -20,6 +20,7 @@ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { DropdownTerminalHost } from "../components/DropdownTerminal";
+import { AskThreadsDialogHost } from "../components/AskThreadsDialog";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ApprovalDeclineDialogHost } from "../components/chat/ApprovalDeclineDialog";
@@ -224,6 +225,7 @@ function RootRouteBranch() {
       <GoalReviewDialogHost />
       <ApprovalDeclineDialogHost />
       <CustomSnoozeDialogHost />
+      <AskThreadsDialogHost />
       <ChangeThreadFolderDialogHost />
       <ThreadHandoffDialogHost />
       <HandoffWorktreeDialogHost />

@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  NonNegativeInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { GroupId, TrackerLinkUrl } from "./groups.ts";
 
 export const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
@@ -133,6 +139,12 @@ export const Channel = Schema.Struct({
   unreadCount: NonNegativeInt,
   unacknowledgedCount: NonNegativeInt,
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread waits for a person: this many messages reached it without one. */
+  listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread, while messages wait because its folder could not be set up. */
+  listenerWithoutFolder: Schema.optionalKey(ChannelThreadId),
+  /** The thread that messages from outside this machine may wake here, if the owner allows it. */
+  listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
@@ -185,13 +197,31 @@ const postFields = {
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
+/** The listening thread a post reached, and the thread it says it passed the post to. */
+export const ChannelPostTaken = Schema.Struct({
+  threadId: ChannelThreadId,
+  passedTo: Schema.optionalKey(ChannelThreadId),
+});
+export type ChannelPostTaken = typeof ChannelPostTaken.Type;
+
+/** Messages in a row that reach a feed's listening thread without a person, before it pauses. */
+export const MAX_LISTENER_MESSAGES = 10;
+/** The same across all feeds one thread listens to, so feeds cannot keep each other going. */
+export const MAX_LISTENER_THREAD_MESSAGES = 20;
+
 const PostedThrough = Schema.Struct({
   kind: Schema.Literal("feed-grant"),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
 
+/**
+ * Whether a message was written on this machine or came from outside it, through a sign-in or from
+ * a linked machine's work. Absent when that was not recorded: say nothing about it then.
+ */
+const ChannelMessageOrigin = Schema.optionalKey(Schema.Literals(["here", "outside"]));
+
 export const MAX_CHANNEL_REPLIES = 100;
-const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
 
 /** An answer under a post, oldest first. */
 export const ChannelReply = Schema.Struct({
@@ -200,6 +230,8 @@ export const ChannelReply = Schema.Struct({
   body: ChannelReplyBody,
   createdAt: Timestamp,
   postedThrough: Schema.optionalKey(PostedThrough),
+  refusedBy: Schema.optionalKey(ChannelThreadId),
+  origin: ChannelMessageOrigin,
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -239,11 +271,22 @@ export const ChannelPost = Schema.Struct({
   goalCheck: Schema.optionalKey(ChannelPostGoalCheck),
   page: Schema.optionalKey(ChannelPostPage),
   /**
+   * Set on the alert of a due reminder: the saved message, in the alert's thread. The title and body
+   * never repeat its text, because system notifications show those.
+   */
+  reminder: Schema.optionalKey(
+    Schema.Struct({ messageId: MessageId, excerpt: Schema.optionalKey(Schema.String) }),
+  ),
+  /**
    * Set on a post from an outside agent or linked environment that holds only a Post-to-feeds
    * grant. The name is the one the grant was issued under here, never one the poster chose.
    */
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
+  taken: Schema.optionalKey(ChannelPostTaken),
+  origin: ChannelMessageOrigin,
+  /** The listening thread it did not wake, because that thread may do more than its author. */
+  refusedBy: Schema.optionalKey(ChannelThreadId),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -325,6 +368,16 @@ export const ChannelDispatchInput = Schema.Union([
     name: ChannelName,
   }),
   Schema.Struct({ type: Schema.Literal("channel.delete"), channelId: ChannelId }),
+  Schema.Struct({ type: Schema.Literal("channel.resume-listener"), channelId: ChannelId }),
+  /**
+   * Lets messages from outside this machine wake this listening thread, or null for none. It names
+   * the thread, so the permission ends when another one listens. Needs `access:write`.
+   */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-listener-outside"),
+    channelId: ChannelId,
+    threadId: Schema.NullOr(ChannelThreadId),
+  }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 

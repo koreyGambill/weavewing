@@ -2,6 +2,7 @@ import { agentFileName, fileNameImitatesMessage, neutralFileName } from "./agent
 import { escapeXmlAttribute } from "./xml.ts";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  type ArtifactAnswerContextRecord,
   type ChatAttachment,
   type ComposerContextId,
   type ComposerContextKind,
@@ -22,6 +23,7 @@ import {
 } from "@weave/contracts";
 
 import {
+  assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
 } from "./assistantCitations.ts";
@@ -145,6 +147,10 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
   const cleaned = normalized.slice(0, end);
   return cleaned.length > 0 ? cleaned : kind;
+}
+
+export function questionRecordDisplayRef(record: ArtifactAnswerContextRecord): string {
+  return /^Q\d+(?=:| · discuss:)/u.exec(record.label)?.[0] ?? record.questionId;
 }
 
 /** One record per thread, so re-attaching a renamed thread reuses its chip. */
@@ -312,6 +318,16 @@ export function replaceComposerContextReferences(
     cursor = occurrence.end;
   }
   return result + text.slice(cursor);
+}
+
+/** A reference whose address was cut off with the end of a shortened text. */
+const CUT_CONTEXT_LINK = /!?\[([^\]\n]*)\]\((?:weave|t3)-[^)\s]*$/;
+
+/** A message as the user reads it, for plain text: a reference by its name, a quote by its words. */
+export function readableMessageText(text: string): string {
+  return assistantCitationsToPlainText(
+    replaceComposerContextReferences(text, (reference) => reference.label),
+  ).replace(CUT_CONTEXT_LINK, "$1…");
 }
 
 const CONTEXT_ENVELOPE_TAG = "weave_context";
@@ -599,10 +615,15 @@ export function composerContextPayloadFields(
       return fields;
     }
     case "artifact-answer": {
+      const displayRef = questionRecordDisplayRef(record);
+      const questionRef =
+        displayRef === record.questionId
+          ? record.questionId
+          : `${record.questionId} (shown to the user as ${displayRef}, question_update id=${record.questionId})`;
       if (record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID)
         return [
           {
-            key: `comment on question ${record.questionId}, not an answer`,
+            key: `comment on question ${questionRef}, not an answer`,
             value: record.question,
             shown: shownAs(null),
           },
@@ -612,7 +633,7 @@ export function composerContextPayloadFields(
       const choice = { key: "choice", value: record.choice, shown: shownAs("Answer") };
       if (record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID)
         return [
-          { key: `question ${record.questionId}`, value: record.question, shown: shownAs(null) },
+          { key: `question ${questionRef}`, value: record.question, shown: shownAs(null) },
           choice,
           { key: "note", value: record.note, shown: shownAs("Note") },
         ];

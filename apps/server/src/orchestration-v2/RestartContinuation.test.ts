@@ -181,11 +181,13 @@ it.effect("recovers an admitted continuation after another crash before provider
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(running),
             getThreadRecords: () => Effect.succeed(running),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             commitCommand: (input) =>
               Effect.sync(() => {
                 commits.push(input);
@@ -305,10 +307,13 @@ it.effect.each([
                     },
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+              getMessagesById: () => Effect.succeed(new Map()),
               getRecoveryThreadIds: () => Effect.succeed([threadId]),
               getRuntimeRecoveryProjection: () => Effect.succeed(makeProjection()),
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              latestSequence: () => Effect.succeed(0),
               commitCommand: (input) => {
                 committed = input;
                 return Effect.succeed({ committed: true, cancelledEffectCount: 1 } as never);
@@ -369,10 +374,13 @@ it.effect("lets a cut blocking delegate_task wake its parent like an async task"
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             commitCommand: (input) => {
               committed = input;
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -434,10 +442,13 @@ it.effect.each(["running", "waiting"])(
           Layer.mergeAll(
             ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+              getMessagesById: () => Effect.succeed(new Map()),
               getRecoveryThreadIds: () => Effect.succeed([threadId]),
               getRuntimeRecoveryProjection: () => Effect.succeed(projection),
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              latestSequence: () => Effect.succeed(0),
               commitCommand: (input) => {
                 committed = input;
                 return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -559,10 +570,13 @@ it.effect("prepares no continuation for background work another provider thread 
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             writeWithEffects: (input) =>
               Effect.sync(() => {
                 writes.push(input);
@@ -586,10 +600,13 @@ it.effect("prepares no continuation for background work another provider thread 
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(ownWork),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             writeWithEffects: (input) =>
               Effect.sync(() => {
                 writes.push(input);
@@ -694,6 +711,14 @@ it.effect.each([
     ", as a delegated child",
     true,
   ],
+  [
+    "completed",
+    ProjectId.make("restart-project"),
+    { pendingBackgroundTasks: [], work: null },
+    false,
+    ", as a delegated child whose last job just ended",
+    true,
+  ],
 ] as const)(
   "cleans up background work of a $0 run in project $1 and wakes it only for awaited work$4",
   ([status, projectId, background, wakes, followUp, delegated]) =>
@@ -762,6 +787,7 @@ it.effect.each([
                   ),
               }),
               Layer.mock(EventSink.EventSinkV2)({
+                latestSequence: () => Effect.succeed(0),
                 writeWithEffects: (input) =>
                   Effect.sync(() => {
                     writes.push(input);
@@ -803,6 +829,7 @@ it.effect.each([
               : [],
         );
         assert.lengthOf(commits, 1);
+        if (background.work === null) continue;
         const events = commits[0]!.events;
         if ("turnItem" in background) {
           assert.isTrue(
@@ -935,10 +962,13 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.sync(() => projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             writeWithEffects: (input) =>
               Effect.sync(() => {
                 assert.lengthOf(input.events, 0);
@@ -1044,10 +1074,13 @@ it.effect.each([
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             commitCommand: (input) => {
               commits.push(input);
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -1386,6 +1419,8 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([brokenThreadId, threadId]),
             getRuntimeRecoveryProjection: (id) =>
               id === brokenThreadId
@@ -1395,6 +1430,7 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
                 : Effect.succeed(makeProjection()),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             writeWithEffects: (input) =>
               Effect.sync(() => {
                 writes.push(input);
@@ -1522,6 +1558,8 @@ it.effect("prepares independent continuations together and waits for durable wri
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadRecords: () => Effect.succeed({ turnItems: [], providerTurns: [] } as never),
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId, ThreadId.make("thread:second")]),
             getRuntimeRecoveryProjection: () =>
               Effect.gen(function* () {
@@ -1531,6 +1569,7 @@ it.effect("prepares independent continuations together and waits for durable wri
               }),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            latestSequence: () => Effect.succeed(0),
             writeWithEffects: () =>
               Effect.gen(function* () {
                 if (++writes === 2) yield* Deferred.succeed(bothWriting, undefined);

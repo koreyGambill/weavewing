@@ -1,6 +1,5 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
@@ -38,11 +37,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
 }) {
   const { composer, draftId, onContextMenu, onDiscard, onNavigate } = props;
   const promptPreview = composer
-    ? (assistantCitationsToPlainText(
-        replaceComposerContextReferences(composer.prompt, (occurrence) => occurrence.label),
-      )
-        .trim()
-        .split("\n", 1)[0] ?? "")
+    ? (readableMessageText(composer.prompt).trim().split("\n", 1)[0] ?? "")
     : "";
   // images mirrors persistedAttachments once rehydration finishes; before
   // that only the persisted list is populated, hence max not sum.

@@ -47,6 +47,7 @@ import {
   threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
+import { threadRowStatusPresentation } from "./thread-row-status";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -188,6 +189,20 @@ describe("resolveThreadListV2Status", () => {
     expect(resolveThreadListV2Status(failed)).toBe("failed");
     expect(resolveThreadListV2RowStatus(failed)).toBe("ready");
     expect(resolveThreadListV2RowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
+  });
+
+  it("marks a row whose message a restart holds, also while the thread works", () => {
+    const held = {
+      ...makeThread({ id: ThreadId.make("held"), title: "Held" }),
+      heldByRestart: "maybe-received" as const,
+    };
+    const working = { ...held, runtime: { status: "running" } as typeof held.runtime };
+    for (const thread of [held, working]) {
+      expect(resolveThreadListV2RowStatus(thread)).toBe("maybe-received");
+      expect(
+        threadRowStatusPresentation(resolveThreadListV2RowStatus(thread), false, false),
+      ).toMatchObject({ label: "Maybe not received", status: "needs you" });
+    }
   });
 
   it.each([
@@ -1466,6 +1481,7 @@ describe("threadListV2ListItemsAreEqual", () => {
       count: 2,
       expanded: false,
       holdsSelectedThread: false,
+      needsUserCount: 0,
     };
     expect(threadListV2ListItemsAreEqual(header, { ...header, holdsSelectedThread: true })).toBe(
       false,
@@ -1902,6 +1918,35 @@ describe("Active threads", () => {
     expect(reopened[1]).toMatchObject({ expanded: true, holdsSelectedThread: false });
   });
 
+  it("counts the threads that wait on the user on a closed group only", () => {
+    const make = (id: string, fields: Partial<EnvironmentThreadShell>) =>
+      makeThread({ id: ThreadId.make(id), title: id, sidebarGroup: "Work", ...fields });
+    const asking = { waitingCounts: { question: 2, task: 0 } };
+    const { items } = buildThreadListV2Items({
+      threads: [
+        make("approval", { hasPendingApprovals: true }),
+        make("asks", asking),
+        make("quiet", {}),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const heading = (collapsed: string[], waitingCardsEnvironmentIds = [environmentId]) =>
+      buildThreadListV2ListItems({
+        items,
+        pendingTasks: [],
+        waitingCardsEnvironmentIds,
+        grouping: { collapsed, sectionOf: () => ({ key: "named:Work", label: "Work" }) },
+      })[0]!;
+    const closed = heading(["named:Work"]);
+    expect(closed).toMatchObject({ count: 3, needsUserCount: 2 });
+    const cardsOff = heading(["named:Work"], []);
+    expect(cardsOff).toMatchObject({ needsUserCount: 1 });
+    expect(threadListV2ListItemsAreEqual(closed, cardsOff)).toBe(false);
+    expect(heading([])).toMatchObject({ needsUserCount: 0 });
+  });
+
   it("lists a thread once per label and gives each copy its own row key", () => {
     const labeled = makeThread({
       id: ThreadId.make("labeled"),
@@ -1956,6 +2001,7 @@ describe("Active threads", () => {
         count: 0,
         expanded: true,
         holdsSelectedThread: false,
+        needsUserCount: 0,
       },
     ]);
   });

@@ -26,7 +26,7 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import type { NodeType, ResolvedPos } from "@tiptap/pm/model";
+import type { NodeType, Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
 import type {
   AssistantCitation,
   ComposerContextClipboardFragment,
@@ -194,6 +194,8 @@ export interface ComposerPromptEditorProps {
     expandedCursor: number,
     cursorAdjacentToMention: boolean,
     contextIds: string[],
+    /** The chips this edit took out of the document it started from. */
+    removedContextIds: string[],
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
@@ -585,7 +587,16 @@ const ComposerContextReferenceExtension = Node.create({
   },
 });
 
-function ComposerContextReferenceNodeView({ node, deleteNode }: NodeViewProps) {
+function removedContextIds(before: ProseMirrorNode, contextIds: ReadonlyArray<string>): string[] {
+  const removed = new Set<string>();
+  before.descendants((node) => {
+    if (node.type.name === ComposerContextReferenceExtension.name)
+      removed.add(node.attrs.contextId);
+  });
+  return [...removed].filter((contextId) => !contextIds.includes(contextId));
+}
+
+function ComposerContextReferenceNodeView({ node, editor, deleteNode }: NodeViewProps) {
   const kind = (node.attrs.kind as string) ?? "";
   const label = (node.attrs.label as string) ?? "";
   return (
@@ -595,15 +606,19 @@ function ComposerContextReferenceNodeView({ node, deleteNode }: NodeViewProps) {
         contextId={(node.attrs.contextId as string) ?? ""}
         label={label}
       />
-      {/* Answer and Discuss chips are easy to miss as text, so they carry their own way out. */}
-      {kind === "artifact-answer" || kind === "waiting-item" || kind === "page-answer" ? (
+      {/* These chips are easy to miss as text, so they carry their own way out. */}
+      {["artifact-answer", "waiting-item", "page-answer", "image"].includes(kind) ? (
         <Button
           size="icon-micro"
           variant="ghost-muted"
+          className="self-center"
           contentEditable={false}
           aria-label={`Remove ${label} from the message`}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => deleteNode()}
+          onClick={() => {
+            // A locked composer cannot undo either.
+            if (editor.isEditable) deleteNode();
+          }}
         >
           <XIcon />
         </Button>
@@ -1098,6 +1113,7 @@ function ComposerPromptEditorTiptapInner(
       nextExpandedCursor,
       suppressTrigger,
       contextIds,
+      literalText ? [] : removedContextIds(transaction.before, contextIds),
     );
   };
 
@@ -1138,6 +1154,14 @@ function ComposerPromptEditorTiptapInner(
       editable: !disabled,
       editorProps: {
         attributes: editorAttributes,
+        handleClickOn: (view, _pos, node, nodePos, _event, direct) => {
+          if (!direct || !node.type.spec.atom) return false;
+          // A click opens a chip. Left selected, the next letter would replace it.
+          const behind = TextSelection.create(view.state.doc, nodePos + node.nodeSize);
+          view.dispatch(view.state.tr.setSelection(behind));
+          view.focus();
+          return true;
+        },
         handleDOMEvents: {
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
@@ -1745,6 +1769,7 @@ function ComposerPromptEditorTiptapInner(
       snapshotRef.current.expandedCursor,
       literalText,
       snapshotRef.current.contextIds,
+      [],
     );
   };
 

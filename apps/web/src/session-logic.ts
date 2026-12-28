@@ -3,8 +3,9 @@ import {
   buildMessageRows,
   reactionInputsUnchanged,
 } from "@weave/client-runtime/state/message-reactions";
+import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadStructureRuntime } from "@weave/client-runtime/state/shell";
-import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
+import { resolveTurnWorkingStartedAt } from "@weave/client-runtime/state/models";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -184,15 +185,7 @@ export type TimelineEntry = (
       readonly runId: RunId | null;
       readonly decisionId: string;
     }
-  | {
-      readonly id: string;
-      readonly kind: "question-dismissed";
-      readonly createdAt: string;
-      readonly runId: null;
-      readonly questionId: string;
-      readonly questionRef: string;
-      readonly title: string;
-    }
+  | QuestionDismissal
   | {
       readonly id: string;
       readonly kind: "mcp-app";
@@ -278,12 +271,12 @@ export function isLatestRunSettled(
 export function deriveActiveWorkStartedAt(
   latestRun: Pick<
     ThreadRunSummary,
-    "runId" | "startedAt" | "requestedAt" | "completedAt" | "status"
+    "runId" | "startedAt" | "startingAt" | "requestedAt" | "completedAt" | "status"
   > | null,
   runtime: Pick<ThreadRuntimeSummary, "status" | "activeRunId" | "activityStartedAt"> | null,
   sendStartedAt: string | null,
 ): string | null {
-  const startedAt = resolveThreadWorkingStartedAt({ latestRun, runtime });
+  const startedAt = resolveTurnWorkingStartedAt({ latestRun, runtime });
   return startedAt ?? (runtime?.activeRunId == null ? sendStartedAt : null);
 }
 
@@ -583,6 +576,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   const attemptByRootNodeId = new Map(
     (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
+  // An earlier page brings items without their nodes; a run's only attempt is still theirs.
+  const onlyAttemptByRunId = new Map<RunId, OrchestrationV2RunAttempt | null>();
+  for (const attempt of input.attempts ?? []) {
+    onlyAttemptByRunId.set(attempt.runId, onlyAttemptByRunId.has(attempt.runId) ? null : attempt);
+  }
   const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
   const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
 
@@ -595,7 +593,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt;
       const node = nodeById.get(nodeId);
-      if (node === undefined) return undefined;
+      if (node === undefined) return onlyAttemptByRunId.get(item.runId) ?? undefined;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt;
       nodeId = node.parentNodeId;

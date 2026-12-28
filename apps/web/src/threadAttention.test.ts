@@ -3,11 +3,14 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   readThreadAttention,
-  isThreadVisible,
+  visibleThreadTab,
   showThreadAttention,
   subscribeThreadAttention,
 } from "./threadAttention";
 import { applyTileAction, syncTileLayout } from "./threadTileLayout";
+
+const isThreadVisible = (...args: Parameters<typeof visibleThreadTab>) =>
+  visibleThreadTab(...args) !== null;
 
 it("recognizes only displayed conversations across tiles, Focus, floating panes and documents", () => {
   const host = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("host") };
@@ -47,6 +50,33 @@ it("recognizes only displayed conversations across tiles, Focus, floating panes 
   );
   expect(visible(host, paired)).toBe(true);
   expect(visible(child, paired)).toBe(true);
+});
+
+it("recognizes a related thread by its environment as well as its thread id", () => {
+  const host = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("host") };
+  const linked = { environmentId: EnvironmentId.make("linked"), threadId: host.threadId };
+  const tab = "related-thread:linked:host";
+  const tiled = syncTileLayout(undefined, [], [tab, "files"], tab, true);
+  expect(isThreadVisible(linked, host, tiled, true)).toBe(true);
+  expect(
+    isThreadVisible(
+      { ...linked, environmentId: EnvironmentId.make("elsewhere") },
+      host,
+      tiled,
+      true,
+    ),
+  ).toBe(false);
+  const hidden = applyTileAction(tiled, {
+    type: "activate",
+    groupId: "panels-group",
+    tabId: "files",
+  });
+  expect(isThreadVisible(linked, host, hidden, true)).toBe(false);
+  const primaryFocused = applyTileAction(tiled, {
+    type: "focus",
+    groupId: "conversation-group",
+  });
+  expect(isThreadVisible(linked, host, primaryFocused, true, true)).toBe(false);
 });
 
 it("expires after one second and replaces a burst without an older timer clearing the new glyph", () => {

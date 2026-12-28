@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, useLayoutEffect } from "react";
+import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
@@ -213,10 +213,15 @@ function setup() {
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
+  let opens: EnvironmentProject | null = null;
   function Probe() {
     const value = useNewTaskFlow();
     useLayoutEffect(() => {
       current = value;
+    });
+    useEffect(() => {
+      if (opens !== null) value.setProject(opens);
+      opens = null;
     });
     return null;
   }
@@ -227,6 +232,10 @@ function setup() {
     checkout(branch: string, isRepo = true) {
       checkout = branch;
       checkoutIsRepo = isRepo;
+    },
+    /** The screen picks this project in its first effect, as New chat does. */
+    opensProject(target: EnvironmentProject) {
+      opens = target;
     },
     holdStatus() {
       holdStatus = true;
@@ -329,6 +338,18 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect.soft(screen.current.currentCheckoutBranchName).toBe("updated-checkout");
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
+});
+
+it("keeps the draft of the project the screen opens, not one for the first project", async () => {
+  using screen = setup();
+  screen.opensProject(screen.projects[2]!);
+  await screen.render(true);
+  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+  expect(screen.snapshot(screen.current.draftKey!).project).toEqual({
+    environmentId: "two",
+    projectId: "b",
+  });
+  expect(mocks.createDraft).toHaveBeenCalledOnce();
 });
 
 it("does not persist a provisional workspace default after releasing inactive status", async () => {

@@ -1,8 +1,15 @@
 import type { PullRequestReviewCommentDraft } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { PullRequestReviewCommentDraft as CommentSchema } from "@weave/contracts";
-import type { PullRequestParams } from "./usePullRequestDiff";
 
+/** The pull request a draft belongs to. */
+export type ReviewDraftTarget = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly host?: string;
+};
 export type PendingReviewComment = PullRequestReviewCommentDraft & {
   readonly id: string;
   readonly headSha: string;
@@ -14,7 +21,7 @@ export type ReviewDraft = {
   readonly comments: readonly PendingReviewComment[];
 };
 export const EMPTY_REVIEW_DRAFT: ReviewDraft = { summary: "", comment: "", comments: [] };
-export function pullRequestReviewKey(params: PullRequestParams) {
+export function pullRequestReviewKey(params: ReviewDraftTarget) {
   return JSON.stringify([
     params.environmentId,
     params.projectId,

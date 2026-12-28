@@ -1,11 +1,9 @@
-import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
-import { APPROVAL_KIND_COPY } from "@weave/client-runtime/state/thread-requests";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { threadWaitingAsk, threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
@@ -758,6 +756,8 @@ export interface SidebarArcFacts {
   readonly finished: number;
   readonly goals: Pick<SidebarArcGoals, "done" | "total">;
   readonly paused: boolean;
+  /** What a stop by the user says, while the arc stands at it. */
+  readonly stopped: string | null;
 }
 
 export interface SidebarArcSummaryPart {
@@ -767,7 +767,7 @@ export interface SidebarArcSummaryPart {
 
 /** How an arc's work is going, most pressing first; empty when there is nothing to say. */
 export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart[] {
-  const { needsYou, blocked, working, finished, goals, paused } = facts;
+  const { needsYou, blocked, working, finished, goals, paused, stopped } = facts;
   const parts: SidebarArcSummaryPart[] = [];
   if (needsYou > 0) {
     parts.push({ tone: "need", text: arcNeedsText(needsYou) });
@@ -781,6 +781,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
     });
   }
   if (paused) parts.push({ tone: "quiet", text: "Paused" });
+  if (stopped !== null) parts.push({ tone: "quiet", text: stopped });
   if (goals.total > 0) {
     parts.push({
       tone: "quiet",
@@ -811,26 +812,10 @@ export function sidebarThreadNeed(
 ): SidebarNeed | null {
   if (!threadNeedsUser(thread, waitingCardsEnabled)) return null;
   const attention = threadWaitingAttention(thread, waitingCardsEnabled);
-  const [first] = waitingCardsEnabled
-    ? collapseWaitingGroups(
-        (thread.waiting ?? []).filter((item) => item.state === "open" && item.sent !== true),
-      )
-    : [];
-  if (status === "approval") {
-    // With no request of its own, a helper or side chat asks, and its words are on its own row.
-    const request = thread.hasPendingApprovals ? thread.source?.pendingRuntimeRequest : undefined;
-    const text = request?.action
-      ? `Approve: ${request.action}`
-      : request && request.kind in APPROVAL_KIND_COPY
-        ? APPROVAL_KIND_COPY[request.kind as keyof typeof APPROVAL_KIND_COPY].label
-        : thread.pendingSubagentRequest === "approval"
-          ? "Subagent needs approval"
-          : "Needs approval";
-    return { tone: "approve", text, more: attention.total };
-  }
-  if (first !== undefined) {
-    const covered = first.members?.length ?? 1;
-    return { tone: "ask", text: first.title, more: Math.max(0, attention.total - covered) };
+  const ask = threadWaitingAsk(thread, waitingCardsEnabled);
+  if (ask !== null) {
+    const { request, text, more } = ask;
+    return { tone: request === "approval" ? "approve" : "ask", text, more };
   }
   if (attention.total > 0) {
     const { questions, tasks, answers } = attention;
@@ -842,16 +827,6 @@ export function sidebarThreadNeed(
       .filter((part) => part !== null)
       .join(", ");
     return { tone: "ask", text, more: 0 };
-  }
-  if (status === "input") {
-    // A helper's or side chat's question shows its words on its own row, and a secret card never.
-    const request = thread.hasPendingUserInput ? thread.source?.pendingRuntimeRequest : undefined;
-    const asked = request?.userOnly === true ? undefined : request?.action;
-    return {
-      tone: "ask",
-      text: asked ?? "Waiting for your answer",
-      more: asked === undefined ? 0 : (request?.moreQuestions ?? 0),
-    };
   }
   if (status === "failed") return { tone: "fail", text: "Stopped on an error", more: 0 };
   if (status === "limited") return { tone: "limit", text: "Hit a usage limit", more: 0 };
@@ -934,8 +909,8 @@ export function sidebarArcDetails(input: {
     ...input.needs.map(
       ({ title, need }) => `${title}: ${need.text}${need.more > 0 ? ` (+${need.more})` : ""}`,
     ),
-    ...input.goals.flatMap(({ name, status }) =>
-      status === "needs_you" ? [`${name}: needs you`] : [],
+    ...input.goals.flatMap((goal) =>
+      goal.status === "needs_you" ? [`${goal.name}: ${goal.statusReason ?? "needs you"}`] : [],
     ),
     ...input.goals.flatMap((goal) =>
       goal.status === "blocked" ? [`${goal.name}: ${goal.statusReason ?? "blocked"}`] : [],

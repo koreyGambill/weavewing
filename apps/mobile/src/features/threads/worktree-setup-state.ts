@@ -1,3 +1,4 @@
+import { newestWorktreeSetup } from "@weave/client-runtime/worktree-setup";
 import type { ThreadId, WorktreeSetupSnapshot } from "@weave/contracts";
 
 /** A subscription can close or replay an older value during the setup handoff. */
@@ -8,5 +9,5 @@ export function resolveWorktreeSetupSnapshot(
 ): WorktreeSetupSnapshot | null {
   const current = latest?.threadId === threadId ? latest : null;
   const previous = held?.threadId === threadId ? held : null;
-  return current && (!previous || current.sequence >= previous.sequence) ? current : previous;
+  return newestWorktreeSetup(current, previous);
 }

@@ -42,6 +42,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -1311,7 +1312,39 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       commandId: CommandId.make("resume-goal"),
       commands: [{ type: "group.set-status", groupId: goalId, status: "active" }],
     });
+    const setGoal = (
+      id: string,
+      status: "needs_you" | "blocked" | "dropped" | "active",
+      reason?: string,
+    ) =>
+      groups.dispatch({
+        commandId: CommandId.make(id),
+        commands: [
+          {
+            type: "group.set-status",
+            groupId: goalId,
+            status,
+            ...(reason === undefined ? {} : { reason }),
+          },
+        ],
+      });
     const resumed = yield* goal;
+    yield* setGoal("ask-with-reason", "needs_you", "Pick the payment provider");
+    assert.deepInclude(yield* goal, {
+      status: "needs_you",
+      statusReason: "Pick the payment provider",
+    });
+    yield* setGoal("block-again", "blocked", "Waiting on the provider");
+    yield* setGoal("ask-without-reason", "needs_you");
+    assert.equal((yield* goal)?.status, "needs_you");
+    assert.notProperty(yield* goal, "statusReason");
+    yield* setGoal("drop-with-reason", "dropped", "The old checkout is gone");
+    assert.deepInclude(yield* goal, {
+      status: "dropped",
+      statusReason: "The old checkout is gone",
+    });
+    yield* setGoal("reopen-dropped", "active");
+    assert.notProperty(yield* goal, "statusReason");
     assert.equal(resumed?.status, "active");
     assert.isString(resumed?.userResumedAt);
     assert.equal(resumed?.userResumedAt, resumed?.statusChangedAt);
@@ -5438,5 +5471,109 @@ it.effect("decides before it reads, and reads once for all who need the same", (
     const farBehind = yield* answers(1, 3);
     assert.deepEqual(farBehind.reads, ["Projection"]);
     assert.isTrue(farBehind.items.every(({ kind }) => kind === undefined));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("finds goals by reported evidence, as plain text and without what was corrected", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* groupsAsUser;
+    let requests = 0;
+    const dispatch = (command: GroupCommand) =>
+      groups.dispatch({ commandId: CommandId.make(`search-${++requests}`), commands: [command] });
+    const goalId = (n: number) =>
+      GroupId.make(`00000000-0000-4000-8000-0000000009${String(n).padStart(2, "0")}`);
+    yield* dispatch({
+      type: "group.create",
+      groupId: first,
+      name: "Shop",
+      kind: "initiative",
+      homeProjectId: projectId,
+    });
+    for (let n = 0; n < 53; n++)
+      yield* dispatch({
+        type: "group.create",
+        groupId: goalId(n),
+        name: `Goal ${n}`,
+        kind: "goal",
+        parentId: first,
+      });
+    const report = (n: number, report: GoalEvidenceReport, completionSequence?: number) =>
+      dispatch({
+        type: "group.add-evidence",
+        groupId: goalId(n),
+        report,
+        ...(completionSequence === undefined ? {} : { initiativeId: first, completionSequence }),
+      });
+    const lines = (query: string) =>
+      groups
+        .search({ query })
+        .pipe(
+          Effect.map(({ hits }) =>
+            hits.map(({ goalId, line }) => [Number(goalId.slice(-2)), line]),
+          ),
+        );
+
+    const done = yield* dispatch({ type: "group.set-status", groupId: goalId(1), status: "done" });
+    const wrong = yield* report(
+      1,
+      { kind: "release", summary: "Shipped in 2.4.0." },
+      done.sequence,
+    );
+    assert.deepEqual(yield* lines("2.4.0"), [[1, "Evidence: Shipped in 2.4.0."]]);
+    yield* report(
+      1,
+      { kind: "release", summary: "Shipped in 2.4.1.", correctsSequence: wrong.sequence },
+      done.sequence,
+    );
+    assert.deepEqual(yield* lines("2.4.0"), []);
+    assert.deepEqual(yield* lines("SHIPPED"), [[1, "Evidence: Shipped in 2.4.1."]]);
+
+    yield* report(2, { kind: "implementation", summary: "It's 100% done", revision: "4be1c9d" });
+    yield* report(3, { kind: "implementation", summary: "It is 1000 files, a_b done" });
+    assert.deepEqual(yield* lines("100%"), [[2, "Evidence: It's 100% done"]]);
+    assert.deepEqual(yield* lines("a_b"), [[3, "Evidence: It is 1000 files, a_b done"]]);
+    assert.deepEqual(yield* lines("a%b"), []);
+    assert.deepEqual(yield* lines("it's"), [[2, "Evidence: It's 100% done"]]);
+    assert.deepEqual(yield* lines("4BE1C"), [[2, "Evidence: revision 4be1c9d, It's 100% done"]]);
+    assert.deepEqual(yield* lines("' OR 1=1 --"), []);
+
+    // One hit for each goal, its newest report, and no more goals than fit in an answer.
+    yield* report(2, { kind: "implementation", summary: "Still 100% done" });
+    assert.deepEqual(yield* lines("100%"), [[2, "Evidence: Still 100% done"]]);
+    yield* dispatch({ type: "group.delete", groupId: goalId(3) });
+    assert.deepEqual(yield* lines("a_b"), []);
+    for (let n = 4; n < 53; n++)
+      yield* report(n, { kind: "implementation", summary: "many of these" });
+    yield* report(1, { kind: "implementation", summary: "many of these" });
+    yield* report(2, { kind: "implementation", summary: `many ${"words ".repeat(200)}` });
+    const many = yield* lines("many");
+    assert.equal(many.length, 50);
+    assert.equal(many[0]?.[0], 2);
+    assert.isAtMost(String(many[0]?.[1]).length, 240);
+
+    // A report that no longer decodes costs only its own hit, and is logged by the first search.
+    const broken = yield* report(4, { kind: "implementation", summary: "Not 100% readable" });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_group_events
+      SET payload_json = json_set(payload_json, '$.evidence.report.kind', 'unknown')
+      WHERE sequence = ${broken.sequence}
+    `;
+    const logged: unknown[] = [];
+    const logger = Logger.make<unknown, void>(({ message }) => void logged.push(message));
+    const found = yield* Effect.all([lines("100%"), lines("100%")]).pipe(
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+    assert.deepEqual(found, [
+      [[2, "Evidence: Still 100% done"]],
+      [[2, "Evidence: Still 100% done"]],
+    ]);
+    assert.deepEqual(logged, [
+      [
+        "Search skips an unreadable evidence report",
+        { goalId: goalId(4), sequence: broken.sequence },
+      ],
+    ]);
   }).pipe(Effect.provide(layer)),
 );

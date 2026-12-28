@@ -2,6 +2,7 @@ import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUt
 import type { SentMessage } from "@weave/provider-core/server/turnOriginText";
 import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
+  COMMENT_CHECK_MESSAGE_PREFIX,
   CommandId,
   MessageId,
   ThreadId,
@@ -664,6 +665,7 @@ const make = Effect.gen(function* () {
     comment: Comment,
     messageId: MessageId,
     outcome: "no-verdict" | "failed" | "waiting" | "resumed",
+    options: { readonly afterRestart?: true } = {},
   ) {
     yield* dispatchQuiet({
       type: "comment.check.settle",
@@ -674,6 +676,7 @@ const make = Effect.gen(function* () {
       commentId: comment.id,
       messageId,
       outcome,
+      ...options,
     });
   });
 
@@ -726,7 +729,9 @@ const make = Effect.gen(function* () {
       // A new fork reads every comment; a continued one reads what changed since its last turn.
       since: existingFork === null ? undefined : comment.check.readThrough,
     });
-    const messageId = MessageId.make(yield* newId(`message:comment-check:${forkThreadId}`));
+    const messageId = MessageId.make(
+      yield* newId(`${COMMENT_CHECK_MESSAGE_PREFIX}${forkThreadId}`),
+    );
     const claimed = yield* orchestrator.dispatch({
       type: "comment.check.start",
       commandId: CommandId.make(yield* newId(`server:comment-claim:${owner.id}:${comment.id}`)),
@@ -932,8 +937,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     if (comment === null) return;
     const claim = comment.check.messageId;
-    if (claim !== undefined && run.userMessageId === claim)
-      yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
+    if (claim === undefined || run.userMessageId !== claim) return;
+    yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
     yield* startChecks({ threadId: comment.threadId });
   });
 
@@ -978,13 +983,23 @@ const make = Effect.gen(function* () {
       const { runs } = yield* threads
         .getThreadRecords(forkThreadId, ["runs"])
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      // A claimed turn with no run, or whose run already ended, frees its slot; a live one settles when it ends.
+      // A claimed turn that ended, was never sent or is held frees its slot; a live one settles
+      // when it ends. A restart starts no check by itself, so nothing is spent unasked.
       const claimedRun = runs.find((run) => run.userMessageId === claim);
-      if (claimedRun === undefined) yield* settle(comment, claim, "failed");
-      else if (isTerminalRunStatus(claimedRun.status))
-        yield* settle(comment, claim, claimedRun.status === "completed" ? "no-verdict" : "failed");
-      else continue;
-      yield* startChecks({ threadId: comment.threadId });
+      const held = claimedRun?.status === "queued" && claimedRun.queueHeld === true;
+      if (claimedRun !== undefined && !held && !isTerminalRunStatus(claimedRun.status)) continue;
+      yield* settle(comment, claim, claimedRun?.status === "completed" ? "no-verdict" : "failed", {
+        afterRestart: true,
+      });
+      // Settled first, so the run's own end finds no check. What the user queued stays held, also
+      // where an earlier version had put it into the check's turn.
+      if (held && (claimedRun.inputMessageIds ?? [claim]).every((id) => id === claim))
+        yield* dispatchQuiet({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(yield* newId(`server:comment-cancel:${forkThreadId}`)),
+          threadId: forkThreadId,
+          runId: claimedRun.id,
+        });
     }
   }).pipe(
     Effect.catchCause((cause) =>

@@ -119,3 +119,14 @@ export function useThreadChecklist(ref: ScopedThreadRef) {
 export function useThreadChecklistRead(ref: ScopedThreadRef) {
   return useReadScopedQuery(ref.environmentId, () => checklistRead(ref));
 }
+
+/**
+ * The states of the links `item` has, polled with the open checklist while a view shows them. What
+ * the server remembers of a ticket stands in until the live answer.
+ */
+export function useLinkStates(ref: ScopedThreadRef, item: Pick<ListItem, "links" | "linkStates">) {
+  const read = useReadScopedQuery(ref.environmentId, () =>
+    item.links.length > 0 ? checklistQuery(ref) : null,
+  );
+  return [...(read.data?.[0]?.items ?? []), item].flatMap((entry) => entry.linkStates ?? []);
+}

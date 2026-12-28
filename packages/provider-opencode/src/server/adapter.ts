@@ -301,7 +301,7 @@ interface ActiveOpenCodeTurn {
   readonly itemOrdinals: Map<string, number>;
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
-  readonly toolNamesByCallId: Map<string, string>;
+  readonly toolsByCallId: Map<string, { readonly name: string; readonly partId: string }>;
   mcpServerNames?: ReadonlyArray<string>;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   nextItemOrdinal: number;
@@ -463,6 +463,8 @@ interface PendingOpenCodeRequest {
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
+  /** The part of the call it asks for, when OpenCode names one. */
+  readonly toolPartId?: string | undefined;
   readonly question?: QuestionRequest;
 }
 
@@ -2059,6 +2061,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
           return {
             ...base,
+            // The call's own id, as on its item, so clients can tell which call it held back.
+            ...(pending.toolPartId === undefined
+              ? {}
+              : { nativeItemRef: providerRef(pending.toolPartId) }),
             title: permission.permission,
             type: "approval_request",
             requestId: pending.requestId,
@@ -2087,15 +2093,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           });
           const nodeId = idAllocator.derive.approvalNode({ requestId });
           const turnItemId = idAllocator.derive.approvalTurnItem({ requestId });
-          const permissionToolName =
+          const permissionTool =
             request.type === "permission" && request.value.tool !== undefined
               ? threads
                   .get(request.value.sessionID)
-                  ?.activeTurn?.toolNamesByCallId.get(request.value.tool.callID)
+                  ?.activeTurn?.toolsByCallId.get(request.value.tool.callID)
               : undefined;
           const permissionRequestKind =
             request.type === "permission"
-              ? openCodePermissionRequestKind(request.value.permission, permissionToolName)
+              ? openCodePermissionRequestKind(request.value.permission, permissionTool?.name)
               : undefined;
           const requestKind: OrchestrationV2RuntimeRequest["kind"] =
             permissionRequestKind ?? "user_input";
@@ -2111,7 +2117,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             requestKind,
             createdAt: now,
             ...(request.type === "permission"
-              ? { permission: request.value }
+              ? { permission: request.value, toolPartId: permissionTool?.partId }
               : { question: request.value }),
           };
           pendingRequests.set(String(requestId), pending);
@@ -2548,7 +2554,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             usage: makeOpenCodeTurnTokenUsageAccumulator(),
             parts: new Map(),
             partIdsByMessage: new Map(),
-            toolNamesByCallId: new Map(),
+            toolsByCallId: new Map(),
             providerTurn,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
@@ -2775,7 +2781,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             return;
           }
           if (part.type === "tool") {
-            turn.toolNamesByCallId.set(part.callID, part.tool);
+            turn.toolsByCallId.set(part.callID, { name: part.tool, partId: part.id });
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
@@ -3832,7 +3838,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 usage: makeOpenCodeTurnTokenUsageAccumulator(),
                 parts: new Map(),
                 partIdsByMessage: new Map(),
-                toolNamesByCallId: new Map(),
+                toolsByCallId: new Map(),
                 providerTurn,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,

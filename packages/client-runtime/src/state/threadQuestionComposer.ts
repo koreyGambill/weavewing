@@ -1,4 +1,8 @@
-import { threadQuestionAnswerRecord, threadQuestionHasDraft } from "./threadQuestions.ts";
+import {
+  questionComposerDisplayRef,
+  threadQuestionAnswerRecord,
+  threadQuestionHasDraft,
+} from "./threadQuestions.ts";
 import type { ThreadQuestion, ThreadWorkspace } from "@weave/contracts";
 
 /**
@@ -10,10 +14,15 @@ export function questionAnswerForComposer(
   threadId: string,
   shown: ThreadQuestion,
   flushed: { readonly saved: ThreadWorkspace | null } | null,
+  displayRef = shown.id,
 ) {
   if (flushed === null) return null;
   const latest = flushed.saved?.questions.find((question) => question.id === shown.id) ?? shown;
-  return threadQuestionAnswerRecord(threadId, latest);
+  return threadQuestionAnswerRecord(
+    threadId,
+    latest,
+    questionComposerDisplayRef(latest.id, flushed.saved?.questions ?? [], displayRef),
+  );
 }
 
 /**
@@ -30,11 +39,14 @@ export function draftedAnswersForComposer(
   if (flushed === null) return null;
   const saved = flushed.saved;
   const latest = saved !== null && saved.revision > (shown?.revision ?? -1) ? saved : shown;
-  const questions = (latest?.questions ?? []).filter(
-    (question) => only === undefined || only.has(question.id),
-  );
+  const allQuestions = latest?.questions ?? [];
+  const questions = allQuestions.filter((question) => only === undefined || only.has(question.id));
   return questions.filter(threadQuestionHasDraft).flatMap((question) => {
-    const record = threadQuestionAnswerRecord(threadId, question);
+    const record = threadQuestionAnswerRecord(
+      threadId,
+      question,
+      questionComposerDisplayRef(question.id, allQuestions),
+    );
     return record === null ? [] : [record];
   });
 }

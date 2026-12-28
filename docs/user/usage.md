@@ -69,8 +69,15 @@ charged this way. Work you ran outside Weave or on another server is not include
 history-based cost above. Claude Code turns use the cost Claude Code reports for the turn,
 which includes subagents. Other turns, and Claude Code turns recorded before this figure
 existed, are priced from their token counts with the same model prices as the rest of Usage,
-including your custom prices. Models without a known price show as **Unpriced**; Antigravity
+including your custom prices. So is a thread's first Claude Code turn after the server restarts,
+because the reported cost then covers the whole session so far. That turn leaves out what its
+built-in subagents used. If a turn is cut off before it reports its
+cost, that cost counts with the thread's next turn. Models without a known price show as **Unpriced**; Antigravity
 turns record no model, so they always do. Mobile does not show this figure yet.
+
+An automation's run limit can stop a run a little above or below the sum shown here, because it
+acts only once a request has passed it. Codex and Claude Code turns that a server restart cut off
+count here with the requests they had made. Other providers' turns that were cut off are left out.
 
 ## Set custom model prices
 

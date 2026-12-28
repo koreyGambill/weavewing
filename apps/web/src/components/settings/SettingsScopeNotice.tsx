@@ -17,10 +17,12 @@ import type { SettingsScopeSearch } from "./settingsScope";
 import {
   projectScopeMenuGroups,
   selectProjectAxis,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabels,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
+import {
+  distinctEnvironmentLabels,
+  environmentAddress,
+} from "@weave/client-runtime/environment-labels";
 
 interface ScopeChoice {
   label: string;
@@ -67,7 +69,7 @@ export function SettingsScopeNotice({
             (entry) => entry.environmentId === member.environmentId,
           );
           const { primary, secondary } = environment
-            ? settingsScopeEnvironmentLabels(environment, environments)
+            ? distinctEnvironmentLabels(environment, environments)
             : {
                 primary: member.environmentLabel ?? "Environment",
                 secondary: member.environmentId,
@@ -107,10 +109,10 @@ export function SettingsScopeNotice({
                   eligibleEnvironmentIds.includes(entry.environmentId),
               )
               .map((entry) => {
-                const { primary, secondary } = settingsScopeEnvironmentLabels(entry, environments);
+                const { primary, secondary } = distinctEnvironmentLabels(entry, environments);
                 return {
                   label: primary,
-                  secondary: secondary || settingsScopeEnvironmentAddress(entry),
+                  secondary: secondary || environmentAddress(entry),
                   icon: environmentIcon(entry),
                   search: { machine: entry.environmentId },
                 };

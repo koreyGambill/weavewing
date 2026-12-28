@@ -15,6 +15,8 @@ command's only shortcut off, set its When condition to `false`.
 
 The default leader is **Ctrl+A** on every platform. Press **A** within 200 ms of
 pressing **Ctrl**, release the chord, then press a key below within 1.5 seconds.
+A sign on the focused tile shows while the leader waits for that key.
+In a text field, a key that has no action below is typed as usual and ends the wait.
 Press Escape to cancel. To use Select All or send Ctrl+A to a terminal, hold
 **Ctrl** for more than 200 ms before pressing **A**. Pressing **Ctrl+A** again
 while the leader is active also passes the chord through.
@@ -42,6 +44,9 @@ Other Control-letter keys retain their shell behavior, except Search, the comman
 palette, and the close commands below. **Alt+H/J/K/L** always resizes the focused tile by a step, including in a
 terminal; terminal applications lose those four Alt shortcuts.
 
+Closing the main chat this way shows a notice with **Reopen**, which puts it back
+where it was. To open it from the keyboard, open a new tab and press `c`.
+
 When several tiles share an edge in the direction you move, focus goes to the
 most recently active tile along that edge. When closing a terminal tab asks
 for confirmation, press Enter to close or Escape to keep it open.
@@ -62,8 +67,8 @@ project. Files searches the active workspace and opens the selected file.
 
 Use Tab or Shift+Tab to switch between Threads, Projects and Files without losing
 the query. Ctrl+1, Ctrl+2 and Ctrl+3 select a tab directly. Search starts on the
-current machine when it is connected. Use the machine control to include all
-connected machines. When there is no current connection, search includes all
+current machine when it is connected. Use the machine control, or Alt+M (Option+M
+on macOS), to include all connected machines. When there is no current connection, search includes all
 connected machines automatically.
 
 When a search finds nothing, choose **Look for "…" in commands** to open the command palette with the
@@ -159,7 +164,7 @@ Keybindings, or choose **Go to next thread that needs you** in the command palet
 
 ## Find in a diff
 
-Click into a diff in the Diff panel or a pull request's Code tab, then press
+In the Diff panel, or after clicking into a diff in a pull request's Code tab, press
 `mod+f` to search every file in it, including folded files and unchanged lines
 hidden between changes. Enter and `Shift+Enter` move between matches, and a
 match in a folded file opens it. Escape closes the search. This shortcut is not
@@ -254,6 +259,10 @@ query searches the entire thread, including older messages. Thread search requir
 update an older server to enable it. Select **Retry** if a search fails. It defaults to
 `mod+f` outside terminals and previews. Press **Enter** or **Shift+Enter** to move between matches,
 and **Escape** to close find.
+
+On mobile, choose **Find in this thread** in the thread's menu. A bar shows which match you're at, and
+its arrows go to the previous and next one. The message that holds the match is marked at its left
+edge. A thread you open from a message result in the search over all chats starts with that search.
 
 ## Find on a browser page
 

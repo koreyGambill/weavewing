@@ -22,9 +22,13 @@ On mobile, open **View** in Chats to group active chats by folder, project, comp
 model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
 message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
 **Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
-touch and hold a folder heading to manage it. Tap a heading to collapse the folder. Folders are the
-same ones that web and desktop show, which [arrange the list](#arrange-the-thread-list)
-differently.
+touch and hold a folder heading to manage it. Tap a heading to collapse the group.
+A collapsed heading shows how many of its chats need you. Folders are the same ones that web and
+desktop show, which [arrange the list](#arrange-the-thread-list) differently.
+
+When two servers have the same name, mobile puts what tells them apart in front, such as
+**test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
+the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
@@ -364,14 +368,57 @@ machine. **Mark all read** applies to the selected machines where you have write
 access and the loaded posts allow the read position to advance. Acknowledgment
 is a separate action.
 
+While a computer is offline, the phone app's Feed button keeps the color of its last known alerts, and
+**Feed** says how many were waiting when the connection was lost. To read them, reconnect.
+
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
 the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
 
 Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
-post then says how many answers it has and who wrote last. Answers stay in the feed: no agent is
-woken by one. A post can hold up to 100, and alerts take none.
+post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
+none. An answer reaches an agent only through a thread that listens to the feed.
+
+To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
+has at most one, on the same machine. Then choose what it hears:
+
+- **Only @name**: posts and answers that contain your name with an @, such as `@sam`. Set the name
+  there or under **Settings → Threads → Your name in feeds**. Only the whole name counts, and not
+  inside code, a quote or a link. Other posts don't start the thread, so they cost nothing.
+  Without a name the thread hears nothing, and both settings say so.
+- **Every post**: all new posts, and any answer with your name.
+
+Either way it also hears what the same sender answers later under a post it heard. The thread answers
+under the post or passes it to another thread, and a line under the post says who took it. Nothing
+else the thread writes reaches the feed.
+
+After 10 messages without you, the thread pauses and the feed says so. A thread that listens to
+several feeds also pauses in all of them after 20 messages without you in any. New messages wait:
+choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run. The
+phone app shows the pause too, with the same choice if the phone may make changes.
+
+Not every message may wake the thread:
+
+- **From outside**: posts through other people's sign-ins or from linked machines, and any answer under
+  such a post, wake it only if you switch on **Let messages from outside wake it** in the feed's
+  settings. Only someone who may manage this machine's access can. Whoever posts can then start work in that
+  thread, which can do whatever its permissions allow. Choosing another thread switches it off again.
+- **From your own agents**: an agent wakes the thread only if it could also message it directly. When
+  the thread's permissions are wider than the agent's, the post says that it didn't wake it.
+
+These messages stay in the feed like any other.
+
+While the thread is working, messages wait in the feed and reach it when its turn ends. When its
+folder could not be set up, they wait until it has one, and the feed says so with a link to the
+thread. Switching messages from outside off, or deleting the feed, also drops the ones that wait.
+
+A post or answer shows **Outside** when it came through a sign-in or from work that a sign-in or a
+linked machine started, whatever name it goes by. Posts from before Weavewing kept this show no mark.
+
+The listener is a [task](./project-settings.md) named after the feed in **Automations**, where you can
+change its prompt and its hourly limit. Agents can't change, run or delete it, or
+delete the project of its thread.
 
 Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
 **Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile
@@ -384,8 +431,13 @@ the headline takes you to the alert. Dismissing the headline leaves the alert
 unacknowledged. The headline returns if the number awaiting acknowledgment rises.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
-that need a reply. Snoozed threads stay out of the count until they wake.
+that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
+
+On mobile, a thread with open questions opens at the first one. When you send your answers or
+close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
+the thread so you can send it. After you approve or decline a request, you're back at the list too, unless
+the agent waits for something else in that thread. With only one thread waiting, **Waiting on you** opens its questions directly.
 
 ### Throughput
 
@@ -501,8 +553,8 @@ needs no arc.
 **Work → Arc** lists every arc under the same heading as in the sidebar. Choose one to unfold its
 unfinished goals and read how it is going. Choose it again to fold it. Goals keep their recorded order
 when their status changes, and the finished ones wait behind a line that counts them. A goal that needs
-you shows its question under its name, with a count of any others. A blocked or paused goal shows why,
-and one with a failed check names the check in red.
+you shows its question under its name, with a count of any others, or what its agent says it needs. A
+blocked or paused goal shows why, and one with a failed check names the check in red.
 
 A question stays in the list until it is answered, also on a finished goal and in a closed arc. A plus
 sign after an arc's number means that there may be more, because a thread there cannot be read.
@@ -513,16 +565,19 @@ for the arc itself or by one of its threads, and belongs to no goal, shows there
 threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
 In the lists and on a lane's card, choose the amber line under a goal to go straight to what it waits for:
 its question, approval or task. When several things wait, it opens the first and counts the rest.
-Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
-and your browser's Back button returns to the goal.
+Choose a goal to open it instead. **Answer** opens the question in its thread's chat, with the arc still
+beside it where both fit. If the chat does not hold the question, it opens in the side panel. Your browser's
+Back button returns to the goal.
 
 In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
 screens. There, an open arc sums itself up in a few lines above its goals. Choose those lines for the
-full summary. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
+full summary, which then starts with what needs you and what is blocked. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
 opened. A tile keeps its own place, so Back changes only the side panel. Weavewing remembers the open
 arc and goal when you reload.
 
-Search looks through all arcs and goals. Press Enter or the down arrow to go to the first result, and
+Search looks through all arcs and goals. It also finds goals by the words for their status, such as "needs
+you", "blocked" or "done". The menu beside it lists only the goals that need you, are being worked on or are
+finished. Press Enter or the down arrow to go to the first result, and
 Escape to clear the search. In the list, use the up and down arrow keys to move, right and left to
 unfold and fold, Enter to open and Escape to return to the list.
 
@@ -535,9 +590,10 @@ In the phone app, open **Goals** in a thread to read its arcs' goals. It has no 
 shows goal counts and current activity before you expand a row. **Recent goals**
 lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
-or watches. **Working** shows current activity and **Finished** shows closed work.
+or watches. **Needs you** leaves the goals that wait for you, **Working** shows current activity and
+**Finished** shows closed work.
 
-A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+A helper given a goal joins that goal, and its arc shows it there. The helper's title bar names that arc. A helper without a goal joins
 its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
 except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
 yourself at any time.
@@ -547,7 +603,8 @@ exist yet. **Now** says how it stands, with the age of that status, and which th
 it is paused or blocked. Helpers its threads started count too. When a thread is on a computer that is
 offline, it says that the thread's state is unknown. **You** shows only while something waits for you.
 Approvals come first, and **Review** opens the approval itself. Questions follow, newest first, with
-any that stop their thread ahead of the rest. Each shows the answer its agent suggests. Choose **Edit**
+any that stop their thread ahead of the rest. A failed check is named under **Now**, and **Evidence** counts
+the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
 
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,
@@ -956,6 +1013,22 @@ their default order until the server is updated.
 To generate a fresh title from the conversation, open a thread's menu and choose
 **Regenerate title**. The action is unavailable while title generation is in progress
 or when the connected environment needs a server update.
+
+To ask several threads the same thing, open the thread that should get the replies. Select the
+others with Ctrl-click (Cmd-click on Mac) or Shift-click, right-click one, and choose **Message**.
+The dialog shows which threads will wake up, because each of those uses a turn. You can also choose
+**Message several threads** in the command palette. With nothing selected, it lists the threads
+that are working or waiting for you. This message holds text only. If you paste or drop an image, the
+dialog says that it was not attached.
+
+The thread shows at once what you sent, to which threads, and who still owes a reply. A thread that
+needs your approval or an answer, failed, was stopped, or is gone says so beside its name. If a
+thread was missed, you can send again. With the same text it joins the first message; with changed
+text it is a new one. The replies arrive there together. After five minutes, Weavewing passes on the ones it has and names the
+threads it still waits for. A few short replies are open right away. Otherwise you see the first line
+of each, and a click on the row opens them. A message can go to up to 20
+threads on the same computer. The phone app cannot start one, but it shows the message and the
+replies.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, such as a length limit or an identifier to put first. On web and desktop, open

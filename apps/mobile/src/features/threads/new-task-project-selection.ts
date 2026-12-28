@@ -183,12 +183,24 @@ export function newTaskFilteredProject(
   return { environmentId: project.environmentId, projectId: project.id };
 }
 
+function onlyProjectOn(
+  projects: ReadonlyArray<EnvironmentProject>,
+  environmentId: EnvironmentId,
+): EnvironmentProject | undefined {
+  const live = projects.filter(
+    (project) => project.environmentId === environmentId && project.archivedAt == null,
+  );
+  return live.length === 1 ? live[0] : undefined;
+}
+
 export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
+  /** The one environment the thread list shows, or null for all of them. */
+  readonly filteredEnvironmentId: EnvironmentId | null;
   readonly lastProject: ProjectRef | undefined;
 }) {
   const find = (ref: ProjectRef | undefined) =>
@@ -198,12 +210,16 @@ export function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
+  const remembered = last?.archivedAt == null ? last : undefined;
+  const { filteredEnvironmentId } = options;
   const project =
     options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
-        (last?.archivedAt == null ? last : undefined));
+        (filteredEnvironmentId === null || remembered?.environmentId === filteredEnvironmentId
+          ? remembered
+          : onlyProjectOn(options.projects, filteredEnvironmentId)));
   return project
     ? {
         draft: {

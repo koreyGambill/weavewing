@@ -3,17 +3,25 @@ import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import { SenderCard } from "./SenderCard";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
-import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
+import {
+  deriveThreadQueueWorkflowState,
+  editBlockedByQueue,
+  queuedMessageFailure,
+  refusedByServer,
+  restartHoldText,
+  takeBackBlockedReason,
+} from "@weave/client-runtime/state/thread-workflows";
 import {
   isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
+  readableMessageText,
 } from "@weave/shared/composerContextReferences";
+import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import type {
   ChatAttachment as ContractChatAttachment,
   EnvironmentId,
   MessageId,
   RunId,
+  OrchestrationMessageContext,
   ThreadId,
 } from "@weave/contracts";
 import {
@@ -30,7 +38,9 @@ import {
   ChevronDownIcon,
   Clock3Icon,
   MessagesSquareIcon,
+  PaperclipIcon,
   PencilIcon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
@@ -41,8 +51,10 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { TimestampFormat } from "@weave/contracts/settings";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -56,6 +68,20 @@ export interface EditQueuedRunRequest {
   readonly attachments: ReadonlyArray<ContractChatAttachment>;
 }
 
+export interface TakeBackQueuedRun {
+  /** Why the composer cannot take a message now, such as a draft of its own. */
+  readonly blockedReason: string | null;
+  /** The composer the message goes back to: the one shown when the user asks for it. */
+  readonly target: ComposerThreadTarget;
+  /** Stores the message as the draft, and returns how to undo that; null when it did not fit. */
+  readonly restore: (message: {
+    readonly target: ComposerThreadTarget;
+    readonly text: string;
+    readonly context: OrchestrationMessageContext | undefined;
+    readonly trackedAsks: NonNullable<ThreadQueueProjection["thread"]["trackedAsks"]>;
+  }) => (() => void) | null;
+}
+
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
 
@@ -65,6 +91,12 @@ export interface QueuedRunsControlHandle {
 }
 
 type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0];
+
+function reportFailure(title: string, result: Parameters<typeof queuedMessageFailure>[0]) {
+  const description = queuedMessageFailure(result);
+  if (description !== null)
+    toastManager.add(stackedThreadToast({ type: "error", title, description }));
+}
 
 function queuedImageResources(projection: ThreadQueueProjection | undefined) {
   if (!projection) return [];
@@ -94,6 +126,7 @@ export function QueuedRunsControl({
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
+  readonly takeBack: TakeBackQueuedRun;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -121,9 +154,16 @@ export function QueuedRunsControl({
   const activeRun = workflow?.activeRun ?? null;
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
   // A Bring back delivers its context only when its own turn starts.
-  const canSendRun = (freshContext: boolean, bringsBack: boolean, switchesProvider = false) =>
+  // Messages that wait together go out together, which a running turn cannot take.
+  const canSendRun = (
+    freshContext: boolean,
+    bringsBack: boolean,
+    joined: boolean,
+    switchesProvider = false,
+  ) =>
     workflow?.canSendNow === true ||
     (workflow?.canPromoteToSteer === true &&
+      !joined &&
       !bringsBack &&
       !switchesProvider &&
       (!freshContext || workflow.promoteSkipsCompaction === true));
@@ -144,6 +184,17 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       // A stop or a restart holds a message; others can still go out around it.
       held: run.queueHeld === true,
+      restartHold: restartHoldText(run),
+      takeBackBlocked:
+        entry.message?.createdBy === "user"
+          ? takeBackBlockedReason(
+              { messages: entry.messages, attachments },
+              props.takeBack.blockedReason,
+            )
+          : undefined,
+      keptHere: takeBackBlockedReason({ messages: entry.messages, attachments }),
+      joined: joinsMessages(run),
+      editBlocked: props.editBlockedReason ?? editBlockedByQueue({ run, message: entry.message }),
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -166,6 +217,11 @@ export function QueuedRunsControl({
       runId: null,
       messageId: null,
       held: false,
+      restartHold: null,
+      takeBackBlocked: undefined,
+      keptHere: null,
+      joined: false,
+      editBlocked: props.editBlockedReason,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -183,6 +239,7 @@ export function QueuedRunsControl({
       !canSendRun(
         entry?.run.freshContext === true,
         entry?.bringsBack === true,
+        entry !== undefined && joinsMessages(entry.run),
         entry?.switchesProvider === true,
       ) ||
       steerInFlightRef.current
@@ -190,11 +247,13 @@ export function QueuedRunsControl({
       return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
+    const expectedMessageUpdatedAt = entry?.message?.updatedAt;
     if (workflow?.canSendNow) {
-      await resume({
+      const result = await resume({
         environmentId: props.environmentId,
-        input: { threadId: props.threadId, runId: queuedRunId },
+        input: { threadId: props.threadId, runId: queuedRunId, expectedMessageUpdatedAt },
       });
+      reportFailure("Message not sent", result);
     } else if (
       activeRun !== null &&
       projection !== undefined &&
@@ -210,10 +269,16 @@ export function QueuedRunsControl({
           }),
       }))
     ) {
-      await promote({
+      const result = await promote({
         environmentId: props.environmentId,
-        input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+        input: {
+          threadId: props.threadId,
+          queuedRunId,
+          targetRunId: activeRun.id,
+          expectedMessageUpdatedAt,
+        },
       });
+      reportFailure("Message not sent", result);
     }
     steerInFlightRef.current = false;
     setBusyRunId(null);
@@ -224,7 +289,12 @@ export function QueuedRunsControl({
       const next = queued[0];
       if (
         !next ||
-        !canSendRun(next.run.freshContext === true, next.bringsBack, next.switchesProvider)
+        !canSendRun(
+          next.run.freshContext === true,
+          next.bringsBack,
+          joinsMessages(next.run),
+          next.switchesProvider,
+        )
       )
         return false;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
@@ -235,6 +305,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
+        editBlockedByQueue(latest) !== null ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -258,14 +329,43 @@ export function QueuedRunsControl({
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
-    const messageId = queued.find(({ run }) => run.id === runId)?.run.userMessageId;
+    const entry = queued.find(({ run }) => run.id === runId);
     const result = await cancel({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, runId },
+      input: {
+        threadId: props.threadId,
+        runId,
+        expectedMessageUpdatedAt: entry?.message?.updatedAt,
+      },
     });
-    if (messageId !== undefined && result?._tag === "Success")
-      markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
+    reportFailure("Message not removed", result);
+    if (result._tag === "Success")
+      for (const messageId of entry?.run.inputMessageIds ?? [entry?.run.userMessageId])
+        if (messageId !== undefined)
+          markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
+    return result;
+  };
+  // The draft is stored first, so closing the app in between cannot lose the message.
+  const takeBack = async (runId: RunId) => {
+    const entry = queued.find(({ run }) => run.id === runId);
+    if (entry === undefined) return;
+    // Read before the wait: the user may open another thread meanwhile.
+    const { target, restore } = props.takeBack;
+    const trackedAsks = projection?.thread.trackedAsks ?? [];
+    const undo = restore({ target, text: entry.text, context: entry.context, trackedAsks });
+    if (undo === null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "The message stays here",
+          description:
+            "This browser has no space left to save it as a draft. Free some up, then try again.",
+        }),
+      );
+      return;
+    }
+    if (refusedByServer(await remove(runId))) undo();
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
@@ -285,9 +385,12 @@ export function QueuedRunsControl({
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : assistantCitationsToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-              ).trim();
+            : readableMessageText(item.text).trim();
+          // Pictures show as such, and a file that the text points at shows its name there.
+          const otherFiles = item.attachments.filter(
+            (attachment) =>
+              !isImageAttachment(attachment) && !previewText.includes(attachment.name),
+          );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           const sendNowHint = item.switchesProvider
             ? "Starts on its new provider when the current run ends"
@@ -295,7 +398,7 @@ export function QueuedRunsControl({
           return (
             <li
               key={item.key}
-              aria-label={`Queued message ${position + 1} of ${items.length}, not sent`}
+              aria-label={`Queued message ${position + 1} of ${items.length}, ${item.restartHold === null ? "not sent" : "paused"}`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
@@ -307,17 +410,27 @@ export function QueuedRunsControl({
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
+                fileNames={otherFiles.map(({ name }) => name).join(", ")}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
                 {item.held && !isEditing ? (
-                  <span className={cn("whitespace-nowrap px-1", workStatusTextClass("needs you"))}>
-                    Paused, not sent
+                  <span
+                    className={cn(
+                      "px-1",
+                      item.restartHold === null ? "whitespace-nowrap" : "basis-full text-end",
+                      workStatusTextClass("needs you"),
+                    )}
+                  >
+                    {item.restartHold ?? "Paused, not sent"}
                   </span>
                 ) : null}
-                {canSendRun(item.freshContext, item.bringsBack) && !isEditing ? (
+                {item.restartHold !== null && item.keptHere !== null && !isEditing ? (
+                  <span className="basis-full px-1 text-end">{item.keptHere}</span>
+                ) : null}
+                {canSendRun(item.freshContext, item.bringsBack, item.joined) && !isEditing ? (
                   <>
                     <Tooltip>
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
@@ -341,6 +454,37 @@ export function QueuedRunsControl({
                       <TooltipPopup>{sendNowHint}</TooltipPopup>
                     </Tooltip>
                   </>
+                ) : null}
+                {item.restartHold !== null && item.takeBackBlocked !== undefined && !isEditing ? (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="flex shrink-0" />}>
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={busyRunId !== null}
+                        aria-disabled={item.takeBackBlocked !== null || undefined}
+                        aria-description={item.takeBackBlocked ?? undefined}
+                        onClick={() => {
+                          // Touch shows no tooltip, so a press says the reason too.
+                          if (item.takeBackBlocked != null) {
+                            toastManager.add(
+                              stackedThreadToast({
+                                type: "info",
+                                title: "The message stays here",
+                                description: item.takeBackBlocked,
+                              }),
+                            );
+                          } else if (item.runId !== null) void takeBack(item.runId);
+                        }}
+                      >
+                        <Undo2Icon />
+                        Take back
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      {item.takeBackBlocked ?? "Move this message back to the composer"}
+                    </TooltipPopup>
+                  </Tooltip>
                 ) : null}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
@@ -370,9 +514,7 @@ export function QueuedRunsControl({
                           variant="ghost-muted"
                           aria-label="Edit queued message"
                           disabled={
-                            item.runId === null ||
-                            busyRunId !== null ||
-                            props.editBlockedReason !== null
+                            item.runId === null || busyRunId !== null || item.editBlocked !== null
                           }
                           onClick={() => {
                             if (item.runId !== null && item.messageId !== null) {
@@ -389,7 +531,7 @@ export function QueuedRunsControl({
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {props.editBlockedReason ??
+                        {item.editBlocked ??
                           `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>
@@ -452,6 +594,7 @@ function QueuedMessage(props: {
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
+  readonly fileNames: string;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -553,11 +696,17 @@ function QueuedMessage(props: {
               {props.previewText ? (
                 <p className="whitespace-pre-wrap wrap-anywhere">{props.previewText}</p>
               ) : null}
+              {props.fileNames ? (
+                <p className="flex items-start gap-1 text-xs wrap-anywhere">
+                  <PaperclipIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+                  {props.fileNames}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>
       )}
-      <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-end gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
             {sender ? (

@@ -236,6 +236,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
+  // Deleted from this device, so the copy in memory goes too.
+  if (resumeCache && (yield* Persistence.EnvironmentSaveGate).isRefused(environmentId))
+    resumeCache.snapshot = undefined;
   const candidate = resumeCache?.snapshot;
   const retained =
     candidate &&

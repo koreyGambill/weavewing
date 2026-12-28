@@ -1,4 +1,4 @@
-import type { ThreadFindStart } from "./threadFind";
+import type { ThreadFindStart } from "@weave/client-runtime/state/thread-find";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 
 export function readThreadFindPosition(

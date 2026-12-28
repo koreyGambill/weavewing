@@ -47,9 +47,10 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { htmlRenderFailure } from "../html/handlers.ts";
+import { callerIsOutside, isOutsideThread } from "../../../orchestration-v2/StartedOutside.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
-import { callerLinkOrigin } from "../../linkOrigin.ts";
+import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -199,7 +200,7 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
   );
 
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
-  `mcp:${client.postingIdentity ?? `session:${client.sessionId}`}`;
+  `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
 const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
@@ -235,6 +236,33 @@ const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
 });
 
 /** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
+/**
+ * Where the caller writes a feed message from. Any sign-in but the machine's own command line is
+ * outside, as is a thread that such a sign-in, its tasks or a linked machine started, whatever
+ * access they have. An agent here
+ * carries what it may do, because it may wake only a thread it could message directly.
+ */
+const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const outside = yield* callerIsOutside(threads.getThreadShell).pipe(
+      Effect.mapError(unavailable),
+    );
+    return outside ? ("outside" as const) : ("here" as const);
+  }
+  const context = yield* readCaller();
+  if (callerLinkOrigin(context) !== undefined || isOutsideThread(context.caller ?? null)) {
+    return "outside" as const;
+  }
+  const automations = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+  const limited =
+    Option.isSome(automations) &&
+    (yield* automations.value.forThread(scope.thread.threadId)) !== null;
+  const { runtimeMode, interactionMode } = context.limits;
+  return { runtimeMode, interactionMode, ...(limited ? { limited: true as const } : {}) };
+});
+
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
   html,
   ...post
@@ -249,6 +277,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
           id: caller.client?.label.trim().slice(0, 256) || "MCP client",
         }
       : { kind: "agent" as const, id: caller.thread.threadId };
+  const origin = yield* feedMessageOrigin();
   const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
   const suppressNotification =
     caller.thread !== undefined &&
@@ -258,6 +287,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     notifications
       .postChannel(post, author, {
         suppressNotification,
+        origin,
         ...(page === undefined ? {} : { page }),
         ...(caller.client === undefined
           ? {}
@@ -383,6 +413,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
   ),
   weave_channel_post: McpToolAccess.postsToFeeds(postToChannel),
+  // Only this environment's own threads answer, never an outside client or a linked one's work.
+  weave_channel_answer: McpToolAccess.actsAsCaller(({ channelId, postId, body, passedTo }) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      yield* assertNotLinked(context, "answer in this environment's feeds");
+      const { thread } = yield* McpInvocationContext.requireThreadScope(context.scope, "This tool");
+      if (body === undefined && passedTo === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Pass body, passedTo or both.",
+        });
+      }
+      if (passedTo !== undefined) yield* readThread(passedTo, []);
+      const notifications = yield* NotificationService.NotificationService;
+      return yield* notifications
+        .answerPost(
+          {
+            channelId,
+            postId,
+            body,
+            passedTo,
+            origin: yield* feedMessageOrigin(),
+          },
+          thread.threadId,
+        )
+        .pipe(Effect.mapError(channelFailure));
+    }),
+  ),
   weave_channel_alert: McpToolAccess.writes((post) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;
@@ -397,7 +455,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .postChannel(
           { ...post, name: "alerts" },
           { kind: "system", id: caller.client.label.trim().slice(0, 256) || "MCP client" },
-          { sourceIdentity: clientPostingIdentity(caller.client) },
+          {
+            sourceIdentity: clientPostingIdentity(caller.client),
+            origin: yield* feedMessageOrigin(),
+          },
         )
         .pipe(Effect.mapError(channelFailure));
     }),
@@ -433,7 +494,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
       const json = yield* encodeChannelPage({
         ...page,
-        posts: page.posts.map((post) =>
+        // What the user saved is theirs alone.
+        posts: page.posts.map(({ reminder: _reminder, ...post }) =>
           input.postId === undefined ? listedPost(post) : readPost(post, answersBefore),
         ),
       }).pipe(Effect.mapError(unavailable));
@@ -464,7 +526,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .raise({
           ...input,
           severity: importance === "urgent" ? "critical" : "warning",
-          source: { kind: "agent", threadId: callerId },
+          source: { kind: "agent", threadId: callerId, origin: yield* feedMessageOrigin() },
           threadId: target.id,
           projectId: target.projectId,
         })

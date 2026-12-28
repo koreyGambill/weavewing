@@ -9,9 +9,14 @@ import {
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { answerRpc, type FakeDriver, threadWithHistory } from "../../../test/fakeEnvironment";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  type FakeDriver,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
 import { emptyWorkspace, mountApp } from "../ToolSidebar.testkit";
 import { openLibrarySearch, resetLibrarySearchForTests } from "./librarySearchStore";
@@ -65,6 +70,7 @@ const answer = (input: LibrarySearchInput): LibrarySearchResult =>
 
 async function mountSearch(
   respond: (input: LibrarySearchInput) => Effect.Effect<LibrarySearchResult>,
+  width = 1280,
 ) {
   await using fixtures = new AsyncDisposableStack();
   resetLibrarySearchForTests();
@@ -102,7 +108,7 @@ async function mountSearch(
       } satisfies ThreadWorkspace),
     ),
   );
-  const { stack, screen } = await mountApp([thread, elsewhere], 1280);
+  const { stack, screen, router } = await mountApp([thread, elsewhere], width);
   fixtures.use(stack);
   await act(() => openLibrarySearch());
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -110,9 +116,70 @@ async function mountSearch(
     panel,
     results: panel.getByRole("list", { name: "Results" }),
     field: panel.getByRole("searchbox", { name: "Search everything agents made" }),
+    router,
     fixtures: fixtures.move(),
   };
 }
+
+const namedFile: LibraryEntry = {
+  key: "file:source-guide",
+  kind: "file",
+  title: "Source guide",
+  at: plan(0).at,
+  threadId: elsewhere.id,
+  threadTitle: elsewhere.title,
+  target: "source-guide.md",
+};
+
+it.each([1280, 390])(
+  "opens a source file and restores the Library search on Back at %i px",
+  async (width) => {
+    using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+      Effect.succeed({ entries: [{ kind: "file" as const }] }),
+    );
+    const { field, results, fixtures, router } = await mountSearch(
+      (input) =>
+        Effect.succeed({
+          entries: input.query === "guide" ? [namedFile] : [],
+          nextCursor: null,
+          reached: null,
+          looking: false,
+        }),
+      width,
+    );
+    await using _app = fixtures;
+    await field.fill("guide");
+    const result = results.getByRole("link", { name: namedFile.title });
+    await expect.element(result).toBeVisible();
+    await act(() => (result.element() as HTMLElement).focus());
+    await expect.element(result).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("tab", { name: "source-guide.md", exact: true }))
+      .toBeVisible();
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${elsewhere.id}`);
+
+    await act(() => router.history.back());
+    await expect.element(field).toHaveValue("guide");
+    await expect.element(result).toBeVisible();
+  },
+);
+
+it("explains a missing file and shows the source conversation", async () => {
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  const { results, fixtures, router } = await mountSearch(() =>
+    Effect.succeed({ entries: [namedFile], nextCursor: null, reached: null, looking: false }),
+  );
+  await using _app = fixtures;
+  await userEvent.click(results.getByRole("link", { name: namedFile.title }));
+  await expect
+    .element(page.getByText("The file is no longer available in the source workspace."))
+    .toBeVisible();
+  await expect.element(page.getByRole("tab", { name: elsewhere.title })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+});
 
 it("opens another thread's artifact over the list and comes back to the same place", async () => {
   const { panel, results, field, fixtures } = await mountSearch((input) =>
@@ -186,6 +253,10 @@ it.each([false, true])(
     const newer = results.getByRole("button", { name: "Plan 0", exact: true });
     await expect.element(older).toBeVisible();
     if (focused) await act(() => (older.element() as HTMLElement).focus());
+    const looking = panel.getByText(
+      "Still going through your messages and documents, so some things may be missing.",
+    );
+    await expect.element(looking).toBeVisible();
     await vi.waitFor(() => expect(asked).toBe(2));
     await act(() => finish());
     if (focused) {
@@ -195,9 +266,7 @@ it.each([false, true])(
     }
     await expect.element(newer).toBeVisible();
     await expect.element(panel.getByText("more result", { exact: false })).not.toBeInTheDocument();
-    await expect
-      .element(panel.getByText("Still looking through older things…"))
-      .not.toBeInTheDocument();
+    await expect.element(looking).not.toBeInTheDocument();
     expect(asked).toBe(2);
   },
 );

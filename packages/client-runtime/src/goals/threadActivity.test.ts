@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   GroupId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   ThreadId,
   type Group,
   type GroupProjection,
@@ -44,9 +45,10 @@ function shell(
     ...extra,
   } as unknown as EnvironmentThreadShell;
 }
-const under = (parent: string, id: string, status: string | null) =>
+const under = (parent: string, id: string, status: string | null, extra = {}) =>
   shell(id, status, {
     lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    ...extra,
   });
 const key = (id: string, environmentId = home) =>
   scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
@@ -160,6 +162,7 @@ describe("what an arc asks for", () => {
     expect(asks(project([group(1, "active"), group(2, "needs_you")], []))).toEqual({
       needsYou: [groupId(2)],
       blocked: [],
+      stop: null,
     });
   });
 
@@ -171,7 +174,47 @@ describe("what an arc asks for", () => {
     const asking = { hasPendingUserInput: true };
     expect(
       asks(projection, [shell("a", "running", asking), shell("b", "running", asking)]),
-    ).toEqual({ needsYou: [`${key("a")}:input`, `${key("b")}:input`], blocked: [groupId(3)] });
+    ).toEqual({
+      needsYou: [`${key("a")}:input`, `${key("b")}:input`],
+      blocked: [groupId(3)],
+      stop: null,
+    });
+  });
+
+  it("says that the user stopped its lead, until the lead or a helper of it goes on", () => {
+    const stoppedAt = "2026-01-02T10:00:00.000Z";
+    const projection = project(
+      [
+        group(1, "active", { leadThread: scopeThreadRef(home, ThreadId.make("lead")) }),
+        group(2, "active"),
+      ],
+      [member(2, "lead")],
+    );
+    const lead = shell("lead", "idle", {
+      latestRun: { status: "interrupted", completedAt: "2026-01-02T10:00:02.000Z" },
+      latestRunStoppedByUserAt: stoppedAt,
+    });
+    const stopOf = (...threads: EnvironmentThreadShell[]) => asks(projection, threads).stop;
+    expect(stopOf(lead)).toEqual({ text: "Stopped by you", at: stoppedAt });
+    // Its turn had ended by itself; the stop cut a helper, which no list has to hold.
+    const resting = shell("lead", "completed", {
+      latestRun: { status: "completed", completedAt: "2026-01-02T09:55:00.000Z" },
+      latestRunHelpersStoppedByUserAt: stoppedAt,
+    });
+    expect(stopOf(resting)).toEqual({ text: "Stopped by you", at: stoppedAt });
+    expect(stopOf(resting, under("lead", "helper", "running"))).toBeNull();
+    // A helper stopped on its own thread is no stop of the arc.
+    const helper = under("lead", "helper", "interrupted", {
+      latestRun: { status: "interrupted", completedAt: "2026-01-02T10:00:02.000Z" },
+      latestRunStoppedByUserAt: stoppedAt,
+    });
+    const { latestRunHelpersStoppedByUserAt: _, ...untouched } = resting;
+    expect(stopOf(untouched as EnvironmentThreadShell, helper)).toBeNull();
+    expect(stopOf(shell("lead", "running"))).toBeNull();
+    expect(stopOf(lead, under("lead", "helper", "running"))).toBeNull();
+    const reported = { ...projection.groups[1]!, reportedAt: "2026-01-02T10:05:00.000Z" };
+    const after = { ...projection, groups: [projection.groups[0]!, reported] };
+    expect(asks(after, [lead]).stop).toBeNull();
   });
 
   it("leaves out what a computer out of reach last asked, its own or passed up", () => {
@@ -239,6 +282,25 @@ describe("what an arc asks for", () => {
     // One about the arc itself, and two that say nothing of what they are about.
     const loose = [question("q1", 1), question("q2"), question("q3")];
     expect(count(projection, [waiting("a", three), waiting("loose", loose), failed])).toBe(7);
+  });
+
+  it("asks once for a new chat whose message never went out, until Retry", () => {
+    const asks = (heldByRestart: "not-sent" | undefined, lastErrorCode: string | null) =>
+      threadAsks(
+        [
+          shell("export", "failed", {
+            heldByRestart,
+            runtime: { status: "failed", lastErrorCode, updatedAt: "2026-01-01T00:00:00.000Z" },
+            latestRun: { status: "failed", completedAt: "2026-01-01T00:00:00.000Z" },
+          }),
+        ],
+        { threads: [], live, questionsOn: [home] },
+      ).map(({ text }) => text);
+    const setupFailed = ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE;
+    expect(asks("not-sent", setupFailed)).toEqual(["export: Not sent"]);
+    expect(asks(undefined, setupFailed)).toEqual(["export stopped on an error"]);
+    // Two different things: the turn before it failed, and a restart holds the next message.
+    expect(asks("not-sent", null)).toEqual(["export stopped on an error", "export: Not sent"]);
   });
 
   it("names the row a waiting task opens", () => {

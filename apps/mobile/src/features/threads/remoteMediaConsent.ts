@@ -142,14 +142,15 @@ export function useRemoteMediaImageSource(
       const existing = held.get(key);
       if (existing) return existing.consent;
       watchAutoLoad(environmentId);
-      let waiter: Waiter | undefined;
+      const pending: { waiter?: Waiter } = {};
       const promise = new Promise<void>((release) => {
-        waiter = { environmentId, release };
+        pending.waiter = { environmentId, release };
       });
       const waiters = waitingRemoteMedia.get(href) ?? new Set<Waiter>();
-      waiters.add(waiter!);
+      const waiter = pending.waiter!;
+      waiters.add(waiter);
       waitingRemoteMedia.set(href, waiters);
-      held.set(key, { href, waiter: waiter!, consent: promise });
+      held.set(key, { href, waiter, consent: promise });
       void promise.then(() => held.delete(key));
       return promise;
     };

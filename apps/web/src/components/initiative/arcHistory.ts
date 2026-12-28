@@ -96,6 +96,13 @@ export function backToArcList({ history }: AnyRouter) {
   return true;
 }
 
+/** Keeps Work open as it is, on an arc or the Workmap, beside `thread`, which the caller opens. */
+export function keepWorkBeside(thread: ScopedThreadRef) {
+  const { open, view, dispatch } = useToolSidebarStore.getState();
+  if (!open || view !== "work-map" || sameThread(thread, readSideAreaContext().route)) return;
+  dispatch({ type: "show", view, thread, arriving: true, keepScope: true });
+}
+
 /** Shows an entry's arc or goal again, opening the panel where it has closed or shows another tool. */
 function returnTo({ section, maximized, thread }: ArcHistoryEntry) {
   const { dispatch, ...panel } = useToolSidebarStore.getState();

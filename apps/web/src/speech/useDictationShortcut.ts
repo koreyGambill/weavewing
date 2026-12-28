@@ -38,6 +38,8 @@ type ShortcutInput = {
   previewFocus?: boolean;
   /** When set, the chord targets this editor only while it has focus. */
   targetRef?: RefObject<HTMLElement | null>;
+  /** Of several chats without a `targetRef`, whether this one takes the message box's keys. */
+  isActiveChat?: () => boolean;
   /** An editor outside this document reports whether it holds the keyboard. */
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
@@ -58,7 +60,8 @@ function ownsShortcut(id: symbol) {
     entries.find(([, read]) => read().ownsFocus?.()) ??
     entries.find(([, read]) => read().targetRef?.current?.contains(document.activeElement));
   if (focused) return focused[0] === id;
-  return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
+  const chats = entries.filter(([, read]) => !read().targetRef && !read().ownsFocus);
+  return (chats.find(([, read]) => read().isActiveChat?.()) ?? chats[0])?.[0] === id;
 }
 
 const targetScope = (field: HTMLElement | null | undefined) =>

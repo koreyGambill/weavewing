@@ -350,6 +350,8 @@ export function NewTaskFlowProvider(
     ) {
       return;
     }
+    // The screen's effect runs before this one and may just have bound a draft to the project it opens.
+    if (readNewTaskFlowState(flowKey).draftKey !== null) return;
     // Creates the persistent draft once the project selection is ready; the key must exist before the composer mounts.
     updateNewTaskFlowState(flowKey, {
       draftKey: createNewTaskDraft({

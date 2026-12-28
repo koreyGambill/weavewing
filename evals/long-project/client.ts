@@ -16,8 +16,12 @@ import {
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { Socket } from "effect/socket";
 import { RpcClient, RpcSerialization } from "effect/rpc";
+import { arcStop } from "../../packages/client-runtime/src/goals/threadActivity.ts";
+import { scopeThreadShell } from "../../packages/client-runtime/src/state/models.ts";
 import { threadQuestionAnswerRecord } from "../../packages/client-runtime/src/state/threadQuestions.ts";
 import type { Sandbox } from "./sandbox.ts";
 
@@ -119,14 +123,14 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
       );
       return projectId;
     },
-    launch: async (projectId: string, text: string, model: Model) => {
+    launch: async (projectId: string, text: string, model: Model, title = "Shop") => {
       const threadId = id();
       await withClient((client) =>
         client["orchestration.launchThread"]({
           commandId: CommandId.make(id()),
           threadId: ThreadId.make(threadId),
           projectId: ProjectId.make(projectId),
-          title: "Shop",
+          title,
           modelSelection: selection(model),
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -183,6 +187,31 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
       await withClient((client) => client["orchestration.dispatchCommand"](command));
       return text;
     },
+    /** Answers several cards and sends them as one message, with a line of text before them. */
+    answerCards: async (
+      threadId: string,
+      text: string,
+      choices: Readonly<Record<string, Choice>>,
+      options: { readonly steer?: string } = {},
+    ) => {
+      const thread = ThreadId.make(threadId);
+      const drafted = await withClient((client) =>
+        client["threadWorkspace.questionDraft"]({ threadId: thread, answers: choices }),
+      );
+      const records = Object.keys(choices).flatMap((questionId) => {
+        const question = drafted.questions.find((entry) => entry.id === questionId);
+        const record =
+          question === undefined ? null : threadQuestionAnswerRecord(threadId, question);
+        return record === null ? [] : [record];
+      });
+      const full = [text, ...records.map(formatComposerContextReference)].join("\n");
+      const command = {
+        ...message(threadId, full, options),
+        ...(records.length === 0 ? {} : { context: { version: 1 as const, records } }),
+      };
+      await withClient((client) => client["orchestration.dispatchCommand"](command));
+      return full;
+    },
     /** Allows one command or edit that a provider asks about. */
     allow: (threadId: string, requestId: string) =>
       withClient((client) =>
@@ -202,6 +231,36 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
           commandId: CommandId.make(id()),
           threadId: ThreadId.make(threadId),
           requestId: RuntimeRequestId.make(requestId),
+        }),
+      ),
+    /** Where the server says each goal stands, and whether the user stopped it. */
+    goalLanes: () => withClient((client) => client["groups.goalLanes"]({})),
+    /** The arcs that read "Stopped by you". The app works that out itself, so this uses its rule. */
+    stoppedArcs: () =>
+      withClient((client) =>
+        Effect.gen(function* () {
+          const [shells, groups] = yield* Effect.all(
+            [
+              client["orchestration.subscribeShell"]({}).pipe(
+                Stream.filter((item) => item.kind === "snapshot"),
+                Stream.runHead,
+              ),
+              client["groups.subscribe"]({}).pipe(
+                Stream.filter((item) => !("kind" in item)),
+                Stream.runHead,
+              ),
+            ],
+            { concurrency: 2 },
+          );
+          const { snapshot } = Option.getOrThrow(shells);
+          const projection = Option.getOrThrow(groups);
+          return projection.groups.flatMap((arc) => {
+            if (arc.kind !== "initiative" || !arc.leadThread) return [];
+            const { environmentId } = arc.leadThread;
+            const threads = snapshot.threads.map((shell) => scopeThreadShell(environmentId, shell));
+            const stop = arcStop(projection, environmentId, arc, threads, new Set([environmentId]));
+            return stop === null ? [] : [{ goalId: String(arc.id), stoppedAt: stop.at }];
+          });
         }),
       ),
     /** The Stop button: ends the turn and the tasks under it. */

@@ -72,26 +72,26 @@ export function InitiativeCloseBanner({
             {mutation.error}
           </span>
         )}
+        <AlertAction>
+          <Button
+            size="xs"
+            disabled={mutation.pending}
+            onClick={async () => {
+              if (await confirmCloseArc(environmentId, initiative.id))
+                void mutation.change({
+                  type: "group.set-status",
+                  groupId: initiative.id,
+                  status: "done",
+                });
+            }}
+          >
+            Close arc
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => setDismissed(offer.signature)}>
+            Not yet
+          </Button>
+        </AlertAction>
       </AlertDescription>
-      <AlertAction>
-        <Button
-          size="xs"
-          disabled={mutation.pending}
-          onClick={async () => {
-            if (await confirmCloseArc(environmentId, initiative.id))
-              void mutation.change({
-                type: "group.set-status",
-                groupId: initiative.id,
-                status: "done",
-              });
-          }}
-        >
-          Close arc
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => setDismissed(offer.signature)}>
-          Not yet
-        </Button>
-      </AlertAction>
     </Alert>
   );
 }

@@ -14,7 +14,12 @@ import type { PendingApproval } from "../../lib/threadActivity";
 
 type Children = { children?: ReactNode };
 
+const formField = vi.hoisted(() => ({ onFocus: vi.fn(), onBlur: vi.fn() }));
+vi.mock("./chatFormField", () => ({
+  useChatFormField: () => ({ field: formField, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: ({ children }: Children) => <div>{children}</div>,
   Pressable: ({ children, onPress }: Children & { onPress?: () => void }) => (
     <button type="button" onClick={onPress}>
@@ -25,8 +30,16 @@ vi.mock("react-native", () => ({
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
-  AppTextInput: (props: { value: string; onChangeText: (value: string) => void }) => (
-    <textarea value={props.value} onChange={(event) => props.onChangeText(event.target.value)} />
+  AppTextInput: (props: {
+    value: string;
+    onChangeText: (value: string) => void;
+    onFocus: () => void;
+  }) => (
+    <textarea
+      value={props.value}
+      onChange={(event) => props.onChangeText(event.target.value)}
+      onFocus={props.onFocus}
+    />
   ),
 }));
 vi.mock("../../components/ui/Button", () => ({
@@ -45,6 +58,7 @@ function setup(
   supportsDiscuss: boolean,
   status: ThreadApprovalStatus = "waiting",
   answer: Awaited<ReturnType<ApprovalResponder>> = undefined,
+  options?: PendingApproval["options"],
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onRespond = vi.fn<ApprovalResponder>(async () => answer);
@@ -55,7 +69,9 @@ function setup(
     detail: "rm -rf build",
     responseCapability: "live",
     ...(supportsDiscuss ? { supportsDiscuss: true } : {}),
+    ...(options ? { options } : {}),
   };
+  const onInputFocusChange = vi.fn<(focused: boolean) => void>();
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() =>
@@ -66,6 +82,7 @@ function setup(
         status={status}
         respondingApprovalId={null}
         onRespond={onRespond}
+        onInputFocusChange={onInputFocusChange}
       />,
     ),
   );
@@ -73,6 +90,13 @@ function setup(
     [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
   return {
     onRespond,
+    onInputFocusChange,
+    focusNote: () =>
+      act(() => {
+        container
+          .querySelector("textarea")
+          ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      }),
     button,
     text: () => container.textContent,
     async press(label: string) {
@@ -130,6 +154,14 @@ it("shows a discussed approval as Discussing without answers while the agent exp
   expect(screen.button("Discuss")).toBeUndefined();
 });
 
+it("tells the chat and the screen when the Discuss question takes the keyboard", async () => {
+  using screen = setup(true);
+  await screen.press("Discuss");
+  screen.focusNote();
+  expect(formField.onFocus).toHaveBeenCalledOnce();
+  expect(screen.onInputFocusChange).toHaveBeenLastCalledWith(true);
+});
+
 it("keeps the Discuss question when the answer is refused", async () => {
   using screen = setup(true, "waiting", AsyncResult.failure(Cause.fail(new Error("Offline"))));
 
@@ -139,4 +171,22 @@ it("keeps the Discuss question when the answer is refused", async () => {
 
   expect(screen.onRespond).toHaveBeenCalledWith("request-1", "discuss", "Is it tracked?");
   expect(screen.note()).toBe("Is it tracked?");
+});
+
+it("shows what always allowing covers between the command and the buttons", async () => {
+  using card = setup(true, "waiting", undefined, [
+    { decision: "accept", label: "Approve" },
+    {
+      decision: "acceptForSession",
+      label: "Always allow this session",
+      allows: "Allows every file edit.",
+      lasts: "Lasts until the agent's process ends.",
+    },
+  ]);
+  const commandAndNote =
+    "rm -rf buildAlways allow this session: Allows every file edit. Lasts until the agent's process ends.";
+  expect(card.text()).toContain(`${commandAndNote}Approve`);
+
+  await card.press("Discuss");
+  expect(card.text()).toContain(commandAndNote);
 });

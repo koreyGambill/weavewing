@@ -685,7 +685,7 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
       (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
       VALUES ('attempt:1', ${threadId}, 'run:usage', 1, 'node:root', 'claude', 'pt:1', 'completed', '{}'),
              ('attempt:2', ${threadId}, 'run:later', 1, 'node:root', 'claude', 'pt:1', 'completed', '{}')`;
-    const usage = (input: number, output: number) =>
+    const usage = (input: number, output: number, reportedCostUsd?: number) =>
       JSON.stringify({
         model: "claude-haiku-4-5",
         turnTokenUsage: {
@@ -695,12 +695,16 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
           inputTokens: input,
           cachedInputTokens: 400,
           outputTokens: output,
-          otherUsage: { inputTokens: 300, outputTokens: 100 },
+          ...(reportedCostUsd === undefined
+            ? { otherUsage: { inputTokens: 300, outputTokens: 100 } }
+            : { reportedCostUsd }),
         },
       });
     yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
       (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
-      VALUES ('turn:1', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 1, 'completed', ${usage(1000, 200)}),
+      VALUES ('turn:0', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 0, 'completed', ${usage(1000, 500, 0.5)}),
+             ('turn:3', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 3, 'completed', ${usage(1000, 300, 0.7)}),
+             ('turn:1', ${threadId}, 'pt:1', 'node:root', 'attempt:1', 1, 'completed', ${usage(1000, 200)}),
              ('turn:2', ${threadId}, 'pt:1', 'node:root', 'attempt:2', 2, 'completed', ${usage(9000, 9000)})`;
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -780,10 +784,11 @@ it.effect("a completed run closes its history as quiet with its tokens and cost"
         status: "quiet",
         trigger: { type: "agent", summary: "Run by an agent" },
         threadId,
-        tokens: 1000 + 200,
-        costUsd: 0.2,
+        tokens: 1000 + 500 + 1000 + 200 + 1000 + 300,
+        // Only the first turn keeps its provider's price; the last one has a rate of its own.
+        costUsd: 0.5,
         otherTokens: 300 + 100,
-        otherCostUsdEstimate: 0.1,
+        otherCostUsdEstimate: 0.1 + 0.2 + 0.3,
         error: null,
       });
       assert.isNotNull(runs[0]?.endedAt);
@@ -1244,6 +1249,110 @@ it.effect("caps runs per hour for every trigger but the user's Run now, and keep
       for (const threadId of yield* Ref.get(launchedIds)) {
         assert.isTrue(threadId?.startsWith("automation-thread:task:capped:"));
       }
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("names the models a cost limit has no price for, never for other limits", () =>
+  Effect.gen(function* () {
+    const priced = yield* Ref.make<ReadonlyArray<string>>(["gpt-known"]);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          ServerSettings.layerTest(),
+          Layer.mock(UsageService.UsageService)({
+            priceRecords: ([record]) =>
+              Ref.get(priced).pipe(
+                Effect.map((models) => (models.includes(record!.model) ? 1 : null)),
+              ),
+          }),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            streamDomainEvents: Stream.empty,
+            streamDomainEventsFrom: () => Stream.empty,
+            latestDomainEventSequence: Effect.succeed(0),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (id: string, model: string, grant: object) =>
+        service.upsert({
+          id: ScheduledTaskId.make(id),
+          title: id,
+          prompt: "Check",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 3_600_000 },
+          projectId: ProjectId.make("project:test"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          grant,
+        });
+      const budget = { maxCostUsd: 0.5 };
+      const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-helper" };
+      yield* save("task:known", "gpt-known", { budget });
+      yield* save("task:new", "gpt-new", { budget });
+      yield* save("task:helper", "gpt-known", { budget, subagents: { max: 1, models: [model] } });
+      yield* save("task:tokens", "gpt-new", { budget: { maxTokens: 1_000 } });
+      const listed = Effect.map(service.list(), ({ tasks }) =>
+        Object.fromEntries(tasks.map((task) => [task.id, task.costLimitUnpricedModels])),
+      );
+      assert.deepEqual(yield* listed, {
+        "task:known": undefined,
+        "task:new": ["gpt-new"],
+        "task:helper": ["gpt-helper"],
+        "task:tokens": undefined,
+      });
+      // Without a list of allowed helpers, those its runs used so far count.
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-12-01T00:00:00.000Z";
+      yield* sql`INSERT INTO scheduled_task_runs ${sql.insert({
+        id: "run:known",
+        task_id: "task:known",
+        started_at: at,
+        status: "quiet",
+        trigger_json: '{"type":"schedule","summary":"On schedule"}',
+        thread_id: "thread:known",
+        orchestration_run_id: "orun:known",
+      })}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: "thread:helper",
+        project_id: "project:test",
+        title: "Helper",
+        default_provider: "codex",
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_at: at,
+        updated_at: at,
+        payload_json: JSON.stringify({ modelSelection: model }),
+      })}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+        subagent_id: "subagent:helper",
+        thread_id: "thread:known",
+        run_id: "orun:known",
+        parent_node_id: "node:root",
+        provider: "codex",
+        child_thread_id: "thread:helper",
+        origin: "app_owned",
+        status: "completed",
+        updated_at: at,
+        payload_json: "{}",
+      })}`;
+      assert.deepEqual((yield* listed)["task:known"], ["gpt-helper"]);
+      // The price list gained them.
+      yield* Ref.set(priced, ["gpt-known", "gpt-new", "gpt-helper"]);
+      assert.deepEqual(Object.values(yield* listed).filter(Boolean), []);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -25,10 +25,13 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, GoalRow } from "./GoalRows";
+import { useEvidenceSearch } from "./evidenceSearch";
 import {
+  evidenceRows,
   filterInitiatives,
   initiativeKey,
   recentInitiativeGoals,
+  type FoundReason,
   type InitiativeFilter,
   type InitiativeSection,
 } from "./initiativeBrowser.logic";
@@ -36,11 +39,82 @@ import { useCanEditGoals, useLinkedThreadFamilies } from "./state";
 
 const filters = [
   { value: "all", label: "All statuses" },
+  { value: "needs you", label: "Needs you" },
   { value: "working", label: "Working" },
   { value: "finished", label: "Finished" },
 ] as const;
 
+export function StatusFilter({
+  value,
+  onChange,
+}: {
+  value: InitiativeFilter;
+  onChange: (value: InitiativeFilter) => void;
+}) {
+  return (
+    <Select
+      items={filters}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <SelectTrigger size="xs" variant="ghost" aria-label="Filter by status">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup>
+        {filters.map(({ value, label }) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
+/** What a list says when the choices leave nothing in it. */
+export const nothingListed = (filter: InitiativeFilter, query: string, noun: string) =>
+  filter === "needs you" && query === "" ? "Nothing needs you." : `No matching ${noun}.`;
+
+/** What the reader chose to see in the browser, and the arcs that leaves. */
+export function useInitiativeBrowserView(
+  sections: readonly InitiativeSection[],
+  viewOf: Parameters<typeof filterInitiatives>[4],
+) {
+  const [mode, setMode] = useState<"grouped" | "recent">("grouped");
+  const [onlyThread, setOnlyThread] = useState(false);
+  const [filter, setFilter] = useState<InitiativeFilter>("all");
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matches = filterInitiatives(sections, onlyThread, filter, query, viewOf);
+  const evidence = useEvidenceSearch(query);
+  return {
+    mode,
+    setMode,
+    onlyThread,
+    setOnlyThread,
+    filter,
+    setFilter,
+    search,
+    setSearch,
+    query,
+    matches,
+    /** Goals only their evidence matches, within the same choices. */
+    evidence: evidenceRows(
+      evidence.hits.length === 0 ? [] : filterInitiatives(sections, onlyThread, filter, "", viewOf),
+      matches,
+      evidence.hits,
+    ),
+    searching: evidence.searching,
+    /** Whether the arc has a row of its own in this view. */
+    listed: (key: string) =>
+      mode === "grouped" && matches.some(({ section }) => section.key === key),
+  };
+}
+
 export function InitiativeBrowser({
+  view,
   sections,
   threads,
   scope,
@@ -50,6 +124,7 @@ export function InitiativeBrowser({
   onSelect,
   empty,
 }: {
+  view: ReturnType<typeof useInitiativeBrowserView>;
   sections: readonly InitiativeSection[];
   threads: readonly EnvironmentThreadShell[];
   scope: GoalRequestScope;
@@ -59,31 +134,31 @@ export function InitiativeBrowser({
   onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
   empty: ReactNode;
 }) {
-  const [mode, setMode] = useState<"grouped" | "recent">("grouped");
-  const [onlyThread, setOnlyThread] = useState(false);
-  const [filter, setFilter] = useState<InitiativeFilter>("all");
-  const [search, setSearch] = useState("");
+  const { mode, setMode, onlyThread, setOnlyThread, filter, setFilter, search, setSearch } = view;
+  const { query, matches, evidence, searching } = view;
   const [disclosures, setDisclosures] = useState(new Map<string, boolean>());
   const [recentGoal, setRecentGoal] = useState<string>();
-  const query = search.trim().toLowerCase();
-  const matches = filterInitiatives(sections, scoped && onlyThread, filter, query);
   const defaultExpanded = query !== "" || filter !== "all";
-  const grouped = matches.map(({ section, rows }) => ({
+  const grouped = matches.map(({ section, rows, reasons }) => ({
     section,
     rows,
+    reasons,
     expanded: disclosures.get(section.key) ?? (defaultExpanded || section.key === initialKey),
     loadThreads: disclosures.get(section.key) ?? section.key === initialKey,
   }));
   const recent = mode === "recent" ? recentInitiativeGoals(matches) : [];
-  const revealed = recent.find(
+  const revealed = [...recent, ...evidence].find(
     ({ section, row }) => initiativeKey(section.environmentId, row.goal) === recentGoal,
   );
   useLinkedThreadFamilies(
-    mode === "grouped"
-      ? grouped.flatMap(({ section, loadThreads }) =>
-          loadThreads ? goalLinkedThreads(section.projection, section.initiative) : [],
-        )
-      : (revealed?.row.assignments.map(({ link }) => link.thread) ?? []),
+    [
+      ...(mode === "grouped"
+        ? grouped.flatMap(({ section, loadThreads }) =>
+            loadThreads ? goalLinkedThreads(section.projection, section.initiative) : [],
+          )
+        : []),
+      ...(revealed?.row.assignments.map(({ link }) => link.thread) ?? []),
+    ],
     threads,
     scope.live,
   );
@@ -134,26 +209,13 @@ export function InitiativeBrowser({
             </SelectPopup>
           </Select>
         )}
-        <Select
-          items={filters}
+        <StatusFilter
           value={filter}
-          onValueChange={(value) => {
-            if (value === null) return;
+          onChange={(value) => {
             setFilter(value);
             setDisclosures(new Map());
           }}
-        >
-          <SelectTrigger size="xs" variant="ghost" aria-label="Filter by status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {filters.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+        />
         <div className="min-w-28 max-w-56 flex-1">
           <Input
             type="search"
@@ -174,10 +236,14 @@ export function InitiativeBrowser({
           <SideToolEmpty>{empty}</SideToolEmpty>
         ) : mode === "recent" ? (
           recent.length === 0 ? (
-            <SideToolEmpty>No matching goals.</SideToolEmpty>
+            evidence.length === 0 && (
+              <SideToolEmpty>
+                {searching ? "Searching…" : nothingListed(filter, query, "goals")}
+              </SideToolEmpty>
+            )
           ) : (
             <ul aria-label="Recent goals" className="divide-y divide-border">
-              {recent.map(({ section, row }) => {
+              {recent.map(({ section, row, found }) => {
                 const key = initiativeKey(section.environmentId, row.goal);
                 return (
                   <GoalRow
@@ -187,6 +253,7 @@ export function InitiativeBrowser({
                     environmentId={section.environmentId}
                     threads={threads}
                     line={{
+                      found: found?.line,
                       expanded: recentGoal === key,
                       onToggle: () => setRecentGoal(recentGoal === key ? undefined : key),
                       attribution: (
@@ -204,14 +271,18 @@ export function InitiativeBrowser({
             </ul>
           )
         ) : grouped.length === 0 ? (
-          <SideToolEmpty>
-            {onlyThread && !query && filter === "all"
-              ? "This thread has no linked arcs."
-              : "No matching arcs."}
-          </SideToolEmpty>
+          evidence.length === 0 && (
+            <SideToolEmpty>
+              {searching
+                ? "Searching…"
+                : onlyThread && !query && filter === "all"
+                  ? "This thread has no linked arcs."
+                  : nothingListed(filter, query, "arcs")}
+            </SideToolEmpty>
+          )
         ) : (
           <ul aria-label="Arcs" className="divide-y divide-border">
-            {grouped.map(({ section, rows, expanded, loadThreads }) => (
+            {grouped.map(({ section, rows, reasons, expanded, loadThreads }) => (
               <li key={section.key}>
                 <section aria-label={section.initiative.name}>
                   <InitiativeSummary
@@ -226,6 +297,7 @@ export function InitiativeBrowser({
                     <GroupedGoals
                       section={section}
                       rows={rows}
+                      reasons={reasons}
                       threads={threads}
                       focusedGoal={section.key === initialKey ? focusedGoal : undefined}
                       showMatches={defaultExpanded}
@@ -237,6 +309,33 @@ export function InitiativeBrowser({
               </li>
             ))}
           </ul>
+        )}
+        {evidence.length > 0 && (
+          <section aria-label="Found in evidence">
+            <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+              Found in evidence
+            </p>
+            <ul className="divide-y divide-border">
+              {evidence.map(({ section, row, line }) => {
+                const key = initiativeKey(section.environmentId, row.goal);
+                return (
+                  <GoalRow
+                    key={key}
+                    row={row}
+                    initiative={section.initiative}
+                    environmentId={section.environmentId}
+                    threads={threads}
+                    line={{
+                      found: line,
+                      expanded: recentGoal === key,
+                      onToggle: () => setRecentGoal(recentGoal === key ? undefined : key),
+                      attribution: section.initiative.name,
+                    }}
+                  />
+                );
+              })}
+            </ul>
+          </section>
         )}
       </div>
     </>
@@ -300,7 +399,14 @@ function InitiativeSummary({
             <span>
               {counts.open} open · {done} done{dropped > 0 && ` · ${dropped} dropped`}
             </span>
-            <span className="capitalize">{goalStatusLabel(initiative.status) ?? "Active"}</span>
+            {asks.stop ? (
+              <span className="flex items-center gap-1">
+                <WorkStatusMark status="paused" size="xs" decorative />
+                {asks.stop.text}
+              </span>
+            ) : (
+              <span className="capitalize">{goalStatusLabel(initiative.status) ?? "Active"}</span>
+            )}
             {relation && <span>{relation}</span>}
             {environmentLabel && <span className="wrap-anywhere">{environmentLabel}</span>}
             {working > 0 && (
@@ -337,6 +443,7 @@ function InitiativeSummary({
 function GroupedGoals({
   section,
   rows,
+  reasons,
   threads,
   focusedGoal,
   showMatches,
@@ -345,6 +452,7 @@ function GroupedGoals({
 }: {
   section: InitiativeSection;
   rows: InitiativeSection["rows"];
+  reasons: ReadonlyMap<string, FoundReason>;
   threads: readonly EnvironmentThreadShell[];
   focusedGoal: string | undefined;
   showMatches: boolean;
@@ -384,6 +492,7 @@ function GroupedGoals({
                 {...{ row, initiative, environmentId, threads }}
                 context={context.has(row)}
                 line={{
+                  found: reasons.get(row.goal.id)?.line,
                   expanded: expanded === row.goal.id,
                   onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
                 }}

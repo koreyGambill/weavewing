@@ -38,7 +38,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -870,6 +870,7 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
         marks = marks.flatMap((entry) => {
           if (entry.id !== input.bookmarkId) return [entry];
           if (input.action === "done") return [{ ...entry, doneAt: "2026-01-02T00:00:00.000Z" }];
+          if (input.action === "reopen") return [{ ...entry, doneAt: null }];
           if (input.action !== "remind") return [entry];
           const { remindAt: _cleared, ...rest } = entry;
           return [input.remindAt === undefined ? rest : { ...rest, remindAt: input.remindAt }];
@@ -888,6 +889,22 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
     .element(marksArea.getByRole("button", { name: "Jump to mark: Mark m1" }))
     .toBeVisible();
   await expect.element(marksArea.getByText("Mark later")).not.toBeInTheDocument();
+
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await marksArea.getByRole("button", { name: "Done: Mark m1" }).click();
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+  await undo.click();
+  expect(updates.at(-1)).toMatchObject({ action: "reopen", bookmarkId: "m1" });
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 2 to-dos");
+  await expect.element(undo).not.toBeInTheDocument();
+  await marksArea.getByRole("button", { name: "Snooze mark: Mark m1" }).click();
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+  await undo.click();
+  expect(updates.at(-1)).toMatchObject({ action: "remind", bookmarkId: "m1" });
+  expect(updates.at(-1)).not.toHaveProperty("remindAt");
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 2 to-dos");
+  await expect.element(undo).not.toBeInTheDocument();
 
   await marksArea.getByRole("button", { name: "Done: Mark m1" }).click();
   await expect.element(marksArea.getByText("Mark m1")).not.toBeInTheDocument();
@@ -1349,22 +1366,41 @@ it("keeps a pinned quick look through leaving the thread and coming back", async
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using app = await mountApp();
-  await tasks().click();
-  await area("Tasks in this thread").getByRole("button", { name: "Pin" }).click();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  const press = async (button: ReturnType<typeof page.getByRole>) => {
+    await expect.element(button).toBeVisible();
+    await act(() => (button.element() as HTMLButtonElement).click());
+  };
+  await press(tasks());
+  await press(area("Tasks in this thread").getByRole("button", { name: "Pin" }));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${busy.id}` }));
   await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${current.id}` }));
   await expect.element(area("Tasks in this thread")).toBeVisible();
   await expect
     .element(area("Tasks in this thread").getByRole("button", { name: "Unpin" }))
     .toBeVisible();
 
   // Unpinned, leaving the thread closes it.
-  await area("Tasks in this thread").getByRole("button", { name: "Unpin" }).click();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  await press(area("Tasks in this thread").getByRole("button", { name: "Unpin" }));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${busy.id}` }));
   await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${current.id}` }));
   await expect.element(tasks()).toBeVisible();
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (document.querySelector("[data-composer-local-area]") !== null) return;
+      observer.disconnect();
+      resolve();
+    };
+    const observer = new MutationObserver(check);
+    onTestFinished(() => observer.disconnect());
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-composer-local-area"],
+    });
+    check();
+  });
   expect(document.querySelector("[data-composer-local-area]")).toBeNull();
 });
 
@@ -1667,6 +1703,19 @@ function answerScheduledSummaries() {
   return stream;
 }
 
+function answerScheduledDetails(
+  id: ScheduledTaskId,
+  message: { readonly text: string; readonly attachments: ReadonlyArray<never> },
+) {
+  const details = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
+    Stream.make({ tasks: [{ id, message }] }),
+  );
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTasksLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  return details;
+}
+
 it("shows this thread's scheduled count and removes the tab and its area at zero", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using summaries = answerScheduledSummaries();
@@ -1698,6 +1747,28 @@ it("shows this thread's scheduled count and removes the tab and its area at zero
   await expect.element(scheduledArea()).not.toBeInTheDocument();
 });
 
+it("names a scheduled message's picture in the list and in its details", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using summaries = answerScheduledSummaries();
+  const text = "Paint ![door.png](weave-context://v1/image/image_door) blue";
+  const door = scheduledMessage("door", `${text.slice(0, 40)}…`, 1);
+  using _details = answerScheduledDetails(door.id, { text, attachments: [] });
+  await using _app = await mountApp();
+  await act(() => summaries.emit({ tasks: [door] }));
+  await scheduledTab().click();
+  await expect.element(scheduledArea().getByText("Paint door.png…")).toBeVisible();
+  await scheduledArea()
+    .getByRole("button", { name: /Show scheduled message/ })
+    .click();
+  await expect
+    .element(
+      page
+        .getByRole("dialog", { name: "Scheduled message details" })
+        .getByText("Paint door.png blue"),
+    )
+    .toBeVisible();
+});
+
 it("opens the full scheduled message and supports Send now, Cancel, and Edit into the draft", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using summaries = answerScheduledSummaries();
@@ -1710,9 +1781,7 @@ it("opens the full scheduled message and supports Send now, Cancel, and Edit int
     nextRunAt: null,
     wakeError: "Previous attempt failed",
   };
-  using _details = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
-    Stream.make({ tasks: [{ id: edit.id, message }] }),
-  );
+  using _details = answerScheduledDetails(edit.id, message);
   const runNow = vi.fn((input: { readonly id: ScheduledTaskId }) =>
     Effect.promise(() => summaries.emit({ tasks: [cancel, edit] })).pipe(
       Effect.as({ task: { id: input.id } }),

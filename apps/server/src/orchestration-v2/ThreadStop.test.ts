@@ -41,6 +41,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -606,11 +607,11 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
         watched: [],
       });
       assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
-      for (const id of [parentThreadId, childThreadId, grandchildThreadId])
-        assert.deepEqual(
-          (yield* projections.getThreadShell(id))?.latestRunStoppedByUserAt,
-          pressedAt,
-        );
+      for (const id of [parentThreadId, childThreadId, grandchildThreadId]) {
+        const shell = yield* projections.getThreadShell(id);
+        assert.deepEqual(shell?.latestRunStoppedByUserAt, pressedAt);
+        assert.isUndefined(shell?.latestRunHelpersStoppedByUserAt);
+      }
 
       yield* threads.stopDelegatedTasks(stopHelpers);
       assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted", "queued:held"]);
@@ -1100,6 +1101,67 @@ it.effect.each([
       assert.isTrue(result?.latestRunStopRequested);
       assert.equal(result?.latestRunStoppedByUserAt !== undefined, expected);
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { stops: "the lead's thread", by: { byUser: true }, helperRuns: true, expected: true },
+  { stops: "the lead's thread, as an agent", by: {}, helperRuns: true, expected: false },
+  { stops: "only the helper's thread", by: { byUser: true }, helperRuns: true, expected: false },
+  { stops: "a lead without work", by: { byUser: true }, helperRuns: false, expected: false },
+])("after the lead's turn, a stop of $stops is the user's stop of its helpers: $expected", (test) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const leadId = ThreadId.make("thread:resting-lead");
+    yield* createWatchingThread(leadId, 1);
+    yield* send(leadId, "build it", "start_immediately");
+    const helperId = yield* delegate(leadId, "a part");
+    const endRun = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make(`event:ended:${threadId}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+    });
+    yield* endRun(leadId);
+    if (!test.helperRuns) yield* endRun(helperId);
+    yield* TestClock.adjust("1 minute");
+    const pressedAt = yield* DateTime.now;
+    const commandId = CommandId.make("stop:resting-lead");
+    const threadId = test.stops === "only the helper's thread" ? helperId : leadId;
+    yield* orchestrator.dispatch({ type: "thread.stop", commandId, threadId, ...test.by });
+    if (threadId === leadId)
+      yield* threads.stopDelegatedTasks({
+        threadId,
+        commandId,
+        ...(test.by.byUser && { byUserAt: pressedAt }),
+      });
+    yield* orchestrator.recoverDelegatedTasks;
+
+    const read = Effect.gen(function* () {
+      return [
+        yield* projections.getThreadShell(leadId),
+        (yield* projections.getShellSnapshot()).threads.find(({ id }) => id === leadId),
+        ProjectionStore.threadShellFromProjection(yield* orchestrator.getThreadProjection(leadId)),
+      ];
+    });
+    for (const shell of yield* read) {
+      assert.deepEqual(
+        shell?.latestRunHelpersStoppedByUserAt,
+        test.expected ? pressedAt : undefined,
+      );
+      // Its own turn had ended by itself.
+      assert.equal(shell?.status, "completed");
+      assert.isUndefined(shell?.latestRunStoppedByUserAt);
+    }
+    yield* send(leadId, "carry on", "start_immediately");
+    for (const shell of yield* read) assert.isUndefined(shell?.latestRunHelpersStoppedByUserAt);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2184,6 +2246,20 @@ it.effect(
         };
       });
 
+      // The row settles in the background once the child's work has stopped.
+      const sink = yield* EventSink.EventSinkV2;
+      const settled = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: "subagent.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" &&
+              event.payload.id === task.id &&
+              event.payload.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
       // The row's Stop: the parent's task, then the child thread.
       yield* orchestrator.dispatch({
         type: "subagent.stop",
@@ -2199,6 +2275,7 @@ it.effect(
       });
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       yield* worker.drain();
+      yield* Fiber.join(settled);
       assert.deepEqual(yield* statuses, {
         row: "completed",
         native: "interrupted",

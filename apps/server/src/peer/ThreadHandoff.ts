@@ -446,6 +446,7 @@ function ownOrigin(
         ...(origin.writtenBy === undefined ? {} : { writtenBy: origin.writtenBy }),
       };
     case "wake":
+      // Its thread id would name nothing on this computer.
       return { kind: "wake", detail: peerText(origin.detail) };
     case "system":
       return peerText(origin.event) === origin.event

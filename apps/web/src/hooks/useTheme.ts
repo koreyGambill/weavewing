@@ -2,7 +2,8 @@ import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@weave/contracts";
 import { safeErrorLogAttributes } from "@weave/client-runtime/errors";
 import * as Schema from "effect/Schema";
-import { useSyncExternalStore } from "react";
+import { use, useSyncExternalStore } from "react";
+import { TileAppearanceContext } from "./tileAppearance";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -548,13 +549,14 @@ export function getRenderedAppearance(): ThemeAppearance {
 }
 
 export function useRenderedAppearance() {
+  const tile = use(TileAppearanceContext);
   const { resolvedTheme } = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const previewAppearance = useSyncExternalStore(
     subscribeToThemePreview,
     getThemePreviewAppearance,
     () => null,
   );
-  return previewAppearance ?? resolvedTheme;
+  return tile?.scheme ?? previewAppearance ?? resolvedTheme;
 }
 
 export function setTheme(next: Theme): boolean {

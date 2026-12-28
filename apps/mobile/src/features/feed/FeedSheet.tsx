@@ -12,13 +12,14 @@ import type { useInboxEnvironments } from "../inbox/useInboxEnvironments";
 import { FeedTimeline } from "./FeedTimeline";
 import { FeedSettings } from "./FeedSettings";
 
-import { feedChannelCount } from "./feedLabels";
+import type { OfflineFeed } from "./feed.logic";
+import { feedChannelCount, offlineFeedText } from "./feedLabels";
 
 import { inboxSignal } from "../inbox/inbox.logic";
 
 type Environment = ReturnType<typeof useInboxEnvironments>[number];
 
-export function feedEntries(environments: readonly Environment[]) {
+function feedEntries(environments: readonly Environment[]) {
   return environments
     .flatMap((environment) =>
       AsyncResult.getOrElse(environment.channels, () => []).map((channel) => ({
@@ -34,6 +35,7 @@ export function feedEntries(environments: readonly Environment[]) {
 
 export function FeedSheet(props: {
   environments: readonly Environment[];
+  offline: ReadonlyArray<OfflineFeed>;
   onClose: (thread: InboxThreadTarget | null) => void;
   onLegacy: () => void;
 }) {
@@ -159,7 +161,10 @@ export function FeedSheet(props: {
           ) ? (
             <Text>Could not load channels.</Text>
           ) : null}
-          {props.environments.length === 0 ? (
+          {props.offline.map((feed) => (
+            <Text key={feed.environmentId}>{offlineFeedText(feed)}</Text>
+          ))}
+          {props.environments.length === 0 && props.offline.length === 0 ? (
             <Text>Connect to an environment to see its Feed.</Text>
           ) : null}
         </FitSheet>

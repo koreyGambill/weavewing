@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   swipe: null as ((direction: "previous" | "next") => void) | null,
   pending: new Map<string, { chosenOptionIds: string[]; notes: string }>(),
   saves: true,
+  fontScale: 1,
   saved: null as { revision: number; questions: ReadonlyArray<Record<string, unknown>> } | null,
   duringFlush: null as (() => void) | null,
   events: [] as string[],
@@ -16,6 +17,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: harness.fontScale }),
   Keyboard: { dismiss: () => {} },
   Pressable: (props: {
     children: ReactNode;
@@ -40,6 +42,11 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAwareScrollView: (props: { children: ReactNode }) => (
+    <div data-keyboard-insets data-raises-field>
+      {props.children}
+    </div>
+  ),
   KeyboardAvoidingView: ({ children }: { children: ReactNode }) => (
     <section data-avoids-keyboard>{children}</section>
   ),
@@ -168,7 +175,9 @@ async function renderQueue(input: {
   readonly moreQuestions?: ReadonlyArray<Record<string, unknown>>;
   /** Answers already in the message when the queue opens. */
   readonly inComposer?: ReadonlyArray<string>;
+  readonly fontScale?: number;
 }) {
+  harness.fontScale = input.fontScale ?? 1;
   harness.inComposer = new Map((input.inComposer ?? []).map((id) => [id, "answer"]));
   harness.pending.clear();
   harness.saves = true;
@@ -207,6 +216,7 @@ async function renderQueue(input: {
           onSend={onSend}
           onSent={onSent}
           onShowOthers={onShowOthers}
+          threadTitle="Release the sample app"
         />,
       ),
     );
@@ -323,6 +333,20 @@ it("lifts the question and its pinned actions above the keyboard with one offset
   expect(buttons).toEqual(["Snooze", "Add to message"]);
   expect(avoiding?.querySelector('[data-card="Q2"]')).not.toBeNull();
   expect(queue.container.querySelector('[data-keyboard-insets="true"]')).toBeNull();
+});
+
+it.each([
+  { fontScale: 1.35, scrolls: false },
+  { fontScale: 1.8, scrolls: true },
+])("scrolls the chat name and actions with the question only at large text: %j", async (size) => {
+  await using queue = await renderQueue({ fontScale: size.fontScale });
+  const scroll = queue.container.querySelector("[data-keyboard-insets]");
+  expect(scroll?.querySelector('[data-card="Q2"]')).not.toBeNull();
+  expect(scroll?.textContent.includes("Add to message")).toBe(size.scrolls);
+  expect(scroll?.textContent.includes("Release the sample app")).toBe(size.scrolls);
+  expect(scroll?.hasAttribute("data-raises-field")).toBe(size.scrolls);
+  expect(queue.container.textContent.split("Add to message")).toHaveLength(2);
+  expect(queue.container.textContent.split("Release the sample app")).toHaveLength(2);
 });
 
 it("keeps a snoozed question shown, takes its answer out, and asks for Reopen before adding", async () => {

@@ -304,4 +304,68 @@ describe("ReachGrid", () => {
     await expect.element(page.getByRole("button", { name: "To WSL", exact: true })).toHaveFocus();
     expect(focusable()).toHaveLength(1);
   });
+
+  it("keeps every name inside its cell, with what differs first and the full name on hover", async () => {
+    const { change } = setup();
+    const same = (id: string, folder: string) =>
+      server({
+        environmentId: EnvironmentId.make(id),
+        label: `Workstation with a long name · ~/${folder}/userdata`,
+        shortLabel: `${folder} · Workstation with a long name`,
+        canManage: false,
+      });
+    const model = buildReachModel({
+      servers: [
+        same("grid-a", "real"),
+        same("grid-b", "test-copy"),
+        server({
+          environmentId: MAC,
+          label: "Mac mini",
+          links: [
+            {
+              environmentId: EnvironmentId.make("grid-elsewhere"),
+              label: "Another computer with a long name",
+              urls: ["https://elsewhere.example.test"],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(10_000),
+              lastReachedAt: null,
+              lastError: null,
+              status: "reachable",
+            },
+          ],
+        }),
+      ],
+    });
+    const Host = ({ width }: { width: number }) => (
+      <div style={{ width }}>
+        <ReachGrid model={model} change={change} />
+      </div>
+    );
+    await using screen = await render(<Host width={280} />);
+    const outside = () =>
+      [...document.querySelectorAll("th button")].flatMap((button) => {
+        const cell = button.getBoundingClientRect();
+        return [...button.querySelectorAll("span")]
+          .filter((part) => {
+            const box = part.getBoundingClientRect();
+            return box.left < cell.left - 0.5 || box.right > cell.right + 0.5;
+          })
+          .map((part) => part.textContent);
+      });
+    const head = page.getByRole("button", {
+      name: /^From Workstation with a long name · ~\/test-copy\/userdata$/,
+    });
+    await expect.element(head).toBeVisible();
+    expect(outside()).toEqual([]);
+    expect(head.element().textContent).toMatch(/^Fromtest-copy · Workstation/);
+    await userEvent.hover(head);
+    await expect
+      .element(
+        page.getByText("Workstation with a long name · ~/test-copy/userdata", { exact: true }),
+      )
+      .toBeVisible();
+    await screen.rerender(<Host width={900} />);
+    expect(outside()).toEqual([]);
+  });
 });

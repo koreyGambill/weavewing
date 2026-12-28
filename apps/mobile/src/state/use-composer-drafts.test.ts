@@ -13,6 +13,8 @@ import {
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import * as Option from "effect/Option";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
@@ -29,6 +31,7 @@ import {
   type ThreadQuestion,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
+  type ServerConfig,
 } from "@weave/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
 
@@ -128,7 +131,7 @@ const composerDraftFileMocks = vi.hoisted(() => {
 });
 
 const composerAttachmentCleanupMocks = vi.hoisted(() => ({
-  remove: vi.fn(async () => undefined),
+  remove: vi.fn<(fileUri: string) => Promise<boolean | void>>(async () => true),
   releaseUploads: vi.fn(async () => undefined),
 }));
 
@@ -147,7 +150,17 @@ vi.mock("expo-file-system", () => ({
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
+  createPastedTextComposerAttachment: async (input: { text: string; name: string }) => ({
+    id: "paste",
+    type: "file" as const,
+    name: input.name,
+    mimeType: "text/plain",
+    sizeBytes: input.text.length,
+    fileUri: "file:///paste.txt",
+  }),
 }));
+
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
@@ -187,6 +200,7 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { threadOutboxManager } from "./thread-outbox";
+import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
@@ -815,6 +829,31 @@ describe("mobile composer drafts", () => {
       expect(draft.attachments).toEqual([file]);
     },
   );
+
+  it("puts a large paste after the selected text, which undo could not bring back", async () => {
+    const key = "environment-1:paste-over-selection";
+    setComposerDraftText(key, "before selected after");
+    let actions!: ReturnType<typeof useComposerAttachmentActions>;
+    function Composer() {
+      actions = useComposerAttachmentActions({
+        draftKey: key,
+        serverConfig: {
+          environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+        } as ServerConfig,
+      });
+      return null;
+    }
+    renderToStaticMarkup(createElement(Composer));
+    await actions.onNativePasteText({
+      text: "x".repeat(40_000),
+      value: "before selected after",
+      eventCount: 1,
+      selection: { start: 7, end: 15 },
+    });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "before selected [pasted-text.txt](weave-context://v1/file/paste) after",
+    );
+  });
 
   it("preserves edits made while a paste is pending instead of deleting stale offsets", async () => {
     const key = "environment-1:typing-during-paste";
@@ -1907,7 +1946,7 @@ describe("mobile composer drafts", () => {
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
 
-    await expect(releaseUnusedComposerAttachmentFiles([file])).resolves.toBeUndefined();
+    await expect(releaseUnusedComposerAttachmentFiles([file])).resolves.toEqual([]);
 
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file.fileUri);
     expect(warning).toHaveBeenCalledWith(
@@ -2770,6 +2809,30 @@ describe("mobile composer drafts", () => {
     });
   });
 
+  it("returns the attachment files an environment removal could not delete", async () => {
+    const fileUri = "file:///documents/weave-composer-attachments/stuck.txt";
+    composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+    appAtomRegistry.set(composerDraftsAtom, {
+      "environment-removed:thread": {
+        ...DRAFT,
+        attachments: [
+          {
+            type: "file",
+            id: "stuck",
+            name: "stuck.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+            fileUri,
+          },
+        ],
+      },
+    });
+    composerAttachmentCleanupMocks.remove.mockResolvedValueOnce(false);
+    await expect(
+      clearComposerDraftsEnvironment(EnvironmentId.make("environment-removed")),
+    ).resolves.toEqual([fileUri]);
+  });
+
   it("aborts operations running for drafts an environment removal drops", async () => {
     const environmentId = EnvironmentId.make("environment-removed");
     composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
@@ -2794,6 +2857,36 @@ describe("mobile composer drafts", () => {
     expect(emptyThread.signal.aborted).toBe(true);
     expect(kept.signal.aborted).toBe(false);
     kept.finish();
+  });
+
+  it("removes a server's drafts without asking that server to drop their uploads", async () => {
+    const environmentId = EnvironmentId.make("environment-removed");
+    composerAttachmentCleanupMocks.releaseUploads.mockClear();
+    composerAttachmentCleanupMocks.releaseUploads.mockReturnValueOnce(new Promise(() => {}));
+    appAtomRegistry.set(composerDraftsAtom, {
+      [`${environmentId}:thread-1`]: {
+        text: "Look at this",
+        attachments: [
+          {
+            id: "image-1",
+            type: "image",
+            name: "photo.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+            dataUrl: "data:image/png;base64,YWJj",
+            previewUri: "data:image/png;base64,YWJj",
+            uploadedAttachmentId: "pending-1",
+            uploadEnvironmentId: environmentId,
+          },
+        ],
+      },
+    });
+    onTestFinished(() => void composerAttachmentCleanupMocks.releaseUploads.mockReset());
+
+    await clearComposerDraftsEnvironment(environmentId);
+
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({});
+    expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
   });
 
   it("lands a still-debounced draft write when flushed", async () => {

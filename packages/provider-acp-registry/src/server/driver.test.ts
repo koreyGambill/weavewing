@@ -263,6 +263,7 @@ describe("acpRegistrySnapshotReadiness", () => {
           models: [{ id: "probe-model", name: "Probe model", description: null }],
           currentModelId: "probe-model",
           configOptions: [],
+          acceptsImages: false,
           sessionManagement: {
             canList: true,
             canLoad: true,
@@ -291,6 +292,7 @@ describe("acpRegistrySnapshotReadiness", () => {
     ).toMatchObject({
       auth: { status: "unknown", canLogout: true },
       nativeSessions: { canList: true, canLoad: true, canResume: true },
+      supportsImages: false,
       models: [{ slug: "live-model", isDefault: true }],
     });
 

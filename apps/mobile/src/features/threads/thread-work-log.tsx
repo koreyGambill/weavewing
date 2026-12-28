@@ -1,4 +1,4 @@
-import { Button } from "../../components/ui/Button";
+import { WorkLogFailureRow } from "./WorkLogFailureRow";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { OutgoingMessageLabel, useOutgoingMessageCard } from "./OutgoingMessageLabel";
@@ -45,17 +45,14 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
-  type RunId,
   type RuntimeRequestId,
   type ThreadId,
   type ToolActivityIcon,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { environmentThreadDetails } from "../../state/threads";
 import { toolActivityFaviconUrl } from "@weave/shared/favicon";
 import { isJavaScriptReplTool } from "@weave/shared/toolActivity";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
@@ -94,6 +91,8 @@ import {
   workEntryViewedImagePath,
 } from "@weave/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
+import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
+import type { ProviderApprovalOption } from "@weave/contracts";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -485,6 +484,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -765,42 +765,6 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
-function WorkspacePreparationRetryButton(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-}) {
-  const retryable = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => {
-      const run = thread?.projection.runs.find((candidate) => candidate.id === props.runId);
-      return run?.status === "failed" && run.workspacePreparation !== undefined;
-    },
-  );
-  const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
-  const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
-  return (
-    <View className="ml-7 mt-2">
-      <Button
-        label="Retry"
-        tone="secondary"
-        accessibilityLabel="Retry workspace preparation"
-        disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
-        }}
-        icon="arrow.clockwise"
-      />
-    </View>
-  );
-}
-
 function ToolCodeText({
   code,
   language,
@@ -836,27 +800,26 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
+  const highlighted: ReactNode[] = [];
   let offset = 0;
-  const highlighted = lines?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    offset += separator.length;
-    return [
-      separator,
-      ...line.map((token) => {
-        const start = offset;
-        offset += token.content.length;
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
-        );
-      }),
-    ];
-  });
+  for (const [lineIndex, line] of (lines ?? []).entries()) {
+    if (lineIndex > 0) {
+      highlighted.push("\n");
+      offset += 1;
+    }
+    for (const token of line) {
+      // Plain RN Text inherits the mono font; AppText would reset it to sans.
+      highlighted.push(
+        <RNText key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </RNText>,
+      );
+      offset += token.content.length;
+    }
+  }
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-      {highlighted ?? code}
+      {lines ? highlighted : code}
     </Text>
   );
 }
@@ -865,11 +828,25 @@ function ApprovalRowStatus(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly requestId: RuntimeRequestId;
+  readonly options: ReadonlyArray<ProviderApprovalOption> | undefined;
 }) {
   const status = useAtomValue(
     environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
   ).statuses.get(props.requestId);
-  return status ? <ApprovalStatusChip status={status} /> : null;
+  return status ? <ApprovalStatusChip status={status} options={props.options} /> : null;
+}
+
+/** What an always-allowed request covers, in its unfolded row: a phone has no tooltip to say it. */
+function ApprovalRowGrant(props: Parameters<typeof ApprovalRowStatus>[0]) {
+  const status = useAtomValue(
+    environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  ).statuses.get(props.requestId);
+  const granted = approvalGrantedText(status, props.options);
+  return granted ? (
+    <Text selectable className="pb-1 text-xs text-foreground-secondary">
+      {granted}
+    </Text>
+  ) : null;
 }
 
 const ThreadWorkLogRow = function ThreadWorkLogRow(
@@ -901,77 +878,26 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const outgoing = useOutgoingMessageCard(row, props.environmentId);
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
-    const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
-    const resetAt = failureItem.failure.resetAt;
-    // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
-    const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
-      : null;
-    const label = warning
-      ? `Usage limit reached.${resetTime ? ` Retry after ${resetTime}.` : ""}`
-      : row.summary;
     return (
-      <WorkLogPressable
-        accessibilityLabel={warning ? label : `${row.summary}: ${failureItem.failure.message}`}
-        accessibilityHint="Long press to copy."
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
-      >
-        <View className="flex-1 py-1">
-          <View className="flex-row items-center gap-1.5">
-            <WorkLogIconSlot>
-              <WorkLogIcon
-                icon="exclamationmark.circle"
-                color={props.iconSubtleColor}
-                colorClassName={warning ? "accent-warning-foreground" : "accent-danger-foreground"}
-              />
-            </WorkLogIconSlot>
-            <Text
-              className={
-                warning
-                  ? "min-w-0 flex-1 font-weave-medium text-sm text-warning-foreground"
-                  : "min-w-0 flex-1 font-weave-medium text-sm text-adaptive-rose-600-400"
-              }
-            >
-              {label}
-            </Text>
-            {props.copied ? (
-              <Text className="pr-1 font-weave-medium text-3xs text-adaptive-emerald-600-400">
-                Copied
-              </Text>
-            ) : null}
-            <Text
-              accessibilityLabel={timestamp.toLocaleString()}
-              className="shrink-0 text-xs text-foreground-subtle"
-            >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </Text>
-          </View>
-          {!warning ? (
-            <Text selectable className="ml-7 text-sm text-foreground">
-              {failureItem.failure.message}
-            </Text>
-          ) : null}
-          {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
-          failureItem.runId !== null ? (
-            <WorkspacePreparationRetryButton
-              environmentId={props.environmentId}
-              threadId={failureItem.threadId}
-              runId={failureItem.runId}
-            />
-          ) : null}
-        </View>
-      </WorkLogPressable>
+      <WorkLogFailureRow
+        environmentId={props.environmentId}
+        item={failureItem}
+        summary={row.summary}
+        createdAt={row.createdAt}
+        icon={
+          <WorkLogIcon
+            icon="exclamationmark.circle"
+            color={props.iconSubtleColor}
+            colorClassName={
+              failureItem.failure.class === "usage_limit"
+                ? "accent-warning-foreground"
+                : "accent-danger-foreground"
+            }
+          />
+        }
+        copied={props.copied}
+        onCopy={() => props.onCopyRow(row.id, row.getCopyText())}
+      />
     );
   }
   const notifiedSubagentThreadId =
@@ -1027,14 +953,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry);
-  const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry);
+  const previewText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, props.workspaceRoot);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [outgoing?.accessibilityLabel ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
-  const displayText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
+  const displayText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, props.workspaceRoot);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1136,7 +1064,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       row.workEntry.questionAnswer &&
                       hasQuestionAnswer(row.workEntry.questionAnswer)
                         ? "text-foreground"
-                        : "text-foreground-subtle"
+                        : "text-foreground-muted"
                     }
                   >{`  ${answerPreview}`}</Text>
                 ) : null}
@@ -1152,6 +1080,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               threadId={failureItem.threadId}
               requestId={failureItem.requestId}
+              options={failureItem.options}
             />
           ) : null}
           {props.copied ? (
@@ -1200,6 +1129,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
+          {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
+            <ApprovalRowGrant
+              environmentId={props.environmentId}
+              threadId={failureItem.threadId}
+              requestId={failureItem.requestId}
+              options={failureItem.options}
+            />
+          ) : null}
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
               environmentId={props.environmentId}

@@ -72,6 +72,7 @@ import { useTextGenerationStatus } from "./TextGenerationWarnings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { TileLayoutsRow } from "./TileLayoutsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import { FeedNameRow } from "./FeedNameRow";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -1973,6 +1974,12 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <ProjectDefaultsSettings category="general" />
+
+      {!isProjectScope ? (
+        <SettingsSection id="feeds" title="Feeds">
+          <FeedNameRow />
+        </SettingsSection>
+      ) : null}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title="Snooze">

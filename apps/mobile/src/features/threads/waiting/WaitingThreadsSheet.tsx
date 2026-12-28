@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deadlineStore } from "@weave/client-runtime/clock";
+import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -8,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { subscribeAppActive } from "../../../lib/appState";
 import { useNowAfter } from "../../../lib/clock";
 import {
@@ -16,7 +18,9 @@ import {
   waitingThreadRowsAtom,
 } from "../../../state/waiting-scopes";
 import { nextSnoozeWakeAfter } from "../threadListV2";
-import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
+import type { ThreadAskTarget } from "../requestedThreadAsk";
+import { useDismissThenOpenThread, useOpenThreadAt } from "../useDismissThenOpenThread";
 import {
   flaggedPhrase,
   splitSnoozedWaitingRows,
@@ -29,7 +33,7 @@ import {
  * The waiting thread rows split by whether their thread is snoozed now. The clock moves only
  * when a listed snooze ends, so a woken thread returns on time without a ticking clock.
  */
-function useWaitingRowsBySnooze() {
+export function useWaitingRowsBySnooze() {
   const rows = useAtomValue(waitingThreadRowsAtom);
   const [latestMs, setLatestMs] = useState(() => Date.now());
   const wakeMs = nextSnoozeWakeAfter(rows, latestMs);
@@ -40,16 +44,28 @@ function useWaitingRowsBySnooze() {
   return splitSnoozedWaitingRows(rows, new Date(nowMs).toISOString());
 }
 
+type OpenWaitingThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
+
+/** A thread opens on the card in its chat it has stopped on, or else on its open questions. */
+const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undefined => {
+  if (attention.request !== null) return { kind: "request", returnTo: "screen" };
+  return attention.questions > 0 ? { kind: "questions", returnTo: "screen" } : undefined;
+};
+
 /**
- * The thread list's entry to what waits on the user in every thread, hidden while nothing does
- * and nothing is flagged. Snoozed threads and flags never count; while only they hold something,
- * the entry shows no number, and a quiet flag for flags. It opens a sheet listing those threads;
- * a row opens its thread.
+ * The thread list's entry to what waits on the user, hidden while nothing does and nothing is
+ * flagged. Snoozed threads and flags never count. It opens the page that lists the threads, a sheet
+ * beside an open chat, or the questions of the only waiting one.
  */
 export function WaitingEverywhereEntry() {
   const { awake, snoozed } = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const [open, setOpen] = useState(false);
+  const openThreadAt = useOpenThreadAt();
+  const navigation = useNavigation();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const only = awake.length === 1 && snoozed.length === 0 ? awake[0] : undefined;
+  const onlyAsk = only && !only.stopped ? waitingRowAsk(only) : undefined;
   const entry = waitingEverywhere({
     allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
     threads: awake.filter((row) => row.attention.total > 0).length,
@@ -63,8 +79,14 @@ export function WaitingEverywhereEntry() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Waiting on you: ${entry.label}`}
-          accessibilityHint="Lists every thread with something waiting on you"
-          onPress={() => setOpen(true)}
+          accessibilityHint={
+            onlyAsk ? "Opens the questions" : "Lists every thread with something waiting on you"
+          }
+          onPress={() => {
+            if (only && onlyAsk) openThreadAt(only.ref, onlyAsk);
+            else if (layout.usesSplitView) setOpen(true);
+            else navigation.navigate("WaitingThreads");
+          }}
           className="mx-4 mb-2 min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 active:bg-subtle"
         >
           <SymbolView
@@ -106,10 +128,8 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
   );
 }
 
-/** Every thread with something waiting on the user, the most recently changed first. */
-export function WaitingThreadsList(props: {
-  readonly onOpenThread: (thread: ScopedThreadRef) => void;
-}) {
+/** Every thread with something waiting on the user, the ones that have stopped first. */
+export function WaitingThreadsList(props: { readonly onOpenThread: OpenWaitingThread }) {
   const insets = useSafeAreaInsets();
   const { awake } = useWaitingRowsBySnooze();
   return (
@@ -139,13 +159,13 @@ export function WaitingThreadsList(props: {
  * shows while no row remains.
  */
 export function WaitingThreadRows(props: {
-  readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  readonly onOpenThread: OpenWaitingThread;
   readonly exclude?: ScopedThreadRef;
   readonly heading?: string;
 }) {
   const split = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
-  const machines = useAtomValue(waitingMachineLabelsAtom);
+  const labels = useAtomValue(waitingMachineLabelsAtom);
   const [showSnoozed, setShowSnoozed] = useState(false);
   const { exclude } = props;
   const kept = (all: ReadonlyArray<WaitingThreadRow>) =>
@@ -159,6 +179,9 @@ export function WaitingThreadRows(props: {
   const rows = kept(split.awake);
   const snoozed = kept(split.snoozed);
   if (props.heading !== undefined && rows.length === 0 && snoozed.length === 0) return null;
+  // A name every row shares tells none of them apart.
+  const machines =
+    new Set([...rows, ...snoozed].map((row) => row.ref.environmentId)).size > 1 ? labels : null;
   return (
     <View className="gap-1">
       {props.heading === undefined ? null : (
@@ -174,7 +197,7 @@ export function WaitingThreadRows(props: {
           key={row.key}
           row={row}
           machine={machines?.get(row.ref.environmentId) ?? null}
-          onPress={() => props.onOpenThread(row.ref)}
+          onPress={() => props.onOpenThread(row.ref, waitingRowAsk(row))}
         />
       ))}
       {showSnoozed && snoozed.length > 0 ? (
@@ -186,7 +209,7 @@ export function WaitingThreadRows(props: {
               row={row}
               machine={machines?.get(row.ref.environmentId) ?? null}
               snoozed
-              onPress={() => props.onOpenThread(row.ref)}
+              onPress={() => props.onOpenThread(row.ref, waitingRowAsk(row))}
             />
           ))}
         </>
@@ -208,27 +231,43 @@ export function WaitingThreadRows(props: {
 
 function WaitingThreadItem(props: {
   readonly row: WaitingThreadRow;
-  /** The thread's machine, named while more than one is enabled. */
+  /** The thread's machine, named while the list holds threads of more than one. */
   readonly machine: string | null;
   /** A snoozed thread's row, which reads quietly since it is not counted. */
   readonly snoozed?: boolean;
   readonly onPress: () => void;
 }) {
   const { row } = props;
-  const phrase = [
-    row.attention.total > 0 ? waitingAttentionPhrase(row.attention) : null,
-    row.flagged > 0 ? flaggedPhrase(row.flagged) : null,
+  const { ask, attention, flagged } = row;
+  const largeText = useLargeText();
+  const join = (parts: ReadonlyArray<string | null>, separator: string) =>
+    parts.filter((part) => part !== null).join(separator);
+  const flags = flagged > 0 ? flaggedPhrase(flagged) : null;
+  const phrase = join(
+    [attention.total > 0 ? waitingAttentionPhrase(attention) : null, flags],
+    ", ",
+  );
+  const detail = join(
+    ask === undefined
+      ? [phrase, props.machine]
+      : [ask.more > 0 ? `and ${ask.more} more` : null, flags, props.machine],
+    " · ",
+  );
+  const spoken = [
+    ask?.text ?? null,
+    attention.total > 0 ? `${attention.total} waiting on you: ${phrase}` : phrase,
   ]
     .filter((part) => part !== null)
-    .join(", ");
-  const detail = [props.machine, phrase].filter((part) => part !== null).join(" · ");
-  const spoken =
-    row.attention.total > 0 ? `${row.attention.total} waiting on you: ${phrase}` : phrase;
+    .join(". ");
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${spoken}`}
-      accessibilityHint="Opens the thread"
+      accessibilityHint={
+        waitingRowAsk(row)?.kind === "questions"
+          ? "Opens the thread's questions"
+          : "Opens the thread"
+      }
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
     >
@@ -248,10 +287,26 @@ function WaitingThreadItem(props: {
         </View>
       )}
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="font-sans text-sm text-foreground" numberOfLines={2}>
+        <Text
+          className="font-sans text-sm text-foreground"
+          numberOfLines={largeText ? undefined : 2}
+        >
           {row.title}
         </Text>
-        <Text className="font-sans text-xs text-foreground-muted">{detail}</Text>
+        {ask === undefined ? null : (
+          <Text
+            className={
+              row.stopped
+                ? "font-weave-medium text-sm text-warning-foreground"
+                : "font-sans text-sm text-foreground-secondary"
+            }
+          >
+            {ask.text}
+          </Text>
+        )}
+        {detail === "" ? null : (
+          <Text className="font-sans text-xs text-foreground-muted">{detail}</Text>
+        )}
       </View>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-foreground-muted" />
     </Pressable>

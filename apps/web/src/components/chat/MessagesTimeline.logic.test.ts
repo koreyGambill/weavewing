@@ -42,7 +42,9 @@ import {
   resolveTimelineMinimapTopPercent,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
+  timelineWaitingReferences,
 } from "./MessagesTimeline.logic";
+import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { workEntryIconPresentation } from "@weave/client-runtime/work-log/presentation";
 
 describe("resolveAssistantMessageCopyState", () => {
@@ -1867,6 +1869,21 @@ describe("deriveMessagesTimelineRows", () => {
     expect(foldRow?.expanded).toBe(false);
     expect(foldRow?.label).toBe("Worked for 22s");
 
+    // The run's own times win, so the label stays the same once another turn is the latest.
+    const ownTimes = { startedAt: "2026-01-01T00:00:02Z", completedAt: "2026-01-01T00:00:21Z" };
+    for (const latestRunId of ["turn-1", "turn-2"]) {
+      const timed = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: { runId: latestRunId as never, status: "completed", ...ownTimes },
+        runTimes: new Map([["turn-1" as never, ownTimes]]),
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(timed.find((row) => row.kind === "turn-fold")?.label).toBe("Worked for 19s");
+    }
+
     // The wait for an approval is not work, so the time is only called the total.
     const waited = timelineEntries.map((entry) =>
       entry.kind === "work"
@@ -2149,43 +2166,51 @@ describe("deriveMessagesTimelineRows", () => {
     ).toMatchObject({ label: "Worked for 3s" });
   });
 
-  it("uses latest-turn timings and the stopped label for an interrupted latest turn", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "work-entry-1",
-          kind: "work",
-          createdAt: "2026-01-01T00:00:05Z",
-          entry: {
-            id: "work-1",
+  it.each([
+    ["interrupted", "user", "You stopped after 47s"],
+    ["cancelled", "restart", "Cut off by a restart after 47s"],
+    ["interrupted", "other", "Stopped after 47s"],
+  ] as const)(
+    "times an %s latest turn as a whole and says that the %s ended it",
+    (status, cutShortBy, label) => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [
+          {
+            id: "work-entry-1",
+            kind: "work",
             createdAt: "2026-01-01T00:00:05Z",
-            runId: "turn-1" as never,
-            label: "Ran command",
-            tone: "tool" as const,
+            entry: {
+              id: "work-1",
+              createdAt: "2026-01-01T00:00:05Z",
+              runId: "turn-1" as never,
+              label: "Ran command",
+              tone: "tool" as const,
+            },
           },
+        ],
+        latestRun: {
+          runId: "turn-1" as never,
+          status,
+          cutShortBy,
+          startedAt: "2026-01-01T00:00:00Z",
+          completedAt: "2026-01-01T00:00:47Z",
         },
-      ],
-      latestRun: {
-        runId: "turn-1" as never,
-        status: "interrupted",
-        startedAt: "2026-01-01T00:00:00Z",
-        completedAt: "2026-01-01T00:00:47Z",
-      },
-      isWorking: false,
-      activeTurnStartedAt: null,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
 
-    expect(rows).toEqual([
-      expect.objectContaining({
-        kind: "turn-fold",
-        runId: "turn-1",
-        label: "You stopped after 47s",
-        expanded: false,
-      }),
-    ]);
-  });
+      expect(rows).toEqual([
+        expect.objectContaining({
+          kind: "turn-fold",
+          runId: "turn-1",
+          label,
+          expanded: false,
+        }),
+      ]);
+    },
+  );
 
   it.each(["steer", "promoted_queued_to_steer"] as const)(
     "keeps the duration header at the initiating prompt when %s arrives before output",
@@ -4493,6 +4518,35 @@ describe("streaming v2 row projection", () => {
     }
   });
 
+  it("keeps the built rows through a run update that finishes no turn, and times one that does", () => {
+    const { input, historyRunId, runId } = fixture("Partial");
+    const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 4, 0, 0, second));
+    const runs = (historyEnd: number | null) => [
+      {
+        id: historyRunId,
+        startedAt: at(0),
+        completedAt: historyEnd === null ? null : at(historyEnd),
+      },
+      { id: runId, startedAt: at(5), completedAt: null },
+    ];
+    const update = (
+      historyEnd: number | null,
+      previous?: ReturnType<typeof deriveMessagesTimelineRowsWithState>,
+    ) =>
+      deriveMessagesTimelineRowsWithState(
+        { ...input, runTimes: finishedRunTimes(runs(historyEnd)) },
+        previous,
+      );
+    const label = (rows: MessagesTimelineRow[]) =>
+      rows.find((row) => row.kind === "turn-fold")?.label;
+
+    const unfinished = update(null);
+    const finished = update(42, unfinished);
+    expect(label(finished.rows)).toBe("Worked for 42s");
+    expect(label(unfinished.rows)).not.toBe("Worked for 42s");
+    expect(update(42, finished).rows).toBe(finished.rows);
+  });
+
   it("marks a text part once the next text of its turn starts streaming", () => {
     const runId = RunId.make("live-run");
     const at = "2026-09-04T00:00:05.000Z";
@@ -6005,5 +6059,29 @@ describe("isTimelineMinimapTurnVisible", () => {
     expect(isTimelineMinimapTurnVisible(500, undefined, 200, 210)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, 500, 510)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, null, null)).toBe(false);
+  });
+});
+
+describe("timelineWaitingReferences", () => {
+  const message = (id: string, role: "user" | "assistant") =>
+    ({ kind: "message", id, message: { id, role, text: id } }) as unknown as MessagesTimelineRow;
+  const asked = message("asked", "user");
+
+  it("stays the same while only other rows change, as every row reads it", () => {
+    const before = timelineWaitingReferences([asked, message("answer", "assistant")], null);
+    const after = timelineWaitingReferences(
+      [asked, message("answer", "assistant"), message("more", "assistant")],
+      before,
+    );
+    expect(after).toBe(before);
+  });
+
+  it("takes in a new user message", () => {
+    const before = timelineWaitingReferences([asked], null);
+    const after = timelineWaitingReferences([asked, message("later", "user")], before);
+    expect([...after.value.messageOrder]).toEqual([
+      ["asked", 0],
+      ["later", 1],
+    ]);
   });
 });

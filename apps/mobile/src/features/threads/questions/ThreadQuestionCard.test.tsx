@@ -35,11 +35,18 @@ const harness = vi.hoisted(() => ({
   setText: vi.fn((_key: string, _text: string) => {}),
   update: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
   inComposer: new Map<string, "answer" | "discuss">(),
+  formField: { onFocus: vi.fn(), onBlur: vi.fn() },
+  dismissKeyboard: vi.fn(),
   addResponse: vi.fn((_ref: unknown, _question: ThreadQuestion) => true),
   removeResponse: vi.fn((_ref: unknown, _id: string) => {}),
 }));
 
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: harness.formField, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
+  Keyboard: { dismiss: harness.dismissKeyboard },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -57,10 +64,34 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../CustomSnoozeSheet", () => ({
+  CustomSnoozeSheet: (props: {
+    title: string;
+    confirmLabel: string;
+    dateOnly: boolean;
+    onSnooze: (at: string) => void;
+    onClose: () => void;
+  }) => (
+    <div role="dialog" aria-label={props.title} data-date-only={props.dateOnly}>
+      <button type="button" onClick={props.onClose}>
+        Cancel date
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          props.onSnooze("2099-06-12T09:45:00.000Z");
+          props.onClose();
+        }}
+      >
+        {props.confirmLabel}
+      </button>
+    </div>
+  ),
+}));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { accessibilityLabel: string }) => (
-    <textarea aria-label={props.accessibilityLabel} />
+  AppTextInput: (props: { accessibilityLabel: string; onFocus?: () => void }) => (
+    <textarea aria-label={props.accessibilityLabel} onFocus={props.onFocus} />
   ),
 }));
 vi.mock("../../../components/ui/Menu", () => ({
@@ -193,6 +224,8 @@ function setup(input: {
   harness.insert.mockClear();
   harness.setText.mockClear();
   harness.addResponse.mockClear();
+  harness.formField.onFocus.mockClear();
+  harness.dismissKeyboard.mockClear();
   harness.removeResponse.mockClear();
   harness.inComposer = new Map(input.inComposer === true ? [["Q1", "answer"]] : []);
 }
@@ -417,6 +450,7 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
     "For 1 hour",
     "For 4 hours",
     "Until tomorrow morning",
+    "Until this time…",
     "Dismiss",
     "Add to message",
   ]);
@@ -434,6 +468,20 @@ it("adds a note-only answer to a choice question as its answer and stays on the 
   expect(harness.addResponse).toHaveBeenCalledOnce();
   expect(harness.addResponse.mock.calls[0]?.[1]).toMatchObject({ id: "Q1", answer: noteOnly });
   expect(harness.insert).not.toHaveBeenCalled();
+});
+
+it("tells the chat when the note takes the keyboard, and closes the keyboard once added", async () => {
+  setup({ canAct: true, draftText: null, options: choices, answer: noteOnly });
+  await using card = await framed();
+  await act(async () =>
+    card.container
+      .querySelector("textarea")
+      ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+  );
+  expect(harness.formField.onFocus).toHaveBeenCalledOnce();
+  expect(harness.dismissKeyboard).not.toHaveBeenCalled();
+  await act(async () => card.button("Add to message")?.click());
+  expect(harness.dismissKeyboard).toHaveBeenCalledOnce();
 });
 
 it("turns Add to message into Cancel once added, which only takes the chip out", async () => {
@@ -492,6 +540,36 @@ it.each([
       input: { id: "Q1", state: "deferred", snooze: { wake: { until: "turns", turns: 5 } } },
     });
     expect(harness.removeResponse).toHaveBeenCalledTimes(input.unstaged);
+  },
+);
+
+it.each(["chat", "Questions sheet"] as const)(
+  "anchors the native picker to the question's full action row in the %s",
+  async (surface) => {
+    setup({ canAct: true, draftText: null });
+    harness.update.mockReset();
+    harness.update.mockResolvedValue(AsyncResult.success(undefined));
+    await using card = await (surface === "chat" ? renderCard() : framed());
+
+    const pick = card.button("Until this time…");
+    expect(pick).toBeDefined();
+    await act(() => pick?.click());
+    const picker = card.container.querySelector('[role="dialog"][aria-label="Snooze until"]');
+    expect(picker?.getAttribute("data-date-only")).toBe("true");
+    expect(picker?.parentElement?.contains(card.button("Dismiss") ?? null)).toBe(true);
+    await act(() => card.button("Cancel date")?.click());
+    expect(harness.update).not.toHaveBeenCalled();
+
+    await act(() => card.button("Until this time…")?.click());
+    await act(async () => card.button("Until this time")?.click());
+    expect(harness.update).toHaveBeenCalledTimes(1);
+    expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
+      input: {
+        id: "Q1",
+        state: "deferred",
+        snooze: { wake: { until: "time", at: "2099-06-12T09:45:00.000Z" } },
+      },
+    });
   },
 );
 
@@ -568,6 +646,7 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   expect(harness.addResponse).toHaveBeenCalledWith(
     threadRef,
     expect.objectContaining({ id: "Q3" }),
+    "Q1",
   );
 
   harness.workspace = {

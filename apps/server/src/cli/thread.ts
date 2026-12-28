@@ -15,6 +15,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { LOCAL_CLI_LABEL } from "@weave/shared/feedSender";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,6 +29,8 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
+import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
+import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
@@ -230,10 +233,14 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     }
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const agentThread = Option.filter(
+      Option.fromNullishOr((yield* HostProcess.Environment)[AGENT_THREAD_ENV]),
+      (threadId) => threadId.trim() !== "",
+    );
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
-        postingIdentity: "local-cli",
-        label: "weave thread cli",
+        postingIdentity: localCliIdentity(Option.getOrUndefined(agentThread)),
+        label: LOCAL_CLI_LABEL,
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",

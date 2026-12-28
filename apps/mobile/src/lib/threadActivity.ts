@@ -2,11 +2,18 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@weave/client-runtime/state/thread-requests";
+import type { ThreadRunSummary } from "@weave/client-runtime/state/models";
+import {
+  cutShortRunLabel,
+  type FinishedRunTimes,
+  sameFinishedRunTimes,
+} from "@weave/client-runtime/state/thread-execution";
 import { linkRequestTargetName } from "@weave/client-runtime/link-request";
 import {
   turnItemIsReactionOnlyAssistantMessage,
   turnItemIsWorkspacePreparation,
 } from "@weave/client-runtime/state/turn-item-presentation";
+import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import { formatSubagentDisplayTitle } from "@weave/client-runtime/state/subagent-display";
 import {
@@ -18,6 +25,7 @@ import {
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
+  notificationDetail,
 } from "@weave/client-runtime/work-log/item-detail";
 import {
   commandDisplayText,
@@ -273,6 +281,7 @@ interface ThreadFeedAnswerPassage {
 }
 
 type ThreadFeedEntryContent =
+  | (QuestionDismissal & { readonly type: "question-dismissed" })
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
       readonly type: "tracked-answer";
@@ -341,6 +350,7 @@ export interface ThreadFeedLatestRun {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly turnEnded?: boolean;
+  readonly cutShortBy?: ThreadRunSummary["cutShortBy"];
   readonly providerStartingLabel?: string;
 }
 
@@ -351,7 +361,19 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
-export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = false): string {
+/** A file path from the project folder on, so a one-line label does not cut off the file name. */
+function projectRelativePath(path: string, workspaceRoot: string | null | undefined): string {
+  const root = workspaceRoot?.replace(/[\\/]+$/u, "");
+  return root && path.startsWith(root) && /^[\\/]/u.test(path.slice(root.length))
+    ? path.slice(root.length + 1)
+    : path;
+}
+
+export function workEntryRowLabel(
+  entry: WorkLogPresentationEntry,
+  expanded = false,
+  workspaceRoot?: string | null,
+): string {
   if (entry.itemType === "fork") return entry.label;
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress" ? "Thinking" : "Thought";
@@ -374,11 +396,14 @@ export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = fa
   if (isToolRead) {
     const [firstPath] = entry.changedFiles ?? collectToolFilePaths(entry.toolData);
     if (firstPath) {
-      return formatReadToolLabel(firstPath, Math.max(0, (entry.changedFiles?.length ?? 1) - 1));
+      return formatReadToolLabel(
+        projectRelativePath(firstPath, workspaceRoot),
+        Math.max(0, (entry.changedFiles?.length ?? 1) - 1),
+      );
     }
     if (!expanded) return "Read file";
   }
-  const preview =
+  const text =
     entry.command ??
     (isToolRead || (!expanded && (action === "code-search" || action === "search"))
       ? null
@@ -388,6 +413,7 @@ export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = fa
         ? entry.changedFiles[0]!
         : `${entry.changedFiles[0]!} +${entry.changedFiles.length - 1} more`
       : null);
+  const preview = text && projectRelativePath(text, workspaceRoot);
   if (expanded) return preview?.trim() ? truncate(preview, WORK_LOG_LABEL_MAX_LENGTH) : entry.label;
   return preview ? compactWorkEntryText(preview) || entry.label : entry.label;
 }
@@ -647,6 +673,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "system":
         return "zap";
       case "thread_reply":
+      case "thread_replies":
         return "message";
       default:
         source satisfies never;
@@ -834,7 +861,7 @@ function itemPreview(item: OrchestrationV2TurnItem): string | null {
     case "dynamic_tool":
       return null;
     case "notification":
-      return item.detail ?? null;
+      return notificationDetail(item);
     case "proposed_plan":
       return item.markdown || null;
     case "todo_list":
@@ -956,7 +983,7 @@ function toFeedActivity(
       : readPaths
         ? readPaths.join("\n") || null
         : item.type === "notification"
-          ? item.detail?.trim() || null
+          ? notificationDetail(item)
           : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>
@@ -1138,6 +1165,25 @@ function unsettledRunId(latestRun: ThreadFeedLatestRun | null): RunId | null {
   return threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
 }
 
+/**
+ * Whether a message is held, waiting or being sent, which the feed leaves out until its turn
+ * starts, so an empty feed is not an empty chat.
+ */
+export function threadHasUnfinishedRun(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status">> | undefined,
+): boolean {
+  return (
+    runs?.some(
+      ({ status }) =>
+        status === "queued" ||
+        status === "preparing" ||
+        status === "starting" ||
+        status === "running" ||
+        status === "waiting",
+    ) ?? false
+  );
+}
+
 export function threadFeedRunIsUnsettled(
   run: ThreadFeedLatestRun | null,
 ): run is ThreadFeedLatestRun {
@@ -1195,8 +1241,8 @@ export function failedFeedRunIds(
 }
 
 /**
- * The feed entry a jump to `targetId` lands on: the message with that id, or the sent message
- * whose tool call has it, since a flag or a Mark names a sent message by its call. A sent message
+ * The feed entry a jump to `targetId` lands on: the message with that id, or the row whose tool
+ * call or plan has it, since a flag, a Mark or a search names those by their item. A sent message
  * never folds, so a loaded one is always shown.
  */
 export function jumpTargetEntryId(
@@ -1206,7 +1252,9 @@ export function jumpTargetEntryId(
   const target = feed.find(
     (entry) =>
       (entry.type === "message" && entry.id === targetId) ||
-      (entry.type === "sent-message" && entry.itemId === targetId),
+      (entry.type === "sent-message" && entry.itemId === targetId) ||
+      (entry.type === "activity-group" &&
+        entry.activities.some(({ projectedItem }) => projectedItem.item.id === targetId)),
   );
   return target?.id ?? null;
 }
@@ -1379,6 +1427,7 @@ function deriveThreadFeedRunFolds(
   runlessWorkActive: boolean,
   feedFailedRunIds: ReadonlySet<RunId>,
   trailingAssistantIds: ReadonlySet<string>,
+  runTimes: FinishedRunTimes | undefined,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
   const retainedAnswerIds = finalAnswerIds(feed);
@@ -1519,9 +1568,10 @@ function deriveThreadFeedRunFolds(
     const latestRunMatches = latestRun?.runId === runId;
     const lastEntryEnd =
       lastEntry.type === "message" ? lastEntry.message.updatedAt : lastEntry.createdAt;
+    const times = latestRunMatches ? latestRun : runTimes?.get(runId);
     const elapsedMs =
-      latestRunMatches && latestRun.startedAt && latestRun.completedAt
-        ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
+      times?.startedAt && times.completedAt
+        ? computeElapsedMs(times.startedAt, times.completedAt)
         : computeElapsedMs(
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(
@@ -1530,17 +1580,13 @@ function deriveThreadFeedRunFolds(
             ) ?? lastEntryEnd,
           );
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs);
-    const interrupted =
-      latestRunMatches && (latestRun.status === "interrupted" || latestRun.status === "cancelled");
-    const label = interrupted
-      ? duration
-        ? `You stopped after ${duration}`
-        : "You stopped this response"
-      : duration
+    const label =
+      cutShortRunLabel(latestRunMatches ? latestRun : null, elapsedMs) ??
+      (duration
         ? group.entries.some(feedEntryWaitsForUser)
           ? `Worked, ${duration} in total`
           : `Worked for ${duration}`
-        : "Worked";
+        : "Worked");
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
@@ -1670,6 +1716,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.startedAt === right.startedAt &&
       left.completedAt === right.completedAt &&
       left.turnEnded === right.turnEnded &&
+      left.cutShortBy === right.cutShortBy &&
       left.providerStartingLabel === right.providerStartingLabel)
   );
 }
@@ -1706,6 +1753,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.trackedAnswers !== display.trackedAnswers ||
+    !sameFinishedRunTimes(previous.display.runTimes, display.runTimes) ||
     previous.display.inlineAnswerPassages !== display.inlineAnswerPassages ||
     !setsEqual(
       previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,
@@ -1860,6 +1908,8 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: string | null;
   readonly questionCardIds?: ReadonlySet<string>;
+  /** A run missing here is timed by its messages. */
+  readonly runTimes?: FinishedRunTimes;
   readonly inlineAnswerPassages?: boolean;
   readonly trackedAnswers?: {
     readonly threadId: ThreadId;
@@ -2102,6 +2152,7 @@ export function deriveThreadFeedPresentation(
           start,
           display.questionCardIds ?? NO_QUESTION_CARD_IDS,
         ),
+        display.runTimes,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
@@ -2774,6 +2825,11 @@ export function buildThreadFeed(
   const attemptByRootNodeId = new Map(
     (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
+  // An earlier page brings items without their nodes; a run's only attempt is still theirs.
+  const onlyAttemptByRunId = new Map<RunId, OrchestrationV2RunAttempt | null>();
+  for (const attempt of options?.attempts ?? []) {
+    onlyAttemptByRunId.set(attempt.runId, onlyAttemptByRunId.has(attempt.runId) ? null : attempt);
+  }
   const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
@@ -2784,7 +2840,7 @@ export function buildThreadFeed(
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
       const node = nodeById.get(nodeId);
-      if (node === undefined) return null;
+      if (node === undefined) return onlyAttemptByRunId.get(item.runId)?.id ?? null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
       nodeId = node.parentNodeId;

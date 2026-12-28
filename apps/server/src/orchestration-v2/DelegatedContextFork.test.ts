@@ -23,6 +23,7 @@ import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { StartedOutside } from "./StartedOutside.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -277,6 +278,31 @@ it.effect(
         inherited.flatMap((item) => (item.type === "user_message" ? [item.text] : [])),
         ["existing plan"],
       );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a helper that starts from the conversation of outside work is marked as outside too",
+  () =>
+    Effect.gen(function* () {
+      const leadId = ThreadId.make("local-lead");
+      const outsideId = ThreadId.make("outside-scout");
+      const localId = ThreadId.make("local-scout");
+      yield* createThread(leadId);
+      yield* createThread(outsideId).pipe(Effect.provideService(StartedOutside, true));
+      yield* createThread(localId);
+      yield* startTurn(leadId, "lead");
+      const helperFrom = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const runId = RunId.make(`${threadId}-run-1`);
+        yield* writeFinishedRun(threadId, runId, 1);
+        const child = yield* delegate(leadId, `continue ${threadId}`, {
+          contextSource: { threadId, point: { type: "run", runId } },
+        });
+        return child.thread.startedOutside;
+      });
+      assert.isTrue(yield* helperFrom(outsideId));
+      assert.isUndefined(yield* helperFrom(localId));
+      assert.isUndefined((yield* delegate(leadId, "start fresh")).thread.startedOutside);
     }).pipe(Effect.provide(layer)),
 );
 

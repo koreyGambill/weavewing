@@ -1284,6 +1284,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           native.type === "approval"
             ? {
                 ...base,
+                // The call's own id, as on its item, so clients can tell which call it held back.
+                nativeItemRef: nativeRef((turn && native.value.itemId) || nativeId),
                 type: "approval_request",
                 requestId,
                 requestKind: kind === "user_input" ? "command" : kind,

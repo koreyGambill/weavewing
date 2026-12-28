@@ -109,6 +109,7 @@ vi.mock("../../../lib/appState", () => ({
     };
   },
 }));
+vi.mock("../../../state/threads", () => ({ environmentThreadDetails: {} }));
 vi.mock("../useOpenLinkedThread", () => ({ useOpenLinkedThread: () => harness.openThread }));
 
 import { ThreadLineageSheet } from "./ThreadLineageSheet";

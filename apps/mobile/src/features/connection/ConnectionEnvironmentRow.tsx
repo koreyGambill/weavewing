@@ -30,6 +30,7 @@ import { retryAttemptLabel } from "./connectionTone";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
+import { DeleteSavedDataButton } from "./DeleteSavedDataButton";
 import { environmentStatusText } from "./environmentStatusText";
 import { usePairAgain } from "./usePairAgain";
 
@@ -59,7 +60,6 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const pairAgain = usePairAgain(props.environment.environmentId);
   const accent = useEnvironmentAccent(props.environment.environmentId);
-  const [label, setLabel] = useState(props.environment.environmentLabel);
   const [url, setUrl] = useState(props.environment.displayUrl);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
@@ -67,6 +67,10 @@ export function ConnectionEnvironmentRow(props: {
   const unsupported = props.environment.connectionState === "unsupported";
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
+  );
+  // The user edits the name itself, without what the lists add to tell equal names apart.
+  const [label, setLabel] = useState(
+    presentation?.entry.target.label ?? props.environment.environmentLabel,
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
@@ -208,8 +212,14 @@ export function ConnectionEnvironmentRow(props: {
       </View>
 
       {needsPairing ? (
-        <View className="px-4 pb-3.5">
+        <View className="flex-row flex-wrap gap-2 px-4 pb-3.5">
           <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
+          {props.environment.connectionState === "access-removed" ? (
+            <DeleteSavedDataButton
+              environmentId={props.environment.environmentId}
+              label={props.environment.environmentLabel}
+            />
+          ) : null}
         </View>
       ) : null}
 

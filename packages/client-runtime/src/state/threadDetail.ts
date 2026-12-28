@@ -110,7 +110,8 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
-        queued.message === right.queuedRuns[index]!.message,
+        queued.messages.length === right.queuedRuns[index]!.messages.length &&
+        queued.messages.every((message, at) => message === right.queuedRuns[index]!.messages[at]),
     )
   );
 }

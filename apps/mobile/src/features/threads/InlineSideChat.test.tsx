@@ -97,6 +97,7 @@ const harness = vi.hoisted(() => ({
   respondToApproval: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
   respondToUserInput: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
   dismissUserInput: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  formField: { onFocus: vi.fn(), onBlur: vi.fn() },
   loadEarlierHistory: vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
 }));
 
@@ -104,7 +105,11 @@ vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
   return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
 });
+vi.mock("./chatFormField", () => ({
+  useChatFormField: () => ({ field: harness.formField, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: ({ children, className }: Children) => <div className={className}>{children}</div>,
   Pressable: (props: {
     children?: ReactNode;
@@ -153,12 +158,14 @@ vi.mock("../../components/ui/AppText", () => ({
     editable?: boolean;
     placeholder?: string;
     onChangeText: (value: string) => void;
+    onFocus?: () => void;
   }) => (
     <textarea
       aria-label={props.accessibilityLabel}
       placeholder={props.placeholder}
       readOnly={props.editable === false}
       value={props.value}
+      onFocus={props.onFocus}
       onChange={(event) => props.onChangeText(event.currentTarget.value)}
     />
   ),
@@ -686,6 +693,7 @@ function renderHarness(sideChats: ReadonlyArray<EnvironmentThreadShell>) {
 }
 
 beforeEach(() => {
+  harness.formField.onFocus.mockClear();
   harness.atomRegistry?.dispose();
   harness.atomRegistry = AtomRegistry.make();
   harness.atomVersion = 0;
@@ -824,7 +832,7 @@ describe("InlineSideChat", () => {
     using view = renderHarness([child]);
     await view.click(view.byAriaLabelIncludes("Toggle side chat Explain caching"));
     expect(view.text()).not.toContain("Couldn't load earlier messages.");
-    await view.click(view.byAriaLabel("Load earlier messages in Explain caching"));
+    await view.click(view.byAriaLabel("Load earlier in Explain caching"));
 
     expect(view.text()).toContain("Couldn't load earlier messages.");
     expect(view.byAriaLabel("Retry loading earlier messages in Explain caching")).not.toBeNull();
@@ -930,6 +938,15 @@ describe("InlineSideChat", () => {
         answers: { "q-1": "Mobile" },
       },
     });
+
+    // Both fields tell the chat when they take the keyboard, so the main message box makes way.
+    for (const label of ["Custom answer for Scope", "Reply in side chat Debug branch"])
+      await act(async () =>
+        view.container
+          .querySelector(`textarea[aria-label="${label}"]`)
+          ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+      );
+    expect(harness.formField.onFocus).toHaveBeenCalledTimes(2);
 
     // Toggle Get newest context and send inline reply.
     const refreshButton = view.byAriaLabel("Get newest context");
@@ -1200,6 +1217,7 @@ describe("InlineSideChat", () => {
           text: "Server queued refresh reply",
           attachments: [],
           messageId: MessageId.make("msg-srv-queued"),
+          messages: [],
           bringsBack: false,
           switchesProvider: false,
         },

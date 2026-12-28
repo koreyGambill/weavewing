@@ -73,6 +73,11 @@ is available. Weave checks Google's CLI release channel while provider update ch
 are enabled. Installing or reinstalling also checks that channel. Updates keep
 your profile and existing runtime available if the new release fails validation.
 
+If setup reports that the managed Antigravity executable is incomplete, retry
+installation in provider settings. Weave verifies a fresh download before
+replacing the executable and keeps your profile. Let any sessions using that
+release finish before retrying.
+
 Updating an older 1.4.5 installation migrates it to the native CLI. You may need to
 sign in again after migration. Threads already running finish with their original
 runtime; new sessions use the updated release. Custom binary paths keep using the

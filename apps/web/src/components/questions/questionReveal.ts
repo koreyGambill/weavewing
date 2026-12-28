@@ -1,3 +1,6 @@
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+
+import { bringChatForward } from "../../lib/sideChatPane";
 import { toastManager } from "../ui/toast";
 
 /**
@@ -30,6 +33,8 @@ export function requestQuestionReveal(
   notFound: () => void,
   search = true,
 ): "handled" | "pending" {
+  const threadRef = parseScopedThreadKey(threadKey);
+  if (threadRef) bringChatForward(threadRef);
   const current = listeners.get(threadKey);
   if (current === undefined || current.size === 0) {
     pending.set(threadKey, { target, notFound, search });
@@ -51,6 +56,14 @@ export function requestQuestionReveal(
   }
   if (!handled) reportOnce();
   return "handled";
+}
+
+/** Ends a request for `target` that no timeline has served, such as one whose chat cannot load. */
+export function endPendingQuestionReveal(threadKey: string, target: string) {
+  const request = pending.get(threadKey);
+  if (request?.target !== target) return;
+  pending.delete(threadKey);
+  request.notFound();
 }
 
 /** Serves a request left pending for `threadKey`; true once a listener handled it. */
@@ -98,7 +111,7 @@ export function revealQuestionInChat(
       toastManager.add({
         type: "info",
         title: `${questionId} is not in the loaded part of the chat`,
-        description: "Load earlier turns at the top of the chat, then try again.",
+        description: "Select Load earlier at the top of the chat, then try again.",
       }));
   if (requestQuestionReveal(threadKey, questionId, onNotFound, search) !== "pending") return;
   if (openQuestions !== undefined) {

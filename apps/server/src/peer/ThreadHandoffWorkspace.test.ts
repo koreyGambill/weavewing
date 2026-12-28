@@ -401,6 +401,7 @@ const layerThreads = (
       const sink = yield* EventSink.EventSinkV2;
       const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
         getTranscriptByteFloor: () => Effect.succeed(0),
+        getRunOutlines: (threadId) => projections.getRunOutlines(threadId).pipe(Effect.orDie),
         getThreadRecords: (threadId, fields, filter) =>
           projections.getThreadRecords(threadId, fields, filter).pipe(Effect.orDie),
         // The user message an agent records an answer from, which names a message only here.

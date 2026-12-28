@@ -4613,6 +4613,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           cachedInputTokens: 2,
           outputTokens: 5,
           reasoningTokens: 1,
+          longPrompts: {
+            thresholdTokens: 272_000,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens: 0,
+          },
         });
       }
       assert.isEmpty(assistantMessages(harness.events));
@@ -4719,6 +4726,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "reported-model-thread";
       const nativeTurnId = "reported-model-turn";
+      const usageBreakdown = {
+        totalTokens: 11,
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        outputTokens: 1,
+        reasoningOutputTokens: 0,
+      };
       const transcript = makeCodexReplayTranscript({
         scenario: "codex-reported-model",
         entries: [
@@ -4734,6 +4748,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 fromModel: "gpt-6-astra",
                 toModel: "gpt-5.6-sol",
                 reason: "highRiskCyberActivity",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "usage",
+            frame: {
+              method: "thread/tokenUsage/updated",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                tokenUsage: {
+                  total: usageBreakdown,
+                  last: usageBreakdown,
+                  modelContextWindow: 200_000,
+                },
               },
             },
           },
@@ -4769,6 +4799,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (completed?.type !== "provider_turn.updated") return;
       assert.deepEqual(completed.providerTurn.turnTokenUsage?.models, ["gpt-5.6-sol"]);
       assert.equal(completed.providerTurn.model, "gpt-5.6-sol");
+      // Its running reports name it too, for a turn that a restart cuts off.
+      const running = harness.events.find(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
+      );
+      assert.equal(
+        running?.type === "provider_turn.updated" ? running.providerTurn.model : undefined,
+        "gpt-5.6-sol",
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -5041,6 +5080,29 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* harness.until(() => requests().length === count);
           const request = requests()[count - 1]!;
           assert.equal(request.kind, kind);
+          const item = harness.events
+            .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
+            .findLast(
+              (entry) => entry.type === "approval_request" && entry.requestId === request.id,
+            );
+          // Weavewing answers every later request of this kind, so the card must not promise less.
+          const grant =
+            item?.type === "approval_request"
+              ? item.options?.find((option) => option.decision === "acceptForSession")
+              : undefined;
+          assert.equal(
+            grant?.allows,
+            kind === "command"
+              ? "Allows every command and network request Codex asks about in this thread."
+              : "Allows every file change Codex asks about in this thread.",
+          );
+          // Codex got acceptForSession too, and Weavewing cannot take that back.
+          assert.include(
+            grant?.lasts,
+            kind === "command"
+              ? "Codex may still repeat exactly the same command or network request without asking."
+              : "Codex may still change the same files again without asking.",
+          );
           yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
         });
 
@@ -6426,7 +6488,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.lengthOf(
         harness.events.filter(
           (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.promptAcknowledged === true,
         ),
         outcome === "start-fails" ? 1 : 1 + retries,
       );

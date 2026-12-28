@@ -313,6 +313,8 @@ function workEntryFallbackIconPresentation(
         return { iconName: "eye", label: "Monitor" };
       case "thread_reply":
         return { iconName: "message-circle", label: "Thread reply" };
+      case "thread_replies":
+        return { iconName: "message-circle", label: "Thread replies" };
       case "background_task":
         return { iconName: "zap", label: "Background task" };
       case "system":
@@ -828,6 +830,88 @@ function summaryActionPriority(action: ToolGroupAction | WeaveMcpToolSummaryActi
   }
 }
 
+type HeldBack = "declined" | "cancelled" | "waiting";
+
+function nativeCallKey(item: OrchestrationV2TurnItem | undefined): string | null {
+  // A server's own prompt belongs to no call, and Codex gives all of one server's the same id.
+  if (item?.type === "approval_request" && item.requestKind === "mcp-elicitation") return null;
+  const ref = item?.nativeItemRef;
+  return ref?.nativeId ? `${ref.driver}:${ref.nativeId}` : null;
+}
+
+/** What an approval kept from running, or null once it was given. */
+function approvalHeldBack(
+  item: Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+): HeldBack | null {
+  if (item.declinedByUser === true) return "declined";
+  if (item.status === "completed") return null;
+  return isOrchestrationV2WorkActive(item.status) ? "waiting" : "cancelled";
+}
+
+/**
+ * Splits off the calls that never ran because their approval was refused, ended or still waits.
+ * Providers report such a call as failed, cancelled or running. An approval is not a call of its
+ * own, so it only counts where its call is missing.
+ */
+function splitHeldBackCalls(entries: ReadonlyArray<WorkLogPresentationEntry>) {
+  const approvals = new Map<string, HeldBack | null>();
+  const calls = new Set<string>();
+  for (const { structuredPayload: item } of entries) {
+    const key = nativeCallKey(item);
+    if (key === null) continue;
+    if (item?.type === "approval_request") {
+      const earlier = approvals.get(key);
+      const why = approvalHeldBack(item);
+      // One call can ask more than once. It cannot run while one waits or once one is refused.
+      if (
+        why === "waiting" ||
+        (earlier !== "waiting" && (why === "declined" || earlier !== "declined"))
+      )
+        approvals.set(key, why);
+    } else calls.add(key);
+  }
+  const ran: WorkLogPresentationEntry[] = [];
+  const heldBack: Array<{ readonly why: HeldBack; readonly what: string }> = [];
+  for (const entry of entries) {
+    const item = entry.structuredPayload;
+    const key = nativeCallKey(item);
+    if (item?.type === "approval_request") {
+      if (key !== null && calls.has(key)) continue;
+      if (key !== null) calls.add(key);
+      const why = key === null ? approvalHeldBack(item) : (approvals.get(key) ?? null);
+      if (why === null) ran.push(entry);
+      else heldBack.push({ why, what: item.requestKind === "command" ? "command" : "request" });
+      continue;
+    }
+    const why =
+      entry.toolLifecycleStatus === "declined"
+        ? "declined"
+        : key === null
+          ? null
+          : (approvals.get(key) ?? null);
+    if (why === null) ran.push(entry);
+    else {
+      const action = toolGroupAction(entry);
+      const what = action === "command" ? "command" : action === "edit" ? "file change" : "request";
+      heldBack.push({ why, what });
+    }
+  }
+  return { ran, heldBack };
+}
+
+function heldBackLabels(heldBack: ReturnType<typeof splitHeldBackCalls>["heldBack"]): string[] {
+  const counts = new Map<string, { why: HeldBack; what: string; count: number }>();
+  for (const { why, what } of heldBack) {
+    const key = `${why}:${what}`;
+    counts.set(key, { why, what, count: (counts.get(key)?.count ?? 0) + 1 });
+  }
+  return [...counts.values()].map(({ why, what, count }) => {
+    const calls = `${count} ${what}${count === 1 ? "" : "s"}`;
+    if (why === "waiting") return `${calls} ${count === 1 ? "waits" : "wait"} for your approval`;
+    return `${why === "declined" ? "Declined" : "Cancelled"} ${calls}`;
+  });
+}
+
 export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEntry>): {
   summary: string;
   hasFailure: boolean;
@@ -839,7 +923,8 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
       hasFailure: false,
     };
   }
-  entries = toolEntries;
+  const { ran, heldBack } = splitHeldBackCalls(toolEntries);
+  entries = ran;
   const groups = new Map<
     ToolGroupAction | WeaveMcpToolSummaryAction,
     {
@@ -907,6 +992,7 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
   if (remainingCount > 0) {
     labels.push(`Performed ${remainingCount} other ${remainingCount === 1 ? "action" : "actions"}`);
   }
+  labels.push(...heldBackLabels(heldBack));
   const sentenceLabels = labels.map((label, index) =>
     index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
   );

@@ -216,8 +216,11 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const focus = (name: string, restore = true, selector?: string, reveal?: "center") => {
     if (name === "document" && selector) {
-      const target = doc.querySelector<HTMLElement>(selector);
-      if (!target || !isWorkspaceElementVisible(target)) return false;
+      // The same file can also be open in a hidden tab.
+      const target = Array.from(doc.querySelectorAll<HTMLElement>(selector)).find(
+        isWorkspaceElementVisible,
+      );
+      if (!target) return false;
       if (reveal) revealInScrollers(target, reveal);
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
@@ -311,7 +314,24 @@ export function createWorkspaceFocusController(doc: Document) {
             element instanceof HTMLElement &&
             element.matches("[data-tile-content], [data-tile-group]"),
         );
+    // A menu sits outside the panel that opened it, so what holds the keyboard is its button's.
+    let origin: Element = lost;
+    for (let menu = lost.closest('[role="menu"]'); menu !== null;) {
+      const opener = doc.getElementById(menu.getAttribute("aria-labelledby") ?? "");
+      if (opener === null) break;
+      origin = opener;
+      menu = opener.closest('[role="menu"]');
+    }
+    const sideArea = origin.closest<HTMLElement>("[data-side-area]");
+    // Read now, because what holds it may be gone by the next frame.
+    const holders: HTMLElement[] = [];
+    for (let at = origin.parentElement; sideArea?.contains(at); at = at!.parentElement)
+      if (at!.matches("[tabindex]")) holders.push(at!);
     const label = lost.getAttribute("aria-label");
+    const lostContent = path.find(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement && element.matches("[data-tile-content]"),
+    );
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -321,8 +341,12 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const usable = (element: HTMLElement) =>
         isWorkspaceElementVisible(element) && !element.matches(":disabled");
-      // A tile's area chooser sits in its group, beside the content that replaces it.
-      const group = tile?.dataset.tileGroup;
+      // A tile's area chooser sits in its group, beside the content that replaces it. A tab that
+      // opens over another, such as a diff over its chat, takes the focus the covered one had.
+      const group =
+        lostContent && !isWorkspaceElementVisible(lostContent)
+          ? lostContent.dataset.tileHoverId
+          : tile?.dataset.tileGroup;
       const visibleTile =
         group === undefined
           ? tile && isWorkspaceElementVisible(tile)
@@ -334,8 +358,9 @@ export function createWorkspaceFocusController(doc: Document) {
               ),
             ).find(isWorkspaceElementVisible);
       // A group's tab bar controls remount outside its content.
+      const panel = sideArea && isWorkspaceElementVisible(sideArea) ? sideArea : undefined;
       const remounted = Array.from(
-        (group === undefined ? (visibleTile ?? doc) : doc).querySelectorAll<HTMLElement>(
+        (panel ?? (group === undefined ? (visibleTile ?? doc) : doc)).querySelectorAll<HTMLElement>(
           FOCUSABLE_SELECTOR,
         ),
       ).find(
@@ -345,7 +370,11 @@ export function createWorkspaceFocusController(doc: Document) {
             (label && element.getAttribute("aria-label") === label)) &&
           usable(element),
       );
+      // The side panel is no area of the page. When a control goes, such as Snooze with its card,
+      // the keyboard stays with what held it there and never moves to the message box.
+      const holder = panel && holders.find(usable);
       if (remounted) remounted.focus({ preventScroll: true });
+      else if (holder) holder.focus({ preventScroll: true });
       else if (visibleTile) {
         // A chat tile's own controls sit outside its areas, so its composer comes first.
         // An inline side chat's composer precedes the tile's own, which is last.

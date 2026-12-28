@@ -265,6 +265,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
           canUpdate: false,
         },
       ]}
+      offline={[]}
       onClose={() => {}}
       onLegacy={() => {}}
     />,
@@ -302,6 +303,7 @@ it("keeps the read-only timeline visible without write controls or a read dispat
       root.render(
         <FeedSheet
           environments={[{ ...environment, channels: channelList, canManage }]}
+          offline={[]}
           onClose={() => {}}
           onLegacy={() => {}}
         />,
@@ -356,6 +358,7 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
             canUpdate: false,
           },
         ]}
+        offline={[]}
         onClose={() => {}}
         onLegacy={() => {}}
       />,
@@ -721,6 +724,25 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   registry.dispose();
 });
 
+it("names an unreachable computer instead of asking to connect one", () => {
+  const html = renderToStaticMarkup(
+    <FeedSheet
+      environments={[]}
+      offline={[
+        {
+          environmentId: EnvironmentId.make("acme"),
+          label: "acme",
+          lastKnown: { urgent: 1, important: 0, unread: 0, legacyUnread: 0 },
+        },
+      ]}
+      onClose={() => {}}
+      onLegacy={() => {}}
+    />,
+  );
+  expect(html).toContain("1 urgent alert was waiting when the connection was lost.");
+  expect(html).not.toContain("Connect to an environment");
+});
+
 it("shows unread alerts from legacy connections beside the Feed channels", () => {
   const environmentId = EnvironmentId.make("legacy-environment");
   const html = renderToStaticMarkup(
@@ -737,6 +759,7 @@ it("shows unread alerts from legacy connections beside the Feed channels", () =>
           canUpdate: false,
         },
       ]}
+      offline={[]}
       onClose={() => {}}
       onLegacy={() => {}}
     />,
@@ -788,6 +811,57 @@ it("names the post and the channel in their delete confirmations", async () => {
     ["Delete post?", "“Post **title**” will be deleted permanently."],
     ["Delete channel?", "“Channel <b>name</b>” and its posts will be deleted permanently."],
   ]);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("says why messages wait, lets the thread go on and opens the one without a folder", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const onThread = vi.fn();
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (shown: Channel, canManage: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            channel={shown}
+            environmentId={environmentId}
+            canManage={canManage}
+            onThread={onThread}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const press = (label: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent === label)
+        ?.click(),
+    );
+  const waiting = { ...channel, listenerPausedAfter: 10, listenerWithoutFolder: "front-desk" };
+  await render(waiting, true);
+  expect(container.textContent).toContain("paused after 10 messages without you.");
+  expect(container.textContent).not.toContain("desktop app");
+  expect(container.textContent).toContain("because its folder could not be set up.");
+  await press("Let it go on");
+  expect(updateFeed).toHaveBeenCalledWith(environmentId, {
+    type: "channel.resume-listener",
+    channelId: channel.id,
+  });
+  await press("Open thread");
+  expect(onThread).toHaveBeenCalledWith({
+    environmentId,
+    threadId: ThreadId.make("front-desk"),
+  });
+  await render(waiting, false);
+  expect(container.textContent).toContain("You can let it go on in the desktop app.");
+  expect(container.textContent).not.toContain("Let it go on");
+  expect(container.textContent).toContain("Open thread");
+  await render(channel, true);
+  expect(container.textContent).not.toContain("paused after");
+  expect(container.textContent).not.toContain("Messages wait.");
   await act(async () => root.unmount());
   registry.dispose();
 });

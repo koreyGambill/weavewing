@@ -13,12 +13,14 @@ import {
   threadGoals,
   type ThreadGoalsView,
 } from "@weave/client-runtime/goals";
+import { arcStop } from "@weave/client-runtime/thread-activity";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { environmentsAtom } from "../../state/environments";
-import { groupProjectionsAtom } from "../../state/groups";
+import { groupProjectionsAtom, knownGroupsAtom } from "../../state/groups";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
+import { arcView } from "./arcView.logic";
 import { GoalStatusBadge } from "./GoalRows";
-import { InitiativeBrowser } from "./InitiativeBrowser";
+import { InitiativeBrowser, useInitiativeBrowserView } from "./InitiativeBrowser";
 import { initiativeKey, initiativeSections } from "./initiativeBrowser.logic";
 import { openInitiative } from "./openInitiative";
 import { useGoalRequestScope, useGroupProjection } from "./state";
@@ -93,16 +95,6 @@ export function ThreadGoalsArea({
         : undefined,
     ),
   );
-  const leadIds = new Set(goals.kind === "lead" ? goals.initiatives.map(({ id }) => id) : []);
-  const own = sections.filter(
-    (section) => section.environmentId === environmentId && leadIds.has(section.initiative.id),
-  );
-  const openRows = own.filter(({ closed }) => !closed).flatMap(({ rows }) => rows);
-  const counts = goalStripCounts(openRows);
-  const onYou = goalsAsksLabel(
-    goalsAsks(openRows, { threads, live: scope.live }),
-    counts.incomplete,
-  );
   const focusedGoal = goals.kind === "lead" ? goals.focusedGoal : undefined;
   const focused = goals.kind === "lead" && goals.goals.find((goal) => goal.id === focusedGoal);
   const current =
@@ -112,6 +104,29 @@ export function ThreadGoalsArea({
   const currentKey = current ? initiativeKey(environmentId, current) : undefined;
   const orderedSections = sections.toSorted(
     (a, b) => Number(b.key === currentKey) - Number(a.key === currentKey),
+  );
+  const known = useAtomValue(knownGroupsAtom);
+  const view = useInitiativeBrowserView(orderedSections, (section) =>
+    arcView(section, threads, scope, known),
+  );
+  const leadIds = new Set(goals.kind === "lead" ? goals.initiatives.map(({ id }) => id) : []);
+  const own = sections.filter(
+    (section) => section.environmentId === environmentId && leadIds.has(section.initiative.id),
+  );
+  const openRows = own.filter(({ closed }) => !closed).flatMap(({ rows }) => rows);
+  const counts = goalStripCounts(openRows);
+  // An arc's own row says it was stopped, so the heading says it only for one without a row.
+  const [stop] =
+    goals.kind === "lead"
+      ? goals.initiatives.flatMap((arc) =>
+          view.listed(initiativeKey(environmentId, arc))
+            ? []
+            : (arcStop(goals.projection, environmentId, arc, threads, scope.live) ?? []),
+        )
+      : [];
+  const onYou = goalsAsksLabel(
+    goalsAsks(openRows, { threads, live: scope.live }),
+    counts.incomplete,
   );
   return (
     <ComposerLocalArea
@@ -133,6 +148,7 @@ export function ThreadGoalsArea({
                 {counts.working} {counts.working === 1 ? "thread" : "threads"} working
               </GoalStatusBadge>
             )}
+            {stop && <GoalStatusBadge status="paused">{stop.text}</GoalStatusBadge>}
             {counts.open > 0 && (
               <GoalStatusBadge status="open">
                 {counts.open} open {counts.open === 1 ? "goal" : "goals"}
@@ -165,6 +181,7 @@ export function ThreadGoalsArea({
         </p>
       )}
       <InitiativeBrowser
+        view={view}
         sections={orderedSections}
         threads={threads}
         scope={scope}

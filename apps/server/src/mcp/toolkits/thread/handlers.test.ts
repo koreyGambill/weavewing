@@ -1,6 +1,8 @@
+import { channelReportJson } from "./channelReportFrame.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  MessageId,
   EnvironmentId,
   OrchestratorMcpFailure,
   ProviderInstanceId,
@@ -397,6 +399,87 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         { kind: "user", id: "local-user" },
       );
     }
+    // An agent answers by an explicit call; only the thread a post reached says where it went.
+    const [chart] = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts;
+    const chartsId = chart!.channelId;
+    const answer = (args: Record<string, unknown>) =>
+      channelCall("weave_channel_answer", { channelId: chartsId, postId: 1, ...args });
+    const answeredPost = yield* answer({ body: "The chart covers one week." });
+    expect(answeredPost.isError).not.toBe(true);
+    const passedTo = "notify-target";
+    expect((yield* answer({ passedTo })).isError).toBe(true);
+    yield* notifications.markTaken(chartsId, [1], callerId);
+    expect((yield* answer({ passedTo })).isError).not.toBe(true);
+    const [passed] = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts;
+    expect(passed?.taken).toEqual({ threadId: callerId, passedTo });
+    expect(passed?.replies).toMatchObject([
+      { author: { kind: "agent", id: callerId }, body: "The chart covers one week." },
+    ]);
+    expect(JSON.stringify((yield* answer({})).content)).toContain("Pass body, passedTo or both.");
+    const fromElsewhere = { channelId: chartsId, postId: 1, body: "From elsewhere" };
+    for (const access of ["read-only", "full-access"] as const) {
+      const outside = yield* Effect.flip(
+        outsideCall(access, "weave_channel_answer", fromElsewhere),
+      );
+      expect(outside.message).toContain("not found");
+    }
+    const linked = yield* server
+      .callTool({ name: "weave_channel_answer", arguments: fromElsewhere })
+      .pipe(
+        Effect.provideService(
+          Invocation.McpInvocationContext,
+          scope(true, ThreadId.make("linked-work")),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(JSON.stringify(linked.content)).toContain("answer in this environment's feeds");
+    expect((yield* notifications.pageChannelByName("charts", { postId: 1 })).posts).toEqual([
+      passed,
+    ]);
+
+    // Where a message came from is kept, whatever name its sender goes by.
+    const sql = yield* SqlClient.SqlClient;
+    const postAs = (title: string, caller: Partial<Invocation.McpInvocationScope>) =>
+      server
+        .callTool({ name: "weave_channel_post", arguments: { name: "origins", title } })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, { ...scope(false), ...caller }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const signIn = { sessionId: "s", label: "weave thread cli", access: "full-access" as const };
+    yield* postAs("Outside sign-in", { client: signIn });
+    yield* postAs("OAuth sign-in", { client: { ...signIn, postingIdentity: "oauth:local-cli" } });
+    yield* postAs("This machine's command line", {
+      client: { ...signIn, postingIdentity: "local-cli" },
+    });
+    yield* postAs("Thread here", scope(true));
+    yield* postAs("Linked machine's thread", scope(true, ThreadId.make("linked-full")));
+    expect(
+      yield* sql`SELECT title, json_extract(source_json, '$.origin') AS origin
+        FROM notifications WHERE channel_id = (SELECT id FROM channels WHERE slug = 'origins')
+        ORDER BY channel_sequence`,
+    ).toEqual([
+      { title: "Outside sign-in", origin: "outside" },
+      { title: "OAuth sign-in", origin: "outside" },
+      { title: "This machine's command line", origin: "here" },
+      {
+        title: "Thread here",
+        origin: JSON.stringify({ runtimeMode: "full-access", interactionMode: "default" }),
+      },
+      { title: "Linked machine's thread", origin: "outside" },
+    ]);
+    const origins = Effect.gen(function* () {
+      const read = yield* channelCall("weave_channel_read", { name: "origins" });
+      const page = JSON.parse(
+        channelReportJson((read.structuredContent as { reports: string }).reports)!,
+      ) as { posts: ReadonlyArray<{ title: string; origin?: string }> };
+      return page.posts.toReversed().map(({ origin }) => origin);
+    });
+    expect(yield* origins).toEqual(["outside", "outside", "here", "here", "outside"]);
+    // What was stored before origins were kept makes no claim about them.
+    yield* sql`UPDATE notifications SET source_json = json_remove(source_json, '$.origin')`;
+    expect(yield* origins).toEqual([undefined, undefined, undefined, undefined, undefined]);
+
     const answersIn = (result: { readonly structuredContent?: unknown }) => {
       const text = JSON.stringify(result.structuredContent);
       return ["a", "b", "c", "d", "e"].filter((letter) => text.includes(letter.repeat(4000)));
@@ -486,6 +569,21 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     // Another thread's wake is not a task to run: only its own thread can cancel it.
     const wakeRun = yield* channelCall("run_scheduled_task_now", { taskId: "wake:elsewhere" });
     expect(JSON.stringify(wakeRun.content)).toContain("cancel_wake");
+    // An alert says where it came from, as a post does; an older one makes no claim.
+    const fromLinked = ThreadId.make("linked-full");
+    yield* notify({ title: "Rotate the keys now", importance: "urgent" }, true, fromLinked);
+    const alertOrigin = notifications
+      .pageChannelByName("alerts", {})
+      .pipe(
+        Effect.map(
+          ({ posts }) => posts.find((post) => post.title === "Rotate the keys now")?.origin,
+        ),
+      );
+    expect(yield* alertOrigin).toBe("outside");
+    yield* sql`UPDATE notifications SET source_json = json_remove(source_json, '$.origin')
+      WHERE title = 'Rotate the keys now'`;
+    expect(yield* alertOrigin).toBeUndefined();
+    yield* sql`DELETE FROM notifications WHERE title = 'Rotate the keys now'`;
     const tooLong = yield* Effect.flip(notify({ title: "x".repeat(121), importance: "important" }));
     expect(tooLong.message).toContain("at most 120");
     const legacyItems = Option.getOrThrow(
@@ -498,8 +596,25 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         source: expect.objectContaining({ kind: "automation" }),
       }),
     );
-    // Four posts above reached Alerts: three from weave_notify and one outside client's alert.
-    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 4; index++)
+    yield* notifications.raise({
+      severity: "warning",
+      title: "Reminder: saved message",
+      source: {
+        kind: "bookmark",
+        bookmarkId: "saved",
+        messageId: MessageId.make("saved-message"),
+        excerpt: "Private start of the message",
+      },
+      threadId: null,
+      projectId: null,
+    });
+    const alerts = JSON.stringify(
+      (yield* channelCall("weave_channel_read", { name: "alerts" })).structuredContent,
+    );
+    expect(alerts).toContain("Reminder: saved message");
+    expect(alerts).not.toContain("Private start");
+    // Six posts above reached Alerts: four from weave_notify, one outside client's and a reminder.
+    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 6; index++)
       yield* notify({ title: `finding ${index}`, importance: "important" });
     expect(
       JSON.stringify((yield* notify({ title: "one too many", importance: "important" })).content),
@@ -512,6 +627,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provideMerge(layerNotifications),
         Layer.provide(
           Layer.mock(AutomationLimits.AutomationLimits)({
+            forThread: () => Effect.succeed(null),
             allowsNotify: (threadId) => Effect.succeed(threadId !== "notify-muted"),
             refuseScheduling: (threadId) =>
               threadId === "notify-muted"
@@ -538,7 +654,23 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(id === "missing" ? null : liveThreadShell(id)),
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === "missing"
+                  ? null
+                  : id === "linked-work" || id === "linked-full"
+                    ? {
+                        ...liveThreadShell(id),
+                        linkOrigin: {
+                          sessionId: "peer-session",
+                          label: "Laptop",
+                          access: id === "linked-work" ? "auto" : "full-access",
+                        },
+                      }
+                    : liveThreadShell(id),
+              ),
+            getProjectThreadRecords: ({ threadId }) =>
+              Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
           }),
         ),
         Layer.provideMerge(Sqlite.layerMemory),

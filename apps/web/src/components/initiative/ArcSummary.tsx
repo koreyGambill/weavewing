@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { goalAskDetail, GOAL_ASK_ACTION, type GoalAsk } from "@weave/client-runtime/goal-brief";
+import type { GoalAsk } from "@weave/client-runtime/goal-brief";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
@@ -15,9 +15,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { cn } from "../../lib/utils";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { GoalFlagList } from "../flags/GoalFlagList";
 import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
 import { RelativeTime } from "../RelativeTime";
@@ -41,9 +41,10 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { WorkStatusMark } from "../WorkStatusMark";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { latestArcChanges, type ArcChange } from "./arcChanges.logic";
-import { arcView } from "./arcView.logic";
+import { Clip } from "./ArcList";
+import { arcView, arcWaiting } from "./arcView.logic";
 import { confirmCloseArc } from "./closeArc";
 import {
   arcProgress,
@@ -52,7 +53,7 @@ import {
   relatedInitiatives,
   type InitiativeThreadRow,
 } from "./arcPage.logic";
-import { GoalAge, useOpenAsk } from "./GoalAnswers";
+import { AskButton, AskGlance, AskText, GoalAge } from "./GoalAnswers";
 import { ThreadLink } from "./GoalAssignments";
 import { GoalDecisionRecord } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
@@ -89,6 +90,7 @@ export function ArcSummary({
   const canEdit = useCanEditGoals(environmentId);
   const [adding, setAdding] = useState(false);
   const [moreOpen, setMoreOpen] = useState<string | null>(null);
+  const [pointed, setPointed] = useState(false);
   const canRead = useAtomValue(groupTimeline.permissionAtom(environmentId));
   const history = useEnvironmentQuery(
     canRead
@@ -132,9 +134,15 @@ export function ArcSummary({
     )
     .toSorted((a, b) => Date.parse(b.record.recordedAt) - Date.parse(a.record.recordedAt));
   const offline = section.activity === "Activity offline";
-  const { own, unsure, unloaded } = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
+  const view = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
+  const { stop, unsure, unloaded } = view;
   return (
-    <article aria-label={initiative.name} className="min-w-0 space-y-6">
+    <article
+      aria-label={initiative.name}
+      className="min-w-0 space-y-6"
+      onPointerEnter={() => setPointed(true)}
+      onPointerLeave={() => setPointed(false)}
+    >
       <header>
         <div className="flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1">
           <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-sidebar-arc-name">
@@ -156,6 +164,12 @@ export function ArcSummary({
             {working > 0 &&
               ` · ${working === 1 ? "1 thread working" : `${working} threads working`} now`}
           </p>
+          {stop && (
+            <p className="flex items-center gap-1.5 pt-1 text-sm text-muted-foreground">
+              <WorkStatusMark status="paused" decorative />
+              {stop.text} · <GoalAge at={stop.at} />
+            </p>
+          )}
           {offline ? (
             <p className="pt-1 text-sm text-muted-foreground">
               Some of its threads are on a computer that is offline, so what they do and ask now is
@@ -168,9 +182,11 @@ export function ArcSummary({
               </p>
             )
           )}
-          {own.map((ask) => (
-            <OwnAsk key={ask.id} ask={ask} />
-          ))}
+          <div className="hidden @min-[44rem]/arcs:block">
+            {view.own.map((ask) => (
+              <OwnAsk key={ask.id} ask={ask} />
+            ))}
+          </div>
         </div>
       </header>
       <InitiativeCloseBanner
@@ -178,6 +194,9 @@ export function ArcSummary({
         initiative={initiative}
         goals={goals.map(({ goal }) => goal)}
       />
+      <div className="space-y-4 empty:hidden @min-[44rem]/arcs:hidden">
+        <Waiting {...arcWaiting(view)} steady={pointed} onGoal={onGoal} />
+      </div>
       {canRead && (
         <LatestChanges
           history={history.data}
@@ -478,28 +497,133 @@ function Objective({
 
 /** A question about the arc as a whole, which no goal shows. */
 function OwnAsk({ ask }: { ask: GoalAsk }) {
-  const open = useOpenAsk();
-  const { workspace } = useThreadQuestionsWorkspace(ask.thread, true);
-  const { text, suggestion } = goalAskDetail(ask, workspace?.questions);
-  const action = GOAL_ASK_ACTION[ask.kind];
   return (
     <div className="flex items-start gap-3 pt-3 text-sm">
       <p className="min-w-0 flex-1 wrap-anywhere">
-        <span className="font-medium whitespace-pre-line">{text}</span>{" "}
-        <span className="text-muted-foreground">
-          {suggestion && `Suggested: ${suggestion} · `}
-          <GoalAge at={ask.at} />
-        </span>
+        <AskText ask={ask} amber={false} />
       </p>
-      <Button
-        size="xs"
-        variant="warning-outline"
-        aria-label={`${action}: ${text}`}
-        onClick={() => open(ask)}
-      >
-        {action}
-      </Button>
+      <AskButton ask={ask} />
     </div>
+  );
+}
+
+const WAITING_LIMIT = 3;
+
+/** While `steady`, rows that are gone keep their place and new ones join at the end. */
+function useSteadyRows<T extends { readonly id: string }>(items: readonly T[], steady: boolean) {
+  const [held, setHeld] = useState<readonly T[] | null>(null);
+  const now = new Map(items.map((item) => [item.id, item]));
+  const rows =
+    steady && held
+      ? [
+          ...held.map((item) => now.get(item.id) ?? item),
+          ...items.filter(({ id }) => !held.some((item) => item.id === id)),
+        ]
+      : items;
+  if (steady ? rows.length !== held?.length : held !== null) setHeld(steady ? rows : null);
+  return rows.map((item) => ({ item, gone: !now.has(item.id) }));
+}
+
+/** One kind of thing an arc waits on, under a heading that is there only while there is one. */
+function WaitingList<T extends { readonly id: string }>({
+  heading,
+  status,
+  items,
+  steady,
+  children,
+}: {
+  heading: string;
+  status: "needs you" | "blocked";
+  items: readonly T[];
+  steady: boolean;
+  children: (item: T) => ReactNode;
+}) {
+  const id = useId();
+  const [all, setAll] = useState(false);
+  const rows = useSteadyRows(items, steady);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby={id}>
+      <h3 id={id} className="pb-1 text-sm font-semibold">
+        {heading}
+      </h3>
+      <ul aria-labelledby={id}>
+        {(all ? rows : rows.slice(0, WAITING_LIMIT)).map(({ item, gone }) => (
+          <li
+            key={item.id}
+            inert={gone}
+            className={cn("flex items-start gap-2.5 py-1.5 text-sm", gone && "opacity-40")}
+          >
+            <span className="flex h-5 items-center">
+              <WorkStatusMark status={status} size="md" decorative />
+            </span>
+            {children(item)}
+          </li>
+        ))}
+      </ul>
+      {rows.length > WAITING_LIMIT && (
+        <Button size="xs" variant="ghost-muted" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** What the list of goals says at a glance, for where that list is not beside the arc. */
+function Waiting({
+  needsYou,
+  blocked,
+  steady,
+  onGoal,
+}: ReturnType<typeof arcWaiting> & { steady: boolean; onGoal: (goalId: string) => void }) {
+  return (
+    <>
+      <WaitingList heading="Needs you" status="needs you" items={needsYou} steady={steady}>
+        {({ goal, ask, need }) => (
+          <>
+            <div className="min-w-0 flex-1 wrap-anywhere">
+              {ask ? (
+                <AskGlance ask={ask} />
+              ) : (
+                <p className={cn("font-medium", workStatusTextClass("needs you"))}>
+                  {need ?? "Marked as needing you, without saying why"}
+                </p>
+              )}
+              <p className="flex min-w-0 items-baseline gap-1 text-xs leading-5 text-muted-foreground">
+                <GoalAge at={ask ? ask.at : (goal?.statusChangedAt ?? null)} />
+                {goal && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <button
+                      type="button"
+                      className="flex min-w-0 cursor-pointer rounded-sm text-start outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => onGoal(goal.id)}
+                    >
+                      <Clip text={goal.name} className="truncate" />
+                    </button>
+                  </>
+                )}
+              </p>
+            </div>
+            {ask && <AskButton ask={ask} />}
+          </>
+        )}
+      </WaitingList>
+      <WaitingList
+        heading="Blocked"
+        status="blocked"
+        steady={steady}
+        items={blocked.map(({ goal, reason }) => ({ id: goal.id, name: goal.name, reason }))}
+      >
+        {({ id, name, reason }) => (
+          <div className="min-w-0 flex-1 wrap-anywhere">
+            <GroupLink name={name} onPress={() => onGoal(id)} />
+            {reason && <p className="text-muted-foreground">{reason}</p>}
+          </div>
+        )}
+      </WaitingList>
+    </>
   );
 }
 

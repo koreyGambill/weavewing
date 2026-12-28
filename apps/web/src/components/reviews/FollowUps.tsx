@@ -52,6 +52,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   activeMarks,
@@ -61,6 +62,7 @@ import {
   bookmarkNavigation,
   bookmarkText,
   bookmarkUpdate,
+  undoMarkUpdate,
   isBookmarkTodo,
   isOpenBookmarkTodo,
   isSnoozedBookmark,
@@ -136,6 +138,35 @@ export function useMessageBookmarkNotesSupported(environmentId: EnvironmentId | 
     environmentId !== null &&
     configs.get(environmentId)?.environment.capabilities.messageBookmarkNotes === true
   );
+}
+
+/** Finishes or snoozes a Mark that then leaves its list, and offers to bring it back. */
+function useUndoableMarkUpdate(environmentId: EnvironmentId) {
+  const update = useMessageFollowUpUpdate();
+  return async (item: MessageFollowUp, change: "done" | { readonly remindAt: string }) => {
+    const done = change === "done";
+    const result = await update(
+      environmentId,
+      done
+        ? bookmarkUpdate(item, "done")
+        : { ...bookmarkUpdate(item, "remind"), remindAt: change.remindAt },
+    );
+    if (result._tag !== "Success") return;
+    const toastId = toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: done ? "Mark done" : "Mark snoozed",
+        description: bookmarkText(item),
+        actionProps: {
+          children: "Undo",
+          onClick: () => {
+            toastManager.close(toastId);
+            void update(environmentId, undoMarkUpdate(item, done ? "done" : "snooze", Date.now()));
+          },
+        },
+      }),
+    );
+  };
 }
 
 function BookmarkMenuItems({
@@ -698,6 +729,7 @@ function MarkSnoozeItems({
   const supported = useMessageBookmarkRemindersSupported(environmentId);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const update = useMessageFollowUpUpdate();
+  const updateWithUndo = useUndoableMarkUpdate(environmentId);
   const nowMinute = useNowMinute();
   if (!supported || item.id === undefined) return null;
   // Thread snoozes offer "until I unsnooze"; a reminder needs a time.
@@ -707,11 +739,12 @@ function MarkSnoozeItems({
     environmentId,
   ).filter((preset) => preset.id !== "indefinite");
   const remind = (remindAt?: string) => {
-    if (remindAt !== undefined) onSnooze?.();
-    void update(environmentId, {
-      ...bookmarkUpdate(item, "remind"),
-      ...(remindAt === undefined ? {} : { remindAt }),
-    });
+    if (remindAt === undefined) {
+      void update(environmentId, bookmarkUpdate(item, "remind"));
+      return;
+    }
+    onSnooze?.();
+    void updateWithUndo(item, { remindAt });
   };
   const remindAtCustomTime = async () => {
     const choice = await requestCustomSnooze({
@@ -806,7 +839,7 @@ function ComposerMarkRow({
   canWrite: boolean;
 }) {
   const navigate = useNavigate();
-  const update = useMessageFollowUpUpdate();
+  const updateWithUndo = useUndoableMarkUpdate(environmentId);
   const text = bookmarkText(item);
   const leave = (from: HTMLElement | null) => {
     const refocus = from === null ? undefined : keepFocusInList(from);
@@ -854,7 +887,7 @@ function ComposerMarkRow({
             aria-label={`Done: ${text}`}
             onClick={(event) => {
               leave(event.currentTarget);
-              void update(environmentId, bookmarkUpdate(item, "done"));
+              void updateWithUndo(item, "done");
             }}
           >
             Done

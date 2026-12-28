@@ -53,9 +53,10 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
-import type {
-  SourceControlProvider,
-  SourceControlRefSelector,
+import {
+  RememberRemoteListing,
+  type SourceControlProvider,
+  type SourceControlRefSelector,
 } from "@weave/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
@@ -1973,6 +1974,90 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(2);
         expect(countMatching((cmd) => cmd === "config --get-all remote.fork.url")).toBe(2);
       }),
+  );
+
+  it.effect("a published branch's PR lookup starts few processes and lists the remotes once", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("weave-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/counted"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/counted"]);
+      const show = (url: string) =>
+        configureVisibleRemoteUrlWithLocalRewrite(repoDir, "origin", url, remoteDir);
+      yield* show("https://github.com/acme/first.git");
+
+      // Both provider steps list the remotes, as GitHub's do.
+      const listings: Array<string> = [];
+      const context = yield* Effect.context<GitVcsDriver.GitVcsDriver>();
+      const listRemotes = (cwd: string) =>
+        Effect.flatMap(RememberRemoteListing, (remember) =>
+          remember(
+            cwd,
+            runGit(cwd, ["config", "--get", "remote.origin.url"]).pipe(
+              Effect.map(({ stdout }) => {
+                listings.push(stdout.trim());
+                return { remotes: stdout.trim(), marks: "" };
+              }),
+            ),
+          ),
+        ).pipe(Effect.provideContext(context), Effect.orDie);
+      const seen: Array<string> = [];
+      const { service } = createFakeSourceControlProvider();
+      const gitCommands: Array<string> = [];
+      const { manager } = yield* makeManager({
+        gitCommands,
+        sourceControlProvider: {
+          ...service,
+          createsChangeRequestsIn: ({ cwd }) => listRemotes(cwd).pipe(Effect.as(true)),
+          listChangeRequests: ({ cwd }) =>
+            listRemotes(cwd).pipe(
+              Effect.map(({ remotes }) => {
+                seen.push(remotes);
+                return [];
+              }),
+            ),
+        },
+      });
+      const lookup = manager
+        .branchPullRequest({ cwd: repoDir, branch: "feature/counted" }, { refresh: true })
+        .pipe(Effect.andThen(Effect.sync(() => gitCommands.splice(0))));
+
+      const started = yield* lookup;
+      expect(listings.splice(0)).toEqual(["https://github.com/acme/first.git"]);
+      // Raise this only for a read the lookup cannot do without: each start stops the server.
+      expect(started, started.join("\n")).toHaveLength(6);
+
+      // A second look asks the host with what the first one read, and only if that one asked.
+      const askAgain = (branch: string) =>
+        manager
+          .branchPullRequest({ cwd: repoDir, branch }, { askAgain: true })
+          .pipe(Effect.andThen(Effect.sync(() => gitCommands.splice(0))));
+      expect(seen.splice(0)).toHaveLength(1);
+      const again = yield* askAgain("feature/counted");
+      expect(again, again.join("\n")).toHaveLength(2);
+      expect(seen).toHaveLength(1);
+      listings.length = 0;
+      yield* runGit(repoDir, ["branch", "--no-track", "feature/local-only"]);
+      yield* manager.branchPullRequest(
+        { cwd: repoDir, branch: "feature/local-only" },
+        { refresh: true },
+      );
+      gitCommands.length = 0;
+      listings.length = 0;
+      expect(yield* askAgain("feature/local-only")).toEqual([]);
+      expect([listings, seen]).toEqual([[], ["https://github.com/acme/first.git"]]);
+
+      yield* show("https://github.com/acme/second.git");
+      yield* lookup;
+      expect(listings).toEqual(["https://github.com/acme/second.git"]);
+      expect(new Set(seen)).toEqual(
+        new Set(["https://github.com/acme/first.git", "https://github.com/acme/second.git"]),
+      );
+    }),
   );
 
   it.effect(

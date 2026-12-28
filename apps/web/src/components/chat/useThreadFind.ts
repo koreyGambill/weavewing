@@ -6,7 +6,11 @@ import { orchestrationEnvironment } from "~/state/orchestration";
 import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
-import { type ThreadFindMatch, type ThreadFindStart, stepThreadFindIndex } from "./threadFind";
+import {
+  type ThreadFindMatch,
+  type ThreadFindStart,
+  stepThreadFindIndex,
+} from "@weave/client-runtime/state/thread-find";
 import {
   CLOSED_THREAD_FIND,
   closeThreadFind,

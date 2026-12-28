@@ -1,3 +1,5 @@
+import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
+import { withSessionGrant } from "@weave/shared/waitingApprovals";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@weave/provider-core/server/handoffBudget";
@@ -690,6 +692,24 @@ function codexApprovalDecision(decision: ProviderApprovalDecision) {
 }
 
 type SessionApprovalKind = ProviderRequestKind | "computer-use";
+
+/** A permission change ends Weavewing's own allowance; what Codex remembers itself can outlast it. */
+const codexGrantLasts = (remembered: string) =>
+  `${sessionGrantLasts()} Changing the thread's permissions ends it sooner, but Codex may still ${remembered} without asking.`;
+
+/** What "Always allow this session" allows, by what sessionAllowance then stops asking about. */
+const CODEX_SESSION_GRANTS = {
+  command: withSessionGrant({
+    allows: "Allows every command and network request Codex asks about in this thread.",
+    lasts: codexGrantLasts("repeat exactly the same command or network request"),
+  }),
+  "file-change": withSessionGrant({
+    allows: "Allows every file change Codex asks about in this thread.",
+    lasts: codexGrantLasts("change the same files again"),
+  }),
+  // Codex keeps this one itself, and does not say when it ends.
+  permissions: withSessionGrant({ allows: "Allows the access asked for here in this thread." }),
+};
 
 function providerRequestKindFromPermissions(
   permissions: CodexSchema.PermissionsRequestApprovalParams["permissions"],
@@ -2602,14 +2622,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
-        const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
-          const rerouted = reroutedTurnModels.get(nativeTurnId);
-          reroutedTurnModels.delete(nativeTurnId);
-          if (rerouted !== undefined) return rerouted;
-          return reroutedThreads.has(nativeThreadId)
+        const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) =>
+          reroutedTurnModels.get(nativeTurnId) ??
+          (reroutedThreads.has(nativeThreadId)
             ? undefined
-            : subagentSelections.get(nativeThreadId)?.model;
-        };
+            : subagentSelections.get(nativeThreadId)?.model);
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
@@ -2623,7 +2640,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
-        /** Codex acceptForSession covers only the exact command or patch, not future commands. */
+        /**
+         * Codex acceptForSession covers only the exact command or patch, so Weavewing answers later
+         * requests of an allowed kind itself. CODEX_SESSION_GRANTS tells the user so.
+         */
         const sessionApprovals = new Map<
           string,
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<SessionApprovalKind> }
@@ -3011,6 +3031,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               status: "running",
               startedAt: input.startedAt,
               completedAt: null,
+              promptAcknowledged: true,
             },
           });
           yield* rememberRootProviderThread(input.turnInput.providerThread);
@@ -5499,6 +5520,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const compactionConfig = compactionConfigByThread.get(payload.threadId);
+            const executedModel = reportedTurnModel(payload.threadId, payload.turnId);
             const now = yield* DateTime.now;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
@@ -5518,12 +5540,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 status: "running",
                 startedAt: context.startedAt,
                 completedAt: null,
+                promptAcknowledged: true,
                 tokenUsage: {
                   ...codexProviderTurnTokenUsage(payload.tokenUsage, DateTime.formatIso(now)),
                   ...(compactionConfig === undefined
                     ? {}
                     : { codexCompactionConfig: compactionConfig }),
                 },
+                ...(executedModel === undefined ? {} : { model: executedModel }),
               },
             });
           }).pipe(Effect.orDie),
@@ -6493,6 +6517,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ? codexExactCommand(payload.command, payload.cwd, payload.environmentId)
                     : undefined,
                 purpose: payload.reason ?? null,
+                options: CODEX_SESSION_GRANTS.command,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6560,6 +6585,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ...payload,
                     fileChanges: context.fileChangeKindsByItem.get(payload.itemId) ?? {},
                   }) ?? null,
+                options: CODEX_SESSION_GRANTS["file-change"],
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6618,6 +6644,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeRequestId: payload.itemId,
                 requestKind,
                 ...(payload.reason === undefined ? {} : { prompt: payload.reason }),
+                options: CODEX_SESSION_GRANTS.permissions,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6719,7 +6746,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 requestKind: "mcp-elicitation",
                 prompt: payload.message,
                 appName: described.appName,
-                options: described.options,
+                options: computerUse
+                  ? withSessionGrant(
+                      {
+                        allows: "Allows Codex to control any app it permits in this thread.",
+                        lasts: codexGrantLasts("control the same app"),
+                      },
+                      described.options,
+                    )
+                  : described.options,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6792,6 +6827,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: payload.command.join(" "),
               exactAction: codexExactCommand(payload.command, payload.cwd),
               purpose: payload.reason ?? null,
+              options: CODEX_SESSION_GRANTS.command,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6853,6 +6889,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId: payload.callId,
               requestKind: "file-change",
               prompt: codexFileChangeApprovalPrompt(payload) ?? null,
+              options: CODEX_SESSION_GRANTS["file-change"],
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7454,6 +7491,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
               const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
+              reroutedTurnModels.delete(input.nativeTurnId);
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,

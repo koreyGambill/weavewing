@@ -16,6 +16,16 @@ export const getConnectionCatalog = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const isConnectionCatalogUnreadable = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.IS_CONNECTION_CATALOG_UNREADABLE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.connectionCatalog.isUnreadable")(function* () {
+    const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+    return yield* store.isUnreadable;
+  }),
+});
+
 export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
   payload: Schema.String,

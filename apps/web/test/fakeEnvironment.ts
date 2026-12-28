@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -239,8 +240,10 @@ export interface FakeThread {
       | "waiting"
       | "latestUserAuthoredMessageAt"
       | "status"
+      | "latestRunStoppedByUserAt"
       | "activeRunId"
       | "hasQueuedRun"
+      | "heldByRestart"
       | "visibleItemCount"
       | "waitingCounts"
       | "waitingAnswers"
@@ -250,8 +253,13 @@ export interface FakeThread {
       | "tags"
       | "settledOverride"
       | "latestRunCompletedAt"
+      | "lastError"
+      | "lastErrorClass"
+      | "lastErrorCode"
     >
   >;
+  /** Set on a thread deleted earlier, which the server still serves. */
+  readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -269,6 +277,8 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** The messages runs name, which a queued run needs to show its text. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   /** Agents the thread delegated. */
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -422,7 +432,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deletedAt ?? null,
     },
     runs: [...thread.runs],
     attempts: [...(thread.attempts ?? [])],
@@ -432,7 +442,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -462,7 +472,7 @@ const subscribeServerConfig = () =>
     return () => serverConfigSubscribers.delete(queue);
   });
 
-function shellSnapshot(): OrchestrationV2ShellStreamItem {
+function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> {
   return {
     kind: "snapshot",
     snapshot: {
@@ -578,7 +588,10 @@ const handlers: Record<string, (input: never) => unknown> = {
     ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
-    if (!thread) return Stream.never;
+    if (!thread) {
+      unknownThreadReads.add(input.threadId);
+      return Stream.never;
+    }
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
@@ -677,15 +690,18 @@ export const fakeDriver = {
 export type FakeDriver = typeof fakeDriver;
 
 const realFetch = globalThis.fetch;
+const unknownThreadReads = new Set<ThreadId>();
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
+const encodeHttpShell = Schema.encodeSync(OrchestrationV2ShellHttpSnapshot);
 
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly httpShell?: boolean;
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
@@ -700,6 +716,8 @@ export function installFakeEnvironment(
     readonly summaryHandoffSavedContext?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
+    /** Advertise listening threads for feeds. */
+    readonly feedListeners?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
     readonly comments?: boolean;
@@ -708,6 +726,8 @@ export function installFakeEnvironment(
     /** Advertise the search over every thread, so Everything reads `library.search`. */
     readonly librarySearch?: boolean;
     readonly goalKeepChecking?: boolean;
+    /** Advertise messages that the server sends later. */
+    readonly scheduledMessages?: boolean;
     readonly xwingEnvironments?: boolean;
     /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
     readonly threadHandoff?: boolean;
@@ -738,6 +758,7 @@ export function installFakeEnvironment(
     options?.summaryHandoffOptions ||
     options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
+    options?.feedListeners ||
     options?.messageBookmarks ||
     options?.notifications ||
     options?.messageBookmarkReminders ||
@@ -747,6 +768,7 @@ export function installFakeEnvironment(
     options?.linksIndex ||
     options?.librarySearch ||
     options?.goalKeepChecking ||
+    options?.scheduledMessages ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
@@ -758,6 +780,7 @@ export function installFakeEnvironment(
         capabilities: {
           ...baseServerConfig.environment.capabilities,
           ...(options.notifications ? { notifications: true } : {}),
+          ...(options.feedListeners ? { feedListeners: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
@@ -775,6 +798,7 @@ export function installFakeEnvironment(
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.librarySearch ? { librarySearch: true } : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
+          ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },
@@ -812,6 +836,9 @@ export function installFakeEnvironment(
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
     if (url.pathname === "/.well-known/weave/environment") return json(encodedDescriptor);
+    if (options?.httpShell && url.pathname === "/api/orchestration/shell") {
+      return json(encodeHttpShell(shellSnapshot().snapshot));
+    }
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,
@@ -849,7 +876,10 @@ export async function acknowledgePendingCommand(): Promise<void> {
   await Effect.runPromise(Deferred.succeed(pending.reply, { sequence: sequence + 1 }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(
+  message: string,
+  details: { readonly answersAlreadySent?: ReadonlyArray<string> } = {},
+): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -859,6 +889,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...details,
       }),
     ),
   );
@@ -913,6 +944,11 @@ export function answerStream<A>(
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
   if (terminalMetadataSubscriber === null) throw new Error("No terminal metadata subscription");
   await Effect.runPromise(Queue.offer(terminalMetadataSubscriber, event));
+}
+
+/** Whether the client asked for a thread the environment does not have, such as a draft's. */
+export function wasUnknownThreadRead(threadId: ThreadId): boolean {
+  return unknownThreadReads.has(threadId);
 }
 
 /** Whether the app holds a live subscription to the thread, so events reach it. */

@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   cleanup: vi.fn(),
+  release: vi.fn<typeof import("./use-composer-drafts").releaseUnusedComposerAttachmentFiles>(
+    async () => [],
+  ),
+  removeStored: vi.fn(async () => undefined),
   clearDraft: vi.fn<typeof import("./use-composer-drafts").clearComposerDraft>(),
   flushDrafts: vi.fn<typeof import("./use-composer-drafts").flushComposerDrafts>(async () => {}),
   waitForDrafts: vi.fn<typeof import("./use-composer-drafts").waitForComposerDraftsLoaded>(
@@ -21,7 +25,7 @@ vi.mock("./thread-outbox", async () => {
     storage: {
       load: async () => ({ messages: [], errors: [] }),
       write: async () => undefined,
-      remove: async () => undefined,
+      remove: harness.removeStored,
     },
   });
   return { threadOutboxManager: harness.manager };
@@ -33,6 +37,7 @@ vi.mock("./use-composer-drafts", async (importOriginal) => {
     ...original,
     clearComposerDraft: harness.clearDraft,
     flushComposerDrafts: harness.flushDrafts,
+    releaseUnusedComposerAttachmentFiles: harness.release,
     scheduleUnusedComposerAttachmentCleanup: harness.cleanup,
     waitForComposerDraftsLoaded: harness.waitForDrafts,
   };
@@ -83,6 +88,10 @@ afterEach(() => {
   appAtomRegistry.set(harness.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(composerDraftsAtom, {});
   harness.cleanup.mockClear();
+  harness.release.mockReset();
+  harness.release.mockResolvedValue([]);
+  harness.removeStored.mockReset();
+  harness.removeStored.mockResolvedValue(undefined);
   harness.clearDraft.mockClear();
   harness.flushDrafts.mockReset();
   harness.flushDrafts.mockResolvedValue(undefined);
@@ -129,6 +138,22 @@ describe("thread outbox removal", () => {
     expect(remaining).toEqual([edited]);
   });
 
+  it("says what a cleared environment left behind", async () => {
+    const fileUri = "file:///documents/weave-composer-attachments/report.pdf";
+    const message = queuedMessage({ environmentId: "environment-1", messageId: "left", fileUri });
+    await harness.manager.enqueue(message);
+    harness.removeStored.mockRejectedValueOnce(new Error("disk error"));
+    await expect(clearThreadOutboxEnvironment(message.environmentId)).resolves.toEqual({
+      messagesLeft: true,
+      filesLeft: [],
+    });
+    harness.release.mockResolvedValueOnce([fileUri]);
+    await expect(clearThreadOutboxEnvironment(message.environmentId)).resolves.toEqual({
+      messagesLeft: false,
+      filesLeft: [fileUri],
+    });
+  });
+
   it("releases only the cleared environment's queued attachment files", async () => {
     const cleared = queuedMessage({
       environmentId: "environment-1",
@@ -145,11 +170,31 @@ describe("thread outbox removal", () => {
 
     await clearThreadOutboxEnvironment(cleared.environmentId);
 
-    expect(harness.cleanup).toHaveBeenCalledExactlyOnceWith(cleared.attachments);
+    expect(harness.release).toHaveBeenCalledExactlyOnceWith(cleared.attachments);
     const remaining = Object.values(
       appAtomRegistry.get(harness.manager.queuedMessagesByThreadKeyAtom),
     ).flat();
     expect(remaining.map((message) => message.messageId)).toEqual([kept.messageId]);
+  });
+
+  it("does not ask a cleared environment to drop its queued messages' uploads", async () => {
+    const message = queuedMessage({
+      environmentId: "environment-1",
+      messageId: "message-uploaded",
+      fileUri: "file:///documents/weave-composer-attachments/uploaded.pdf",
+    });
+    await harness.manager.enqueue({
+      ...message,
+      attachments: message.attachments.map((attachment) => ({
+        ...attachment,
+        uploadedAttachmentId: "pending-1",
+        uploadEnvironmentId: message.environmentId,
+      })),
+    });
+
+    await clearThreadOutboxEnvironment(message.environmentId);
+
+    expect(harness.release).toHaveBeenCalledExactlyOnceWith(message.attachments);
   });
 
   it("clears only removed pending drafts and keeps drafts for live messages", async () => {
@@ -208,7 +253,7 @@ describe("thread outbox removal", () => {
     expect(harness.clearDraft).toHaveBeenCalledExactlyOnceWith(clearedDraftKey, {
       deferAttachmentCleanup: true,
     });
-    expect(harness.cleanup).toHaveBeenCalledExactlyOnceWith([
+    expect(harness.release).toHaveBeenCalledExactlyOnceWith([
       ...cleared.attachments,
       ...replaced.attachments,
       editorOnlyFile,

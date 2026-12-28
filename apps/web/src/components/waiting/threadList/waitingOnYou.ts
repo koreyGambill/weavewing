@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
+import { waitingListShell } from "@weave/client-runtime/waiting-attention";
 import { Atom } from "effect/reactivity";
 
 import { useEnvironments } from "../../../state/environments";
@@ -19,11 +19,10 @@ import {
  * nothing it shows has changed. Snoozed threads stay in; readers split them out at their clock.
  */
 export const waitingThreadsAtom = Atom.make((get) => {
+  const underParent = get(environmentThreadShells.delegatedUnderParentAtom);
   const next = selectWaitingThreads(
     get(environmentThreadShells.quietThreadShellsAtom).map((shell) =>
-      shell.snoozedUntil != null && threadRaisedHandWhileSnoozed(shell)
-        ? { ...shell, snoozedUntil: null }
-        : shell,
+      waitingListShell(shell, underParent),
     ),
     get(waitingCardsEnvironmentIdsAtom),
   );

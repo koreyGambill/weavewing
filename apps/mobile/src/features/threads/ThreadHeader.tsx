@@ -38,6 +38,8 @@ import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
 import { ThreadChecklistSheet } from "./checklist/ThreadChecklistSheet";
 import { supportsThreadAutomations, ThreadAutomationsSheet } from "./ThreadAutomationsSheet";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { openThreadFind } from "./threadFind";
 import { ThreadIndexSheet, type ThreadIndexView } from "./thread-index/ThreadIndexSheet";
 import { ThreadLineageSheet } from "./lineage/ThreadLineageSheet";
 import { ThreadTimelineSheet } from "./timeline/ThreadTimelineSheet";
@@ -108,6 +110,14 @@ export function ThreadHeader(props: {
       onPress: () => setOpenSheet("details"),
     },
   ];
+  if (!props.draft && props.hasSavedThread && canReadFollowUps) {
+    items.push({
+      id: "find",
+      title: "Find in this thread",
+      icon: "magnifyingglass",
+      onPress: () => openThreadFind(scopedThreadKey(props.thread.environmentId, props.thread.id)),
+    });
+  }
   if (props.onOpenAgents && canReadFollowUps) {
     items.push({
       id: "agents",

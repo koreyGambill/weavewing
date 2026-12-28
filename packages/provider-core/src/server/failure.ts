@@ -84,7 +84,14 @@ const CODEX_GOAL_VALIDATION_MESSAGE =
 const CODEX_ACCESS_REQUIREMENT_REJECTION =
   /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})` is not in the allowed set /u;
 
-const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
+// Sending the same pictures again fails the same way, so this replaces the advice to retry.
+const IMAGES_UNSUPPORTED_MESSAGE =
+  "This provider does not accept pictures. Send the message without them, or switch to another provider.";
+
+const PROVIDER_FAILURE_REASONS: Record<
+  Exclude<ProviderAdapterFailureReason, "images_unsupported">,
+  string
+> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
@@ -180,12 +187,15 @@ function curatedCauseMessages(cause: unknown): {
           };
         case "ProviderAdapterProtocolError": {
           const typedReason = (cause as Record<string, unknown>).reason;
+          if (typedReason === "images_unsupported")
+            return { known: IMAGES_UNSUPPORTED_MESSAGE, category: categoryMessage() };
           if (
             category !== undefined &&
             typeof typedReason === "string" &&
             Object.hasOwn(PROVIDER_FAILURE_REASONS, typedReason)
           ) {
-            reason ??= PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
+            reason ??=
+              PROVIDER_FAILURE_REASONS[typedReason as keyof typeof PROVIDER_FAILURE_REASONS];
           }
           break;
         }

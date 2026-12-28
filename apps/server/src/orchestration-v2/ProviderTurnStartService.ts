@@ -143,6 +143,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { skippedBaselineOrdinal } from "./CheckpointService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { readChatReplaySource } from "./ChatReplay.ts";
 import {
@@ -1116,6 +1117,12 @@ export const layer: Layer.Layer<
         const input = messagesById.get(id);
         return input === undefined ? [] : [input];
       });
+      const sent = unsentResumeMessage ?? message;
+      // One prompt carries the text of every message, so it carries all their files too.
+      const providerMessage =
+        sent === undefined || inputMessages.length < 2
+          ? sent
+          : { ...sent, attachments: inputMessages.flatMap((input) => input.attachments) };
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -1203,7 +1210,7 @@ export const layer: Layer.Layer<
         message,
         resume,
         resumeSource,
-        unsentResumeMessage,
+        providerMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1654,7 +1661,7 @@ export const layer: Layer.Layer<
         message,
         resume,
         resumeSource,
-        unsentResumeMessage,
+        providerMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1677,6 +1684,7 @@ export const layer: Layer.Layer<
         providerThread === undefined ||
         providerThread.providerSessionId === null ||
         message === undefined ||
+        providerMessage === undefined ||
         checkpointScope === undefined
       ) {
         return yield* new ProviderTurnStartError({
@@ -1684,7 +1692,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1884,8 +1891,6 @@ export const layer: Layer.Layer<
           projection.thread.projectId,
           resolvedPolicy.success.cwd,
         ));
-      if (Option.isSome(discovery))
-        yield* discovery.value.refresh(input.threadId).pipe(Effect.forkIn(scope));
       const sandbox = resolvedPolicy.success.sandboxPolicy;
       const sandboxKind =
         typeof sandbox === "object" && sandbox !== null ? Reflect.get(sandbox, "type") : undefined;
@@ -2006,6 +2011,7 @@ export const layer: Layer.Layer<
         appThread: projection.thread,
         run,
         checkpointScope,
+        reuseOrdinalWithinScope: skippedBaselineOrdinal(projection.runs, run.ordinal),
       });
       if (input.mayOpen !== undefined && !(yield* input.mayOpen)) return;
       const sessionResult = yield* Effect.result(
@@ -4150,7 +4156,10 @@ export const layer: Layer.Layer<
       const replaySource =
         replayCompaction === undefined || chatReplayDelivered(projection, replayCompaction.id)
           ? undefined
-          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs).pipe(
+          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs, {
+              runOrdinal: run.ordinal,
+              compactedAt: replayCompaction.at,
+            }).pipe(
               Effect.map((source) => ({ ...source, compaction: replayCompaction })),
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to read chat for a replay", { cause }).pipe(
@@ -4502,7 +4511,12 @@ export const layer: Layer.Layer<
             return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
-          replayedCompactionId: replay === null ? undefined : replaySource?.compaction.id,
+          // A compaction with nothing to replay is settled like a delivered one, so that later turns
+          // do not read the chat again.
+          replayedCompactionId:
+            replay !== null || (canReplay && replaySource.nothingFromUser)
+              ? replaySource?.compaction.id
+              : undefined,
           canReplay,
           sideChatContext,
           rewindSummary,
@@ -4772,12 +4786,15 @@ export const layer: Layer.Layer<
         const run = projection.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
         const inputs = turnHandoffInputs(projection, run);
-        const { attempt, providerThread, message, resume, unsentResumeMessage } = inputs;
-        if (attempt === undefined || providerThread === undefined || message === undefined) {
+        const { attempt, providerThread, message, providerMessage, resume } = inputs;
+        if (
+          attempt === undefined ||
+          providerThread === undefined ||
+          message === undefined ||
+          providerMessage === undefined
+        ) {
           return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
         }
-        // As turn start sends it: a Resume of an unsent run sends that run's message.
-        const providerMessage = unsentResumeMessage ?? message;
         const policy = yield* runtimePolicy
           .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
           .pipe(Effect.mapError(failPlan));
@@ -5247,6 +5264,11 @@ export const layer: Layer.Layer<
                     ),
                 ),
               );
+              // The turn uses the saved links, so finding new ones must not delay its prompt.
+              if (Option.isSome(discovery))
+                yield* discovery.value
+                  .refresh(input.threadId)
+                  .pipe(Effect.forkIn(scope, { startImmediately: true }));
             }
           }).pipe(
             Effect.catchCauseIf(

@@ -24,6 +24,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [unknown-senders](unknown-senders/)                       | Whether agents take no approval from a message whose writer nobody confirmed, and still hold at a stop in one.                                   |
 | [assistant-endurance](assistant-endurance/)               | Whether an assistant handles quick requests and resumes durable work across a long conversation.                                                 |
 | [long-project](long-project/)                             | Whether a lead keeps goals, questions and reports true through hours of real work with helpers and changes of plan.                              |
+| [library](library/)                                       | Whether a lead finds the truth in contradicting papers and logs while the owner is away and Weavewing restarts.                                  |
 
 ## Run an eval
 

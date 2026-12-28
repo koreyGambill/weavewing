@@ -35,6 +35,7 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
+import { acceptSharedCookies } from "./requestHeaderLimit.ts";
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import { fixPath } from "./os-jank.ts";
 import { recordStartupTiming } from "./startupTiming.ts";
@@ -167,6 +168,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as Observability from "./observability/Observability.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
+import * as PhoneTimings from "./observability/PhoneTimings.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as Tailcat from "./tailcat/Tailcat.ts";
@@ -359,7 +361,9 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          acceptSharedCookies(
+            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          ),
         );
         tailcatListener.attach(server);
         if (config.privateNetworkOnly) {
@@ -777,6 +781,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       layerProviderEventLoggers.pipe(Layer.provide(layerServerSettings)),
+      PhoneTimings.layer.pipe(Layer.provide(layerServerSettings)),
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
       ClaudeUsageReadings.layer,
@@ -939,7 +944,12 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links to other environments, shared by Settings (WebSocket) and agents (/mcp).
   Layer.provide(
     PeerForwarding.layer.pipe(
-      Layer.provideMerge(ThreadReplies.layer.pipe(Layer.provide(EffectOutboxV2.layer))),
+      Layer.provideMerge(
+        ThreadReplies.layer.pipe(
+          Layer.provide(EffectOutboxV2.layer),
+          Layer.provide(RuntimeLayer.layerEventSink),
+        ),
+      ),
       Layer.provideMerge(PeerMcpClient.layer),
       Layer.provideMerge(PeerLinks.layer.pipe(Layer.provide(TailscaleClient.layerCli))),
     ),

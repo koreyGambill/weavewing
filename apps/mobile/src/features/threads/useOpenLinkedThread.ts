@@ -6,15 +6,16 @@ import {
   useOpenThreadInspector,
 } from "./thread-inspector-navigation";
 
+/** Opens a thread, and says whether it now lies on top of the screen it was opened from. */
 export function useOpenLinkedThread() {
   const navigation = useNavigation();
   const route = useRoute<Route<string, { environmentId?: string; threadId?: string }>>();
   const openInspector = useOpenThreadInspector();
   const openInInspector = use(ThreadInspectorNavigationContext);
-  return (target: { readonly environmentId: string; readonly threadId: string }) => {
+  return (target: { readonly environmentId: string; readonly threadId: string }): boolean => {
     if (openInInspector) {
       openInInspector({ type: "thread", ...target });
-      return;
+      return false;
     }
     const state = navigation.getState();
     const step = state ? linkedThreadStep(state, target) : "push";
@@ -28,8 +29,9 @@ export function useOpenLinkedThread() {
         { type: "thread", ...target },
       )
     )
-      return;
+      return false;
     if (step === "pop") navigation.dispatch(StackActions.pop());
     else if (step === "push") navigation.dispatch(StackActions.push("Thread", target));
+    return step === "push";
   };
 }

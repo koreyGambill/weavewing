@@ -4,10 +4,11 @@ import {
 } from "./changeThreadFolderDialogState";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
 import { CommandId, type ScopedThreadRef, type XwingEnvironmentId } from "@weave/contracts";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
 import { FolderIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { useProject, useProjects, useThreadShell, useThreadShells } from "../../state/entities";
@@ -31,6 +32,12 @@ import { useThreadEnvironmentUsage } from "../xwing/ThreadEnvironments";
 
 export function ChangeThreadFolderDialogHost() {
   const threadRef = useAtomValue(changeThreadFolderDialogAtom);
+  const router = useRouter();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a shortcut can open another page behind the dialog, which would then change a thread no longer on screen
+  useEffect(
+    () => router.subscribe("onBeforeNavigate", ({ pathChanged }) => pathChanged && close()),
+    [router],
+  );
   return threadRef ? (
     <ChangeThreadFolderDialog
       key={`${threadRef.environmentId}:${threadRef.threadId}`}

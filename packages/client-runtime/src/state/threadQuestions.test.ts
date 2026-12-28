@@ -1,4 +1,8 @@
 import { THREAD_QUESTIONS_REFRESH_REQUEST, type ThreadQuestion } from "@weave/contracts";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -343,6 +347,17 @@ describe("thread questions", () => {
         }),
       ).toBeNull();
     }
+    // The agent received this very answer, so its chip can only be one an ended browser brought back.
+    const received = question("Q1", "answered", {
+      answer: draft(["a"]),
+      answeredBy: "user",
+      sentInMessageId: sentIn,
+    });
+    expect(
+      syncComposerQuestionAnswers("t1", [record, other], snapshot(1, received), {
+        keepAnswers: true,
+      }),
+    ).toEqual([other]);
     // The agent withdrew it: still answerable, so the chip stays.
     expect(
       syncComposerQuestionAnswers(
@@ -514,6 +529,27 @@ describe("thread questions", () => {
       threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, questions), ref),
     ).toEqual({ text: "Q1 · Prompt Q1 · note only", note: false });
     expect(record.questionId).toBe("Q3");
+
+    const discussion = threadQuestionDiscussRecord("t1", latest)!;
+    const workspace = { revision: 5, questions };
+    expect(syncComposerQuestionAnswers("t1", [record, discussion], workspace)).toEqual([
+      { ...record, label: "Q1: Prompt Q1" },
+      { ...discussion, label: "Q1 · discuss: Prompt Q1" },
+    ]);
+    const sent = composerQuestionAnswersForSend("t1", [record], workspace);
+    expect(sent).toEqual({
+      records: [{ ...record, label: "Q1: Prompt Q1" }],
+      closed: [],
+    });
+    expect(threadQuestionChipLabel(sent.records[0]!, null)?.text).toMatch(/^Q1 ·/u);
+    const provider = projectComposerContextForProvider({
+      text: formatComposerContextReference(sent.records[0]!),
+      records: sent.records,
+    });
+    expect(provider).toContain("Q1: Prompt Q1");
+    expect(provider).toContain(
+      "question Q3 (shown to the user as Q1, question_update id=Q3): Prompt Q1",
+    );
   });
 
   it("labels an answer chip with its question's live picks by their text and a note glyph", () => {

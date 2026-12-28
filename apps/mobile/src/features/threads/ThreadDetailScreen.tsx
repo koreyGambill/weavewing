@@ -92,6 +92,7 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  finishedRunTimes,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   type PendingDelegatedTaskGroup,
@@ -128,6 +129,7 @@ import {
 } from "react-native";
 import {
   KeyboardController,
+  KeyboardEvents,
   KeyboardStickyView,
   useKeyboardState,
   useReanimatedKeyboardAnimation,
@@ -137,6 +139,7 @@ import Animated, {
   FadeInDown,
   FadeOut,
   ReduceMotion,
+  runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
@@ -197,6 +200,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -207,16 +211,20 @@ import type { RunStopPresentation } from "@weave/client-runtime/state/thread-exe
 import {
   isLegacyArchivedFeedEntry,
   jumpTargetEntryId,
+  threadHasUnfinishedRun,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
+import { ApprovalCardScroll, type ApprovalCardScrollHandle } from "./ApprovalCardScroll";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
+import { LeftOutAnswersNotice } from "./questions/LeftOutAnswersNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -253,6 +261,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { useFloatingControlCoverage } from "./useFloatingControlCoverage";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -262,10 +271,14 @@ import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsR
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
+import { ChatFormsProvider } from "./chatFormField";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { usePairAgain } from "../connection/usePairAgain";
-import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import {
+  resolveThreadFeedSubmissionAnchor,
+  threadFeedFollowsSubmission,
+} from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
 import { threadSubmissionAtom } from "../../state/thread-submission";
@@ -311,6 +324,8 @@ export interface ThreadDetailScreenProps {
   /** Opens the Questions sheet's queue at a question shown in the chat. */
   readonly onOpenQuestion?: (questionId: string) => void;
   readonly onQuestionsSheetClose?: () => void;
+  /** Closes the Questions sheet to show something in the chat behind it. */
+  readonly onQuestionsSheetShowChat?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
@@ -319,7 +334,12 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly threadRuns?:
-    | ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId">>
+    | ReadonlyArray<
+        Pick<
+          OrchestrationV2Run,
+          "id" | "ordinal" | "threadId" | "status" | "startedAt" | "completedAt"
+        >
+      >
     | undefined;
   readonly archiveImportedHistory?: boolean;
   readonly pendingHandoff?: HandoffEndpoints | null;
@@ -352,6 +372,8 @@ export interface ThreadDetailScreenProps {
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
+  readonly omittedAnswerCount?: number;
+  readonly onAddOmittedAnswers?: () => Promise<void>;
   readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   /** Replaces the prompt when a send would wait for the run to switch providers. */
@@ -387,7 +409,7 @@ export interface ThreadDetailScreenProps {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded" | "queue">,
-    onWillEnqueue?: () => void,
+    onWillEnqueue?: (send: { readonly joinsQueue: boolean }) => void,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
@@ -404,9 +426,13 @@ export interface ThreadDetailScreenProps {
   ) => void;
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
+  /** A message that a restart held was sent or removed. */
+  readonly onAnswerHeldMessage?: (runId: RunId) => void;
   readonly showContent?: boolean;
 }
 
+/** Farther than any screen is wide. */
+const OFFSCREEN = 10_000;
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
@@ -605,7 +631,16 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const restartHoldThreadRef =
+    props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
+  const queuedCount = useNoticeReplacesQueueButton({
+    threadRef: restartHoldThreadRef,
+    queuedCount: waitingCount,
+    keyboardVisible: isKeyboardVisible,
+  })
+    ? 0
+    : waitingCount;
   const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(
     props.selectedThreadDetailRef,
   );
@@ -634,6 +669,8 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  // A form on a card in the chat has the keyboard, so the message box makes way for its buttons.
+  const [chatFormFocused, setChatFormFocused] = useState(false);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
@@ -870,6 +907,14 @@ function ThreadDetailBody(
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
     : null;
+  // A palette message result opens the thread at that message: earlier
+  // history loads until the message is in the feed, which then scrolls to it.
+  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(selectedThreadKey),
+  );
+  const jumpEntryId =
+    jumpMessageId === null ? null : jumpTargetEntryId(props.selectedThreadFeed, jumpMessageId);
+  const jumpMessageLoaded = jumpEntryId !== null;
   const pairAgain = usePairAgain(props.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus({
@@ -881,6 +926,10 @@ function ThreadDetailBody(
     });
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;
+    }
+    // Without a delay: laying out a long history can hold up any later update.
+    if (jumpMessageId !== null && !jumpMessageLoaded && props.historyControls?.error == null) {
+      return { kind: "jump", label: "Going to the message…" };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -1037,14 +1086,6 @@ function ThreadDetailBody(
           (entry) => "acknowledged" in entry && entry.acknowledged === true,
         )));
   const selectedThreadFeed = props.selectedThreadFeed;
-  // A palette message result opens the thread at that message: earlier
-  // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
-    pendingThreadMessageJump(selectedThreadKey),
-  );
-  const jumpEntryId =
-    jumpMessageId === null ? null : jumpTargetEntryId(selectedThreadFeed, jumpMessageId);
-  const jumpMessageLoaded = jumpEntryId !== null;
   const rewind = props.selectedThread.source.contextRewind;
   const sideChats = useSideChats({
     environmentId: props.environmentId,
@@ -1427,6 +1468,22 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
+  const { activePendingApproval } = props;
+  const approvalScrollRef = useRef<ApprovalCardScrollHandle>(null);
+  // By request, since a card that goes away sends no blur and the next one starts at its command.
+  const approvalQuestionFocused = useRef<RuntimeRequestId | null>(null);
+  // The keyboard takes height from the card, whose question is at its end, below a long command.
+  const showApprovalQuestion = () => {
+    const requestId = props.activePendingApproval?.requestId;
+    if (requestId !== undefined && approvalQuestionFocused.current === requestId)
+      approvalScrollRef.current?.showAnswers();
+  };
+  const keyboardShown = useEffectEvent(showApprovalQuestion);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native card once the keyboard is up, because its height shrinks on the UI thread without a layout event
+  useEffect(() => {
+    const shown = KeyboardEvents.addListener("keyboardDidShow", () => keyboardShown());
+    return () => shown.remove();
+  }, []);
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
@@ -1486,11 +1543,7 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
-  const floatingControlCoverage = useDerivedValue(
-    () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
-    [floatingCoverageTarget],
-  );
+  const floatingControlCoverage = useFloatingControlCoverage(showFloatingStatus);
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
   const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
@@ -1521,6 +1574,32 @@ function ThreadDetailBody(
         composerPopoverLift.value,
       ),
     [userInputCoverageApplies],
+  );
+  // With the keyboard open, a tall question card leaves no room for the control below the header.
+  const [floatingControlHasRoom, setFloatingControlHasRoom] = useState(true);
+  useAnimatedReaction(
+    () => {
+      const keyboardLift = keyboardStickyEnabled
+        ? Math.max(0, -keyboardTranslation.value - composerKeyboardOffset)
+        : 0;
+      const spaceAboveCard =
+        screenAreaHeight -
+        navigationHeaderHeight -
+        keyboardLift -
+        contentInsetEndAdjustment.value -
+        floatingControlLift.value;
+      return !userInputCoverageApplies || spaceAboveCard >= FLOATING_WORKING_CONTROL_COVERAGE;
+    },
+    (hasRoom, previous) => {
+      if (hasRoom !== previous) runOnJS(setFloatingControlHasRoom)(hasRoom);
+    },
+    [
+      composerKeyboardOffset,
+      keyboardStickyEnabled,
+      navigationHeaderHeight,
+      screenAreaHeight,
+      userInputCoverageApplies,
+    ],
   );
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
@@ -1688,7 +1767,9 @@ function ThreadDetailBody(
           }
         : undefined;
     const keyboardDismissal = { started: false };
-    const onWillEnqueue = () => {
+    const submission = { joinsQueue: false };
+    const onWillEnqueue = ({ joinsQueue }: { readonly joinsQueue: boolean }) => {
+      submission.joinsQueue = joinsQueue;
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1718,7 +1799,12 @@ function ThreadDetailBody(
     if (!keyboardDismissal.started) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (keyboardDismissal.started || nextAnchorMessageId === messageId);
+      threadFeedFollowsSubmission({
+        closedKeyboard: keyboardDismissal.started,
+        anchored: nextAnchorMessageId === messageId,
+        hasUserMessage,
+        joinsQueue: submission.joinsQueue,
+      });
     if (keyboardDismissal.started || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
@@ -1890,69 +1976,73 @@ function ThreadDetailBody(
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
-                <ThreadFeed
-                  toolCallVisibility={toolCallVisibility}
-                  environmentId={props.environmentId}
-                  threadId={props.selectedThread.id}
-                  detailRef={props.selectedThreadDetailRef}
-                  workspaceRoot={props.threadCwd}
-                  feed={displayedThreadFeed}
-                  inlineSideChats={sideChatPlacement.byMessageId}
-                  pendingHandoff={props.pendingHandoff}
-                  worktreeSetup={props.worktreeSetup}
-                  setupWorkingStartedAt={props.setupWorkingStartedAt}
-                  preparingWorktree={
-                    props.creationState?.kind === "preparing" &&
-                    props.creationState.preparingWorktree &&
-                    !props.worktreeSetup
-                  }
-                  queuedMessages={props.queuedMessages}
-                  dispatchingMessageId={props.dispatchingMessageId}
-                  // A native subagent has no composer to edit a pending message in;
-                  // Cancel on the edit banner would discard it.
-                  onEditPendingMessage={
-                    isProviderSubagent || pendingMessageEditBlocked
-                      ? null
-                      : handleEditPendingMessage
-                  }
-                  contentPresentation={props.contentPresentation}
-                  threadTitle={props.selectedThread.title}
-                  latestRun={props.activityRun}
-                  activeWorkStartedAt={props.activeWorkStartedAt}
-                  runlessWorkActive={props.runlessWorkActive ?? false}
-                  listRef={listRef}
-                  freeze={freeze}
-                  anchorMessageId={anchorMessageId}
-                  jumpToEntryId={jumpEntryId}
-                  onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                  contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                  keyboardOffset={composerKeyboardOffset}
-                  sendingWithKeyboard={sendingWithKeyboard}
-                  onScrollBeginDrag={handleFeedScrollBeginDrag}
-                  fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                  contentBottomInset={
-                    questionInFlow
-                      ? 0
-                      : estimatedOverlayHeight +
-                        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
-                  }
-                  contentMaxWidth={contentMaxWidth}
-                  historyControls={historyWithJumpRetry}
-                  suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
-                  contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                  layoutVariant={layoutVariant}
-                  usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                  onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                  onIsAtEndChange={(atEnd) => {
-                    setIsAtEnd(atEnd);
-                    updatePromptViewport(atEnd);
-                  }}
-                  skills={selectedProviderSkills}
-                  onUseArtifactTemplate={handleUseArtifactTemplate}
-                  {...(props.onOpenQuestion === undefined
-                    ? {}
-                    : { onOpenQuestion: props.onOpenQuestion })}
-                />
+                <ChatFormsProvider listRef={listRef} onFocusChange={setChatFormFocused}>
+                  <ThreadFeed
+                    toolCallVisibility={toolCallVisibility}
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    detailRef={props.selectedThreadDetailRef}
+                    workspaceRoot={props.threadCwd}
+                    feed={displayedThreadFeed}
+                    runTimes={props.threadRuns && finishedRunTimes(props.threadRuns)}
+                    inlineSideChats={sideChatPlacement.byMessageId}
+                    pendingHandoff={props.pendingHandoff}
+                    worktreeSetup={props.worktreeSetup}
+                    setupWorkingStartedAt={props.setupWorkingStartedAt}
+                    preparingWorktree={
+                      props.creationState?.kind === "preparing" &&
+                      props.creationState.preparingWorktree &&
+                      !props.worktreeSetup
+                    }
+                    queuedMessages={props.queuedMessages}
+                    dispatchingMessageId={props.dispatchingMessageId}
+                    // A native subagent has no composer to edit a pending message in;
+                    // Cancel on the edit banner would discard it.
+                    onEditPendingMessage={
+                      isProviderSubagent || pendingMessageEditBlocked
+                        ? null
+                        : handleEditPendingMessage
+                    }
+                    contentPresentation={props.contentPresentation}
+                    threadTitle={props.selectedThread.title}
+                    latestRun={props.activityRun}
+                    activeWorkStartedAt={props.activeWorkStartedAt}
+                    runlessWorkActive={props.runlessWorkActive ?? false}
+                    hasUnfinishedRun={threadHasUnfinishedRun(props.threadRuns)}
+                    listRef={listRef}
+                    freeze={freeze}
+                    anchorMessageId={anchorMessageId}
+                    jumpToEntryId={jumpEntryId}
+                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                    keyboardOffset={composerKeyboardOffset}
+                    sendingWithKeyboard={sendingWithKeyboard}
+                    onScrollBeginDrag={handleFeedScrollBeginDrag}
+                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                    contentBottomInset={
+                      questionInFlow
+                        ? 0
+                        : estimatedOverlayHeight +
+                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
+                    }
+                    contentMaxWidth={contentMaxWidth}
+                    historyControls={historyWithJumpRetry}
+                    suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
+                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                    layoutVariant={layoutVariant}
+                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                    onIsAtEndChange={(atEnd) => {
+                      setIsAtEnd(atEnd);
+                      updatePromptViewport(atEnd);
+                    }}
+                    skills={selectedProviderSkills}
+                    onUseArtifactTemplate={handleUseArtifactTemplate}
+                    {...(props.onOpenQuestion === undefined
+                      ? {}
+                      : { onOpenQuestion: props.onOpenQuestion })}
+                  />
+                </ChatFormsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
@@ -1984,7 +2074,14 @@ function ThreadDetailBody(
                   marginRight: controlInsets.right,
                   marginBottom: controlInsets.bottom,
                 }
-              : { position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }
+              : chatFormFocused
+                ? // Moved aside, not hidden: the chat keeps the room it leaves for the message box.
+                  { position: "absolute", bottom: 0, left: OFFSCREEN, right: -OFFSCREEN, top: 0 }
+                : { position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }
+          }
+          accessibilityElementsHidden={chatFormFocused && !questionInFlow}
+          importantForAccessibility={
+            chatFormFocused && !questionInFlow ? "no-hide-descendants" : "auto"
           }
           offset={{ closed: 0, opened: composerKeyboardOffset }}
         >
@@ -2029,53 +2126,55 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
-                  <FloatingWorkingControl
-                    colorScheme={isDarkMode ? "dark" : "light"}
-                    status={floatingStatus}
-                    extensionStatus={
-                      floatingStatus !== null &&
-                      (floatingStatus.kind === "working" ||
-                        floatingStatus.kind === "compacting" ||
-                        floatingStatus.kind === "background" ||
-                        floatingStatus.kind === "goal" ||
-                        floatingStatus.kind === "lifecycle")
-                        ? extensionStatus
-                        : null
-                    }
-                    lift={floatingControlLift}
-                    devicePreview={
-                      devicePreviews.length > 0
-                        ? { count: devicePreviews.length, onPress: openDevicePreview }
-                        : null
-                    }
-                    browserPreview={
-                      browserTabs.tabs.length > 0
-                        ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
-                        : null
-                    }
-                    showScrollToEnd={showScrollToEndButton}
-                    onScrollToEnd={handleScrollToEnd}
-                    onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
-                    previousPrompt={
-                      previousPrompt.available
-                        ? {
-                            mode: previousPrompt.mode,
-                            onPress: previousPrompt.goToPrevious,
-                            onShowList: previousPrompt.openList,
-                          }
-                        : null
-                    }
-                    agents={floatingAgents}
-                    onOpenAgents={openAgents}
-                    queuedCount={queuedCount}
-                    onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                  />
+                  {floatingControlHasRoom ? (
+                    <FloatingWorkingControl
+                      colorScheme={isDarkMode ? "dark" : "light"}
+                      status={floatingStatus}
+                      extensionStatus={
+                        floatingStatus !== null &&
+                        (floatingStatus.kind === "working" ||
+                          floatingStatus.kind === "compacting" ||
+                          floatingStatus.kind === "background" ||
+                          floatingStatus.kind === "goal" ||
+                          floatingStatus.kind === "lifecycle")
+                          ? extensionStatus
+                          : null
+                      }
+                      lift={floatingControlLift}
+                      devicePreview={
+                        devicePreviews.length > 0
+                          ? { count: devicePreviews.length, onPress: openDevicePreview }
+                          : null
+                      }
+                      browserPreview={
+                        browserTabs.tabs.length > 0
+                          ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
+                          : null
+                      }
+                      showScrollToEnd={showScrollToEndButton}
+                      onScrollToEnd={handleScrollToEnd}
+                      onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
+                      previousPrompt={
+                        previousPrompt.available
+                          ? {
+                              mode: previousPrompt.mode,
+                              onPress: previousPrompt.goToPrevious,
+                              onShowList: previousPrompt.openList,
+                            }
+                          : null
+                      }
+                      agents={floatingAgents}
+                      onOpenAgents={openAgents}
+                      queuedCount={queuedCount}
+                      onOpenQueue={() => {
+                        Keyboard.dismiss();
+                        navigation.navigate("ThreadQueue", {
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        });
+                      }}
+                    />
+                  ) : null}
                   <ComposerPanels
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}
@@ -2148,6 +2247,8 @@ function ThreadDetailBody(
                     props.questionsSheetOpen !== true ? null : (
                       <ThreadQuestionsSheet
                         threadRef={props.selectedThreadDetailRef}
+                        threadTitle={props.selectedThread.title}
+                        waiting={props.selectedThread.waiting}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
                         {...(props.questionsSheetStartId == null
@@ -2155,6 +2256,7 @@ function ThreadDetailBody(
                           : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
+                        onShowChat={() => props.onQuestionsSheetShowChat?.()}
                       />
                     )}
                     {props.draftMode || !previousPrompt.listOpen ? null : (
@@ -2197,8 +2299,34 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    {restartHoldThreadRef === null ? null : (
+                      <RestartHoldNotice
+                        threadRef={restartHoldThreadRef}
+                        onAnswered={props.onAnswerHeldMessage}
+                        keyboardVisible={isKeyboardVisible}
+                        threadKey={selectedThreadKey}
+                        composerBlockedReason={
+                          activeUserInputRequestId !== null
+                            ? "Answer or dismiss the question first."
+                            : props.queuedRunEdit !== null
+                              ? "Finish editing the queued message first."
+                              : null
+                        }
+                      />
+                    )}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
+                    ) : null}
+                    {props.canOperateThread &&
+                    props.queuedRunEdit === null &&
+                    props.onAddOmittedAnswers &&
+                    props.omittedAnswerCount !== undefined &&
+                    props.omittedAnswerCount > 0 ? (
+                      <LeftOutAnswersNotice
+                        key={selectedThreadKey}
+                        count={props.omittedAnswerCount}
+                        onAdd={props.onAddOmittedAnswers}
+                      />
                     ) : null}
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
@@ -2274,22 +2402,30 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        {props.activePendingApproval ? (
-                          <Animated.ScrollView
-                            key={props.activePendingApproval.requestId}
+                        {activePendingApproval ? (
+                          <ApprovalCardScroll
+                            key={activePendingApproval.requestId}
+                            ref={approvalScrollRef}
                             style={approvalHeightStyle}
-                            keyboardShouldPersistTaps="handled"
-                            nestedScrollEnabled
+                            onSizeChange={showApprovalQuestion}
                           >
-                            <PendingApprovalCard
-                              canOperateThread={props.canOperateThread}
-                              approval={props.activePendingApproval}
-                              status="waiting"
-                              respondingApprovalId={props.respondingApprovalId}
-                              onRespond={props.onRespondToApproval}
-                              onInputFocusChange={handleOwnedInputFocusChange}
-                            />
-                          </Animated.ScrollView>
+                            {(onAnswersLayout) => (
+                              <PendingApprovalCard
+                                onAnswersLayout={onAnswersLayout}
+                                canOperateThread={props.canOperateThread}
+                                approval={activePendingApproval}
+                                status="waiting"
+                                respondingApprovalId={props.respondingApprovalId}
+                                onRespond={props.onRespondToApproval}
+                                onInputFocusChange={(focused) => {
+                                  approvalQuestionFocused.current = focused
+                                    ? (activePendingApproval?.requestId ?? null)
+                                    : null;
+                                  handleOwnedInputFocusChange(focused);
+                                }}
+                              />
+                            )}
+                          </ApprovalCardScroll>
                         ) : null}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard
@@ -2490,6 +2626,16 @@ function ThreadDetailBody(
           </ComposerPopoverHost>
         </KeyboardStickyView>
       ) : null}
+      {props.draftMode || !showContent ? null : (
+        <ThreadFindBar
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          feed={props.selectedThreadFeed}
+          skills={selectedProviderSkills}
+          listRef={listRef}
+          top={barInset}
+        />
+      )}
     </View>
   );
 }

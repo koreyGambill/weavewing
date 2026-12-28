@@ -33,6 +33,7 @@ import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { resolveRuntimeMode } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
+import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
@@ -447,6 +448,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message:
             '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+        });
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      if (yield* tasks.hasFeedListener(input.projectId).pipe(Effect.mapError(unavailable)))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "A thread in this project listens to a feed, and deleting the project would end that. Only the owner can: ask them to delete the project, or to choose another thread in the feed's settings first.",
         });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;

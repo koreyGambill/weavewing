@@ -23,6 +23,7 @@
     "unknown-senders": "node unknown-senders/run.ts",
     "assistant-endurance": "node assistant-endurance/run.ts",
     "long-project": "node long-project/run.ts",
+    "library": "node library/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },

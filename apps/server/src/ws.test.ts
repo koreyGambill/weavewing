@@ -1,3 +1,5 @@
+import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 import * as GoalLanes from "./orchestration-v2/groups/GoalLanes.ts";
 import * as GoalPhases from "./orchestration-v2/groups/GoalPhases.ts";
 import { GoalPictures } from "./orchestration-v2/groups/GoalPictures.ts";
@@ -13,6 +15,7 @@ import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
@@ -39,6 +42,7 @@ import {
   AuthSessionId,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  peerLinkSubject,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   CommandId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -141,7 +145,7 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ThreadMcpServers from "./orchestration-v2/ThreadMcpServers.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as PhoneTimings from "./observability/PhoneTimings.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
@@ -972,7 +976,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
-  Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({}),
+  Layer.mock(PhoneTimings.PhoneTimings)({}),
   Layer.mock(ThreadRecord.ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(NotificationService.NotificationService)({}),
@@ -1006,6 +1010,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentContext.AgentContext)({}),
   Layer.mock(ContextRecords.ContextRecords)({}),
   Layer.mock(ThreadTimeline.ThreadTimeline)({}),
+  Layer.mock(ThreadReplies.ThreadReplies)({}),
   Layer.mock(ChatReplay.ChatReplay)({}),
   Layer.mock(ThreadNotes.ThreadNotes)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({}),
@@ -3038,6 +3043,144 @@ it.effect.each([
         kinds,
       );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+type DispatchedMessage = Extract<
+  Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
+  { readonly type: "message.dispatch" }
+>;
+const authoredTags = [
+  ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+  ORCHESTRATION_V2_WS_METHODS.askThreads,
+] as const;
+const authoredRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof authoredTags)[number]
+    > => !(authoredTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+it.effect.each(
+  (["web", "mobile"] as const).flatMap((creationSource) =>
+    ["one-time-token", peerLinkSubject("environment:linked")].map((subject) => ({
+      creationSource,
+      subject,
+    })),
+  ),
+)(
+  "a message to several threads has the author of a composer message ($creationSource, $subject)",
+  ({ creationSource, subject }) =>
+    Effect.gen(function* () {
+      const authors: Array<Record<string, unknown>> = [];
+      const record = (message: ThreadManagement.ThreadManagementSendInput | DispatchedMessage) => {
+        const { origin, createdBy, creationSource, senderThreadId, linkedSender } = message;
+        authors.push({ origin, createdBy, creationSource, senderThreadId, linkedSender });
+      };
+      // Open for the whole test, not just until the client is made.
+      const database = yield* Layer.build(SqlitePersistence.layerMemory);
+      const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.succeed({
+            id,
+            projectId: "project:asked",
+            deletedAt: null,
+            archivedAt: null,
+          } as never),
+        hasReceipt: () => Effect.succeed(false),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            if (command.type === "message.dispatch") record(command);
+            return { sequence: 1, storedEvents: [], replayed: true };
+          }),
+        sendToThread: (input) => Effect.sync(() => record(input)).pipe(Effect.as({} as never)),
+      });
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.fresh(layerConfigSources),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (command) => command,
+        }),
+        threads,
+        ThreadReplies.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              threads,
+              EffectOutbox.layer,
+              Layer.mock(EventSink.EventSinkV2)({}),
+              Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:here")),
+              }),
+            ).pipe(Layer.provideMerge(Layer.succeedContext(database))),
+          ),
+        ),
+      );
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const client = yield* RpcTest.makeClient(authoredRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("authored-test"),
+              subject,
+              method: "bearer-access-token",
+              scopes,
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+      const [threadId, collector] = [ThreadId.make("thread:asked"), ThreadId.make("thread:lead")];
+      yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:composer"),
+        threadId,
+        messageId: MessageId.make("message:composer"),
+        origin: { kind: "user" },
+        text: "Are you done?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource,
+      });
+      yield* client[ORCHESTRATION_V2_WS_METHODS.askThreads]({
+        threadId: collector,
+        threadIds: [threadId],
+        text: "Are you done?",
+        requestId: "ask-1",
+        creationSource,
+      });
+      const [composer, asked] = authors;
+      assert.deepEqual(composer, {
+        origin: { kind: "user" },
+        createdBy: "user",
+        creationSource,
+        senderThreadId: undefined,
+        linkedSender: undefined,
+      });
+      assert.deepEqual(asked, composer);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mock(ServerBrowser.ServerBrowser)({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+      ),
+    ),
 );
 
 const acpDriver = ProviderDriverKind.make("acpRegistry");

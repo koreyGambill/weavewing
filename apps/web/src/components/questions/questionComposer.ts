@@ -22,6 +22,7 @@ import {
   useComposerArtifactAnswers,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { sideAreaCoversContent, useToolSidebarStore } from "../../toolSidebarStore";
 import { toastManager } from "../ui/toast";
 import { addWaitingItemDiscuss, removeWaitingItemDiscuss } from "../waiting/waitingItemComposer";
 import {
@@ -41,6 +42,49 @@ export function useQuestionsInComposer(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyMap<string, "answer" | "discuss"> {
   return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef), threadRef?.threadId);
+}
+
+/** Whether the keyboard is in a message box that holds text. */
+export function isTypingMessage(): boolean {
+  const field = document.activeElement;
+  return (
+    field?.closest('[data-chat-composer-stack="true"]') != null &&
+    field.matches('[contenteditable="true"]') &&
+    field.textContent.trim() !== ""
+  );
+}
+
+/** Whether the thread's composer holds an answer or discussion: of `questionId`, or of any question. */
+export function composerHoldsQuestionResponse(threadRef: ScopedThreadRef, questionId?: string) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+  const held = [
+    ...threadQuestionsInComposer(draft?.artifactAnswers ?? [], threadRef.threadId).keys(),
+    ...(draft?.waitingItems ?? []).flatMap((item) =>
+      item.itemKind === "question" ? [item.key] : [],
+    ),
+  ];
+  return questionId === undefined ? held.length > 0 : held.includes(questionId);
+}
+
+/**
+ * Says that answers wait in a thread's composer, for as long as one does: sent or taken back, they
+ * no longer wait. Says nothing while the waiting list is open beside the composer that shows them.
+ */
+export function noticeQueuedAnswers(
+  threadRef: ScopedThreadRef,
+  questionIds: ReadonlyArray<string>,
+  notice: { readonly title: string; readonly description: string },
+) {
+  const sideArea = useToolSidebarStore.getState();
+  if (sideArea.open && sideArea.view === "questions" && !sideAreaCoversContent()) return;
+  const waits = () => questionIds.some((id) => composerHoldsQuestionResponse(threadRef, id));
+  if (!waits()) return;
+  const stop = useComposerDraftStore.subscribe(() => {
+    if (waits()) return;
+    stop();
+    toastManager.close(toastId);
+  });
+  const toastId = toastManager.add({ type: "success", ...notice, onClose: stop });
 }
 
 /**
@@ -132,7 +176,7 @@ export function addQuestionResponseToComposer(
     );
     return true;
   }
-  const record = questionAnswerForComposer(threadRef.threadId, shown, flushed);
+  const record = questionAnswerForComposer(threadRef.threadId, shown, flushed, ref);
   return record !== null && addQuestionAnswersToComposer(threadRef, [record]);
 }
 
@@ -168,7 +212,11 @@ export function syncQuestionAnswersInComposer(
       questionComposerDisplayRef(question.id, workspace.questions),
     );
   const answers = toAnswer.flatMap((question) => {
-    const record = threadQuestionAnswerRecord(threadRef.threadId, question);
+    const record = threadQuestionAnswerRecord(
+      threadRef.threadId,
+      question,
+      questionComposerDisplayRef(question.id, workspace.questions),
+    );
     return record === null ? [] : [record];
   });
   addQuestionAnswersToComposer(threadRef, answers);
@@ -238,10 +286,13 @@ export async function addDraftedAnswersToComposer(input: {
   const added = answers.length + discussions.length;
   const elsewhere = input.elsewhereTitle ?? null;
   if (added > 0)
-    toastManager.add({
-      type: "success",
-      title: `${added} ${added === 1 ? "response" : "responses"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
-      description: `${added === 1 ? "It goes" : "They go"} with your next message${elsewhere === null ? "" : " there"}.`,
-    });
+    noticeQueuedAnswers(
+      input.threadRef,
+      [...answers, ...discussions].map((record) => record.questionId),
+      {
+        title: `${added} ${added === 1 ? "response" : "responses"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
+        description: `${added === 1 ? "It goes" : "They go"} with your next message${elsewhere === null ? "" : " there"}.`,
+      },
+    );
   return added > 0;
 }

@@ -12,8 +12,18 @@ export function createWorkspaceConnectionAtoms(input: {
   readonly presentationAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentPresentation | null>;
+  readonly labelsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, string>>;
 }) {
-  const { environmentsAtom } = createEnvironmentSummaryAtoms(input);
+  const summaries = createEnvironmentSummaryAtoms(input);
+  const environmentsAtom = Atom.make((get) => {
+    const labels = get(input.labelsAtom);
+    return get(summaries.environmentsAtom).map((environment) => {
+      const environmentLabel = labels.get(environment.environmentId);
+      return environmentLabel === undefined || environmentLabel === environment.environmentLabel
+        ? environment
+        : { ...environment, environmentLabel };
+    });
+  });
   const isReadyAtom = input.catalogValueAtom.pipe(Atom.map((catalog) => catalog.isReady));
   const stateAtom = Atom.make((get) =>
     projectWorkspaceConnectionState({

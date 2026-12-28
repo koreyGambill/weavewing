@@ -7,7 +7,6 @@ import {
 } from "@weave/contracts";
 import {
   type ComposerContextReference,
-  collectInlineContextIds,
   stripInlineContextReferences,
 } from "~/lib/composerContextReferences";
 import {
@@ -48,7 +47,6 @@ import {
   inheritComposerImageThumbnail,
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import { type RefObject, useRef } from "react";
 import {
@@ -130,6 +128,8 @@ export function useComposerAttachmentIntake(input: {
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
+      /** Replaces what is selected in the editor, as an edit the user can undo. */
+      readonly replaceEditorSelection?: boolean;
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
     },
@@ -235,6 +235,9 @@ export function useComposerAttachmentIntake(input: {
     let insertedAny = false;
     let stagedCount = 0;
     if (acceptedFiles.length > 0) {
+      const pendingInsertion = options?.replaceEditorSelection
+        ? composerEditorRef.current?.captureAttachmentInsertion()
+        : undefined;
       const { addedIds, committedIds } = addComposerFilesToDraft(acceptedFiles);
       const storedIds = new Set(addedIds);
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
@@ -243,10 +246,11 @@ export function useComposerAttachmentIntake(input: {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
           options?.selection,
-          undefined,
+          pendingInsertion,
           options?.focus,
         );
       }
+      pendingInsertion?.dispose();
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -380,25 +384,7 @@ export function useComposerAttachmentIntake(input: {
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       return;
     }
-    const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
-    const referenced = collectInlineContextIds(promptRef.current).includes(
-      image ? imageContextReference(image).contextId : "",
-    );
-    if (!referenced) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    const confirmation = requestConfirmDialog(
-      `Remove ${image?.name ?? "this image"} from the message?\nIt is referenced in your text; removing it also removes every reference.`,
-      { variant: "destructive" },
-    );
-    if (!confirmation) {
-      removeComposerImageFromDraft(imageId);
-      return;
-    }
-    void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId);
-    });
+    removeComposerImageFromDraft(imageId);
   };
 
   const foldPastedText = (
@@ -474,6 +460,7 @@ export function useComposerAttachmentIntake(input: {
     void addComposerAttachments([foldedFile], {
       source: { _tag: "pasted-text" },
       ...(selection ? { selection } : {}),
+      replaceEditorSelection: selectionOverride === undefined,
     });
     return true;
   };
