@@ -10,19 +10,27 @@ import {
   ProviderDriverKind,
   THREAD_QUESTIONS_ARTIFACT_ID,
   ThreadId,
+  TurnItemId,
 } from "@weave/contracts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as Workspaces from "../../threadWorkspace/ThreadWorkspace.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
-import type * as EventSink from "../EventSink.ts";
+import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import * as TicketTracker from "../../ticketTracker/TicketTracker.ts";
+import * as ThreadManagement from "../ThreadManagementService.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
@@ -100,17 +108,78 @@ const say = Effect.fnUntraced(function* (text: string) {
   });
 });
 
+/**
+ * The real store of the thread's questions, on the server's own orchestrator. Following deliveries
+ * ends once it has seen every event stored so far.
+ */
+const questionStore = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const config = yield* ProviderReplayHarness.makeReplayServerConfig("answer-once");
+  const streamDomainEvents = Stream.unwrap(
+    Effect.map(eventSink.latestSequence(), (latest) =>
+      eventSink.stream({ afterSequence: 0 }).pipe(
+        Stream.takeUntil(({ sequence }) => sequence >= latest),
+        Stream.map(({ event }) => event),
+      ),
+    ),
+  ).pipe(Stream.orDie);
+  const context = yield* Layer.build(
+    Workspaces.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Orchestrator.OrchestratorV2, { ...orchestrator, streamDomainEvents }),
+          Layer.succeed(ServerConfig.ServerConfig, config),
+          Layer.mock(TicketTracker.TicketTracker)({}),
+          Layer.mock(ThreadManagement.ThreadManagementService)({}),
+          NodeServices.layer,
+        ),
+      ),
+    ),
+  );
+  return Context.get(context, Workspaces.ThreadWorkspace);
+});
+
+/** The run whose agent is at work, once its provider has recorded the turn. */
+const workingRun = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const isWorking = orchestrator
+    .getThreadProjection(threadId)
+    .pipe(
+      Effect.map(({ runs, providerTurns }) =>
+        providerTurns.some((turn) => turn.status === "running") ? runs[0] : undefined,
+      ),
+    );
+  const afterSequence = yield* eventSink.latestSequence();
+  const now = yield* isWorking;
+  if (now !== undefined) return now;
+  const [run] = yield* eventSink.stream({ afterSequence }).pipe(
+    Stream.mapEffect(() => isWorking),
+    Stream.filter((found) => found !== undefined),
+    Stream.take(1),
+    Stream.runCollect,
+  );
+  return run!;
+});
+
 /** One server with the real orchestrator and database, and an agent that answers at once. */
 const withServer = <A, E>(
   body: Effect.Effect<
     A,
     E,
-    Orchestrator.OrchestratorV2 | EventSink.EventSinkV2 | EffectWorker.OrchestrationEffectWorkerV2
+    | Orchestrator.OrchestratorV2
+    | EventSink.EventSinkV2
+    | EffectWorker.OrchestrationEffectWorkerV2
+    | NodeServices.NodeServices
+    | Scope.Scope
   >,
-  /** Holds the first turn once it runs, until released, and has its agent decline every steer. */
+  /** Holds the first turn once it runs, until released. */
   hold?: {
     readonly holdFirstTurn: Deferred.Deferred<void>;
     readonly releaseFirstTurn?: Deferred.Deferred<void>;
+    /** Has its agent take a steer rather than decline it. */
+    readonly takesSteers?: true;
   },
 ) =>
   Effect.gen(function* () {
@@ -127,6 +196,8 @@ const withServer = <A, E>(
       responseByRunOrdinal: {},
       capturedTurns,
       ...hold,
+      // A turn that is held has started a tool, so messages can join it.
+      heldRunningToolCall: { id: TurnItemId.make("held-tool"), toolName: "build" },
     });
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -153,17 +224,24 @@ const withServer = <A, E>(
             {
               ...adapter,
               openSession: (input) =>
-                adapter.openSession(input).pipe(
-                  Effect.map((session) => ({
+                Effect.gen(function* () {
+                  const session = yield* adapter.openSession(input);
+                  const scope = yield* Effect.scope;
+                  return {
                     ...session,
-                    steerTurn: ({ providerThread, providerTurnId }) =>
-                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                        driver: session.driver,
-                        providerThreadId: providerThread.id,
-                        providerTurnId,
-                      }),
-                  })),
-                ),
+                    // A real agent works on by itself; the held start would block every steer.
+                    startTurn: (turn) =>
+                      session.startTurn(turn).pipe(Effect.forkIn(scope), Effect.asVoid),
+                    steerTurn: (steer) =>
+                      hold?.takesSteers === true
+                        ? session.steerTurn(steer)
+                        : new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                            driver: session.driver,
+                            providerThreadId: steer.providerThread.id,
+                            providerTurnId: steer.providerTurnId,
+                          }),
+                  };
+                }),
             },
           ]),
           { databaseLayer: database },
@@ -259,12 +337,12 @@ describe("an answer that stands in two windows", () => {
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           yield* say("Work on something else");
           yield* Deferred.await(holdFirstTurn);
-          const [working] = (yield* orchestrator.getThreadProjection(threadId)).runs;
-          const steer = { type: "steer_active", targetRunId: working!.id } as const;
+          const working = yield* workingRun;
+          const steer = { type: "steer_active", targetRunId: working.id } as const;
           assert.equal(yield* send("window-a", answer(3), steer), "sent");
           yield* worker.drain();
           const followUp = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-          assert.notEqual(followUp.id, working!.id);
+          assert.notEqual(followUp.id, working.id);
           assert.match(yield* send("window-b", answer(3)), /^refused/);
           yield* orchestrator.dispatch({
             type: "queued-run.cancel",
@@ -308,5 +386,62 @@ describe("an answer that stands in two windows", () => {
         assert.equal(yield* send("window-a-again", answer(3)), "sent");
       }),
     ),
+  );
+});
+
+describe("a question answered into a running turn", () => {
+  // The session keeps what its agent took, so whatever runs next in the thread has the answer.
+  it.live("stays answered when the turn is stopped, and when the thread goes on", () =>
+    Effect.gen(function* () {
+      const holdFirstTurn = yield* Deferred.make<void>();
+      yield* withServer(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const store = yield* questionStore;
+          yield* say("Work on something else");
+          yield* Deferred.await(holdFirstTurn);
+          yield* store.questionAsk({
+            threadId,
+            questions: [
+              {
+                prompt: "When do we release?",
+                options: [
+                  { id: "mon", label: "Monday", description: "" },
+                  { id: "fri", label: "Friday", description: "" },
+                ],
+              },
+            ],
+          });
+          const drafted = yield* store.questionDraft({
+            threadId,
+            answers: { Q1: { chosenOptionIds: ["fri"], notes: "" } },
+          });
+          const revision = drafted.questions[0]!.answer!.draftRevision!;
+          const state = store.followQuestionDeliveries.pipe(
+            Effect.andThen(store.get({ threadId })),
+            Effect.map(({ questions }) => questions[0]!.state),
+          );
+          const working = yield* workingRun;
+          const steer = { type: "steer_active", targetRunId: working.id } as const;
+          assert.equal(yield* send("window-a", answer(revision), steer), "sent");
+          yield* worker.drain();
+          assert.equal(yield* state, "answered");
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("command:stop"),
+            threadId,
+            runId: working.id,
+          });
+          yield* worker.drain();
+          assert.equal((yield* waitForIdle(threadId)).runs[0]!.status, "interrupted");
+          assert.equal(yield* state, "answered");
+          yield* say("Go on");
+          assert.equal((yield* waitForIdle(threadId)).runs[1]!.status, "completed");
+          assert.equal(yield* state, "answered");
+        }),
+        { holdFirstTurn, takesSteers: true },
+      );
+    }),
   );
 });
