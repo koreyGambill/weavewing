@@ -887,7 +887,8 @@ opens the conversation that mentioned it. A row's menu shows a thing where it wa
 thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and
 links that only a subagent or side chat mentioned are left out.
 
-A computer that is offline or needs an update is named above the results. What an offline computer had
+A computer that is offline or needs an update is named above the results. With **All threads**, a computer
+that needs an update is still searched for documents, pictures, files and links. What an offline computer had
 already sent stays listed. Results that arrive after you start using the list do not move it: a line above
 it counts them, and **Show** puts them in their places. The phone app does not have this list yet.
 

@@ -723,8 +723,8 @@ export function installFakeEnvironment(
     readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
-    /** Advertise the search over every thread, so Everything reads `library.search`. */
-    readonly librarySearch?: boolean;
+    /** Advertise `library.search`, or only what a server from before its filters knows. */
+    readonly librarySearch?: boolean | "older";
     readonly goalKeepChecking?: boolean;
     /** Advertise messages that the server sends later. */
     readonly scheduledMessages?: boolean;
@@ -796,7 +796,9 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
-          ...(options.librarySearch ? { librarySearch: true, libraryFilters: true } : {}),
+          ...(options.librarySearch
+            ? { librarySearch: true, libraryFilters: options.librarySearch !== "older" }
+            : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),

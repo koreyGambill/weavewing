@@ -94,6 +94,9 @@ const SORT_IN_MS = 2_000;
 interface Run {
   readonly key: string;
   readonly input: LibrarySearchInput;
+  readonly olderInput: LibrarySearchInput | null;
+  /** Environments that get `olderInput`. */
+  older: ReadonlyArray<EnvironmentId>;
   readonly oldest: boolean;
   /** The request under way per environment; only its answer counts. */
   readonly requests: Map<EnvironmentId, AbortController>;
@@ -116,6 +119,19 @@ export const questionKey = ({ text, kinds, thread, oldest, unanswered }: Library
     oldest,
     unanswered,
   ]);
+
+const OLDER_KINDS: ReadonlyArray<LibraryKind> = ["artifact", "page", "picture", "file", "link"];
+
+/**
+ * The question as a server without `libraryFilters` knows it, or null where it would answer another
+ * one. Its pull requests are among its links.
+ */
+export function olderInput(question: LibraryQuestion): LibrarySearchInput | null {
+  const { text, thread, oldest, unanswered } = question;
+  const kinds = question.kinds.filter((kind) => OLDER_KINDS.includes(kind));
+  if (thread !== null || oldest || unanswered || kinds.length === 0) return null;
+  return { kinds, ...(text === "" ? {} : { query: text }) };
+}
 
 /** One view's search. It outlives the view, so coming back finds the same text, rows and place. */
 export type LibrarySearch = ReturnType<typeof createLibrarySearch>;
@@ -165,7 +181,12 @@ export function createLibrarySearch() {
       appAtomRegistry,
       orchestrationEnvironment.librarySearch({
         environmentId,
-        input: { ...current.input, ...(cursor === null ? {} : { cursor }) },
+        input: {
+          ...(current.older.includes(environmentId)
+            ? (current.olderInput ?? current.input)
+            : current.input),
+          ...(cursor === null ? {} : { cursor }),
+        },
       }),
       {
         label: "library search",
@@ -251,12 +272,13 @@ export function createLibrarySearch() {
 
   /**
    * Searches these environments, and goes on where a stopped search of the same question left off.
-   * What those in `offline` found before stays listed.
+   * What those in `offline` found before stays listed, and those in `older` are asked what they know.
    */
   function search(
     question: LibraryQuestion,
     environmentIds: ReadonlyArray<EnvironmentId>,
     offline: ReadonlyArray<EnvironmentId> = [],
+    older: ReadonlyArray<EnvironmentId> = [],
   ) {
     const key = questionKey(question);
     const starts = run?.key !== key;
@@ -279,6 +301,8 @@ export function createLibrarySearch() {
           ...(oldest ? { order: "oldest" } : {}),
           ...(unanswered ? { unanswered } : {}),
         },
+        olderInput: olderInput(question),
+        older,
         oldest,
         requests: new Map(),
         timers: new Map(),
@@ -294,6 +318,7 @@ export function createLibrarySearch() {
       run = current;
     }
     const current = run!;
+    current.older = older;
     const { sources } = store.getState();
     for (const environmentId of sources.keys())
       if (!environmentIds.includes(environmentId)) cancel(current, environmentId);

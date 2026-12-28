@@ -1,9 +1,16 @@
-import { EnvironmentId, type LibrarySearchResult, ThreadId } from "@weave/contracts";
+import {
+  EnvironmentId,
+  type LibrarySearchInput,
+  type LibrarySearchResult,
+  ThreadId,
+} from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const requests: Array<{
   readonly environmentId: string;
   readonly cursor: string | undefined;
+  readonly input: LibrarySearchInput;
   readonly answer: (result: LibrarySearchResult) => void;
   readonly fail: () => void;
 }> = [];
@@ -12,12 +19,13 @@ vi.mock("@weave/client-runtime/state/runtime", async (original) => ({
   ...(await original<object>()),
   executeAtomQuery: (
     _registry: unknown,
-    target: { readonly environmentId: string; readonly input: { readonly cursor?: string } },
+    target: { readonly environmentId: string; readonly input: LibrarySearchInput },
   ) =>
     new Promise((resolve) => {
       requests.push({
         environmentId: target.environmentId,
         cursor: target.input.cursor,
+        input: target.input,
         answer: (value) => resolve({ _tag: "Success", value }),
         fail: () => resolve({ _tag: "Failure" }),
       });
@@ -32,7 +40,7 @@ vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: { librarySearch: (target: unknown) => target },
 }));
 
-import { createLibrarySearch, type LibraryQuestion } from "./librarySearchStore";
+import { createLibrarySearch, type LibraryQuestion, olderInput } from "./librarySearchStore";
 
 const library = createLibrarySearch();
 const { store } = library;
@@ -258,4 +266,26 @@ it("lists the oldest first, page after page, and does not look for newer things"
   expect(shown().rows).toEqual(["10", "20", "30", "35", "40", "50"]);
   library.refresh();
   expect(requests).toEqual([]);
+});
+
+it("asks an older server only for what it knows, and lists its answer with the others", async () => {
+  requests.length = 0;
+  const question: LibraryQuestion = { ...everything, text: "plan", kinds: ["link", "ticket"] };
+  library.search(question, [desk, laptop], [], [laptop]);
+  expect(requests.map(({ input }) => input)).toEqual([
+    { query: "plan", kinds: ["link", "ticket"], pullRequestsApart: true },
+    { query: "plan", kinds: ["link"] },
+  ]);
+  await answer(desk, [40]);
+  await answer(laptop, [50]);
+  expect(shown().rows).toEqual(["50", "40"]);
+  // It would answer these as if nothing had been asked.
+  const thread = scopeThreadRef(laptop, ThreadId.make("thread"));
+  for (const other of [
+    { thread },
+    { oldest: true },
+    { unanswered: true },
+    { kinds: ["ticket"] as const },
+  ])
+    expect(olderInput({ ...question, ...other })).toBeNull();
 });

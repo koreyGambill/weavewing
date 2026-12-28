@@ -63,6 +63,7 @@ import {
   createLibrarySearch,
   type LibraryQuestion,
   librarySearchOf,
+  olderInput,
   questionKey,
 } from "./librarySearchStore";
 
@@ -83,26 +84,30 @@ const allowedAtom = Atom.family((key: string) =>
   ),
 );
 
-/** Which saved computers can be searched now, and why the others are missing. */
-function useLibraryComputers(only: EnvironmentId | null) {
+/** Which saved computers can be searched now for this, and why the others are missing. */
+function useLibraryComputers(question: LibraryQuestion) {
+  const only = question.thread?.environmentId ?? null;
   const { environments } = useEnvironments();
   const enabled = environments.filter(
     ({ entry, environmentId }) => entry.enabled && (only === null || environmentId === only),
   );
   const connected = enabled.filter(environmentConnected);
-  const supported = connected.filter(
-    ({ serverConfig }) => serverConfig?.environment.capabilities.libraryFilters === true,
-  );
+  const known = connected.filter(({ serverConfig }) => serverConfig !== null);
+  const isCurrent = ({ serverConfig }: (typeof environments)[number]) =>
+    serverConfig?.environment.capabilities.libraryFilters === true;
+  const canAnswer = ({ serverConfig }: (typeof environments)[number]) =>
+    olderInput(question) !== null && serverConfig?.environment.capabilities.librarySearch === true;
+  const supported = known.filter((computer) => isCurrent(computer) || canAnswer(computer));
   const allowed = useAtomValue(
     allowedAtom(supported.map(({ environmentId }) => environmentId).join("\n")),
   );
+  const searched = supported.filter(({ environmentId }) => allowed.has(environmentId));
   return {
-    searched: supported.filter(({ environmentId }) => allowed.has(environmentId)),
+    searched,
+    /** Asked only what they know. */
+    older: searched.filter((computer) => !isCurrent(computer)),
     offline: enabled.filter((environment) => !environmentConnected(environment)),
-    outdated: connected.filter(
-      ({ serverConfig }) =>
-        serverConfig !== null && serverConfig.environment.capabilities.libraryFilters !== true,
-    ),
+    outdated: known.filter((computer) => !isCurrent(computer) && !canAnswer(computer)),
     refused: supported.filter(({ environmentId }) => !allowed.has(environmentId)),
   };
 }
@@ -192,7 +197,6 @@ function LibraryBody({
   }, [focusField, store]);
   const query = useDebouncedValue(text.trim(), 120);
   const inThread = scope === "thread";
-  const computers = useLibraryComputers(inThread ? threadRef.environmentId : null);
   const question: LibraryQuestion = {
     text: query,
     kinds: searchedKinds(kinds),
@@ -200,14 +204,16 @@ function LibraryBody({
     oldest,
     unanswered,
   };
+  const computers = useLibraryComputers(question);
   const key = questionKey(question);
   const searchedIds = computers.searched.map(({ environmentId }) => environmentId).join("\n");
+  const olderIds = computers.older.map(({ environmentId }) => environmentId).join("\n");
   const offlineIds = computers.offline.map(({ environmentId }) => environmentId).join("\n");
   const ask = useStableCallback(() =>
-    search.search(question, splitIds(searchedIds), splitIds(offlineIds)),
+    search.search(question, splitIds(searchedIds), splitIds(offlineIds), splitIds(olderIds)),
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks each computer once the typed text settles, and again when another one connects
-  useEffect(ask, [ask, key, searchedIds, offlineIds]);
+  useEffect(ask, [ask, key, searchedIds, offlineIds, olderIds]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window focus listener: agents went on making things meanwhile
   useEffect(() => {
     window.addEventListener("focus", search.refresh);
@@ -370,7 +376,10 @@ function LibraryBody({
             kinds={kinds}
             unanswered={unanswered}
             threadRef={inThread ? threadRef : null}
-            searchedIds={searchedIds}
+            searchedIds={computers.searched
+              .filter((computer) => !computers.older.includes(computer))
+              .map(({ environmentId }) => environmentId)
+              .join("\n")}
             related={own.filter(({ kind }) => kind === "thread").length}
             onChange={(next) => store.setState({ kinds: next, unanswered: false })}
           />
@@ -379,6 +388,12 @@ function LibraryBody({
       {missing.length > 0 ? (
         <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
           Not searched: {missing.join(" ")}
+        </p>
+      ) : null}
+      {computers.older.length > 0 ? (
+        <p role="status" className="shrink-0 px-3 pt-1.5 text-xs text-muted-foreground">
+          {labels(computers.older)} {computers.older.length === 1 ? "needs" : "need"} an update for
+          tickets, pull requests and counts.
         </p>
       ) : null}
       {failed.length > 0 ? (
@@ -542,12 +557,13 @@ function Elsewhere({
 }) {
   const [search] = useState(createLibrarySearch);
   const { answered, rows, sources } = useStore(search.store);
-  const computers = useLibraryComputers(null);
+  const computers = useLibraryComputers(question);
   const ids = computers.searched.map(({ environmentId }) => environmentId).join("\n");
+  const older = computers.older.map(({ environmentId }) => environmentId).join("\n");
   const key = questionKey(question);
-  const ask = useStableCallback(() => search.search(question, splitIds(ids)));
+  const ask = useStableCallback(() => search.search(question, splitIds(ids), [], splitIds(older)));
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the servers once this thread had nothing
-  useEffect(ask, [ask, key, ids]);
+  useEffect(ask, [ask, key, ids, older]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the servers stop searching once the offer is gone
   useEffect(() => search.stop, [search]);
   const found = answered === key ? rows.length : 0;

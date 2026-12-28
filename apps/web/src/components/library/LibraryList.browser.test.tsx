@@ -78,6 +78,7 @@ const answer = (input: LibrarySearchInput): LibrarySearchResult =>
 async function mountSearch(
   respond: (input: LibrarySearchInput) => Effect.Effect<LibrarySearchResult>,
   width = 1280,
+  server: true | "older" = true,
 ) {
   await using fixtures = new AsyncDisposableStack();
   resetLibrarySearchForTests();
@@ -115,7 +116,14 @@ async function mountSearch(
       } satisfies ThreadWorkspace),
     ),
   );
-  const { stack, screen, router } = await mountApp([thread, elsewhere], width);
+  const { stack, screen, router } = await mountApp(
+    [thread, elsewhere],
+    width,
+    undefined,
+    undefined,
+    undefined,
+    server,
+  );
   fixtures.use(stack);
   await act(() => openLibrarySearch());
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -442,4 +450,31 @@ it("copies every result shown, and keeps a tile's search apart from the panel's"
   await vi.waitFor(() => expect(written).toHaveBeenCalledWith("source-guide.md\ndocs/hours.md"));
   expect(librarySearchOf("a tile").store.getState()).toMatchObject({ scope: "thread", rows: [] });
   expect(librarySearchOf(null).store.getState().scope).toBe("all");
+});
+
+it("still searches an older server in all threads, and says what it lacks", async () => {
+  const asked: LibrarySearchInput[] = [];
+  const { panel, results, fixtures } = await mountSearch(
+    (input) => {
+      asked.push(input);
+      return Effect.succeed({
+        entries: [plan(2)],
+        nextCursor: null,
+        reached: null,
+        looking: false,
+      });
+    },
+    1280,
+    "older",
+  );
+  await using _app = fixtures;
+  await expect
+    .element(panel.getByText(/needs an update for tickets, pull requests and counts/))
+    .toBeVisible();
+  await expect.element(results.getByRole("button", { name: "Plan 2", exact: true })).toBeVisible();
+  expect(asked.at(-1)).toEqual({ kinds: ["artifact", "page", "picture", "file", "link"] });
+  const before = asked.length;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(panel.getByText(/must be updated first/)).toBeVisible();
+  expect(asked).toHaveLength(before);
 });
