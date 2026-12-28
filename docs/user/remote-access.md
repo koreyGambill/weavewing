@@ -571,7 +571,12 @@ thread says so. The thread's own records go with
 the messages: its question cards, answered and open, with their Q-numbers, its
 checklist, every version of its artifacts, its notes, and the pull requests
 linked to it, as links. Open questions stay open on the destination, where you
-answer them as before. A link whose URL names a different pull request than it
+answer them as before. Over a link below full access, the destination takes
+nothing for yours on the other machine's word. Your messages arrive as from an
+unknown sender, and questions you answered or snoozed are open again. Tasks you
+closed stay closed but no longer count as closed by you, and briefs and
+decisions no longer count as yours. What you had answered, noted or decided
+stays readable, marked as not confirmed. A link whose URL names a different pull request than it
 claims stays behind, and the destination says how many. The thread stays open
 on the source when its records change while they are sent, or when the
 destination already holds other records for it. Message attachments and turn checkpoints stay on the source
