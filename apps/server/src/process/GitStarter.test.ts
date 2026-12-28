@@ -4,23 +4,24 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeStreamConsumers from "node:stream/consumers";
 
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
-import { gitArguments, onlyReads } from "./gitCommand.ts";
 import * as GitStarterModule from "./GitStarter.ts";
 import { GIT_STARTER_COMMAND, GitStarter, gitOutcomeUnknown, onInHour } from "./GitStarter.ts";
+import { serveGit, startsGit } from "./gitStarterProcess.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
+import type { FromWorker } from "./SpawnWorker.ts";
 
 const { once } = NodeEvents.default;
 type EventEmitter = NodeEvents.EventEmitter;
@@ -99,19 +100,16 @@ const appears = (path: string) =>
 
 describe("what the Git starter takes", () => {
   it.each([
-    [["git", ["status"]], ["status"]],
-    [["/usr/bin/git", ["log"]], ["log"]],
-    [
-      ["/usr/bin/env", ["-C", "/x", "--", "git", "add", "--", "git"]],
-      ["add", "--", "git"],
-    ],
-    [["/usr/bin/env", ["--", "/opt/git", "gc"]], ["gc"]],
-    [["/usr/bin/env", ["-C", "/x", "--", "gh", "--", "git"]], undefined],
-    [["/usr/bin/env", ["git", "status"]], undefined],
-    [["/bin/sh", ["-c", "git status"]], undefined],
-    [["git-lfs", []], undefined],
-  ] as const)("%j", ([command, args], expected) => {
-    expect(gitArguments({ command, args, options: { stdio: pipes } })).toEqual(expected);
+    ["git", ["status"], true],
+    ["/usr/bin/git", ["log"], true],
+    ["/usr/bin/env", ["-C", "/x", "--", "git", "add", "--", "git"], true],
+    ["/usr/bin/env", ["--", "/opt/git", "gc"], true],
+    ["/usr/bin/env", ["-C", "/x", "--", "gh", "--", "git"], false],
+    ["/usr/bin/env", ["git", "status"], false],
+    ["/bin/sh", ["-c", "git status"], false],
+    ["git-lfs", [], false],
+  ] as const)("%s %j: %s", (command, args, expected) => {
+    expect(startsGit({ command, args, options: { stdio: pipes } })).toBe(expected);
   });
 
   it("refuses a shell and streams it cannot carry", () => {
@@ -121,14 +119,7 @@ describe("what the Git starter takes", () => {
       { stdio: [...pipes, "pipe" as const] },
       { stdio: ["pipe" as const, "inherit" as const, "pipe" as const] },
     ]) {
-      expect(gitArguments({ command: "git", args: ["status"], options })).toBeUndefined();
-    }
-  });
-
-  it("runs again only commands that change nothing", () => {
-    expect(onlyReads(["-c", "a.b=c", "-C", "/x", "--no-pager", "rev-parse", "HEAD"])).toBe(true);
-    for (const args of [["commit"], ["-c", "status"], ["update-ref", "status"], ["fetch"], []]) {
-      expect(onlyReads(args), args.join(" ")).toBe(false);
+      expect(startsGit({ command: "git", args: ["status"], options })).toBe(false);
     }
   });
 
@@ -228,58 +219,70 @@ describe.runIf(linux)("GitStarter", () => {
     expect(() => parentOf(Number(String(pid)))).toThrow();
   });
 
-  it("lets a writing command finish when the helper dies, and says its outcome is unknown", async () => {
-    const { starter, helper } = await start();
-    const folderPath = folder();
-    const [runs, go] = [NodePath.join(folderPath, "runs"), NodePath.join(folderPath, "go")];
-    const git = fakeGit(
-      `echo run >> ${runs}; until [ -e ${go} ]; do sleep 0.02; done; echo written >> ${runs}`,
-    );
-    const child = starter.spawn(git, ["commit"], { stdio: pipes, detached: true });
-    await once(child as EventEmitter, "spawn");
-    await appears(runs);
-    let ended = false;
-    const exit = once(child as EventEmitter, "exit").then((values) => {
-      ended = true;
-      return values;
-    });
-    helper.kill("SIGKILL");
-    await replaced(starter, helper);
-    // Git still runs, so nothing may be told to stop it or to look at its result.
-    expect(ended).toBe(false);
-    expect(child.exitCode ?? child.signalCode).toBeNull();
-    NodeFS.writeFileSync(go, "");
-    const [code, signal] = await exit;
-    expect(code).toBeNull();
-    expect(gitOutcomeUnknown(new Error("outer", { cause: new Error(signal) }))).toMatch(
-      /unknown whether this command ran/,
-    );
-    expect(gitOutcomeUnknown(new Error("SIGKILL"))).toBeUndefined();
-    expect(NodeFS.readFileSync(runs, "utf8")).toBe("run\nwritten\n");
-  });
-
-  it("runs a reading command again when the helper dies, but not once it gave output", async () => {
+  it("ends every running command at once when the helper dies, and repeats none", async () => {
     const { starter, helper } = await start();
     const path = folder();
-    const git = fakeGit(
-      `if [ -e ${path}/second ]; then echo "again $PPID"; exit 3; fi; touch ${path}/first; exec sleep 600`,
+    const git = fakeGit(`echo run >> ${path}/runs; until [ -e ${path}/go ]; do sleep 0.02; done`);
+    const lost = ["commit", "status"].map((name) =>
+      starter.spawn(git, [name], { stdio: pipes, detached: true }),
     );
-    const child = starter.spawn(git, ["-c", "a=b", "rev-parse", "HEAD"], { stdio: pipes });
-    const orphan = once(child as EventEmitter, "spawn").then(() => child.pid!);
-    cleanups.push(() => void orphan.then((pid) => process.kill(pid, "SIGKILL")));
-    child.stdin!.end();
-    await appears(`${path}/first`);
-    await orphan;
-    const partial = starter.spawn(fakeGit("echo part; exec sleep 0.2"), ["status"], {
-      stdio: pipes,
-    });
-    await once(partial.stdout!, "readable");
-    NodeFS.writeFileSync(`${path}/second`, "");
+    await Promise.all(lost.map((child) => once(child as EventEmitter, "spawn")));
+    const exits = lost.map((child) => once(child as EventEmitter, "exit"));
+    // As Effect passes an output on. Nobody reads this one, and its error must not end the server.
+    const unread = new NodeStream.PassThrough();
+    lost[0]!.stdout!.on("error", (error) => unread.destroy(error));
+    lost[0]!.stdout!.pipe(unread);
+    const read = NodeStreamConsumers.text(lost[1]!.stdout!);
     helper.kill("SIGKILL");
-    expect(await result(child)).toMatchObject({ stdout: `again ${process.pid}\n`, code: 3 });
-    const lost = await result(partial);
-    expect(lost).toMatchObject({ stdout: "part\n", code: null });
-    expect(gitOutcomeUnknown(new Error(lost.signal))).toBeDefined();
+    for (const [code, signal] of await Promise.all(exits)) {
+      expect(code).toBeNull();
+      expect(gitOutcomeUnknown(new Error("outer", { cause: new Error(signal) }))).toBeDefined();
+    }
+    await expect(read).rejects.toThrow(/unknown whether this command ran/);
+    // Its number may belong to another process by the time somebody wants to stop it.
+    expect(lost.map((child) => child.pid)).toEqual([undefined, undefined]);
+    await replaced(starter, helper);
+    expect(NodeFS.readFileSync(`${path}/runs`, "utf8")).toBe("run\nrun\n");
+    expect(gitOutcomeUnknown(new Error("SIGKILL"))).toBeUndefined();
+    NodeFS.writeFileSync(`${path}/go`, "");
+  });
+
+  it("forgets outputs that ended, also when a pause comes late", async () => {
+    let closed = () => {};
+    const done = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    let most = 0;
+    const { handle, outputs } = serveGit((message: FromWorker) => {
+      most = Math.max(most, outputs.size);
+      // The server drops an output, so its end never comes.
+      if (message.type === "data") handle({ type: "destroy", id: 1, fd: message.fd });
+      if (message.type === "close") closed();
+      return true;
+    });
+    const git = fakeGit("echo out; echo err >&2");
+    handle({ type: "spawn", id: 1, command: git, args: [], options: { stdio: pipes } });
+    await done;
+    for (const fd of [1, 2]) handle({ type: "flow", id: 1, fd, paused: true });
+    expect(most).toBeGreaterThan(0);
+    expect(outputs.size).toBe(0);
+  });
+
+  it("counts a helper that never gets ready as failed, and says which way Git went", async () => {
+    const mute = NodePath.join(folder(), "mute.cjs");
+    NodeFS.writeFileSync(mute, 'process.on("message", () => {});');
+    const starter = new GitStarter({ command: [process.execPath, mute], readyMs: 20 });
+    cleanups.push(() => starter.close());
+    const gaveUp = new Promise<void>((resolve) => starter.configure("on", resolve));
+    const own = await result(starter.spawn(fakeGit("echo $PPID"), [], { stdio: pipes }));
+    expect(own.stdout).toBe(`${process.pid}\n`);
+    expect(starter.state).toBe("off");
+    await gaveUp;
+    expect(starter.state).toBeUndefined();
+
+    const { starter: working } = await start();
+    await result(working.spawn(fakeGit("echo"), [], { stdio: pipes }));
+    expect(working.state).toBe("on");
   });
 
   it("gives up a helper that does not answer, and after three starts Git itself for good", async () => {
@@ -290,8 +293,9 @@ describe.runIf(linux)("GitStarter", () => {
     const git = fakeGit(`echo run >> ${path}/runs; echo $PPID`);
     for (let failure = 1; failure <= 3; failure++) {
       expect(gaveUp()).toBe(false);
-      const lost = await result(starter.spawn(git, ["commit"], { stdio: pipes }));
-      expect(gitOutcomeUnknown(new Error(lost.signal))).toBeDefined();
+      const lost = starter.spawn(git, ["commit"], { stdio: pipes });
+      const [, signal] = await once(lost as EventEmitter, "exit");
+      expect(gitOutcomeUnknown(new Error(signal))).toBeDefined();
       if (failure < 3) await once(starter.helper!, "message");
     }
     expect(gaveUp()).toBe(true);
@@ -339,40 +343,71 @@ describe.runIf(linux)("GitStarter", () => {
     await expect.poll(() => NodeFS.existsSync(`/proc/${pid}`)).toBe(false);
   });
 
-  it("tells the caller of a lost write that its outcome is unknown, and never stops it", async () => {
-    const { starter, helper } = await start();
-    const path = folder();
-    const git = fakeGit(
-      `trap 'echo stopped >> ${path}/runs; exit 1' TERM; echo run >> ${path}/runs; until [ -e ${path}/go ]; do sleep 0.02; done; echo written >> ${path}/runs`,
-    );
-    const layer = VcsProcess.layer.pipe(
-      Layer.provide(NonBlockingSpawner.layer),
-      Layer.provide(NodeChildProcessSpawner.layerWithSpawn(starter.spawn)),
-      Layer.provide(NodeServices.layer),
-    );
-    const failure = await Effect.gen(function* () {
-      const vcs = yield* VcsProcess.VcsProcess;
-      const fiber = yield* vcs
-        .run({
+  /** Runs `script` as Git through the server's own layers, and gives its error. */
+  const failureOf = (starter: GitStarter, script: string) =>
+    VcsProcess.VcsProcess.pipe(
+      Effect.flatMap((vcs) =>
+        vcs.run({
           operation: "test",
           command: "git",
           args: ["commit"],
-          cwd: path,
-          env: { PATH: `${NodePath.dirname(git)}:${process.env.PATH}` },
-        })
-        .pipe(Effect.flip, Effect.forkChild);
-      yield* Effect.promise(() => appears(`${path}/runs`));
-      // The start is confirmed once a later command is through.
-      yield* Effect.promise(() =>
-        result(starter.spawn(fakeGit("echo"), ["status"], { stdio: pipes })),
-      );
-      helper.kill("SIGKILL");
-      yield* Effect.promise(() => replaced(starter, helper));
-      NodeFS.writeFileSync(`${path}/go`, "");
-      return yield* Fiber.join(fiber);
-    }).pipe(Effect.provide(layer), Effect.runPromise);
-    expect(failure.message).toMatch(/It is unknown whether this command ran/);
+          cwd: folder(),
+          env: { PATH: `${NodePath.dirname(fakeGit(script))}:${process.env.PATH}` },
+        }),
+      ),
+      Effect.flip,
+      Effect.provide(
+        VcsProcess.layer.pipe(
+          Layer.provide(NonBlockingSpawner.layer),
+          Layer.provide(NodeChildProcessSpawner.layerWithSpawn(starter.spawn)),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+      Effect.runPromise,
+    );
+  const unknown = /It is unknown whether this command ran/;
+
+  it("tells the caller that the outcome is unknown, and never stops Git", async () => {
+    const { starter, helper } = await start();
+    const path = folder();
+    const failure = failureOf(
+      starter,
+      `trap 'echo stopped >> ${path}/runs; exit 1' TERM; echo run >> ${path}/runs; until [ -e ${path}/go ]; do sleep 0.02; done; echo written >> ${path}/runs; touch ${path}/end`,
+    );
+    await appears(`${path}/runs`);
+    // The start is confirmed once a later command is through.
+    await result(starter.spawn(fakeGit("echo"), [], { stdio: pipes }));
+    helper.kill("SIGKILL");
+    expect((await failure).message).toMatch(unknown);
+    NodeFS.writeFileSync(`${path}/go`, "");
+    await appears(`${path}/end`);
     expect(NodeFS.readFileSync(`${path}/runs`, "utf8")).toBe("run\nwritten\n");
+  });
+
+  it("is an error when the helper dies between a good exit and the end of the output", async () => {
+    const { starter, helper } = await start();
+    const path = folder();
+    const git = `echo part; (until [ -e ${path}/go ]; do sleep 0.02; done) & touch ${path}/ended`;
+    let code: number | null = null;
+    const spawn: typeof starter.spawn = (...input) => {
+      const child = starter.spawn(...input);
+      child.on("exit", (value) => {
+        code = value;
+        helper.kill("SIGKILL");
+      });
+      return child;
+    };
+    const failure = await failureOf(Object.assign(Object.create(starter), { spawn }), git);
+    NodeFS.writeFileSync(`${path}/go`, "");
+    expect(code).toBe(0);
+    expect(failure.message).toMatch(unknown);
+  });
+
+  it("is an error too when the helper never confirmed the start", async () => {
+    const deaf = NodePath.join(folder(), "deaf.cjs");
+    NodeFS.writeFileSync(deaf, 'process.send({ type: "ready" }); process.on("message", () => {});');
+    const { starter } = await start({ command: [process.execPath, deaf], answerMs: 20 });
+    expect((await failureOf(starter, "echo")).message).toMatch(unknown);
   });
 });
 

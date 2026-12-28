@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off globalDate:off globalTimers:off - a platform spawner below the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeSea from "node:sea";
+import type * as NodeStream from "node:stream";
 
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import type { GitStarterMode } from "@weave/contracts";
@@ -10,13 +10,15 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { gitArguments, onlyReads } from "./gitCommand.ts";
+import { startsGit } from "./gitStarterProcess.ts";
 import * as SpawnWorker from "./SpawnWorker.ts";
-import { hostSpawns } from "./spawnWorkerSource.ts";
 
 export const GIT_STARTER_COMMAND = "__git-starter";
 const MAX_FAILURES = 3;
-const EXIT_POLL_MS = 50;
+
+/** After a pause of the server its timers run before the messages that wait in the channel. */
+const after = (ms: number, check: () => void) =>
+  void setTimeout(() => setTimeout(check, 250).unref(), ms).unref();
 
 /** Stands where a signal's name would, so that Effect's error for a lost command carries it. */
 const OUTCOME_UNKNOWN = "The helper that starts Git ended. It is unknown whether this command ran.";
@@ -29,22 +31,30 @@ export function gitOutcomeUnknown(cause: unknown): string | undefined {
   return undefined;
 }
 
-/** This process as a host, for a command that is run again. */
-const HERE = {
-  threadId: 0,
-  on: () => {},
-  ref: () => {},
-  unref: () => {},
-  terminate: async () => {},
+/**
+ * Ends a command that the helper can say nothing more about. Git itself goes on: without its number
+ * nobody stops it, or whatever has that number later.
+ */
+const lose = (child: SpawnWorker.WorkerChild) => {
+  child.pid = undefined;
+  // Its caller waits for the start before it looks at the exit.
+  if (!child.spawned) child.emit("spawn");
+  child.exit(null, OUTCOME_UNKNOWN as NodeJS.Signals);
+  // The caller may only now get the streams of a command that has just started.
+  setImmediate(() => {
+    for (const fd of [1, 2]) {
+      // Output without its end must not pass for all of it, also after a good exit.
+      if (!child.ended.has(fd)) child.stdio[fd]?.destroy(new Error(OUTCOME_UNKNOWN));
+    }
+  });
 };
 
-const hasEnded = (pid: number) => {
-  try {
-    // After the last `)`, since the name before it can hold anything. Z: ended, but not collected.
-    return /^ Z/.test(NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8").split(")").at(-1) ?? "");
-  } catch {
-    return true;
-  }
+/** An output can fail before anyone reads it, and an error nobody hears would end the server. */
+const hearErrors = (output: NodeStream.Readable | null) => {
+  if (output === null) return;
+  output.on("error", () => {});
+  const pipe = output.pipe.bind(output);
+  output.pipe = (target, options) => pipe(target, options).on("error", () => {}) as typeof target;
 };
 
 /** Compare: on every other hour, swapped each day, so both see the same hours of the day. */
@@ -60,10 +70,12 @@ export class GitStarter implements SpawnWorker.SpawnPool {
   readonly workers = new Set<SpawnWorker.SpawnWorker>();
   readonly command: ReadonlyArray<string>;
   readonly answerMs: number;
+  readonly readyMs: number;
   readonly now: () => number;
   helper: NodeChildProcess.ChildProcess | undefined;
   #mode: GitStarterMode = "off";
   #ready: SpawnWorker.SpawnWorker | undefined;
+  #route: "on" | "off" = "off";
   #failures = 0;
   #nextId = 0;
   #onGiveUp: () => void = () => {};
@@ -75,10 +87,12 @@ export class GitStarter implements SpawnWorker.SpawnPool {
       GIT_STARTER_COMMAND,
     ],
     answerMs = 2_000,
+    readyMs = 5_000,
     now = Date.now,
   } = {}) {
     this.command = command;
     this.answerMs = answerMs;
+    this.readyMs = readyMs;
     this.now = now;
   }
 
@@ -88,10 +102,9 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     if (mode !== "off") this.#start();
   }
 
-  /** Whether Git goes through the helper now, or undefined when the setting is off or it gave up. */
+  /** Which way the last Git command went, or undefined when the setting is off or it gave up. */
   get state(): "on" | "off" | undefined {
-    if (this.#mode === "off" || this.#failures >= MAX_FAILURES) return undefined;
-    return this.#mode === "on" || onInHour(this.now()) ? "on" : "off";
+    return this.#mode === "off" || this.#failures >= MAX_FAILURES ? undefined : this.#route;
   }
 
   readonly spawn = (
@@ -99,18 +112,21 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     args: ReadonlyArray<string>,
     options: NodeChildProcess.SpawnOptions,
   ) => {
-    const helper = this.state === "on" ? this.#ready : undefined;
-    if (helper === undefined || gitArguments({ command, args, options }) === undefined) {
+    if (!startsGit({ command, args, options })) {
       return NodeChildProcess.spawn(command, [...args], options);
     }
+    const wanted = this.#mode === "on" || (this.#mode === "compare" && onInHour(this.now()));
+    const helper = wanted ? this.#ready : undefined;
+    this.#route = helper === undefined ? "off" : "on";
+    if (helper === undefined) return NodeChildProcess.spawn(command, [...args], options);
     const child = helper.spawn(++this.#nextId, command, args, options);
-    const check = () => {
-      if (child.worker === helper && !child.spawned && !child.exited) {
+    hearErrors(child.stdout);
+    hearErrors(child.stderr);
+    after(this.answerMs, () => {
+      if (!child.spawned && !child.exited) {
         helper.fail(new Error("The Git starter did not answer."));
       }
-    };
-    // After a pause of the server its timers run before the answers that wait in the channel.
-    setTimeout(() => setTimeout(check, 250).unref(), this.answerMs).unref();
+    });
     return child;
   };
 
@@ -146,6 +162,9 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     helper.once("message", () => {
       if (!worker.closed) this.#ready = worker;
     });
+    after(this.readyMs, () => {
+      if (this.#ready !== worker) worker.fail(new Error("The Git starter did not get ready."));
+    });
   }
 
   release(): void {}
@@ -153,37 +172,9 @@ export class GitStarter implements SpawnWorker.SpawnPool {
   failed(worker: SpawnWorker.SpawnWorker): void {
     this.#ready = undefined;
     this.#failures += 1;
-    for (const child of worker.children.values()) this.#recover(child);
+    for (const child of worker.children.values()) lose(child);
     if (this.#failures < MAX_FAILURES) this.#start();
     else this.#onGiveUp();
-  }
-
-  #recover(child: SpawnWorker.WorkerChild): void {
-    if (child.exited) return child.abandon();
-    const end = () => {
-      // Its caller waits for the start before it looks at the exit.
-      if (!child.spawned) child.emit("spawn");
-      child.exit(null, OUTCOME_UNKNOWN as NodeJS.Signals);
-      child.abandon();
-    };
-    const { request, pid } = child;
-    if (request !== undefined && !child.used && onlyReads(gitArguments(request) ?? [])) {
-      const here: SpawnWorker.SpawnWorker = new SpawnWorker.SpawnWorker(this, {
-        ...HERE,
-        postMessage: hostSpawns((message) => here.onMessage(message)),
-      });
-      // Its caller may have heard of the first start already and no longer listens for this.
-      if (child.spawned) child.once("error", end);
-      here.launch(child, request);
-      if (child.stdin?.writableEnded) here.post({ type: "end", id: child.id, fd: 0 });
-      return;
-    }
-    // Reported as ended, it would be sent a stop signal, perhaps in the middle of a write.
-    const wait = () => {
-      if (pid === undefined || hasEnded(pid)) end();
-      else setTimeout(wait, EXIT_POLL_MS).unref();
-    };
-    wait();
   }
 
   close(): void {

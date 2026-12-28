@@ -75,7 +75,7 @@ const toBuffer = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset,
 
 export type SpawnRequest = Omit<Extract<ToWorker, { readonly type: "spawn" }>, "type" | "id">;
 
-/** What runs the children: a thread, a helper process, or this process itself. */
+/** What runs the children: a thread or a helper process. */
 export interface SpawnHost {
   readonly threadId: number;
   readonly postMessage: (message: ToWorker, transfer?: ReadonlyArray<ArrayBuffer>) => void;
@@ -113,15 +113,14 @@ export class WorkerChild
   killed = false;
   spawned = false;
   exited = false;
+  /** Outputs that came through to their end. */
+  readonly ended = new Set<number>();
   readonly #writes = new Map<number, Array<(error?: Error | null) => void>>();
   readonly #finals = new Map<number, (error?: Error | null) => void>();
   readonly #paused = new Set<number>();
 
-  worker: SpawnWorker;
+  readonly worker: SpawnWorker;
   readonly id: number;
-  request: SpawnRequest | undefined;
-  /** Input was sent or output came, so another run would not be the same. */
-  used = false;
 
   constructor(worker: SpawnWorker, id: number, stdio: ReadonlyArray<unknown>) {
     super();
@@ -151,7 +150,6 @@ export class WorkerChild
         callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
         return;
       }
-      this.used = true;
       const pending = this.#writes.get(fd) ?? [];
       pending.push(callback);
       this.#writes.set(fd, pending);
@@ -173,7 +171,6 @@ export class WorkerChild
   }
 
   onData(fd: number, data: Uint8Array): void {
-    this.used = true;
     const stream = this.stdio[fd];
     if (!stream || !("push" in stream)) return;
     if (!stream.push(toBuffer(data)) && !this.#paused.has(fd)) {
@@ -183,6 +180,7 @@ export class WorkerChild
   }
 
   onEof(fd: number): void {
+    this.ended.add(fd);
     const stream = this.stdio[fd];
     if (stream && "push" in stream) stream.push(null);
   }
@@ -289,23 +287,18 @@ export class SpawnWorker {
         child.once("exit", () => signal.removeEventListener("abort", abort));
       }
     }
-    this.launch(child, {
+    this.children.set(id, child);
+    this.launching++;
+    this.syncRef();
+    this.post({
+      type: "spawn",
+      id,
       command,
       args: [...args],
       // A worker's process.env is a copy from when it started; children get the server's current one.
       options: { ...rest, stdio, env: rest.env ?? { ...process.env } },
     });
     return child;
-  }
-
-  launch(child: WorkerChild, request: SpawnRequest): void {
-    child.worker = this;
-    child.request = request;
-    child.spawned = false;
-    this.children.set(child.id, child);
-    this.launching++;
-    this.syncRef();
-    this.post({ type: "spawn", id: child.id, ...request });
   }
 
   syncRef(): void {

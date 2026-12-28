@@ -1016,7 +1016,7 @@ const collectOutput = Effect.fnUntraced(function* (
       PlatformError: (cause) =>
         new GitCommandError({
           ...gitCommandContext(input),
-          detail: "Failed to read Git process output.",
+          detail: gitOutcomeUnknown(cause) ?? "Failed to read Git process output.",
           cause,
         }),
     }),
