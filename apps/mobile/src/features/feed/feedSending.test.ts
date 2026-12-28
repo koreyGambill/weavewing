@@ -3,7 +3,10 @@ import { ChannelError } from "@weave/contracts";
 import { Cause } from "effect";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
+type Draft = {
+  text: string;
+  feedRequest?: { id: string; texts: readonly string[]; remembered?: boolean };
+};
 const phone = vi.hoisted(() => ({
   drafts: new Map<string, Draft>(),
   /** What a restarted app would read. */
@@ -115,6 +118,26 @@ it("warns about an earlier try once the text is another one, or the server knows
   const answer = vi.fn(ok);
   await send(answer);
   expect(answer).toHaveBeenCalledWith(["Fifty left?"], "request-2");
+});
+
+it("asks before a repeat when the first try went to a server that kept no ids, also after its upgrade", async () => {
+  await send(lost, { knowsRepeats: false });
+  // The computer was upgraded since, so the server knows repeats now.
+  expect(state(true)).toEqual({ status: "unknown", safe: false });
+  const answer = vi.fn(lost);
+  await send(answer);
+  expect(answer).toHaveBeenCalledWith(["Forty left?"], "request-2");
+  // That second try left its id there.
+  expect(state(true)).toEqual({ status: "unknown", safe: true });
+});
+
+it("keeps the text and asks when its id stands for something else on the server", async () => {
+  await send(failed(new ChannelError({ reason: "request-mismatch" })));
+  expect(text()).toBe("Forty left?");
+  expect(state()).toEqual({ status: "unknown", safe: false });
+  const answer = vi.fn(ok);
+  await send(answer);
+  expect(answer).toHaveBeenCalledWith(["Forty left?"], "request-2");
 });
 
 it("keeps the warning when the next try never leaves or an older server refuses it", async () => {

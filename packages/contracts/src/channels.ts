@@ -411,6 +411,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "storage",
     "channel-not-allowed",
     "poster-rate-limited",
+    "request-mismatch",
   ]),
   // Set on rate-limited, so the message can name the channel and its limit.
   channel: Schema.optionalKey(ChannelName),
@@ -424,6 +425,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
         return `This sign-in may post only to ${(this.allowedChannels ?? []).join(", ") || "no channels"}${this.channel === undefined ? "" : `, not ${this.channel}`}. Ask whoever issued its code to add the channel.`;
       case "poster-rate-limited":
         return `This sign-in may post at most ${this.postsPerHour ?? "a few"} times an hour. Try again later.`;
+      case "request-mismatch":
+        return "Something else was already sent under this request. Send it again as a new one.";
       case "unacknowledged-limit":
         return "Acknowledge existing posts before posting more to this channel.";
       case "channel-limit":

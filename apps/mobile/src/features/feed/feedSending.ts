@@ -47,6 +47,13 @@ type DraftKeys = readonly [string, ...string[]];
 const sameTexts = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((text, index) => text === b[index]);
 
+/**
+ * Whether sending these texts repeats the request. The first try decides it: one that went to an
+ * older server may stand there without its id, whatever that server has learned since.
+ */
+const repeats = (request: FeedRequest, texts: readonly string[]) =>
+  request.remembered === true && sameTexts(request.texts, texts);
+
 const draftTexts = (draftKeys: DraftKeys) =>
   draftKeys.map((key) => getComposerDraftSnapshot(key).text);
 
@@ -63,7 +70,7 @@ export function feedSending(input: {
   if (request === undefined) return null;
   return {
     status: "unknown",
-    safe: input.knowsRepeats && sameTexts(request.texts, input.texts),
+    safe: input.knowsRepeats && repeats(request, input.texts),
   };
 }
 
@@ -142,7 +149,9 @@ export async function sendFeedDrafts(input: {
   const texts = draftTexts(draftKeys);
   const earlier = getComposerDraftSnapshot(draftKeys[0]).feedRequest;
   const request =
-    earlier !== undefined && sameTexts(earlier.texts, texts) ? earlier : { id: uuidv4(), texts };
+    earlier !== undefined && repeats(earlier, texts)
+      ? earlier
+      : { id: uuidv4(), texts, remembered: input.knowsRepeats };
   appAtomRegistry.set(attempt, { status: "sending" });
   setComposerDraftFeedRequest(draftKeys[0], request);
   // A phone that cannot store it still sends; only a restart in between then loses the warning.
@@ -158,7 +167,11 @@ export async function sendFeedDrafts(input: {
   }
   const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
   const tag = tagOf(error);
-  if (NOT_SENT.has(tag)) {
+  if (isChannelError(error) && error.reason === "request-mismatch") {
+    // The id stands for something else there, so the next try asks first and takes a new one.
+    setComposerDraftFeedRequest(draftKeys[0], { ...request, remembered: false });
+    appAtomRegistry.set(attempt, null);
+  } else if (NOT_SENT.has(tag)) {
     // This try never left, so an earlier one is all that may have arrived.
     setComposerDraftFeedRequest(draftKeys[0], earlier ?? null);
     appAtomRegistry.set(attempt, { status: "offline" });
