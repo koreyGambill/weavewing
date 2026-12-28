@@ -132,6 +132,21 @@ function messageReach(
   return reach;
 }
 
+/** The saved answers a message carries. One its text no longer cites never reaches the agent. */
+function questionAnswers({ context, text }: Pick<Message, "context" | "text">) {
+  const records = (context?.records ?? []).filter(
+    (record): record is ArtifactAnswerContextRecord =>
+      record.kind === "artifact-answer" &&
+      "artifactId" in record &&
+      record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID,
+  );
+  if (records.length === 0) return records;
+  const cited = new Set(
+    collectComposerContextReferences(text).map((occurrence) => occurrence.contextId),
+  );
+  return records.filter((record) => cited.has(record.contextId));
+}
+
 /**
  * Where each answerable question's current draft has gone: the user message carrying an answer
  * record for that draft revision and content, and whether a provider accepted that message's turn. A question whose
@@ -150,11 +165,8 @@ export function questionDeliveries(
     if (answer === null) continue;
     for (const message of messages) {
       if (message.role !== "user" || message.createdBy !== "user") continue;
-      const carries = message.context?.records.some(
+      const carries = questionAnswers(message).some(
         (record) =>
-          record.kind === "artifact-answer" &&
-          "artifactId" in record &&
-          record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID &&
           record.questionId === question.id &&
           record.answerRevision === (answer.draftRevision ?? 0) &&
           // A queued message edited under the same revision carries a different answer.
@@ -173,21 +185,6 @@ export function questionDeliveries(
     }
   }
   return deliveries;
-}
-
-/** The saved answers a message carries. One its text no longer cites never reaches the agent. */
-function questionAnswers({ context, text }: Pick<Message, "context" | "text">) {
-  const records = (context?.records ?? []).filter(
-    (record): record is ArtifactAnswerContextRecord =>
-      record.kind === "artifact-answer" &&
-      "artifactId" in record &&
-      record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID,
-  );
-  if (records.length === 0) return records;
-  const cited = new Set(
-    collectComposerContextReferences(text).map((occurrence) => occurrence.contextId),
-  );
-  return records.filter((record) => cited.has(record.contextId));
 }
 
 const answerKey = (answer: ArtifactAnswerContextRecord) =>

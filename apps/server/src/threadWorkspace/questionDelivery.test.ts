@@ -498,6 +498,15 @@ describe("citedDiscussNotes", () => {
   });
 });
 
+it("counts no answer as sent whose mention was taken out of its message", () => {
+  const edited = message("m1", [record("Q1")], "user", { text: "Only these words are left" });
+  const runs = [run("r1", "m1", "queued")];
+  expect(reach([question("Q1")], [message("m1", [record("Q1")])], runs)).toEqual({
+    Q1: "m1:sent",
+  });
+  expect(reach([question("Q1")], [edited], runs)).toEqual({});
+});
+
 describe("answersAlreadySent", () => {
   const again = message("again", [record("Q1")]);
   const sentOn = (runId: string, text?: string) =>
