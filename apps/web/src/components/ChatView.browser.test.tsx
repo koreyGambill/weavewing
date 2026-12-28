@@ -1609,7 +1609,10 @@ it("sends every kind of composer chip with its content, none of it unavailable",
   editor
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(page.getByRole("img", { name: "image.png" }).first()).toBeVisible();
+  // Its tile above the text shows only while it is prepared; its mark in the text stays.
+  await expect
+    .element(editor.getByRole("button", { name: /^Image attachment, image\.png/ }))
+    .toBeVisible();
   await userEvent.keyboard(" is clearer");
 
   await page.getByRole("button", { name: "Submit message" }).click();
