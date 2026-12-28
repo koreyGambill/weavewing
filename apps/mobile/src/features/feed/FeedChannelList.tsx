@@ -1,4 +1,4 @@
-import type { Channel } from "@weave/contracts";
+import type { Channel, EnvironmentId } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -8,12 +8,23 @@ import { useLargeText } from "../../components/ui/useLargeText";
 import { cn } from "../../lib/cn";
 import type { feedSections } from "./feed.logic";
 
+const COUNT_TONE = { acknowledge: "needs-you", unread: "new", quiet: "quiet" } as const;
+const COUNT_STYLE = {
+  "needs-you": { pill: "bg-warning/20", text: "text-warning-foreground" },
+  new: { pill: "bg-primary/15", text: "text-primary-text" },
+  quiet: { pill: "bg-subtle", text: "text-foreground-muted" },
+};
+
 /** One line of the Feed sheet: a name, what it belongs to, and what waits there. */
 export function FeedRow(props: {
   readonly name: string;
   readonly detail?: string | undefined;
   readonly icon?: AppSymbolName | undefined;
-  readonly count?: { readonly value: number; readonly words: string; readonly needsYou: boolean };
+  readonly count?: {
+    readonly value: number;
+    readonly words: string;
+    readonly tone: "needs-you" | "new" | "quiet";
+  };
   readonly quiet?: boolean;
   readonly first: boolean;
   readonly onPress: () => void;
@@ -35,7 +46,7 @@ export function FeedRow(props: {
           name={props.icon}
           size={17}
           tintColorClassName={
-            count?.needsYou ? "accent-warning-foreground" : "accent-foreground-muted"
+            count?.tone === "needs-you" ? "accent-warning-foreground" : "accent-foreground-muted"
           }
         />
       )}
@@ -63,14 +74,11 @@ export function FeedRow(props: {
         <View
           className={cn(
             "min-w-7 items-center rounded-full px-2 py-0.5",
-            count.needsYou ? "bg-warning/20" : "bg-primary/15",
+            COUNT_STYLE[count.tone].pill,
           )}
         >
           <Text
-            className={cn(
-              "font-weave-bold text-sm tabular-nums",
-              count.needsYou ? "text-warning-foreground" : "text-primary-text",
-            )}
+            className={cn("font-weave-bold text-sm tabular-nums", COUNT_STYLE[count.tone].text)}
           >
             {count.value > 999 ? "999+" : count.value}
           </Text>
@@ -87,7 +95,7 @@ export function FeedRows(props: { readonly children: ReactNode }) {
 
 /** The channels of every computer, what needs the user first. */
 export function FeedChannelList<
-  Host extends { readonly environmentId: string; readonly label: string },
+  Host extends { readonly environmentId: EnvironmentId; readonly label: string },
 >(props: {
   readonly sections: ReturnType<
     typeof feedSections<{ readonly channel: Channel; readonly environment: Host }>
@@ -113,13 +121,14 @@ export function FeedChannelList<
             name={channel.name}
             detail={props.showsComputer ? environment.label : undefined}
             icon={channel.kind === "alerts" ? "bell" : undefined}
-            {...(need.kind === "quiet"
-              ? { quiet: true }
+            quiet={need.section === "quiet"}
+            {...(need.count === 0
+              ? {}
               : {
                   count: {
                     value: need.count,
-                    words: `${need.count} ${need.kind === "unread" ? "unread" : "to acknowledge"}`,
-                    needsYou: need.kind === "acknowledge",
+                    words: `${need.count} ${need.acknowledges ? "to acknowledge" : "unread"}`,
+                    tone: COUNT_TONE[need.section],
                   },
                 })}
             first={index === 0}

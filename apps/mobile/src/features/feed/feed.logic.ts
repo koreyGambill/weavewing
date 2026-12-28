@@ -125,37 +125,38 @@ export function nextSnoozeWake(posts: readonly ChannelPost[], now: number) {
   return next;
 }
 
-/** What a channel holds for the user: posts to acknowledge, posts to read, or nothing new. */
-export type ChannelNeed =
-  | { readonly kind: "acknowledge"; readonly count: number; readonly urgent: number }
-  | { readonly kind: "unread"; readonly count: number }
-  | { readonly kind: "quiet" };
+/** Where a channel belongs in the list, and what waits in it. */
+export interface ChannelNeed {
+  readonly section: "acknowledge" | "unread" | "quiet";
+  readonly count: number;
+  /** Its posts wait to be acknowledged, not only read. */
+  readonly acknowledges: boolean;
+  readonly urgent: boolean;
+}
 
+/** A muted channel stays quiet but keeps its count, unless an agent asks past the muting. */
 export function channelNeed(channel: Channel): ChannelNeed {
   const acknowledges = channel.kind === "alerts" || channel.settings.mustAcknowledge;
-  if (channel.settings.unreadDot === "muted") {
-    // A muted channel stays quiet, except for a request that must reach the user anyway.
-    const count = channel.kind === "alerts" ? (channel.pendingOverrideCount ?? 0) : 0;
-    return count > 0 ? { kind: "acknowledge", count, urgent: 0 } : { kind: "quiet" };
-  }
-  if (acknowledges)
-    return channel.unacknowledgedCount > 0
-      ? {
-          kind: "acknowledge",
-          count: channel.unacknowledgedCount,
-          urgent: channel.unacknowledgedAlerts?.urgent ?? 0,
-        }
-      : { kind: "quiet" };
-  return channel.unreadCount > 0
-    ? { kind: "unread", count: channel.unreadCount }
-    : { kind: "quiet" };
+  const muted = channel.settings.unreadDot === "muted";
+  const overrides = channel.kind === "alerts" ? (channel.pendingOverrideCount ?? 0) : 0;
+  const count = acknowledges ? channel.unacknowledgedCount : muted ? 0 : channel.unreadCount;
+  const quiet = muted ? overrides === 0 : count === 0;
+  return {
+    section: quiet ? "quiet" : acknowledges ? "acknowledge" : "unread",
+    count,
+    acknowledges,
+    urgent: !quiet && (channel.unacknowledgedAlerts?.urgent ?? 0) > 0,
+  };
 }
 
 const FEED_SECTIONS = [
   { kind: "acknowledge", title: "Needs you" },
   { kind: "unread", title: "New posts" },
   { kind: "quiet", title: "Nothing new" },
-] as const satisfies ReadonlyArray<{ kind: ChannelNeed["kind"]; title: string }>;
+] as const satisfies ReadonlyArray<{
+  kind: ChannelNeed["section"];
+  title: string;
+}>;
 
 const newestFirst = (left: Channel, right: Channel) =>
   (Date.parse(right.latestPostAt ?? "") || 0) - (Date.parse(left.latestPostAt ?? "") || 0);
@@ -165,13 +166,13 @@ export function feedSections<Entry extends { readonly channel: Channel }>(
   entries: ReadonlyArray<Entry>,
 ) {
   const rows = entries.map((entry) => ({ ...entry, need: channelNeed(entry.channel) }));
-  const urgent = ({ need }: (typeof rows)[number]) =>
-    Number(need.kind === "acknowledge" && need.urgent > 0);
   return FEED_SECTIONS.flatMap(({ kind, title }) => {
     const section = rows
-      .filter(({ need }) => need.kind === kind)
+      .filter(({ need }) => need.section === kind)
       .sort(
-        (left, right) => urgent(right) - urgent(left) || newestFirst(left.channel, right.channel),
+        (left, right) =>
+          Number(right.need.urgent) - Number(left.need.urgent) ||
+          newestFirst(left.channel, right.channel),
       );
     return section.length === 0 ? [] : [{ kind, title, rows: section }];
   });
