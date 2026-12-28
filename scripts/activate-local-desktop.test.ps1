@@ -387,7 +387,7 @@ else {
       New-Item -ItemType Directory -Path (Split-Path $recentCopy) | Out-Null
       Set-Content $recentCopy 'recent-copy'
     }
-    if ($case -in @('stopped-throws', 'stopped-transient') -or $case -like 'swap*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
+    if ($case -in @('stopped-throws', 'stopped-transient', 'desktop-exits') -or $case -like 'swap*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
     if ($case -eq 'stopped-transient') {
       New-Item -ItemType Directory -Path (Join-Path $fixture 'helpers') | Out-Null
       foreach ($index in 1..60) { @{ pid = $index; platform = 'linux'; role = 'fixture' } | ConvertTo-Json | Set-Content (Join-Path $fixture "helpers/linux-$index.json") }
@@ -467,6 +467,8 @@ else {
         return $result
       }
       if ($label -eq 'backup' -and $case -in @('health-transient', 'runtime-backup')) { return @{ backedUp = $true; path = 'fixture-wsl-backup'; databaseBackup = @{ ran = $false; reason = 'not-enough-space'; warning = 'No copy exists.' } } }
+      if ($label -eq 'retire-backups' -and $case -eq 'desktop-handoff') { throw 'The home now leads to another database' }
+      if ($label -eq 'backup' -and $case -in @('desktop-exits', 'desktop-handoff', 'prestop-retry')) { return @{ backedUp = $true; path = 'fixture-wsl-backup'; databaseBackup = @{ ran = $true; summary = 'made'; copies = @('fixture-copy') } } }
       if ($label -eq 'capture-links') { throw 'No links in fixture' }
       if ($label -eq 'verify-command') { return @{ matches = $true; retried = $false } }
       return @{ installed = $true; backedUp = $true; stopped = $true; path = 'fixture-wsl-backup' }
@@ -521,7 +523,7 @@ else {
       Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'restore-command') -and [Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0) 'Rollback to the previous app did not restore the WSL command it saved'
       Assert ($receipt.wslBackup.databaseBackup.ran -eq $false -and $receipt.wslBackup.databaseBackup.reason -eq 'migration-set-unchanged') 'No-DB rollback receipt lost backup decision'
       Assert (-not (Test-Path (Join-Path $receipt.wslBackup.path 'statev2.sqlite'))) 'No-DB rollback had a database copy'
-      Assert ((Test-Path $recentCopy) -and $receipt.wslBackup.databaseBackup.summary.Contains($recentCopy)) 'No-DB rollback lost the last database copy or did not name it'
+      Assert ((Test-Path $recentCopy) -and $receipt.wslBackup.databaseBackup.warning.Contains($recentCopy)) 'No-DB rollback lost the last database copy or did not name it'
       Assert ((Get-FileHash (Join-Path $fixtureHome 'userdata/statev2.sqlite') -Algorithm SHA256).Hash -eq $databaseHash) 'No-DB rollback changed the database'
     } elseif ($case -eq 'prestop-retry') {
       Assert ($receipt.status -eq 'verified' -and $calls.starts -eq 1) 'Retry after pre-stop failure did not activate successfully'
@@ -605,6 +607,10 @@ else {
         Assert ((Get-Content (Join-Path $install '.weavewing-local-update.json') -Raw | ConvertFrom-Json).clientCommit -eq 'client-head') 'Runtime receipt lost client provenance'
       }
     }
+    Assert (($calls.operations -contains 'retire-backups') -eq ($receipt.status -eq 'verified')) 'Linux copies were not removed after, and only after, a verified update'
+    if ($case -in @('desktop-exits', 'desktop-handoff')) { Assert ($receipt.warning -match 'verified update removes it: fixture-copy') 'Receipt did not name the Linux copy that stays' }
+    if ($case -eq 'desktop-exits') { Assert ($calls.notify -match 'verified update removes it: fixture-copy') 'Notification did not name the Linux copy that stays' }
+    if ($case -eq 'prestop-retry') { Assert ($receipt.warning -notmatch 'fixture-copy' -and $receipt.wslBackup.databaseBackup.summary -match 'were removed') 'Receipt still named a removed Linux copy' }
     Write-Host "PASS case: activation-$case"
   }
   $fixture = Join-Path $root 'prepare-only-runtime'

@@ -30,12 +30,12 @@ const STATUS: Record<
     help: "Your draft is saved here, not queued. Add to message puts it in the composer.",
   },
   "in-composer": {
-    label: "In composer",
+    label: "In message",
     variant: "info-outline",
     help: "In your composer. It goes with your next message.",
   },
   "comment-in-composer": {
-    label: "In composer",
+    label: "In message",
     variant: "info-outline",
     help: "Your note is in your composer as a discussion. It goes with your next message; the question stays open.",
   },
@@ -122,6 +122,21 @@ export function QuestionStatusBadge({
       ))}
       {badge}
     </span>
+  );
+}
+
+/** The status alone, for a row that is itself a button and can hold no tooltip. */
+export function QuestionStatusMark({
+  status,
+  className,
+}: {
+  readonly status: ThreadQuestionStatus;
+  readonly className?: string;
+}) {
+  return (
+    <Badge variant={STATUS[status].variant} size="sm" className={className}>
+      {STATUS[status].label}
+    </Badge>
   );
 }
 

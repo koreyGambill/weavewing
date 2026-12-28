@@ -61,7 +61,7 @@ show as they did.
 Paste or drop an image into a question's note to show the agent what you mean.
 The note gets a marker such as `[Q1 image 1]` and the card shows the image. The
 image waits on the card and joins your message only together with the answer:
-**Remove from message**, removing the chip or deferring the question
+**Remove from message**, removing the chip or snoozing the question
 takes it back out, and the card keeps it. Deleting the marker from the note, the
 image's remove button on the card, or removing the image from the message box
 drops the image and its marker. Images follow the message box's limits on type,
@@ -83,7 +83,7 @@ your correction** to read your exact message, or open **Answer history** to
 see who recorded each earlier answer.
 
 Questions also show under **Questions** above the composer, where
-**Add 3 answers to message** puts every draft in your message box. The button also stands above
+**Add 3 to message** puts every draft in your message box. The button also stands above
 the composer while you have answers that are not in your message yet. The hourglass under the composer opens
 a quick look above your draft, with the same tabs as the panel. Open flags add a
 small dot to the hourglass rather than to its number, and a thread with nothing
@@ -215,7 +215,7 @@ rotating a secret or approving an account, it asks it as a task question instead
 of asking in its reply. The card is a question card labeled **Task** beside its
 number, such as **Q4 · Task**, with the answers **Done**, **Done, but…** and
 **Won't do**, plus any the agent adds. Use the note for what is different or
-why. Answer, defer or discuss it as you would any question; your answer
+why. Answer, snooze or discuss it as you would any question; your answer
 goes into the chat like a question's. When what you need to do changes, the
 agent replaces the card with a new one.
 

@@ -272,7 +272,7 @@ it("puts a reference in the message and leaves the sheet, and takes it out again
   expect(onLeave).toHaveBeenCalledOnce();
   harness.inComposer = new Set(["item-T1"]);
   await using view = await render(card(onLeave));
-  expect(view.container.textContent).toContain("In composer");
+  expect(view.container.textContent).toContain("In message");
   await view.press("Remove T1 from your message");
   expect(harness.removed).toEqual(["item-T1"]);
   expect(harness.update).not.toHaveBeenCalled();

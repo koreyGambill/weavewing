@@ -64,8 +64,10 @@ where the row is. To choose the main arc, right-click the thread or choose **Als
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
-An arc is always one line: its name in color, with no symbol before it, so a symbol there always means
-a thread. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
+An arc is always one line: its name in color, with only an arrow before it, so a symbol there always
+means a thread. Choose the name to open the arc beside your thread, and the arrow to fold or unfold its
+threads. With the keyboard, Enter on the name opens the arc, and the left and right arrow keys fold and
+unfold it. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
 has none. Before the ring, a mark shows when something in the arc needs you or is blocked, with a
 number when it is more than one question or goal. A closed arc also shows its threads' symbols where its name
 leaves room. Point at the arc to read its progress, what is asked and why something is blocked.
@@ -606,6 +608,11 @@ Approvals come first, and **Review** opens the approval itself. Questions follow
 any that stop their thread ahead of the rest. A failed check is named under **Now**, and **Evidence** counts
 the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
+
+**Start work** opens a new message in the arc's project with the goal attached. Change the request as you
+like and press Send. Nothing starts before that, and the new thread then joins the goal. If you leave the
+message unsent, **Start work** brings you back to it. While an agent works on the goal, the button reads
+**Start another thread**. A finished or dropped goal has no such button until you **Reopen** it.
 
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,
 installs, and what you answered or decided. Weavewing works the phases out from the turns of the goal's
