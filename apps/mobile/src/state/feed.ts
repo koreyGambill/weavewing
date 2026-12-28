@@ -23,3 +23,8 @@ export const feedDispatch = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:feed:dispatch",
   tag: WS_METHODS.channelsDispatch,
 });
+
+export const feedPublish = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mobile:feed:publish",
+  tag: WS_METHODS.channelsPost,
+});

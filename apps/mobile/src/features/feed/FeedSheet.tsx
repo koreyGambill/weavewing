@@ -8,7 +8,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
 import type { useInboxEnvironments } from "../inbox/useInboxEnvironments";
-import { FeedTimeline } from "./FeedTimeline";
+import { FeedTimeline, type FeedPage } from "./FeedTimeline";
 import { FeedSettings } from "./FeedSettings";
 
 import { FeedChannelList, FeedRow, FeedRows } from "./FeedChannelList";
@@ -38,7 +38,7 @@ export function FeedSheet(props: {
     channelId?: Channel["id"];
   } | null>(null);
   const [settings, setSettings] = useState(false);
-  const [openPostId, setOpenPostId] = useState<number | null>(null);
+  const [page, setPage] = useState<FeedPage | null>(null);
   const [choosingHost, setChoosingHost] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
@@ -78,8 +78,8 @@ export function FeedSheet(props: {
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
-    if (openPostId !== null && !settings) {
-      setOpenPostId(null);
+    if (page !== null && !settings) {
+      setPage(null);
       return;
     }
     if (!settings || !channel) setSelection(null);
@@ -97,7 +97,7 @@ export function FeedSheet(props: {
   const choosesHost = choosingHost && creatable.length > 1;
   const nested = channel !== undefined || showSettings || choosesHost;
   const headerAction = (() => {
-    if (showSettings || choosesHost || openPostId !== null) return undefined;
+    if (showSettings || choosesHost || page !== null) return undefined;
     if (channel !== undefined)
       return environment?.canManage
         ? {
@@ -122,8 +122,10 @@ export function FeedSheet(props: {
             : "New channel"
           : choosesHost
             ? "New channel"
-            : channel !== undefined && openPostId !== null
-              ? "Answers"
+            : channel !== undefined && page !== null
+              ? page === "new"
+                ? "New post"
+                : "Answers"
               : (channel?.name ?? "Feed")
       }
       action={headerAction}
@@ -133,9 +135,7 @@ export function FeedSheet(props: {
         ? {
             onBack: back,
             backLabel:
-              (showSettings || openPostId !== null) && channel
-                ? "Back to the posts"
-                : "Back to Feed",
+              (showSettings || page !== null) && channel ? "Back to the posts" : "Back to Feed",
           }
         : {})}
     >
@@ -156,8 +156,8 @@ export function FeedSheet(props: {
           environmentId={shown.environment.environmentId}
           canManage={shown.environment.canManage}
           connected={environment !== undefined}
-          openPostId={openPostId}
-          onOpenPost={setOpenPostId}
+          page={page}
+          onPage={setPage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
       ) : choosesHost ? (
@@ -182,7 +182,7 @@ export function FeedSheet(props: {
             sections={feedSections(entries)}
             showsComputer={props.environments.length + props.offline.length > 1}
             onOpen={(host, item) => {
-              setOpenPostId(null);
+              setPage(null);
               setSelection({ environmentId: host.environmentId, channelId: item.id });
             }}
           />

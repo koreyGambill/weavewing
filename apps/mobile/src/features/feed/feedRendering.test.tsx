@@ -302,6 +302,7 @@ vi.mock("../../state/feed", async () => {
   );
   return {
     feedDispatch: {},
+    feedPublish: {},
     feedPosts: ({ input }: { input: { channelId: Channel["id"]; before?: number } }) =>
       queries(JSON.stringify(input)),
   };
@@ -342,8 +343,8 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   const timeline = renderToStaticMarkup(
     <FeedTimeline
       connected
-      openPostId={null}
-      onOpenPost={() => {}}
+      page={null}
+      onPage={() => {}}
       channel={channel}
       environmentId={environmentId}
       canManage={false}
@@ -513,8 +514,8 @@ it.each([
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
-            openPostId={null}
-            onOpenPost={() => {}}
+            page={null}
+            onPage={() => {}}
             channel={{ ...alertChannel, readThroughPostId: alertPost.id }}
             environmentId={environmentId}
             canManage
@@ -551,8 +552,8 @@ it("offers the existing snooze durations before dispatching the selected one", a
     root.render(
       <FeedTimeline
         connected
-        openPostId={null}
-        onOpenPost={() => {}}
+        page={null}
+        onPage={() => {}}
         channel={{ ...alertChannel, readThroughPostId: post.id }}
         environmentId={environmentId}
         canManage
@@ -599,8 +600,8 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
-          openPostId={null}
-          onOpenPost={() => {}}
+          page={null}
+          onPage={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -632,8 +633,8 @@ it("shows a folded report's count and last time in its post line", () => {
     <RegistryContext.Provider value={registry}>
       <FeedTimeline
         connected
-        openPostId={null}
-        onOpenPost={() => {}}
+        page={null}
+        onPage={() => {}}
         channel={channel}
         environmentId={EnvironmentId.make("test-environment")}
         canManage={false}
@@ -657,8 +658,8 @@ it("says older pages may hold snoozed alerts when the loaded ones have none", as
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
-          openPostId={null}
-          onOpenPost={() => {}}
+          page={null}
+          onPage={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -692,8 +693,8 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
-            openPostId={null}
-            onOpenPost={() => {}}
+            page={null}
+            onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={environmentId}
             canManage
@@ -773,8 +774,8 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
-            openPostId={null}
-            onOpenPost={() => {}}
+            page={null}
+            onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={EnvironmentId.make("test-environment")}
             canManage={false}
@@ -937,8 +938,8 @@ it("names the post and the channel in their delete confirmations", async () => {
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
           connected
-          openPostId={null}
-          onOpenPost={() => {}}
+          page={null}
+          onPage={() => {}}
           channel={channel}
           environmentId={environmentId}
           canManage
@@ -980,8 +981,8 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
             connected
-            openPostId={null}
-            onOpenPost={() => {}}
+            page={null}
+            onPage={() => {}}
             channel={shown}
             environmentId={environmentId}
             canManage={canManage}
@@ -1114,5 +1115,76 @@ it("answers a post, keeps the text through a lost connection and clears it once 
   await render("here", 2);
   expect(field().value).toBe("");
   expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("writes a new post that survives closing the page, and refuses to queue it without a connection", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environment = {
+    environmentId,
+    label: "Example",
+    channels: AsyncResult.success([channel]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  };
+  const render = (connected: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={connected ? [environment] : []}
+            offline={[]}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      (element.textContent || element.ariaLabel || "").includes(label),
+    )!;
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  const type = (label: string, text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field(label),
+        text,
+      );
+      field(label).dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  vi.mocked(runAtomCommand)
+    .mockReset()
+    .mockResolvedValue(AsyncResult.success({}) as never);
+  await render(true);
+  await act(async () => button(channel.name).click());
+  await act(async () => button("New post in").click());
+  await type("Title", "How much is left? ");
+  await type("Text", "For food");
+  await act(async () => button("Header back").click());
+  await act(async () => button("New post in").click());
+  expect(field("Title").value).toBe("How much is left? ");
+
+  await render(false);
+  await act(async () => button("Send post").click());
+  expect(runAtomCommand).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("not connected");
+  expect(field("Text").value).toBe("For food");
+
+  await render(true);
+  await act(async () => button("Send post").click());
+  expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
+    environmentId,
+    input: { name: channel.name, title: "How much is left?", body: "For food" },
+  });
+  expect(field("Title")).toBeNull();
+  await act(async () => button("New post in").click());
+  expect(field("Title").value).toBe("");
   await act(async () => root.unmount());
 });

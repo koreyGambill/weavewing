@@ -30,6 +30,13 @@ export const feedAnswerDraftKey = (
   postId: ChannelPost["id"],
 ) => `${environmentId}:feed-answer:${channelId}:${postId}`;
 
+/** The title and the text of the channel's new post. */
+export const feedPostDraftKeys = (environmentId: EnvironmentId, channelId: Channel["id"]) =>
+  [
+    `${environmentId}:feed-post-title:${channelId}`,
+    `${environmentId}:feed-post-text:${channelId}`,
+  ] as const;
+
 const NOT_SENT = new Set(["EnvironmentRpcUnavailableError", "EnvironmentNotRegisteredError"]);
 const REFUSED = new Set(["ChannelError", "EnvironmentAuthorizationError"]);
 

@@ -16,13 +16,14 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { Button } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { cn } from "../../lib/cn";
@@ -33,6 +34,7 @@ import { feedPosts } from "../../state/feed";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPostBody } from "./FeedPostBody";
 import { FeedPostPage } from "./FeedPostPage";
+import { FeedWritePage } from "./FeedWritePage";
 import { confirmFeedDestination, revealFeedLinkControls } from "./openFeedLink";
 import {
   feedFilterOptions,
@@ -47,15 +49,17 @@ import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollb
 
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
+export type FeedPage = number | "new";
+
 interface TimelineProps {
   channel: Channel;
   environmentId: EnvironmentId;
   canManage: boolean;
   /** False while its computer is away: what was loaded stays readable. */
   connected: boolean;
-  /** The post shown with its answers, over the channel. */
-  openPostId: number | null;
-  onOpenPost: (postId: number) => void;
+  /** What stands over the channel: a post with its answers, by its id, or a new post. */
+  page: FeedPage | null;
+  onPage: (page: FeedPage | null) => void;
   onThread: (target: InboxThreadTarget) => void;
 }
 
@@ -131,8 +135,8 @@ function TimelineList({
   environmentId,
   canManage,
   connected,
-  openPostId,
-  onOpenPost,
+  page,
+  onPage,
   onThread,
   filter,
   readThrough,
@@ -262,15 +266,23 @@ function TimelineList({
     }).then((ok) => {
       if (ok) refresh();
     });
-  const openPost = settledPosts.find((post) => post.id === openPostId);
+  const sentPost = useCallback(() => {
+    onPage(null);
+    // The user comes back to what they just wrote.
+    setCursors([]);
+    setAtBottom(true);
+    setListVersion((previous) => previous + 1);
+    registry.refresh(headAtom);
+  }, [headAtom, onPage, registry]);
+  const openPost = settledPosts.find((post) => post.id === page);
   // The list clears the translucent iOS header with padding, which it counts when it opens at its
   // end; with an automatic inset the last post ended below the pinned controls.
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <View
         className="flex-1"
-        accessibilityElementsHidden={openPostId !== null}
-        importantForAccessibility={openPostId === null ? "auto" : "no-hide-descendants"}
+        accessibilityElementsHidden={page !== null}
+        importantForAccessibility={page === null ? "auto" : "no-hide-descendants"}
       >
         <LegendList
           key={listVersion}
@@ -363,7 +375,7 @@ function TimelineList({
                   full={expanded.has(post.id)}
                   onToggle={toggle}
                   action={(value) => act(post, value)}
-                  onAnswers={() => onOpenPost(post.id)}
+                  onAnswers={() => onPage(post.id)}
                   onThread={onThread}
                 />
               </View>
@@ -386,13 +398,31 @@ function TimelineList({
               The computer is not connected. These are the posts from before.
             </Text>
           )}
-          {controls}
+          <View className="flex-row items-center gap-3">
+            <View className="min-w-0 flex-1">{controls}</View>
+            {canManage && channel.kind === "feed" ? (
+              <IconButton
+                variant="primary"
+                icon="square.and.pencil"
+                accessibilityLabel={`New post in ${channel.name}`}
+                onPress={() => onPage("new")}
+              />
+            ) : null}
+          </View>
         </View>
       </View>
-      {openPostId === null ? null : (
+      {page === null ? null : (
         // Over the channel rather than in its place, so going back finds the same scroll position.
         <View className="absolute inset-0 bg-sheet">
-          {openPost === undefined ? (
+          {page === "new" ? (
+            <FeedWritePage
+              channel={channel}
+              environmentId={environmentId}
+              connected={connected}
+              posts={head?.posts ?? []}
+              onSent={sentPost}
+            />
+          ) : openPost === undefined ? (
             <Text
               className="px-4 text-foreground-secondary"
               style={{ paddingTop: barOverlap + 12 }}
