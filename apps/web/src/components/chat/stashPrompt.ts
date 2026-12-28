@@ -1,4 +1,8 @@
-import type { ComposerContextRecord, PreviewAnnotationPayload } from "@weave/contracts";
+import type {
+  ComposerContextRecord,
+  PreviewAnnotationPayload,
+  ScopedThreadRef,
+} from "@weave/contracts";
 import type {
   ComposerImageAttachment,
   ComposerThreadDraftState,
@@ -55,32 +59,80 @@ export function stashRecords(
   ];
 }
 
+export type PackedStashImages = Required<
+  Pick<PromptStashEntry, "attachments" | "droppedImageNames" | "unreadableImageNames">
+>;
+
 /**
- * Writes a prompt to the stash, and its images once they are small enough to store. `written` is
- * false when browser storage refused the prompt, which leaves the stash as it was.
+ * Re-encodes images for the stash rather than storing them verbatim: the composer allows up to
+ * 10MB per image, but localStorage gives the whole origin ~5MB.
+ */
+export async function packStashImages(
+  images: ReadonlyArray<ComposerImageAttachment>,
+): Promise<PackedStashImages> {
+  const candidateAttachments: PersistedComposerImageAttachment[] = [];
+  const oversizedImageNames: string[] = [];
+  const unreadableImageNames: string[] = [];
+  for (const image of images) {
+    const result = await compressImageForStash(image.file);
+    if (!result.ok) {
+      (result.reason === "too-large" ? oversizedImageNames : unreadableImageNames).push(image.name);
+      continue;
+    }
+    candidateAttachments.push({
+      id: image.id,
+      name: image.name,
+      mimeType: result.image.mimeType,
+      sizeBytes: result.image.sizeBytes,
+      dataUrl: result.image.dataUrl,
+      ...(image.source
+        ? { source: resizeSnapShotSource(image.source, result.image.imageSize) }
+        : {}),
+    });
+  }
+  const { kept, droppedNames } = partitionStashAttachments(candidateAttachments);
+  return {
+    attachments: kept,
+    droppedImageNames: [...oversizedImageNames, ...droppedNames],
+    unreadableImageNames,
+  };
+}
+
+/**
+ * Writes a prompt to the stash: at once with images that are packed already, otherwise with its
+ * images following once they are. `written` is false when browser storage refused the prompt, which
+ * leaves the stash as it was.
  */
 export function stashPrompt(input: {
   readonly id: string;
   readonly prompt: string;
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
+  readonly images: ReadonlyArray<ComposerImageAttachment> | PackedStashImages;
   readonly files: ReadonlyArray<PersistedComposerFileAttachment>;
   readonly records: ReadonlyArray<ComposerContextRecord>;
   readonly trackedAnswer?: PromptStashEntry["trackedAnswer"];
-  /** Attachments that could not come along; restoring the entry names them. */
-  readonly lostNames?: ReadonlyArray<string>;
+  /** Where the prompt was written; null in a thread that does not exist yet. */
+  readonly thread: ScopedThreadRef | null;
 }): { readonly written: boolean; readonly durable: boolean; readonly images: Promise<void> } {
-  const { images, lostNames = [] } = input;
+  const packed = "attachments" in input.images ? input.images : null;
+  const images = "attachments" in input.images ? [] : input.images;
+  const hasAnswers =
+    input.trackedAnswer !== undefined ||
+    input.records.some(({ kind }) => kind === "page-answer" || kind === "artifact-answer");
   const { evicted, written, durable } = usePromptStashStore.getState().stashEntry({
     id: input.id,
     createdAt: new Date().toISOString(),
     prompt: input.prompt,
     attachments: [],
-    ...(input.files.length > 0 ? { files: input.files } : {}),
     droppedImageNames: [],
-    unreadableImageNames: lostNames,
+    unreadableImageNames: [],
+    ...packed,
+    ...(input.files.length > 0 ? { files: input.files } : {}),
     pendingImageCount: images.length,
     ...(input.records.length > 0 ? { records: input.records } : {}),
     ...(input.trackedAnswer ? { trackedAnswer: input.trackedAnswer } : {}),
+    ...(hasAnswers && input.thread
+      ? { thread: { environmentId: input.thread.environmentId, threadId: input.thread.threadId } }
+      : {}),
   });
   if (!written) return { written, durable, images: Promise.resolve() };
 
@@ -100,41 +152,12 @@ export function stashPrompt(input: {
     });
   }
 
-  // Images are re-encoded for the stash rather than stored verbatim: the
-  // composer allows up to 10MB per image, but localStorage gives the whole
-  // origin ~5MB.
-  const encodeImages = async () => {
-    const candidateAttachments: PersistedComposerImageAttachment[] = [];
-    const oversizedImageNames: string[] = [];
-    const unreadableImageNames: string[] = [...lostNames];
-    for (const image of images) {
-      const result = await compressImageForStash(image.file);
-      if (!result.ok) {
-        (result.reason === "too-large" ? oversizedImageNames : unreadableImageNames).push(
-          image.name,
-        );
-        continue;
-      }
-      candidateAttachments.push({
-        id: image.id,
-        name: image.name,
-        mimeType: result.image.mimeType,
-        sizeBytes: result.image.sizeBytes,
-        dataUrl: result.image.dataUrl,
-        ...(image.source
-          ? { source: resizeSnapShotSource(image.source, result.image.imageSize) }
-          : {}),
-      });
-    }
-    const { kept, droppedNames } = partitionStashAttachments(candidateAttachments);
-
+  const storeImages = async () => {
+    const pictures = await packStashImages(images);
+    const kept = pictures.attachments;
     const { attached, durable: imagesDurable } = usePromptStashStore
       .getState()
-      .finalizeEntryImages(input.id, {
-        attachments: kept,
-        droppedImageNames: [...oversizedImageNames, ...droppedNames],
-        unreadableImageNames,
-      });
+      .finalizeEntryImages(input.id, pictures);
     if (attached) {
       if (!imagesDurable && durable && images.length > 0) {
         toastManager.add({
@@ -154,5 +177,5 @@ export function stashPrompt(input: {
       });
     }
   };
-  return { written, durable, images: encodeImages() };
+  return { written, durable, images: packed ? Promise.resolve() : storeImages() };
 }

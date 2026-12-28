@@ -4,6 +4,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   type PreviewAnnotationPayload,
+  type ScopedThreadRef,
   type ThreadContextRecord,
 } from "@weave/contracts";
 import {
@@ -16,6 +17,7 @@ import {
   composerQuestionNoteImageIds,
   composerTargetKey,
   hydrateImagesFromPersisted,
+  isQueuedRunEditDraft,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -67,6 +69,9 @@ import {
 } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
+/** How long an entry waits for its thread to open; a later visit is no longer about it. */
+const RESTORE_REQUEST_MS = 30_000;
+
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
@@ -98,6 +103,7 @@ export function useComposerStash(input: {
     sourceEnvironmentId: EnvironmentId | null,
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
   ) => ReadonlyMap<string, string>;
+  readonly openThread: (threadRef: ScopedThreadRef) => void;
   readonly onOpenMenu?: () => void;
   readonly expandMobileComposer: () => void;
 }) {
@@ -183,7 +189,30 @@ export function useComposerStash(input: {
     return false;
   });
 
+  /** Answers go back only into their own thread, so an entry with some is restored over there. */
+  const sendToOwnThread = (menuEntry: PromptStashEntry) => {
+    const { thread } = menuEntry;
+    if (!thread) return false;
+    const threadKey = scopedThreadKey(thread);
+    if (threadKey !== scopedThreadKey(routeThreadRef)) {
+      setIsStashMenuOpen(false);
+      usePromptStashStore.setState({
+        restoreRequest: { entryId: menuEntry.id, threadKey, requestedAt: Date.now() },
+      });
+      input.openThread(thread);
+      return true;
+    }
+    if (typeof composerDraftTarget !== "string") return false;
+    toastManager.add({
+      type: "error",
+      title: "Stashed answers can't go into a queued message",
+      description: "Save or cancel your edit, then restore this prompt.",
+    });
+    return true;
+  };
+
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+    if (sendToOwnThread(menuEntry)) return;
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
@@ -256,19 +285,14 @@ export function useComposerStash(input: {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }
     const stashedTracking = entry.trackedAnswer;
-    if (
-      stashedTracking &&
-      typeof composerDraftTarget !== "string" &&
-      stashedTracking.threadId === composerDraftTarget.threadId &&
-      stashedTracking.environmentId === composerDraftTarget.environmentId
-    ) {
+    if (stashedTracking) {
       const now = getComposerDraft(composerDraftTarget)?.trackedAnswer;
       const picked = new Set(now?.discuss.map(({ id }) => id));
       useComposerDraftStore.getState().setTrackedAnswer(composerDraftTarget, {
-        track: stashedTracking.draft.track || now?.track === true,
+        track: stashedTracking.track || now?.track === true,
         discuss: [
           ...(now?.discuss ?? []),
-          ...stashedTracking.draft.discuss.filter(({ id }) => !picked.has(id)),
+          ...stashedTracking.discuss.filter(({ id }) => !picked.has(id)),
         ].slice(0, 20),
       });
     }
@@ -579,7 +603,18 @@ export function useComposerStash(input: {
         written,
         durable,
         images: imagesStored,
-      } = stashPrompt({ id: randomUUID(), prompt, images, files: stashedFiles, records });
+      } = stashPrompt({
+        id: randomUUID(),
+        prompt,
+        images,
+        files: stashedFiles,
+        records,
+        // A new thread has no answers of its own, and nothing could open it again.
+        thread:
+          typeof stashTarget !== "string" || isQueuedRunEditDraft(stashTarget)
+            ? routeThreadRef
+            : null,
+      });
 
       // If it was rejected (quota) the store has already rolled itself back,
       // so leave the composer untouched rather than making it the second
@@ -675,6 +710,20 @@ export function useComposerStash(input: {
   // dialog even when a focused widget (the model picker search) stops the key.
   const backgroundThread = use(BackgroundThreadContext);
   const isOutgoing = use(OutgoingConversationCheck);
+  const restoreRequest = usePromptStashStore((state) => state.restoreRequest);
+  const restoreRequested = useStableCallback(() => {
+    const { restoreRequest: request, entries } = usePromptStashStore.getState();
+    if (request?.threadKey !== scopedThreadKey(routeThreadRef)) return;
+    usePromptStashStore.setState({ restoreRequest: null });
+    const entry = entries.find(({ id }) => id === request.entryId);
+    if (entry && Date.now() - request.requestedAt < RESTORE_REQUEST_MS)
+      void restoreStashEntry(entry);
+  });
+  const routeThreadKey = scopedThreadKey(routeThreadRef);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- finishes a restore that began in another thread's composer, once navigation has opened this one
+  useEffect(() => {
+    if (!backgroundThread && restoreRequest?.threadKey === routeThreadKey) restoreRequested();
+  }, [backgroundThread, restoreRequest, restoreRequested, routeThreadKey]);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(

@@ -32,10 +32,9 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
-  /** Restored only in the thread it was picked in, whose answers it names. */
-  trackedAnswer: Schema.optionalKey(
-    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, draft: TrackedAnswerDraft }),
-  ),
+  /** Set for an entry with answers, which only this thread can take back. */
+  thread: Schema.optionalKey(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  trackedAnswer: Schema.optionalKey(TrackedAnswerDraft),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 
@@ -162,6 +161,12 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
 
 interface PromptStashStoreState {
   entries: ReadonlyArray<PromptStashEntry>;
+  /** An entry to restore in its own thread once that is open. It stays stashed until then. */
+  restoreRequest: {
+    readonly entryId: string;
+    readonly threadKey: string;
+    readonly requestedAt: number;
+  } | null;
   stashEntry: (entry: PromptStashEntry) => {
     evicted: PromptStashEntry | null;
     /** False when the write failed outright (e.g. quota); nothing was kept. */
@@ -184,8 +189,9 @@ interface PromptStashStoreState {
 
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
+  restoreRequest: null,
   stashEntry: (entry) => {
-    // Two windows can set the same interrupted edit aside.
+    // Two windows can set the same interrupted edit aside, under the same id.
     const others = latestEntries(get().entries).filter((other) => other.id !== entry.id);
     const nextEntries = [entry, ...others];
     const evicted = nextEntries.length > MAX_STASH_ENTRIES ? (nextEntries.pop() ?? null) : null;

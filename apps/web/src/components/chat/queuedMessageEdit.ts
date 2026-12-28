@@ -7,6 +7,7 @@ import type {
   OrchestrationMessageContext,
   PageAnswerContextRecord,
   GoalContextRecord,
+  RunId,
   ScopedThreadRef,
   ThreadContextRecord,
   WaitingItemContextRecord,
@@ -15,6 +16,8 @@ import {
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@weave/shared/composerContextReferences";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import * as Equal from "effect/Equal";
 import {
   composerDraftContent,
@@ -29,13 +32,9 @@ import {
   type PersistedComposerFileAttachment,
   type TrackedAnswerDraft,
 } from "../../composerDraftStore";
-import {
-  awaitAttachmentUploads,
-  readAttachmentUpload,
-  releaseDraftAttachments,
-} from "../../lib/attachmentUploadQueue";
+import { readAttachmentUpload, releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { fileContextReference, isResponseContextRecord } from "../../lib/composerContextRecords";
-import { stashPrompt, stashRecords } from "./stashPrompt";
+import { packStashImages, stashPrompt, stashRecords, type PackedStashImages } from "./stashPrompt";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -148,8 +147,8 @@ export interface LeftQueuedMessage {
   readonly text: string;
   readonly context: OrchestrationMessageContext | undefined;
   readonly attachments: ReadonlyArray<{ readonly id: string }>;
-  /** Someone removed it, so nothing it carried went out. */
-  readonly removed: boolean;
+  /** The agent surely has it. Otherwise its answers stay in the edit; the server takes each once. */
+  readonly delivered: boolean;
 }
 
 /** What an edit holds beyond its message. A second copy of an answer that went out is not kept. */
@@ -199,15 +198,7 @@ function detachFromMessage(
       record.kind === "artifact-answer" && "questionId" in record,
   );
   const referenced = new Set(collectInlineContextIds(draft.prompt));
-  if (message.removed) {
-    // The edit shows its message's answers but leaves them with the message, which is gone now.
-    const held = new Set(draft.artifactAnswers.map(({ contextId }) => contextId));
-    store.addArtifactAnswers(
-      target,
-      messageAnswers.filter(({ contextId }) => referenced.has(contextId) && !held.has(contextId)),
-      { appendReference: false },
-    );
-  } else {
+  if (message.delivered) {
     store.setPageAnswers(target, added.pageAnswers);
     store.setArtifactAnswers(target, added.artifactAnswers);
     const staying = new Set(added.artifactAnswers.map(({ contextId }) => contextId));
@@ -217,6 +208,14 @@ function detachFromMessage(
       store.setPrompt(target, removeInlineContextReference(prompt, contextId).prompt);
     }
     store.setTrackedAnswer(target, added.trackedAnswer);
+  } else {
+    // The edit shows its message's question answers but leaves them with the message.
+    const held = new Set(draft.artifactAnswers.map(({ contextId }) => contextId));
+    store.addArtifactAnswers(
+      target,
+      messageAnswers.filter(({ contextId }) => referenced.has(contextId) && !held.has(contextId)),
+      { appendReference: false },
+    );
   }
   const now = store.getComposerDraft(target);
   if (now === null) return;
@@ -295,33 +294,39 @@ export function recoverQueuedMessageEdit(input: {
   return recovery;
 }
 
-/** Waits for the files an edit is still uploading, or returns null when there are none. */
-export function queuedEditUploads(target: ComposerThreadTarget): Promise<void> | null {
-  const files = useComposerDraftStore.getState().getComposerDraft(target)?.files ?? [];
-  const uploading = files.filter(({ id }) => readAttachmentUpload(id)?.status === "uploading");
-  return uploading.length > 0 ? awaitAttachmentUploads(uploading.map(({ id }) => id)) : null;
+/** A question chip's pictures stay with its question and come back with the chip. */
+function stashableImages(target: ComposerThreadTarget) {
+  const noteImageIds = composerQuestionNoteImageIds(target);
+  const images = useComposerDraftStore.getState().getComposerDraft(target)?.images ?? [];
+  return images.filter(({ id }) => !noteImageIds.has(id));
+}
+
+/** Packs the edit's pictures, again when the edit was opened and got others meanwhile. */
+export async function packQueuedEditImages(
+  target: ComposerThreadTarget,
+): Promise<PackedStashImages> {
+  const ids = () => stashableImages(target).map(({ id }) => id);
+  const packing = ids();
+  const packed = await packStashImages(stashableImages(target));
+  return Equal.equals(ids(), packing) ? packed : packQueuedEditImages(target);
 }
 
 /**
- * Moves an interrupted edit into the prompt stash, once its files are on the server. "unsaved" means
- * that browser storage refused it: the edit stays stored, and the next page load tries again.
- * "superseded" means that nothing was left to move by then.
+ * Moves an interrupted edit into the prompt stash in one write, so a reload finds it either there or
+ * still in its draft. "unsaved" means that browser storage refused it: the edit stays stored, and
+ * the next page load tries again. "superseded" means that nothing was left to move by then.
  */
-export async function stashQueuedEdit(input: {
+export function stashQueuedEdit(input: {
   readonly editTarget: ComposerThreadTarget;
   readonly thread: ScopedThreadRef;
-  /** One id for all windows that set the same edit aside, which then make one entry. */
-  readonly entryId: string;
-}): Promise<"stashed" | "stashed-until-reload" | "unsaved" | "superseded"> {
-  const { editTarget, thread } = input;
+  readonly runId: RunId;
+  readonly pictures: PackedStashImages;
+}): "stashed" | "stashed-until-reload" | "unsaved" | "superseded" {
+  const { editTarget, thread, pictures } = input;
   const store = useComposerDraftStore.getState();
-  const uploads = queuedEditUploads(editTarget);
-  if (uploads) await uploads;
   const draft = store.getComposerDraft(editTarget);
   if (draft === null) return "superseded";
-  // A question chip's pictures stay with its question and come back with the chip.
-  const noteImageIds = composerQuestionNoteImageIds(editTarget);
-  const images = draft.images.filter((image) => !noteImageIds.has(image.id));
+  const images = stashableImages(editTarget);
   const files = draft.files.flatMap((file): PersistedComposerFileAttachment[] => {
     const upload = readAttachmentUpload(file.id);
     const uploaded =
@@ -336,8 +341,7 @@ export async function stashQueuedEdit(input: {
   });
   const stashedFileIds = new Set(files.map(({ id }) => id));
   const lostFiles = draft.files.filter(({ id }) => !stashedFileIds.has(id));
-  const { written, durable } = stashPrompt({
-    id: input.entryId,
+  const content = {
     // The stash holds neither of these, and their chips could not be sent without them.
     prompt: chipsAsWords(
       draft.prompt,
@@ -346,11 +350,23 @@ export async function stashQueuedEdit(input: {
         ...lostFiles.map((file) => fileContextReference(file).contextId),
       ]),
     ),
-    images,
     files,
     records: stashRecords(draft, images),
-    ...(draft.trackedAnswer ? { trackedAnswer: { ...thread, draft: draft.trackedAnswer } } : {}),
-    lostNames: lostFiles.map(({ name }) => name),
+    ...(draft.trackedAnswer ? { trackedAnswer: draft.trackedAnswer } : {}),
+  };
+  // Windows that set the same edit aside make one entry; any difference makes another.
+  const snapshot = JSON.stringify([input.runId, content, images.map(({ id }) => id)]);
+  const { written, durable } = stashPrompt({
+    ...content,
+    id: `queued-edit:${bytesToHex(sha256(utf8ToBytes(snapshot)))}`,
+    images: {
+      ...pictures,
+      unreadableImageNames: [
+        ...pictures.unreadableImageNames,
+        ...lostFiles.map(({ name }) => name),
+      ],
+    },
+    thread,
   });
   if (!written) return "unsaved";
   // The stash entry owns the uploads of its files now.

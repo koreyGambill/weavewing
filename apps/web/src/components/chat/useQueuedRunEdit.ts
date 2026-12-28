@@ -41,11 +41,11 @@ import {
   type ComposerThreadTarget,
   type DraftId,
 } from "../../composerDraftStore";
-import { randomUUID } from "../../lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
+  isAttachmentUploadMoving,
   refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
   startAttachmentUpload,
@@ -83,7 +83,7 @@ import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
   discardQueuedEditDraft,
   messageDraftText,
-  queuedEditUploads,
+  packQueuedEditImages,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   restoreMessageDraft,
@@ -150,13 +150,16 @@ function announceInterruptedEdit(
   );
 }
 
-function whenDone(isBusy: () => boolean, run: () => void): void {
-  if (!isBusy()) return run();
-  window.setTimeout(() => whenDone(isBusy, run), 100);
-}
+/** The last pencil pressed in each thread, which alone counts once a wait is over. */
+const lastPencil = new Map<string, EditQueuedRunRequest>();
 
-const isPreparingPicture = (target: DraftId) =>
-  pendingDraftWork.has(target) || countPreparingComposerImages(target) > 0;
+/** Whether a picture or file is still on its way into the edit, which moves only as a whole. */
+const isEditBusy = (target: DraftId) =>
+  pendingDraftWork.has(target) ||
+  countPreparingComposerImages(target) > 0 ||
+  (useComposerDraftStore.getState().getComposerDraft(target)?.files ?? []).some(({ id }) =>
+    isAttachmentUploadMoving(id),
+  );
 
 /** The edited message as the thread holds it now, and how it left as far as that is certain. */
 function messageThatLeft(
@@ -189,7 +192,7 @@ function messageThatLeft(
     text: message?.text ?? edit.originalText,
     context: message?.context ?? edit.context,
     attachments: message?.attachments ?? edit.existingAttachments,
-    removed,
+    delivered: !removed && sent === true,
     how: removed ? "removed" : sent ? "sent" : "unknown",
   };
 }
@@ -425,15 +428,12 @@ export function useQueuedRunEdit(input: {
     else discardQueuedEditDraft(target);
   };
 
-  /** The message still waits, so what it carries goes out with it and is not set aside again. */
   const setReplacedEditAside = async (edit: EditingQueuedRun) => {
     const threadRef = { environmentId, threadId: edit.threadId };
     const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
-    const uploads = queuedEditUploads(editTarget);
-    if (uploads) {
-      await uploads;
-      if (queuedRunEdits.get(editKey)?.runId === edit.runId) return;
-    }
+    const pictures = await packQueuedEditImages(editTarget);
+    // Opened again meanwhile, so it goes on as an edit.
+    if (queuedRunEdits.get(editKey)?.runId === edit.runId) return;
     const before = useComposerDraftStore.getState().getComposerDraft(editTarget);
     const recovery = recoverQueuedMessageEdit({
       editTarget,
@@ -443,12 +443,8 @@ export function useQueuedRunEdit(input: {
       message: messageThatLeft(threadRef, edit),
     });
     if (recovery !== "stash") return;
-    const outcome = await stashQueuedEdit({
-      editTarget,
-      thread: threadRef,
-      entryId: randomUUID(),
-    });
-    // It stays an edit of its message then, so it gets back what only the stash leaves out.
+    const outcome = stashQueuedEdit({ editTarget, thread: threadRef, runId: edit.runId, pictures });
+    // It stays an edit of its message then, so it gets its chips back.
     if (outcome === "unsaved" && before !== null)
       useComposerDraftStore.setState(({ draftsByThreadKey }) => ({
         draftsByThreadKey: { ...draftsByThreadKey, [editTarget]: before },
@@ -502,7 +498,7 @@ export function useQueuedRunEdit(input: {
           ),
         }),
         // The next letter, or Enter, must not land in the draft that comes back.
-        delayExit: (exit) => afterTypingPause(exit, () => isPreparingPicture(target)),
+        delayExit: (exit) => afterTypingPause(exit, () => isEditBusy(target)),
         // The run started or was cancelled from another client. A changed
         // edit moves into the thread's own draft when that draft is empty,
         // and into the stash otherwise. Edits outlive navigation, so the toast
@@ -520,11 +516,13 @@ export function useQueuedRunEdit(input: {
           if (recovery === "clean") return;
           if (recovery !== "stash")
             return announceInterruptedEdit(threadRef, message.how, recovery);
-          void stashQueuedEdit({
-            editTarget,
-            thread: threadRef,
-            entryId: `queued-edit:${edit.runId}`,
-          }).then((outcome) => {
+          void packQueuedEditImages(editTarget).then((pictures) => {
+            const outcome = stashQueuedEdit({
+              editTarget,
+              thread: threadRef,
+              runId: edit.runId,
+              pictures,
+            });
             if (outcome !== "superseded") announceInterruptedEdit(threadRef, message.how, outcome);
           });
         },
@@ -532,22 +530,31 @@ export function useQueuedRunEdit(input: {
     );
   };
   const openFromPencil = useStableCallback((threadKey: string, request: EditQueuedRunRequest) => {
-    if (threadKey !== editKey) return;
+    if (threadKey !== editKey || lastPencil.get(editKey) !== request) return;
+    const runs = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(routeThreadRef))
+      ?.projection.runs;
+    if (runs && !runs.some(({ id, status }) => id === request.runId && status === "queued")) return;
     openEdit(request, "from-message");
     focusComposerSoon();
   });
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
-    // The open edit needs its picture, and the answer to its save, before it can be set aside.
-    const isOpenEditBusy = () => {
-      const open = queuedRunEdits.get(editKey);
-      return (
-        open !== null &&
-        open.runId !== request.runId &&
-        (editKey in appAtomRegistry.get(queuedRunEdits.savingAtom) ||
-          isPreparingPicture(queuedRunEditDraftId(routeThreadRef, open.runId)))
-      );
+    lastPencil.set(editKey, request);
+    const open = () => openFromPencil(editKey, request);
+    const openTarget = () => {
+      const edit = queuedRunEdits.get(editKey);
+      return edit === null || edit.runId === request.runId
+        ? null
+        : queuedRunEditDraftId(routeThreadRef, edit.runId);
     };
-    whenDone(isOpenEditBusy, () => openFromPencil(editKey, request));
+    if (openTarget() === null) return open();
+    // The other edit also needs the answer to its save before it can be set aside.
+    afterTypingPause(open, () => {
+      const target = openTarget();
+      return (
+        target !== null &&
+        (editKey in appAtomRegistry.get(queuedRunEdits.savingAtom) || isEditBusy(target))
+      );
+    });
   });
   // Open edits live in memory and their drafts in storage, so a reload leaves only the draft.
   const resumeStoredEdit = useStableCallback((structure: ThreadStructure) => {

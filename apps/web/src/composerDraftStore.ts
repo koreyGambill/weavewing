@@ -2131,6 +2131,9 @@ function questionNoteImagesAfterChipChange(
 
 const QUEUED_RUN_EDIT_DRAFT_PREFIX = "queued-edit:";
 
+export const isQueuedRunEditDraft = (draftId: DraftId) =>
+  draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX);
+
 // Thread and run ids both contain colons, so the run id is encoded to keep the thread key parseable.
 export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string): DraftId {
   return DraftId.make(

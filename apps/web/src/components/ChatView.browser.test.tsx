@@ -2229,6 +2229,38 @@ it("stashing a message takes its answer chip along, and restoring brings it back
   expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 
+it("restoring a stashed answer in another thread opens its own and brings it back there", async () => {
+  for (const entry of usePromptStashStore.getState().entries)
+    usePromptStashStore.getState().takeEntry(entry.id);
+  const elsewhere = threadWithHistory("thread-answer-stash-elsewhere", 1);
+  using answering = await answerChipScene("thread-answer-stash-home", "open", "answer", [
+    elsewhere,
+  ]);
+  const { threadRef } = answering.scene;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+
+  await answering.router.navigate({ to: `/${ENVIRONMENT_ID}/${elsewhere.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-answer-stash-elsewhere.")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
+
+  await expect
+    .poll(() => answering.router.state.location.pathname)
+    .toBe(`/${ENVIRONMENT_ID}/${threadRef.threadId}`);
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
+  ).toHaveLength(1);
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };

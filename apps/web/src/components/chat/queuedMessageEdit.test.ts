@@ -2,6 +2,7 @@ import {
   ComposerContextId,
   EnvironmentId,
   MessageId,
+  RunId,
   ThreadId,
   TurnItemId,
   type ArtifactAnswerContextRecord,
@@ -26,6 +27,7 @@ import {
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { usePromptStashStore, writePromptStashStorageForTest } from "../../promptStashStore";
 import {
+  packQueuedEditImages,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   stashQueuedEdit,
@@ -74,7 +76,7 @@ const recover = (
       text: "Original message",
       context: undefined,
       attachments: [],
-      removed: false,
+      delivered: true,
       ...message,
     },
   });
@@ -188,8 +190,13 @@ describe("queued message file edits", () => {
 
   describe("beside a separate draft", () => {
     const entries = () => usePromptStashStore.getState().entries;
-    const setAside = () =>
-      stashQueuedEdit({ editTarget, thread: threadTarget, entryId: "queued-edit:run" });
+    const setAside = async () =>
+      stashQueuedEdit({
+        editTarget,
+        thread: threadTarget,
+        runId: RunId.make("run"),
+        pictures: await packQueuedEditImages(editTarget),
+      });
 
     beforeEach(() => {
       writePromptStashStorageForTest("");
@@ -249,6 +256,17 @@ describe("queued message file edits", () => {
       expect(entries()).toHaveLength(1);
     });
 
+    it("makes two entries when only the answer behind the same text differs", async () => {
+      const store = useComposerDraftStore.getState();
+      for (const track of [true, false]) {
+        store.setPrompt(editTarget, "Edited message");
+        store.setTrackedAnswer(editTarget, { track, discuss: [] });
+        expect(recover({ delivered: false })).toBe("stash");
+        await setAside();
+      }
+      expect(entries()).toHaveLength(2);
+    });
+
     it.each([
       { edit: "the first text", prompt: "Original message", sent: "Saved elsewhere" },
       { edit: "what another window saved", prompt: "Saved elsewhere", sent: "Saved elsewhere" },
@@ -305,12 +323,13 @@ describe("queued message file edits", () => {
         expect(recover({ text, context }, { originalText: text })).toBe("stash");
         await setAside();
         expect(entries()[0]?.records).toEqual([newPage, newAnswer]);
+        expect(entries()[0]?.thread).toEqual(threadTarget);
         expect(entries()[0]?.prompt).toBe(`Go and now ${chip(newPage)} ${chip(newAnswer)} please`);
       });
 
-      it("keeps every answer when the message was removed before it went out", async () => {
+      it("keeps every answer unless the message surely arrived", async () => {
         editWithNewAnswers();
-        expect(recover({ text, context, removed: true }, { originalText: text })).toBe("stash");
+        expect(recover({ text, context, delivered: false }, { originalText: text })).toBe("stash");
         await setAside();
         expect(entries()[0]?.records).toEqual(
           expect.arrayContaining([sentPage, newPage, newAnswer, sentAnswer]),

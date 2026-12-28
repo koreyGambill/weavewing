@@ -202,6 +202,9 @@ Choose **Stashes** above the composer, alongside **Questions** and **Marks**,
 to restore or delete a saved prompt. With an empty composer, the same shortcut
 restores a single stash or opens the menu when there are several.
 
+A stashed prompt with answers belongs to its thread: restoring it anywhere else opens that thread
+and restores it there.
+
 Stashes containing uploaded files must be restored in their original environment.
 Those files are retained for 24 hours. After an upload expires, restore the prompt
 and use **Attach again** or remove the missing file before sending.
@@ -313,9 +316,11 @@ The checkmark saves the queued message in place; **Cancel** next to it leaves it
 you had typed in the composer before starting the edit is restored afterwards. Reloading the page
 keeps the edit open. If the queued message starts or is removed while you are editing, the edit
 ends: changed content moves into the composer when it is empty, and into the [stash](#prompt-stash)
-otherwise, so your other draft stays as it is. This waits until you pause typing, and Enter sends
-nothing until then. A notice says where your changes are. Answers that already went out with the
-message are left out. Opening another queued message puts an unsaved edit into the stash as well.
+otherwise, so your other draft stays as it is. This waits until you pause typing and your files have
+uploaded, and Enter sends nothing until then. A file whose upload stands still for 30 seconds is left
+out and named. A notice says where your changes are. Answers are left out only when the agent has
+confirmed the message that carried them. Opening another queued message puts an unsaved edit into
+the stash as well, after the same wait.
 On mobile the edit is discarded when the composer is not empty, or when you open another one.
 
 ## Send later
