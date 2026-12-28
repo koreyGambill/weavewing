@@ -35,6 +35,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedPageView } from "./FeedPageView";
 import { FeedPostBody } from "./FeedPostBody";
+import { useFeedPage } from "./useFeedPage";
 import { FeedPostPage } from "./FeedPostPage";
 import { FeedWoke } from "./FeedWoke";
 import { FeedWritePage } from "./FeedWritePage";
@@ -657,8 +658,8 @@ function PostCard({
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
   const [pageFailed, setPageFailed] = useState(false);
-  const showsText = !post.page || pageFailed;
-  const long = showsText && (post.body.length > 800 || post.body.split("\n").length > 12);
+  const page = useFeedPage(environmentId, pageFailed ? undefined : post.page);
+  const long = page === null && (post.body.length > 800 || post.body.split("\n").length > 12);
   const destination = parseFeedDestination(post.link);
   const linkLabel = post.linkLabel ?? "Open link";
   const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
@@ -693,10 +694,11 @@ function PostCard({
           excerpt={post.reminder.excerpt}
         />
       ) : null}
-      {post.page && !pageFailed ? (
+      {post.page && page ? (
         <FeedPageView
-          environmentId={environmentId}
           page={post.page}
+          html={page.html}
+          links={page.links}
           title={post.title}
           onFailed={() => setPageFailed(true)}
         />

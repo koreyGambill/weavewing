@@ -287,6 +287,13 @@ vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   runAtomCommand: vi.fn(),
 }));
+vi.mock("./FeedPageView", () => ({
+  FeedPageView: ({ html }: { html: string }) => <div data-page={html} />,
+}));
+vi.mock("./useFeedPage", () => ({
+  useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
+    page?.attachmentId === "ready" ? { html: "<p>Page</p>", links: false } : null,
+}));
 vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
 vi.mock("../../state/use-composer-drafts", async () => {
@@ -1389,4 +1396,33 @@ it("keeps asking for the computer while one comes and goes, and creates the chan
   });
   expect(asks()).toBe(false);
   await act(async () => root.unmount());
+});
+
+it("shows a post's page once it is ready, and its text until then", () => {
+  const timeline = (attachmentId: string) => {
+    server.set(undefined, {
+      posts: [{ ...post, body: "The text", page: { attachmentId, height: 300 } }],
+      nextCursor: null,
+    });
+    const registry = AtomRegistry.make();
+    const html = renderToStaticMarkup(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
+          channel={channel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    );
+    registry.dispose();
+    return html;
+  };
+  expect(timeline("loading")).toContain('data-markdown="The text"');
+  expect(timeline("ready")).toContain("data-page");
+  expect(timeline("ready")).not.toContain("The text");
 });
