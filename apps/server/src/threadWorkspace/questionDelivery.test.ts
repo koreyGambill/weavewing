@@ -500,64 +500,89 @@ describe("citedDiscussNotes", () => {
 
 describe("answersAlreadySent", () => {
   const again = message("again", [record("Q1")]);
-  /** Asks whether `again` is held back by `sent`, on runs whose attempts took a turn or not. */
+  const sentOn = (runId: string, text?: string) =>
+    message("sent", [record("Q1")], "user", { runId, ...(text === undefined ? {} : { text }) });
+  const on = (
+    id: string,
+    status: OrchestrationV2Run["status"],
+    extra: {
+      readonly ordinal?: number;
+      readonly inputs?: ReadonlyArray<string>;
+      readonly mergedInto?: string;
+    } = {},
+  ) => {
+    const inputs = (extra.inputs ?? ["sent"]).map((input) => MessageId.make(input));
+    return {
+      id: RunId.make(id),
+      ordinal: extra.ordinal ?? 1,
+      status,
+      userMessageId: inputs[0]!,
+      inputMessageIds: inputs,
+      ...(extra.mergedInto === undefined ? {} : { mergedIntoRunId: RunId.make(extra.mergedInto) }),
+    };
+  };
   const heldBack = (
     sent: ReturnType<typeof message>,
     runs: Parameters<typeof answersAlreadySent>[1]["runs"],
-    attempts: ReadonlyArray<{ readonly runId: string; readonly accepted: boolean }>,
+    contextRewind?: { readonly runOrdinal: number },
   ) =>
     answersAlreadySent(again, {
+      thread: contextRewind === undefined ? {} : { contextRewind: contextRewind as never },
       messages: [sent, again],
       runs,
-      attempts: attempts.map(({ runId }, index) => ({
-        id: RunAttemptId.make(`attempt-${index}`),
-        runId: RunId.make(runId),
-        attemptOrdinal: index + 1,
-      })),
-      providerTurns: attempts.flatMap(({ accepted }, index) =>
-        accepted ? [{ runAttemptId: RunAttemptId.make(`attempt-${index}`) }] : [],
-      ),
     });
-  const outline = (
-    status: OrchestrationV2Run["status"],
-    extra: { readonly userMessageId?: string; readonly inputMessageIds?: string[] } = {},
-  ) => ({
-    id: RunId.make("run"),
-    status,
-    userMessageId: MessageId.make(extra.userMessageId ?? "sent"),
-    inputMessageIds: (extra.inputMessageIds ?? [extra.userMessageId ?? "sent"]).map((id) =>
-      MessageId.make(id),
-    ),
-  });
-  const sent = message("sent", [record("Q1")]);
-  const joined = { userMessageId: "earlier", inputMessageIds: ["earlier", "sent"] };
 
   it.each([
-    ["waits in the queue", outline("queued"), [], true],
-    ["is being worked on", outline("running"), [true], true],
-    ["was worked on to the end", outline("completed"), [true], true],
-    ["was stopped after the agent had it", outline("interrupted"), [true], true],
-    ["was stopped before the agent had it", outline("interrupted"), [false], false],
-    ["restarted a turn that ended before the new attempt", outline("failed"), [true, false], false],
-    ["joined a turn that is still running", outline("running", joined), [true], true],
-    ["joined a turn that was stopped", outline("interrupted", joined), [true], false],
-    ["was cancelled", outline("cancelled"), [], false],
-    ["was taken back", outline("rolled_back"), [true], false],
-  ] as const)("the same answer whose message %s", (_name, run, accepted, held) => {
-    const attempts = accepted.map((taken) => ({ runId: "run", accepted: taken }));
-    expect(heldBack(sent, [run], attempts)).toEqual(held ? ["Q1"] : []);
+    ["waits in the queue", [on("a", "queued")], true],
+    ["is being worked on", [on("a", "running")], true],
+    ["was worked on to the end", [on("a", "completed")], true],
+    [
+      "joined a turn that ran to the end",
+      [on("a", "completed", { inputs: ["first", "sent"] })],
+      true,
+    ],
+    [
+      "was merged into a turn that waits",
+      [on("a", "cancelled", { mergedInto: "b" }), on("b", "queued", { inputs: ["first", "sent"] })],
+      true,
+    ],
+    [
+      "was merged into a turn that restarted without it",
+      [on("a", "cancelled", { mergedInto: "b" }), on("b", "completed", { inputs: ["other"] })],
+      false,
+    ],
+    ["was replaced as its turn restarted", [on("a", "completed", { inputs: ["other"] })], false],
+    ["was stopped", [on("a", "interrupted")], false],
+    ["failed", [on("a", "failed")], false],
+    ["was cancelled", [on("a", "cancelled")], false],
+    ["was taken back", [on("a", "rolled_back")], false],
+  ] as const)("the same answer whose message %s", (_name, runs, held) => {
+    expect(heldBack(sentOn("a"), runs)).toEqual(held ? ["Q1"] : []);
+  });
+
+  it("goes by the run a declined steer moved to, not the one that finished without it", () => {
+    const runs = (followUp: OrchestrationV2Run["status"]) => [
+      on("a", "completed", { inputs: ["first", "sent"] }),
+      on("b", followUp, { ordinal: 2 }),
+    ];
+    expect(heldBack(sentOn("b"), runs("queued"))).toEqual(["Q1"]);
+    expect(heldBack(sentOn("b"), runs("cancelled"))).toEqual([]);
+  });
+
+  it("holds back nothing the thread was rewound past", () => {
+    const runs = [on("a", "completed", { ordinal: 4 })];
+    expect(heldBack(sentOn("a"), runs, { runOrdinal: 3 })).toEqual(["Q1"]);
+    expect(heldBack(sentOn("a"), runs, { runOrdinal: 4 })).toEqual([]);
   });
 
   it("holds back nothing for an answer whose mention was taken out of its message", () => {
-    const edited = message("sent", [record("Q1")], "user", { text: "Only these words are left" });
-    expect(heldBack(edited, [outline("completed")], [{ runId: "run", accepted: true }])).toEqual(
-      [],
-    );
+    expect(heldBack(sentOn("a", "Only these words are left"), [on("a", "completed")])).toEqual([]);
   });
 
   it("names only the answers that are already on their way", () => {
     const both = message("both", [record("Q1"), record("Q2")]);
-    const thread = { messages: [sent], runs: [outline("queued")], attempts: [], providerTurns: [] };
-    expect(answersAlreadySent(both, thread)).toEqual(["Q1"]);
+    expect(
+      answersAlreadySent(both, { thread: {}, messages: [sentOn("a")], runs: [on("a", "queued")] }),
+    ).toEqual(["Q1"]);
   });
 });

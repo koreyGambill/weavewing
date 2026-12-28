@@ -6,6 +6,7 @@ import {
   type ComposerContextRecord,
   type MessageId,
   type OrchestrationMessageContext,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -193,35 +194,27 @@ const answerKey = (answer: ArtifactAnswerContextRecord) =>
   JSON.stringify([answer.questionId, answer.answerRevision, answer.choice, answer.note]);
 
 /**
- * Whether a message is on its way to the agent or surely reached it. A message that joined or
- * restarted a turn did not if the turn ended first, though an earlier attempt was accepted. When
- * in doubt it did not, since an answer sent twice does less harm than one held back.
+ * Whether a message is on its way to the agent, or its turn ran to the end. `runId` names the run
+ * it is on now, which changes when a steer was declined and queued. A turn that was stopped,
+ * failed, taken back or rewound may never have shown it to the agent. Then an answer may go out
+ * twice, which does less harm than holding back one the agent never got.
  */
-function surelyReaches(
-  message: Pick<Message, "id">,
-  runs: ReadonlyArray<Run>,
-  attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "runId" | "attemptOrdinal">>,
-  providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "runAttemptId">>,
+function isTaken(
+  message: Pick<Message, "id" | "runId">,
+  runs: ReadonlyArray<Run & Pick<OrchestrationV2Run, "ordinal">>,
+  rewoundThrough: number,
 ): boolean {
   const byId = new Map(runs.map((run) => [run.id, run]));
-  return runs.some((run) => {
-    if (run.userMessageId !== message.id && !run.inputMessageIds?.includes(message.id))
-      return false;
-    let target: Run | undefined = run;
-    for (let depth = 0; target?.mergedIntoRunId !== undefined && depth <= 8; depth++)
-      target = byId.get(target.mergedIntoRunId);
-    if (target === undefined || target.mergedIntoRunId !== undefined) return false;
-    if (IN_PROGRESS.has(target.status) || target.status === "completed") return true;
-    if (target.status === "rolled_back" || target.userMessageId !== message.id) return false;
-    const last = attempts
-      .filter((attempt) => attempt.runId === target.id)
-      .reduce<(typeof attempts)[number] | undefined>(
-        (latest, attempt) =>
-          latest === undefined || attempt.attemptOrdinal > latest.attemptOrdinal ? attempt : latest,
-        undefined,
-      );
-    return last !== undefined && providerTurns.some((turn) => turn.runAttemptId === last.id);
-  });
+  let run = message.runId === null ? undefined : byId.get(message.runId);
+  for (let depth = 0; run?.mergedIntoRunId !== undefined && depth <= 8; depth++)
+    run = byId.get(run.mergedIntoRunId);
+  return (
+    run !== undefined &&
+    run.ordinal > rewoundThrough &&
+    // A run that was restarted with another message no longer lists the one before.
+    (run.userMessageId === message.id || run.inputMessageIds?.includes(message.id) === true) &&
+    (run.status === "completed" || IN_PROGRESS.has(run.status))
+  );
 }
 
 /**
@@ -231,26 +224,23 @@ function surelyReaches(
  */
 export function answersAlreadySent(
   message: Pick<Message, "id" | "context" | "text">,
-  thread: {
+  projection: {
+    readonly thread: Pick<OrchestrationV2AppThread, "contextRewind">;
     readonly messages: ReadonlyArray<Message>;
-    readonly runs: ReadonlyArray<Run>;
-    readonly attempts: Parameters<typeof surelyReaches>[2];
-    readonly providerTurns: Parameters<typeof surelyReaches>[3];
+    readonly runs: Parameters<typeof isTaken>[1];
   },
 ): ReadonlyArray<string> {
   const answers = questionAnswers(message);
   if (answers.length === 0) return [];
   const keys = new Set(answers.map(answerKey));
+  const rewoundThrough = projection.thread.contextRewind?.runOrdinal ?? 0;
   const taken = new Set(
-    thread.messages.flatMap((sent) => {
+    projection.messages.flatMap((sent) => {
       if (sent.id === message.id || sent.role !== "user" || sent.createdBy !== "user") return [];
       const same = questionAnswers(sent)
         .map(answerKey)
         .filter((key) => keys.has(key));
-      return same.length > 0 &&
-        surelyReaches(sent, thread.runs, thread.attempts, thread.providerTurns)
-        ? same
-        : [];
+      return same.length > 0 && isTaken(sent, projection.runs, rewoundThrough) ? same : [];
     }),
   );
   return answers

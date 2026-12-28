@@ -9088,10 +9088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    */
   const refuseSentAnswers = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    projection: Pick<
-      OrchestrationV2ThreadProjection,
-      "messages" | "runs" | "attempts" | "providerTurns"
-    >,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
   ) {
     if (command.createdBy !== "user" || command.origin.kind !== "user") return;
     const questionIds = answersAlreadySent(

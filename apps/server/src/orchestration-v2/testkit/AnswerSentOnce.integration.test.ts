@@ -5,11 +5,13 @@ import {
   CommandId,
   ComposerContextId,
   MessageId,
+  type OrchestrationV2MessageDispatchCommand,
   ProjectId,
   ProviderDriverKind,
   THREAD_QUESTIONS_ARTIFACT_ID,
   ThreadId,
 } from "@weave/contracts";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -46,7 +48,13 @@ const answer = (answerRevision: number, choice = "Friday"): ArtifactAnswerContex
 });
 
 /** Sends `record` as one window does: its own command and message, with text the user typed. */
-const send = Effect.fnUntraced(function* (window: string, record: ArtifactAnswerContextRecord) {
+const send = Effect.fnUntraced(function* (
+  window: string,
+  record: ArtifactAnswerContextRecord,
+  dispatchMode: OrchestrationV2MessageDispatchCommand["dispatchMode"] = {
+    type: "queue_after_active",
+  },
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   return yield* orchestrator
     .dispatch({
@@ -61,7 +69,7 @@ const send = Effect.fnUntraced(function* (window: string, record: ArtifactAnswer
       origin: { kind: "user" },
       createdBy: "user",
       creationSource: "web",
-      dispatchMode: { type: "queue_after_active" },
+      dispatchMode,
     })
     .pipe(
       Effect.as("sent"),
@@ -99,7 +107,11 @@ const withServer = <A, E>(
     E,
     Orchestrator.OrchestratorV2 | EventSink.EventSinkV2 | EffectWorker.OrchestrationEffectWorkerV2
   >,
-  holdFirstTurn?: Deferred.Deferred<void>,
+  /** Holds the first turn once it runs, until released, and has its agent decline every steer. */
+  hold?: {
+    readonly holdFirstTurn: Deferred.Deferred<void>;
+    readonly releaseFirstTurn?: Deferred.Deferred<void>;
+  },
 ) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("answer-once");
@@ -107,6 +119,15 @@ const withServer = <A, E>(
     const database = SqlitePersistence.layerFromPath(`${cwd}/.git/state.sqlite`).pipe(
       Layer.provide(NodeServices.layer),
     );
+    const adapter = makeTestAdapter({
+      instanceId: CODEX_MODEL_SELECTION.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      capabilities: CodexProviderCapabilitiesV2,
+      modelSelection: CODEX_MODEL_SELECTION,
+      responseByRunOrdinal: {},
+      capturedTurns,
+      ...hold,
+    });
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       yield* orchestrator.dispatch({
@@ -129,15 +150,21 @@ const withServer = <A, E>(
         ProviderReplayHarness.layerWithRegistry(
           { name: "answer-once", runtimePolicyOverride: { cwd } },
           ProviderAdapterRegistry.layerFromAdapters([
-            makeTestAdapter({
-              instanceId: CODEX_MODEL_SELECTION.instanceId,
-              driver: ProviderDriverKind.make("codex"),
-              capabilities: CodexProviderCapabilitiesV2,
-              modelSelection: CODEX_MODEL_SELECTION,
-              responseByRunOrdinal: {},
-              capturedTurns,
-              ...(holdFirstTurn === undefined ? {} : { holdFirstTurn }),
-            }),
+            {
+              ...adapter,
+              openSession: (input) =>
+                adapter.openSession(input).pipe(
+                  Effect.map((session) => ({
+                    ...session,
+                    steerTurn: ({ providerThread, providerTurnId }) =>
+                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                        driver: session.driver,
+                        providerThreadId: providerThread.id,
+                        providerTurnId,
+                      }),
+                  })),
+                ),
+            },
           ]),
           { databaseLayer: database },
         ),
@@ -217,7 +244,41 @@ describe("an answer that stands in two windows", () => {
           // The very same command: a refusal must not use up its id.
           assert.equal(yield* send("window-b", answer(3)), "sent");
         }),
-        holding,
+        { holdFirstTurn: holding },
+      );
+    }),
+  );
+
+  it.live("goes out again once a steer the agent declined was cancelled", () =>
+    Effect.gen(function* () {
+      const holdFirstTurn = yield* Deferred.make<void>();
+      const releaseFirstTurn = yield* Deferred.make<void>();
+      yield* withServer(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* say("Work on something else");
+          yield* Deferred.await(holdFirstTurn);
+          const [working] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const steer = { type: "steer_active", targetRunId: working!.id } as const;
+          assert.equal(yield* send("window-a", answer(3), steer), "sent");
+          yield* worker.drain();
+          const followUp = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          assert.notEqual(followUp.id, working!.id);
+          assert.match(yield* send("window-b", answer(3)), /^refused/);
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("command:cancel-follow-up"),
+            threadId,
+            runId: followUp.id,
+          });
+          // The first turn runs to its end without ever having seen the answer.
+          yield* Deferred.succeed(releaseFirstTurn, undefined);
+          const [ended] = (yield* waitForIdle(threadId)).runs;
+          assert.equal(ended!.status, "completed");
+          assert.equal(yield* send("window-b", answer(3)), "sent");
+        }),
+        { holdFirstTurn, releaseFirstTurn },
       );
     }),
   );
