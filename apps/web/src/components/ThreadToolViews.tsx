@@ -277,6 +277,8 @@ export type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   copyValue?: string;
   onCopy?: () => void;
   menu: ReactNode;
+  /** How a related thread is related. */
+  relation?: string;
   /** Shown in a full-width row beneath, such as the sources of an indexed link. */
   detail?: ReactNode;
 };
@@ -761,6 +763,7 @@ export function useThreadLinkRows(
         kind: "thread",
         service: "Thread",
         label: entry.title,
+        relation: entry.relation,
         link: (
           <ThreadOpenLink
             thread={ref}

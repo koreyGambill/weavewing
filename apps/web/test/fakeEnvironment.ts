@@ -796,7 +796,7 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
-          ...(options.librarySearch ? { librarySearch: true } : {}),
+          ...(options.librarySearch ? { librarySearch: true, libraryFilters: true } : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),

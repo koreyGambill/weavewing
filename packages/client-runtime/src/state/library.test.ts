@@ -193,3 +193,15 @@ it("sorts rows into a list nobody touched without taking any away", () => {
     "laptop 5",
   ]);
 });
+
+it("shows what changed about a row, and moves it only while nobody reads the list", () => {
+  const old = new Map([[desk, first(desk, [50, 40], null)]]);
+  const { rows } = arrangeLibrary(old, [], true);
+  const [top, below] = first(desk, [50, 40], null).entries;
+  const newer = { ...below!, title: "Second version", at: at(55) };
+  const sources = new Map([[desk, { ...old.get(desk)!, entries: [newer, top!] }]]);
+  const titles = (held: boolean) =>
+    arrangeLibrary(sources, rows, held).rows.map(({ title }) => title);
+  expect(titles(true)).toEqual([top!.title, "Second version"]);
+  expect(titles(false)).toEqual(["Second version", top!.title]);
+});

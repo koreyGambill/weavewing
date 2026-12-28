@@ -2,6 +2,8 @@ import {
   type LibraryEntry,
   type LibrarySearchInput,
   type LibrarySearchResult,
+  NonNegativeInt,
+  PositiveInt,
   type ThreadId,
   type ThreadWorkspace,
   WS_METHODS,
@@ -19,7 +21,12 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
 import { emptyWorkspace, mountApp } from "../ToolSidebar.testkit";
-import { openLibrarySearch, resetLibrarySearchForTests } from "./librarySearchStore";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import {
+  librarySearchOf,
+  openLibrarySearch,
+  resetLibrarySearchForTests,
+} from "./librarySearchStore";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -115,7 +122,7 @@ async function mountSearch(
   return {
     panel,
     results: panel.getByRole("list", { name: "Results" }),
-    field: panel.getByRole("searchbox", { name: "Search everything agents made" }),
+    field: panel.getByRole("searchbox", { name: "Search the Library" }),
     router,
     fixtures: fixtures.move(),
   };
@@ -306,4 +313,133 @@ it("goes on through empty pages until it finds something, and stops when replace
   await vi.waitFor(() => expect(started).toBe(2));
   await userEvent.click(panel.getByRole("tab", { name: "Links", exact: true }).first());
   await vi.waitFor(() => expect(stopped).toBe(2));
+});
+
+const here: LibraryEntry = {
+  ...plan(1),
+  key: "artifact:here",
+  title: "The plan of this thread",
+  threadId: thread.id,
+  threadTitle: thread.title,
+  version: PositiveInt.make(3),
+  unansweredQuestions: NonNegativeInt.make(2),
+};
+const page1 = (entries: ReadonlyArray<LibraryEntry>, questions = 0): LibrarySearchResult => ({
+  entries: [...entries],
+  nextCursor: null,
+  reached: null,
+  looking: false,
+  unanswered: {
+    documents: NonNegativeInt.make(questions === 0 ? 0 : 1),
+    questions: NonNegativeInt.make(questions),
+  },
+});
+
+it("switches between this thread and all, and offers what the others have", async () => {
+  const asked: LibrarySearchInput[] = [];
+  const { panel, results, field, fixtures } = await mountSearch((input) => {
+    asked.push(input);
+    const all = input.query === "refund" ? [plan(2), plan(3)] : [here, plan(2)];
+    return Effect.succeed(
+      page1(
+        all.filter((entry) => !input.threadId || (entry === here && input.query === undefined)),
+      ),
+    );
+  });
+  await using _app = fixtures;
+  const scope = (name: string) => panel.getByRole("button", { name, exact: true });
+  // The command that finds something anywhere opens on all threads.
+  await expect.element(scope("All threads")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(results.getByRole("button", { name: "Plan 2", exact: true })).toBeVisible();
+  await expect.element(results.getByText("Where the plans were made").first()).toBeVisible();
+
+  await userEvent.click(scope("This thread"));
+  await expect.element(results.getByRole("button", { name: here.title })).toBeVisible();
+  await expect
+    .element(results.getByRole("button", { name: "Plan 2", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(results.getByText("Version 3")).toBeVisible();
+  expect(asked.at(-1)).toMatchObject({ threadId: thread.id, pullRequestsApart: true });
+
+  await field.fill("refund");
+  await expect.element(panel.getByText("Nothing in this thread matches “refund”.")).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Show 2 from all threads" }));
+  await expect.element(results.getByRole("button", { name: "Plan 3", exact: true })).toBeVisible();
+  await expect.element(field).toHaveValue("refund");
+});
+
+it("opens on this thread, and leaves its words behind with the thread", async () => {
+  const { panel, field, fixtures, router } = await mountSearch(() => Effect.succeed(page1([here])));
+  await using _app = fixtures;
+  expect(librarySearchOf("a new tile").store.getState().scope).toBe("thread");
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await field.fill("plan");
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: elsewhere.id },
+    }),
+  );
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("links", { section: "links:everything" }),
+  );
+  await expect.element(field).toHaveValue("");
+  await expect
+    .element(panel.getByRole("button", { name: "This thread", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("filters by kind with counts, and to the documents whose questions wait", async () => {
+  const asked: LibrarySearchInput[] = [];
+  using _counts = answerRpc(WS_METHODS.libraryCounts, () =>
+    Effect.succeed({
+      artifact: 2,
+      page: 1,
+      picture: 0,
+      file: 4,
+      link: 0,
+      "pull-request": 5,
+      ticket: 0,
+    }),
+  );
+  const { panel, results, fixtures } = await mountSearch((input) => {
+    asked.push(input);
+    return Effect.succeed(page1(input.unanswered ? [here] : [here, plan(2)], 2));
+  });
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "Kinds: Everything" }));
+  const choice = (name: string) => page.getByRole("menuitemcheckbox", { name });
+  await expect.element(choice("Documents 3")).toBeVisible();
+  await expect.element(choice("Pull requests 5")).toBeVisible();
+  // It lists what is related to this thread, so all threads have none.
+  await expect.element(choice("Related threads")).not.toBeInTheDocument();
+  await userEvent.click(choice("Documents 3"));
+  await vi.waitFor(() => expect(asked.at(-1)!.kinds).toEqual(["artifact", "page"]));
+  await userEvent.keyboard("{Escape}");
+
+  const waiting = panel.getByRole("button", { name: "2 questions in documents wait for you" });
+  await userEvent.click(waiting);
+  await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+  await expect.element(results.getByText("2 questions to answer")).toBeInTheDocument();
+  await expect
+    .element(results.getByRole("button", { name: "Plan 2", exact: true }))
+    .not.toBeInTheDocument();
+  expect(asked.at(-1)!.unanswered).toBe(true);
+  await userEvent.click(waiting);
+  await expect.element(results.getByRole("button", { name: "Plan 2", exact: true })).toBeVisible();
+});
+
+it("copies every result shown, and keeps a tile's search apart from the panel's", async () => {
+  const { panel, results, fixtures } = await mountSearch(() =>
+    Effect.succeed(page1([namedFile, { ...namedFile, key: "other", target: "docs/hours.md" }])),
+  );
+  await using _app = fixtures;
+  const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fixtures.defer(() => written.mockRestore());
+  await expect.element(results.getByRole("link").first()).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Library options" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Copy the 2 shown" }));
+  await vi.waitFor(() => expect(written).toHaveBeenCalledWith("source-guide.md\ndocs/hours.md"));
+  expect(librarySearchOf("a tile").store.getState()).toMatchObject({ scope: "thread", rows: [] });
+  expect(librarySearchOf(null).store.getState().scope).toBe("all");
 });
