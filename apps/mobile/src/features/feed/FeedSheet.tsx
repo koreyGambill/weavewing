@@ -153,7 +153,7 @@ export function FeedSheet(props: {
         <FitSheet header={null} contentContainerClassName="gap-5 px-4 pt-2">
           <FeedChannelList
             sections={feedSections(entries)}
-            showsComputer={props.environments.length > 1}
+            showsComputer={props.environments.length + props.offline.length > 1}
             onOpen={(host, item) =>
               setSelection({ environmentId: host.environmentId, channelId: item.id })
             }

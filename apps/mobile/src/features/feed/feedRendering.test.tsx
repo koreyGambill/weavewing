@@ -764,12 +764,16 @@ it("reads a channel as one sentence and asks for the computer of a new one", asy
     failed: false,
     canUpdate: false,
   });
-  const show = (environments: ReturnType<typeof host>[]) =>
+  const show = (environments: ReturnType<typeof host>[], offline: string[] = []) =>
     act(async () =>
       root.render(
         <FeedSheet
           environments={environments}
-          offline={[]}
+          offline={offline.map((label) => ({
+            environmentId: EnvironmentId.make(label),
+            label,
+            lastKnown: null,
+          }))}
           onClose={() => {}}
           onLegacy={() => {}}
         />,
@@ -785,6 +789,11 @@ it("reads a channel as one sentence and asks for the computer of a new one", asy
     );
   const office = host("Office", { name: "Budget", unacknowledgedCount: 2 });
   const garden = host("Garden", { name: "Sensors", unacknowledgedCount: 0 });
+  // With one computer its name would only lengthen every row; a saved one that is off counts too.
+  await show([office]);
+  expect(labels()).toEqual(["Budget, 2 to acknowledge"]);
+  await show([office], ["Garden"]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge"]);
   await show([office, garden]);
   expect(labels()).toEqual(["Budget on Office, 2 to acknowledge", "Sensors on Garden"]);
   await press("New channel");
