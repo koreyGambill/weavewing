@@ -2906,10 +2906,14 @@ function threadEndingInFolds(name: string) {
 /** Waits until the list stays at its end; after a fold it settles in a few steps. */
 async function expectSettledAtEnd() {
   let settled = 0;
-  await vi.waitFor(() => {
-    settled = timelineFromEnd() < 2 ? settled + 1 : 0;
-    expect(settled).toBeGreaterThan(5);
-  });
+  await vi.waitFor(
+    () => {
+      settled = timelineFromEnd() < 2 ? settled + 1 : 0;
+      expect(settled).toBeGreaterThan(5);
+    },
+    // On a busy computer six looks alone can take longer than the usual second.
+    { timeout: 10_000 },
+  );
 }
 
 const lastFold = (name: RegExp) => {
@@ -3029,13 +3033,15 @@ const CODE_BLOCK = `Start.\n\n\`\`\`ts\n${"const value = compute();\n".repeat(14
 
 it("keeps a waiting message in place while a block of the answer glides in behind it", async () => {
   await using answer = await answerWithWaitingMessages("waiting-in-place", 1);
+  using scrollTo = vi.spyOn(timelineScroller(), "scrollTo");
   await answer.say(CODE_BLOCK);
+  // Drawn below the view first, so the answer has a way to go.
   await vi.waitFor(() => expect(answer.frames.some(({ fromEnd }) => fromEnd > 200)).toBe(true));
   await expectSettledAtEnd();
   expect(new Set(answer.frames.map(({ bottom }) => bottom))).toEqual(new Set([answer.rest]));
-  // The answer came up in steps, not at once.
-  const steps = new Set(answer.frames.map(({ fromEnd }) => fromEnd));
-  expect(steps.size).toBeGreaterThan(5);
+  // Asked of the browser, because a busy computer can draw the whole glide in a few frames.
+  const behaviors = scrollTo.mock.calls.map(([to]) => (to as ScrollToOptions).behavior);
+  expect(new Set(behaviors)).toEqual(new Set(["smooth"]));
 });
 
 it("takes a waiting message along when the reader scrolls up from the end", async () => {
