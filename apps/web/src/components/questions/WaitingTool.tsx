@@ -196,13 +196,23 @@ const toggleRow = (key: string, open: boolean) =>
 /** What an open question's 1–9 and N keys do, from its card, which holds the full question. */
 type DetailKeys = (key: string) => (() => void) | null;
 
-/** A further letter this soon after J, K or N makes the two the start of a word. */
-const WORD_MS = 300;
+/** A small letter this soon after J or K makes the two a word: too soon to answer what they opened. */
+const WORD_AFTER_MOVE_MS = 200;
+
+/** N waits this long for a further letter before it snoozes, as "no" or "not" may follow. */
+const WORD_AFTER_SNOOZE_MS = 500;
 
 /** A question's own options, never the "Keep open" box beside its note. */
 const OPTIONS = ':is([role="radiogroup"], [role="group"]) :is([role="radio"], [role="checkbox"])';
 
+/** Stands for a row that left the list, which no row's key equals. */
+const GAP = "";
+
 const NOTE_FIELD = "[data-waiting-detail] textarea:not(:disabled)";
+
+/** After J or K: no word goes on with a capital, a number or either key again. */
+const continuesWord = (letter: string) =>
+  letter !== letter.toUpperCase() && letter !== "j" && letter !== "k";
 
 const inDetail = (target: EventTarget) =>
   target instanceof Element && target.closest("[data-waiting-detail]") !== null;
@@ -346,6 +356,8 @@ export function WaitingTool({
     // Not the line itself, which a second quick Enter would close again.
     rootRef.current?.focus({ preventScroll: true });
   };
+  // Where J and K go on from once the open row has closed or left the list.
+  const placeRef = useRef<PanelPlace | null>(null);
   // The question dismissed or snoozed by key last here, and the row it stood above, so Undo shows in
   // its place.
   const [dismissed, setDismissed] = useState<Dismissal | null>(null);
@@ -355,7 +367,15 @@ export function WaitingTool({
     // The button goes with its card. Without this the message box would take the keyboard, and a
     // second Enter would send what stands there.
     rootRef.current?.focus({ preventScroll: true });
-    return () => setDismissed({ row, questionId, beforeKey, snoozed });
+    // The row can still be listed under Set aside, but J and K go on from the gap it left.
+    const order = rows.map((entry) => (entry.key === row.key ? GAP : entry.key));
+    return () => {
+      setDismissed({ row, questionId, beforeKey, snoozed });
+      if (!snoozed) return;
+      placeRef.current = { key: GAP, order };
+      if (useWaitingToolStore.getState().openKey === row.key)
+        useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
+    };
   };
   const undoDismissal =
     dismissed !== null &&
@@ -433,8 +453,6 @@ export function WaitingTool({
     };
   }, [showNextAfterSending, readOpenRow]);
 
-  // Where J and K go on from once the open row has closed or left the list.
-  const placeRef = useRef<PanelPlace | null>(null);
   // J, K or N, pressed just now: a letter right after it takes it back and types both.
   const heldKeyRef = useRef<HeldKey | null>(null);
   const settleHeldKey = () => {
@@ -444,8 +462,8 @@ export function WaitingTool({
     clearTimeout(held.timer);
     held.settle?.();
   };
-  const holdKey = (key: Omit<HeldKey, "timer">) => {
-    heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, WORD_MS) };
+  const holdKey = (key: Omit<HeldKey, "timer">, ms: number) => {
+    heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, ms) };
   };
   const typeIntoOpenNote = (letter: string): boolean => {
     const held = heldKeyRef.current;
@@ -469,9 +487,9 @@ export function WaitingTool({
         ? event.key
         : null;
     if (event.key !== "Escape" && isEditableFocused(event.target)) {
-      // J or K has just opened this field. A letter in it stays one, but "keep" belongs to the
+      // J or K has just opened this field. What is typed in it stays, but "keep" belongs to the
       // question it was begun on.
-      if (letter === null || /[jk]/i.test(letter)) settleHeldKey();
+      if (letter === null || !continuesWord(letter)) settleHeldKey();
       else if (heldKeyRef.current !== null && typeIntoOpenNote(letter)) event.preventDefault();
       return;
     }
@@ -498,7 +516,7 @@ export function WaitingTool({
       );
       if (next === null) return;
       showRow({ key: next });
-      holdKey({ text: event.key, ...(from ? { takeBack: () => showRow(from) } : {}) });
+      if (from) holdKey({ text: event.key, takeBack: () => showRow(from) }, WORD_AFTER_MOVE_MS);
       return;
     }
     // On another button of the card, such as Dismiss, a letter is no choice among the options.
@@ -508,13 +526,15 @@ export function WaitingTool({
     if (action !== null) {
       event.preventDefault();
       settleHeldKey();
-      if (key === "n") return holdKey({ text: event.key, settle: action });
+      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_AFTER_SNOOZE_MS);
       action();
       // Ctrl+Enter adds the answer only from inside the card.
       if (!inDetail(event.target)) useWaitingToolStore.setState({ focusCardKey: openKey });
       return;
     }
-    if (letter !== null && typeIntoOpenNote(letter)) event.preventDefault();
+    if (letter === null) return;
+    if (heldKeyRef.current?.takeBack && !continuesWord(letter)) settleHeldKey();
+    if (typeIntoOpenNote(letter)) event.preventDefault();
   };
   // A letter without a meaning goes to the open question's note, else to the message box.
   const typesIntoNote = openKey !== null && (tab === "questions" || tab === "tasks");
@@ -1134,9 +1154,11 @@ function FocusCardOnOpen({
     const options = [...card.querySelectorAll<HTMLElement>(OPTIONS)];
     const option =
       options.find((entry) => entry.matches('[role="radio"][aria-checked="true"]')) ?? options[0];
-    (option ?? card.querySelector<HTMLElement>("textarea:not(:disabled)"))?.focus({
-      preventScroll: true,
-    });
+    if (option) return option.focus({ preventScroll: true });
+    const field = card.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)");
+    field?.focus({ preventScroll: true });
+    // A draft goes on where it ended.
+    field?.setSelectionRange(field.value.length, field.value.length);
   }, [wanted]);
   return <span ref={anchor} hidden />;
 }

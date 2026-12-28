@@ -70,7 +70,9 @@ const flagRows = vi.hoisted(() => ({
   set: (_flags: ReadonlyArray<WaitingToolRow>, _settled: ReadonlyArray<WaitingToolRow>) => {},
 }));
 // Takes the questions with these refs out of the lists, as closing them does, until `setup`.
-const closedRows = vi.hoisted(() => ({ set: (_refs: ReadonlyArray<string>) => {} }));
+const closedRows = vi.hoisted(() => ({
+  set: (_refs: ReadonlyArray<string>, _setAside: boolean = false) => {},
+}));
 // The thread shells whose flag rows are full, in the app registry.
 const cappedShells = vi.hoisted(() => ({ set: (_shells: ReadonlyArray<unknown>) => {} }));
 const workspaceReads = vi.hoisted(() => vi.fn());
@@ -268,8 +270,13 @@ vi.mock(import("./waitingToolState"), async (original) => {
     lists = { ...lists, flags, settledFlags };
   };
   const every = lists.questions;
-  closedRows.set = (refs) => {
-    lists = { ...lists, questions: every.filter((row) => !refs.includes(row.ref)) };
+  const deferred = lists.deferred;
+  closedRows.set = (refs, setAside = false) => {
+    lists = {
+      ...lists,
+      questions: every.filter((row) => !refs.includes(row.ref)),
+      deferred: [...deferred, ...(setAside ? every.filter((row) => refs.includes(row.ref)) : [])],
+    };
     snoozes.set({});
   };
   snoozes.set = (until) => {
@@ -627,6 +634,13 @@ it("takes the keyboard along with J and K, and leaves letters in a text field al
   await expect.element(field).toHaveFocus();
   await userEvent.keyboard("jkn1");
   await expect.element(field).toHaveValue("jkn1");
+  await userEvent.clear(field);
+
+  // An answer begun at once stays with the question J opened.
+  await userEvent.keyboard("{Escape}kjSPRING20");
+  await expect.element(field).toHaveValue("SPRING20");
+  await userEvent.keyboard("{Escape}kj, please");
+  await expect.element(field).toHaveValue("SPRING20, please");
 
   // Escape leaves the field, and the list goes on from there.
   await userEvent.keyboard("{Escape}k");
@@ -634,6 +648,7 @@ it("takes the keyboard along with J and K, and leaves letters in a text field al
   await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
   await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveFocus();
+  await closeSaved(here, "Q2");
 });
 
 it("says that N snoozed the question, offers Undo and keeps the place in the list", async () => {
@@ -644,12 +659,14 @@ it("says that N snoozed the question, offers Undo and keeps the place in the lis
   await vi.waitFor(() =>
     expect(deferrals()).toEqual([[{ threadId: here.threadId, id: "Q2", state: "deferred" }]]),
   );
-  await act(() => closedRows.set(["Q2"]));
+  await act(() => closedRows.set(["Q2"], true));
   const notice = screen.getByRole("status").filter({ hasText: "Q2 snoozed" });
   await expect.element(notice).toBeVisible();
 
   await userEvent.keyboard("j");
   expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+  await userEvent.keyboard("k");
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
 
   commands.mockClear();
   await notice.getByRole("button", { name: "Undo" }).click();
