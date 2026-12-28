@@ -180,6 +180,8 @@ const withServer = <A, E>(
     readonly releaseFirstTurn?: Deferred.Deferred<void>;
     /** Has its agent take a steer rather than decline it. */
     readonly takesSteers?: true;
+    /** Gets every message its agent was asked to take into a running turn. */
+    readonly offeredSteers?: Array<MessageId>;
   },
 ) =>
   Effect.gen(function* () {
@@ -233,13 +235,18 @@ const withServer = <A, E>(
                     startTurn: (turn) =>
                       session.startTurn(turn).pipe(Effect.forkIn(scope), Effect.asVoid),
                     steerTurn: (steer) =>
-                      hold?.takesSteers === true
-                        ? session.steerTurn(steer)
-                        : new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                            driver: session.driver,
-                            providerThreadId: steer.providerThread.id,
-                            providerTurnId: steer.providerTurnId,
-                          }),
+                      Effect.suspend(() => {
+                        hold?.offeredSteers?.push(steer.message.messageId);
+                        return hold?.takesSteers === true
+                          ? session.steerTurn(steer)
+                          : Effect.fail(
+                              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                                driver: session.driver,
+                                providerThreadId: steer.providerThread.id,
+                                providerTurnId: steer.providerTurnId,
+                              }),
+                            );
+                      }),
                   };
                 }),
             },
@@ -331,6 +338,7 @@ describe("an answer that stands in two windows", () => {
     Effect.gen(function* () {
       const holdFirstTurn = yield* Deferred.make<void>();
       const releaseFirstTurn = yield* Deferred.make<void>();
+      const offeredSteers: Array<MessageId> = [];
       yield* withServer(
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -341,6 +349,7 @@ describe("an answer that stands in two windows", () => {
           const steer = { type: "steer_active", targetRunId: working.id } as const;
           assert.equal(yield* send("window-a", answer(3), steer), "sent");
           yield* worker.drain();
+          assert.deepEqual(offeredSteers, [MessageId.make("message:window-a")]);
           const followUp = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
           assert.notEqual(followUp.id, working.id);
           assert.match(yield* send("window-b", answer(3)), /^refused/);
@@ -356,7 +365,7 @@ describe("an answer that stands in two windows", () => {
           assert.equal(ended!.status, "completed");
           assert.equal(yield* send("window-b", answer(3)), "sent");
         }),
-        { holdFirstTurn, releaseFirstTurn },
+        { holdFirstTurn, releaseFirstTurn, offeredSteers },
       );
     }),
   );
@@ -394,6 +403,7 @@ describe("a question answered into a running turn", () => {
   it.live("stays answered when the turn is stopped, and when the thread goes on", () =>
     Effect.gen(function* () {
       const holdFirstTurn = yield* Deferred.make<void>();
+      const offeredSteers: Array<MessageId> = [];
       yield* withServer(
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -426,6 +436,7 @@ describe("a question answered into a running turn", () => {
           const steer = { type: "steer_active", targetRunId: working.id } as const;
           assert.equal(yield* send("window-a", answer(revision), steer), "sent");
           yield* worker.drain();
+          assert.deepEqual(offeredSteers, [MessageId.make("message:window-a")]);
           assert.equal(yield* state, "answered");
           yield* orchestrator.dispatch({
             type: "run.interrupt",
@@ -440,7 +451,7 @@ describe("a question answered into a running turn", () => {
           assert.equal((yield* waitForIdle(threadId)).runs[1]!.status, "completed");
           assert.equal(yield* state, "answered");
         }),
-        { holdFirstTurn, takesSteers: true },
+        { holdFirstTurn, takesSteers: true, offeredSteers },
       );
     }),
   );
