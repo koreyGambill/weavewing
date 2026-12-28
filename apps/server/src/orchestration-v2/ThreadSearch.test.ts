@@ -1494,6 +1494,18 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "Use bold and code here",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Call __init__ first", 0), "Call __init__ first");
+    assert.equal(
+      ThreadSearch.buildSearchSnippet(
+        "## Done\n\n- [x] Fix it\n> - Quoted\n#12 and 3 - 1\n1. First",
+        3,
+      ),
+      "Done Fix it Quoted #12 and 3 - 1 1. First",
+    );
+    // A dash inside a sentence stays, also where the cut begins with it.
+    assert.equal(
+      snippet(`${"x".repeat(30)} - with a dash needle`, "needle"),
+      "…- with a dash needle",
+    );
     // Short text still moves a late match into view.
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),

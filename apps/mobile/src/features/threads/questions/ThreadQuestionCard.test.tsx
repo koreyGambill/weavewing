@@ -494,7 +494,7 @@ it("turns Add to message into Cancel once added, which only takes the chip out",
   });
   await using card = await framed();
   expect(card.button("Add to message")).toBeUndefined();
-  await act(async () => card.button("Cancel")?.click());
+  await act(async () => card.button("Take out")?.click());
   expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
   expect(harness.addResponse).not.toHaveBeenCalled();
   expect(harness.update).not.toHaveBeenCalled();

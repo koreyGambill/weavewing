@@ -81,6 +81,7 @@ import {
 import {
   appendPendingThreadMessages,
   selectPendingAcknowledgedMessages,
+  splitMessagesJoiningQueue,
 } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
@@ -152,7 +153,11 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { threadSubmissionAtom } from "./thread-submission";
-import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdAtom,
+  retryingQueuedMessageIdsAtom,
+  useThreadOutboxMessages,
+} from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useThreadQuestionsWorkspace } from "./thread-questions";
@@ -426,6 +431,26 @@ export function useThreadComposerState(input: {
       ? EMPTY_CHECKPOINT_SUMMARIES_ATOM
       : environmentThreadDetails.checkpointSummariesAtom(selectedThreadDetailRef),
   );
+  const selectedThreadRuntime = selectedThreadProjection
+    ? deriveThreadRuntime(selectedThreadProjection.projection)
+    : (selectedThreadShell?.runtime ?? null);
+  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const retryingMessageIds = useAtomValue(retryingQueuedMessageIdsAtom);
+  const queueJoin = {
+    turnActive: activeThreadBusy,
+    connected: selectedEnvironmentRuntime?.connectionState === "connected",
+    retryingMessageIds,
+  };
+  const outboxMessages = splitMessagesJoiningQueue(selectedThreadQueuedMessages, queueJoin);
+  const acknowledgedPending = splitMessagesJoiningQueue(
+    selectPendingAcknowledgedMessages(acknowledgedMessages, {
+      threadKey: selectedThreadKey,
+      queuedMessages: selectedThreadQueuedMessages,
+      sequence: selectedThreadSequence,
+      projectedMessages: selectedThreadMessages,
+    }),
+    queueJoin,
+  );
   // A thread whose creation has not delivered its turn yet: the prompt only
   // exists in the outbox, so it is appended to whatever the server has. The
   // detail is usually present but empty during a worktree checkout, so this
@@ -445,14 +470,8 @@ export function useThreadComposerState(input: {
       checkpointSummaries,
       cache: feedCache,
     });
-    const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-      threadKey: selectedThreadKey,
-      queuedMessages: selectedThreadQueuedMessages,
-      sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
-    });
-    if (pendingAcknowledgments.length === 0) return feed;
-    return appendPendingThreadMessages(feed, feed, pendingAcknowledgments).map((entry) =>
+    if (acknowledgedPending.inChat.length === 0) return feed;
+    return appendPendingThreadMessages(feed, feed, acknowledgedPending.inChat).map((entry) =>
       entry.pendingMessage ? { ...entry, acknowledged: true } : entry,
     );
   })();
@@ -469,6 +488,11 @@ export function useThreadComposerState(input: {
       ? EMPTY_QUEUE_WORKFLOW_ATOM
       : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
   );
+  // The server can list a message before it has confirmed the send.
+  const listedMessageIds = new Set(queueWorkflow?.queuedRuns.map(({ run }) => run.userMessageId));
+  const joiningQueueCount = [...outboxMessages.joining, ...acknowledgedPending.joining].filter(
+    ({ messageId }) => !listedMessageIds.has(messageId),
+  ).length;
   const queuedRunEdit = useQueuedRunEdit(selectedThreadKey);
   const composerDraftKey =
     selectedThreadKey === null
@@ -523,9 +547,6 @@ export function useThreadComposerState(input: {
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
   });
-  const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
-    : (selectedThreadShell?.runtime ?? null);
   const selectedThreadActivityRun = selectedThreadProjection
     ? deriveThreadActivityRun(selectedThreadProjection.projection)
     : (selectedThreadShell?.latestRun ?? null);
@@ -630,7 +651,6 @@ export function useThreadComposerState(input: {
     ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
     : null;
 
-  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
   const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
     ? (selectedThreadRuntime?.activeRunId ?? null)
     : null;
@@ -1288,7 +1308,8 @@ export function useThreadComposerState(input: {
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
-    selectedThreadQueuedMessages,
+    chatPendingMessages: outboxMessages.inChat,
+    joiningQueueCount,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,
