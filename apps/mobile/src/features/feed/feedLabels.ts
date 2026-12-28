@@ -1,4 +1,4 @@
-import type { ChannelPost, ChannelReply } from "@weave/contracts";
+import { ThreadId, type ChannelPost, type ChannelReply } from "@weave/contracts";
 import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 import { feedCount, type FeedAttention, type OfflineFeed } from "./feed.logic";
 
@@ -73,14 +73,18 @@ export function feedDayLabel(createdAt: string, now: Date) {
   });
 }
 
-/** Who wrote an answer. `threadTitle` names the agent's thread, when it is known. */
-export function feedAnswerSender(
-  answer: Pick<ChannelReply, "author" | "postedThrough" | "origin">,
+/** The thread behind a message, or null when no agent wrote it. Alerts prefix its id. */
+export const feedAuthorThread = ({ kind, id }: ChannelPost["author"]) =>
+  kind === "agent" ? ThreadId.make(id.replace(/^agent:/, "")) : null;
+
+/** Who wrote a post or an answer. `threadTitle` names the agent's thread, when it is known. */
+export function feedAuthorName(
+  message: Pick<ChannelReply, "author" | "postedThrough" | "origin">,
   threadTitle: string | undefined,
 ) {
-  const outside = answer.origin === "outside" || answer.postedThrough !== undefined;
-  if (answer.author.kind === "user" && !outside) return "You";
-  if (answer.author.kind !== "agent") return feedPostSender(answer);
+  const outside = message.origin === "outside" || message.postedThrough !== undefined;
+  if (message.author.kind === "user" && !outside) return "You";
+  if (message.author.kind !== "agent") return feedPostSender(message);
   const name = threadTitle?.trim() || "An agent";
   return outside ? `Outside · ${name}` : name;
 }

@@ -43,7 +43,7 @@ import {
   type FeedFilter,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
-import { feedDayLabel, feedPostRepeatLabel, feedPostSender } from "./feedLabels";
+import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
@@ -562,7 +562,7 @@ function PostMetadata({
   readonly now: number;
 }) {
   const override = post.alert?.requiresAcknowledgment === true;
-  const threadId = override ? post.alert?.threadId : null;
+  const threadId = override ? post.alert?.threadId : feedAuthorThread(post.author);
   const shell = useThreadShell(
     threadId ? scopeThreadRef(environmentId, ThreadId.make(threadId)) : null,
   );
@@ -573,7 +573,7 @@ function PostMetadata({
         <Text className={cn("font-weave-bold", outcome.color)}>{outcome.label} · </Text>
       )}
       {[
-        override ? shell?.title.trim() || "Agent" : feedPostSender(post),
+        override ? shell?.title.trim() || "Agent" : feedAuthorName(post, shell?.title),
         new Date(post.createdAt).toLocaleTimeString([], {
           hour: "numeric",
           minute: "2-digit",

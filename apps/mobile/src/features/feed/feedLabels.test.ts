@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import {
+  feedAuthorName,
+  feedAuthorThread,
   feedBellLabel,
   feedDayLabel,
   feedPostRepeatLabel,
@@ -113,4 +115,16 @@ it("names the day of a post by how long ago it was", () => {
   expect(label(2026, 0, 2, 0)).toBe("Today");
   expect(label(2026, 0, 1, 23)).toBe("Yesterday");
   expect(label(2025, 11, 30, 9)).toBe("Tue, Dec 30, 2025");
+});
+
+it("names an agent by its thread, the user as You, and what came from outside as such", () => {
+  const agent = { author: { kind: "agent", id: "agent:mcp:1" }, origin: "here" } as const;
+  expect(feedAuthorThread(agent.author)).toBe("mcp:1");
+  expect(feedAuthorName(agent, "Plan the budget")).toBe("Plan the budget");
+  expect(feedAuthorName(agent, undefined)).toBe("An agent");
+  expect(feedAuthorName({ ...agent, origin: "outside" }, "Plan the budget")).toBe(
+    "Outside · Plan the budget",
+  );
+  const user = { author: { kind: "user", id: "local-user" }, origin: "here" } as const;
+  expect(feedAuthorName(user, undefined)).toBe("You");
 });
