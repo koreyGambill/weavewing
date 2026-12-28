@@ -454,10 +454,11 @@ function SavedMessage({
   );
 }
 
+// Amber is left to what waits for the reader, so a warning stays grey.
 const OUTCOMES = {
   none: null,
   ok: { label: "Passed", color: "text-adaptive-emerald-700-300" },
-  warn: { label: "Warning", color: "text-warning-foreground" },
+  warn: { label: "Warning", color: "text-foreground-secondary" },
   fail: { label: "Failed", color: "text-danger-foreground" },
 };
 
