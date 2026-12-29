@@ -56,6 +56,8 @@ import {
   openFeedPages,
   showsFeedPages,
 } from "./feed.logic";
+import { FeedUnsentLine } from "./FeedUnsentText";
+import { useUnsentFeedTexts } from "./feedUnsent";
 import { updateFeed } from "./updateFeed";
 import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
 
@@ -371,6 +373,9 @@ function TimelineList({
     loaded: settledPosts.find((post) => post.id === pagePostId),
   });
   const shownPost = openPost.post;
+  const unsent = useUnsentFeedTexts().filter(
+    (text) => text.environmentId === environmentId && text.channelId === channel.id,
+  );
   // The list clears the translucent iOS header with padding, which it counts when it opens at its
   // end; with an automatic inset the last post ended below the pinned controls.
   return (
@@ -511,6 +516,13 @@ function TimelineList({
               The computer is not connected. These are the posts from before.
             </Text>
           )}
+          {unsent.map((text) => (
+            <FeedUnsentLine
+              key={String(text.page)}
+              unsent={text}
+              onPress={() => onPage(text.page)}
+            />
+          ))}
           <View className="flex-row items-center gap-3">
             <View className="min-w-0 flex-1">{controls}</View>
             {canManage && channel.kind === "feed" ? (

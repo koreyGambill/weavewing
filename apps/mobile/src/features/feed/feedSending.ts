@@ -38,7 +38,7 @@ export type FeedSending =
       readonly safe: boolean;
     };
 
-const feedAttemptAtom = Atom.family((_draftKey: string) =>
+export const feedAttemptAtom = Atom.family((_draftKey: string) =>
   Atom.make<FeedAttempt | null>(null).pipe(Atom.keepAlive, Atom.withLabel("mobile:feed:sending")),
 );
 

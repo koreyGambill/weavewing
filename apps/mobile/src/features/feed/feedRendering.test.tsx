@@ -22,6 +22,8 @@ import { updateFeed } from "./updateFeed";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { setComposerDraftText } from "../../state/use-composer-drafts";
+import { feedAnswerDraftKey, feedPostDraftKeys } from "./feedSending";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
@@ -350,19 +352,23 @@ vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("../../state/atom-registry");
   type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
-  const draft = Atom.family((_key: string) => Atom.make<Draft>({ text: "" }).pipe(Atom.keepAlive));
-  const read = (key: string) => appAtomRegistry.get(draft(key));
+  const composerDraftsAtom = Atom.make<Record<string, Draft>>({}).pipe(Atom.keepAlive);
+  const read = (key: string) => appAtomRegistry.get(composerDraftsAtom)[key] ?? { text: "" };
+  const write = (key: string, draft: Draft) =>
+    appAtomRegistry.set(composerDraftsAtom, {
+      ...appAtomRegistry.get(composerDraftsAtom),
+      [key]: draft,
+    });
   return {
+    composerDraftsAtom,
+    ensureComposerDraftsLoaded: () => {},
     getComposerDraftSnapshot: read,
-    setComposerDraftText: (key: string, text: string) =>
-      appAtomRegistry.set(draft(key), { ...read(key), text }),
+    setComposerDraftText: (key: string, text: string) => write(key, { ...read(key), text }),
     setComposerDraftFeedRequest: (key: string, request: Draft["feedRequest"] | null) =>
-      appAtomRegistry.set(draft(key), {
-        text: read(key).text,
-        ...(request ? { feedRequest: request } : {}),
-      }),
+      write(key, { text: read(key).text, ...(request ? { feedRequest: request } : {}) }),
     flushComposerDrafts: async () => {},
-    useComposerDraft: (key: string | null) => useAtomValue(draft(key ?? "")),
+    useComposerDraft: (key: string | null) =>
+      useAtomValue(composerDraftsAtom, (drafts) => drafts[key ?? ""] ?? { text: "" }),
   };
 });
 vi.mock("../../state/feed", async () => {
@@ -1728,4 +1734,81 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   expect(read()).toEqual([6, 8, 9]);
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("says what was not sent, leads there, and keeps it in reach while the computer is away", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("unsent-environment");
+  const show = (state: "here" | "away" | "deleted") =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={
+              state === "away"
+                ? []
+                : [
+                    {
+                      environmentId,
+                      label: "Example",
+                      channels: AsyncResult.success(state === "here" ? [channel] : []),
+                      legacy: false,
+                      canManage: true,
+                      inbox: null,
+                      failed: false,
+                      canUpdate: false,
+                    },
+                  ]
+            }
+            offline={state === "away" ? [{ environmentId, label: "Example", lastKnown: null }] : []}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      `${element.ariaLabel ?? ""} ${element.textContent}`.includes(label),
+    );
+  const press = (label: string) => act(async () => button(label)?.click());
+  const title = () => container.querySelector<HTMLInputElement>('[aria-label="Title"]');
+  server.set(undefined, { posts: [post], nextCursor: null });
+  const [titleKey] = feedPostDraftKeys(environmentId, channel.id);
+  await show("here");
+  expect(button(channel.name)?.ariaLabel).not.toContain("not sent");
+  await act(async () => setComposerDraftText(titleKey, "A new bike?"));
+  expect(button(channel.name)?.ariaLabel).toContain(", not sent");
+  await press(channel.name);
+  await press("Not sent: A new bike?");
+  expect(title()?.value).toBe("A new bike?");
+  await press("Header back");
+  await press("Header back");
+
+  // Its computer goes to sleep: the channel is gone from the list, the text is not.
+  await act(async () => root.render(null));
+  await show("away");
+  expect(button(channel.name)?.textContent).toContain("A new bike?");
+  expect(button(channel.name)?.ariaLabel).toBe(`${channel.name}: A new bike?, not sent`);
+  await press(channel.name);
+  expect(container.textContent).toContain("Its computer is not connected.");
+  await show("here");
+  expect(title()?.value).toBe("A new bike?");
+  await press("Header back");
+  await press("Header back");
+
+  await act(async () => setComposerDraftText(titleKey, ""));
+  expect(button(channel.name)?.ariaLabel).not.toContain("not sent");
+  await act(async () =>
+    setComposerDraftText(feedAnswerDraftKey(environmentId, channel.id, post.id), "Gifts"),
+  );
+  await act(async () => root.render(null));
+  await show("deleted");
+  await press(channel.name);
+  expect(container.textContent).toContain("Its channel was deleted");
+  await press("Delete");
+  expect(container.textContent).not.toContain("Gifts");
+  expect(button(channel.name)).toBeUndefined();
+  await act(async () => root.unmount());
 });
