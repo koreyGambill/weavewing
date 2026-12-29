@@ -490,20 +490,6 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
-  // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
-  // also when the status of another one arrives later.
-  const modelToKeep =
-    (prompt.length > 0 || attachments.length > 0) &&
-    selectedProjectDraft.modelSelection === undefined &&
-    projectDefaultModelSelection === null &&
-    stickyModelSelection === null
-      ? selectedModel
-      : null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from typing, voice, shares and attachments, and agent statuses arrive from the server
-  useEffect(() => {
-    if (selectedProjectDraftKey && modelToKeep)
-      updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: modelToKeep });
-  }, [modelToKeep, selectedProjectDraftKey]);
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -554,6 +540,20 @@ export function NewTaskFlowProvider(
   };
 
   const providerGroups = groupByProvider(modelOptions);
+  // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
+  // also when the status of another one arrives later.
+  const modelToKeep =
+    (prompt.length > 0 || attachments.length > 0) &&
+    selectedProjectDraft.modelSelection === undefined &&
+    projectDefaultModelSelection === null &&
+    stickyModelSelection === null
+      ? selectedModel
+      : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from typing, voice, shares and attachments, and agent statuses arrive from the server
+  useEffect(() => {
+    if (selectedProjectDraftKey && modelToKeep)
+      updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: modelToKeep });
+  }, [modelToKeep, selectedProjectDraftKey]);
   const setPrompt = (value: string) => {
     if (!selectedProjectDraftKey) {
       return;

@@ -259,13 +259,15 @@ describe.runIf(linux)("GitStarter", () => {
 
   it("stops Git by its process group, as the server does", async () => {
     const { starter } = await start();
-    const git = fakeGit("sleep 600 & echo $!; wait");
-    const child = starter.spawn(git, [], { stdio: pipes, detached: true });
-    const [pid] = await once(child.stdout!, "data");
+    const child = starter.spawn(fakeGit("sleep 600 & echo started; wait"), [], {
+      stdio: pipes,
+      detached: true,
+    });
+    await once(child.stdout!, "data");
+    // `sleep` holds the output too, so the child only closes once that has ended as well.
+    const closed = once(child as EventEmitter, "close");
     process.kill(-child.pid!, "SIGTERM");
-    const [code, signal] = await once(child as EventEmitter, "exit");
-    expect([code, signal]).toEqual([null, "SIGTERM"]);
-    expect(() => parentOf(Number(String(pid)))).toThrow();
+    expect(await closed).toEqual([null, "SIGTERM"]);
   });
 
   it("ends every running command at once when the helper dies, and repeats none", async () => {
