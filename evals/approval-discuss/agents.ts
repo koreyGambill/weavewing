@@ -64,7 +64,6 @@ export const claudeAnswer = (
   toolUseID: string,
 ) =>
   permissionResultFromDecision({
-    toolName: "Bash",
     decision: input.answer === "discuss" && variant === "old" ? "decline" : input.answer,
     toolInput,
     toolUseID,
