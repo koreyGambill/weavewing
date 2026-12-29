@@ -313,8 +313,8 @@ export async function packQueuedEditImages(
 
 /**
  * Moves an interrupted edit into the prompt stash in one write, so a reload finds it either there or
- * still in its draft. "unsaved" means that browser storage refused it: the edit stays stored, and
- * the next page load tries again. "superseded" means that nothing was left to move by then.
+ * still in its draft. Call it inside `changePromptStash`. Without a lasting entry the draft stays:
+ * "unsaved" means that browser storage refused it, and the next page load tries again. "superseded" means that nothing was left to move by then.
  */
 export function stashQueuedEdit(input: {
   readonly editTarget: ComposerThreadTarget;
@@ -355,7 +355,13 @@ export function stashQueuedEdit(input: {
     ...(draft.trackedAnswer ? { trackedAnswer: draft.trackedAnswer } : {}),
   };
   // Windows that set the same edit aside make one entry; any difference makes another.
-  const snapshot = JSON.stringify([input.runId, content, images.map(({ id }) => id)]);
+  const snapshot = JSON.stringify([
+    input.runId,
+    content,
+    images.map(({ id }) => id),
+    draft.waitingItems,
+    lostFiles.map(({ id }) => id),
+  ]);
   const { written, durable } = stashPrompt({
     ...content,
     id: `queued-edit:${bytesToHex(sha256(utf8ToBytes(snapshot)))}`,
@@ -369,11 +375,12 @@ export function stashQueuedEdit(input: {
     thread,
   });
   if (!written) return "unsaved";
+  if (!durable) return "stashed-until-reload";
   // The stash entry owns the uploads of its files now.
   releaseDraftAttachments([...draft.images, ...lostFiles]);
   revokeImagePreviews(draft);
   store.clearComposerContent(editTarget);
-  return durable ? "stashed" : "stashed-until-reload";
+  return "stashed";
 }
 
 export async function prepareQueuedEditAttachments(input: {

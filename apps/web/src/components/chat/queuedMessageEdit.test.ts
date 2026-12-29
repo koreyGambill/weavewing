@@ -6,6 +6,7 @@ import {
   ThreadId,
   TurnItemId,
   type ArtifactAnswerContextRecord,
+  type WaitingItemContextRecord,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { threadContextRecord } from "@weave/shared/composerContextReferences";
@@ -228,8 +229,73 @@ describe("queued message file edits", () => {
       // The entry needs the upload, so it is not released with the edit.
       expect(readAttachmentUpload(file.id)?.status).toBe("ready");
       expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
-      expect(store.getComposerDraft(editTarget)).toBeNull();
+      // An entry that a reload would lose is no reason to give up the draft.
+      expect(store.getComposerDraft(editTarget)?.prompt).toBe(edited);
     });
+
+    it("keeps the draft when browser storage cannot be opened at all", async () => {
+      vi.resetModules();
+      // The draft store does not load at all without storage, so only the stash meets the refusal.
+      const drafts = await import("../../composerDraftStore");
+      const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get: () => {
+          throw new DOMException("Access is denied", "SecurityError");
+        },
+      });
+      try {
+        const edit = await import("./queuedMessageEdit");
+        drafts.useComposerDraftStore.getState().setPrompt(editTarget, "Edited message");
+        const outcome = edit.stashQueuedEdit({
+          editTarget,
+          thread: threadTarget,
+          runId: RunId.make("run"),
+          pictures: await edit.packQueuedEditImages(editTarget),
+        });
+        expect(outcome).toBe("stashed-until-reload");
+        expect(drafts.useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+          "Edited message",
+        );
+      } finally {
+        if (before) Object.defineProperty(globalThis, "localStorage", before);
+        else Reflect.deleteProperty(globalThis, "localStorage");
+        vi.resetModules();
+      }
+    });
+
+    it.each(["a waiting question", "a file that failed to upload"])(
+      "makes two entries for two edits that name %s alike",
+      async (chip) => {
+        const store = useComposerDraftStore.getState();
+        for (const id of ["one", "two"]) {
+          store.clearComposerContent(editTarget);
+          if (chip === "a file that failed to upload") {
+            const same = { ...file, id: `file:${id}` };
+            const mark = formatInlineContextReference(fileContextReference(same));
+            store.setPrompt(editTarget, `See ${mark} now`);
+            store.addFiles(editTarget, [same]);
+          } else {
+            const waiting: WaitingItemContextRecord = {
+              version: 1,
+              kind: "waiting-item",
+              contextId: ComposerContextId.make(`waiting-item_${id}`),
+              label: "Which color?",
+              itemKind: "question",
+              key: id,
+              ref: "Q1",
+              title: "Which color?",
+            };
+            store.setPrompt(editTarget, `See ${formatInlineContextReference(waiting)} now`);
+            store.setWaitingItems(editTarget, [waiting]);
+          }
+          expect(recover()).toBe("stash");
+          await setAside();
+        }
+        expect(entries()).toHaveLength(2);
+        expect(entries()[0]?.prompt).toBe(entries()[1]?.prompt);
+      },
+    );
 
     it("names a file that never reached the server", async () => {
       const store = useComposerDraftStore.getState();
