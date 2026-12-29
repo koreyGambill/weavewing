@@ -440,8 +440,10 @@ function TileContent({
 function IncidentLabelPlace() {
   const clearanceRef = useDockedToolClearanceRef();
   return (
-    <div ref={clearanceRef} data-fit-fixed className="docked-tool-clearance shrink-0">
-      <div ref={tileLabelPlace} className="flex items-center" />
+    <div data-fit-fixed className="shrink-0">
+      <div ref={clearanceRef} className="docked-tool-clearance">
+        <div ref={tileLabelPlace} className="flex items-center [&_[data-incident-label]]:h-5" />
+      </div>
     </div>
   );
 }

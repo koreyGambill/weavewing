@@ -130,7 +130,7 @@ export function IncidentHost() {
   };
   const shrinkByKeyboard = () => {
     flushSync(shrink);
-    labelRef.current?.focus();
+    (labelRef.current ?? document.querySelector<HTMLElement>("[data-incident-size]"))?.focus();
   };
   useSeenElsewhere(shown && `${shown.view.id} ${shown.view.state} ${shown.loudMark}`, shrink);
   const labelHost = useIncidentLabelHost();

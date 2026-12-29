@@ -2,7 +2,8 @@ import { useEffect } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 
-const LOOKED_AT_MS = 2000;
+const LOOK_MS = 1000;
+const LOOKS_TO_SEE = 2;
 /** These move the focus, close a layer or switch windows, so they do not show that someone read on. */
 const PASSING_KEYS = new Set(["Tab", "Escape", "Shift", "Control", "Alt", "AltGraph", "Meta"]);
 
@@ -24,34 +25,21 @@ export function useSeenElsewhere(news: string | null, onSeen: () => void) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the whole window for the first use of the app outside the banner
   useEffect(() => {
     if (news === null) return;
-    let lookedAt = false;
-    let timer: number | undefined;
-    const pause = () => {
-      window.clearTimeout(timer);
-      lookedAt = false;
-    };
-    const start = () => {
-      pause();
-      timer = window.setTimeout(() => (lookedAt = true), LOOKED_AT_MS);
-    };
+    let looks = 0;
+    const timer = window.setInterval(() => {
+      looks = document.hasFocus() && !isCovered() ? looks + 1 : 0;
+    }, LOOK_MS);
     const used = (event: Event) => {
       if (!event.isTrusted) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[data-incident-size]")) return;
+      if (event.target instanceof Element && event.target.closest("[data-incident-size]")) return;
       if (event instanceof KeyboardEvent && PASSING_KEYS.has(event.key)) return;
-      if (isCovered()) start();
-      else if (lookedAt) seen();
+      if (looks >= LOOKS_TO_SEE && !isCovered()) seen();
     };
-    if (document.hasFocus()) start();
-    window.addEventListener("focus", start);
-    window.addEventListener("blur", pause);
     // Not the press: the label could then come up under the pointer and take the click.
     window.addEventListener("click", used, true);
     window.addEventListener("keydown", used, true);
     return () => {
-      pause();
-      window.removeEventListener("focus", start);
-      window.removeEventListener("blur", pause);
+      window.clearInterval(timer);
       window.removeEventListener("click", used, true);
       window.removeEventListener("keydown", used, true);
     };

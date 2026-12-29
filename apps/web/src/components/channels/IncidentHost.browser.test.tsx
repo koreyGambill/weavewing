@@ -215,23 +215,24 @@ it("shrinks once the user has had time to see it and types elsewhere, and stays 
   await expect.element(field).toHaveFocus();
 });
 
-it("counts no click while a dialog lies over it", async () => {
-  await using screen = await mount([], draft);
+it("counts no time while a dialog lies over it", async () => {
+  await using _screen = await mount([], draft);
   using _timers = fakeTimers();
-  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  const field = page.getByRole("textbox", { name: "Draft" });
+  await userEvent.click(field);
   await setEntries([alertsOn("first", [incident("shop")])]);
-  const cover = document.createElement("div");
+  const cover = document.body.appendChild(document.createElement("div"));
+  using _cover = { [Symbol.dispose]: () => cover.remove() };
   cover.style.cssText = "position:fixed;inset:0;z-index:60";
-  cover.setAttribute("role", "dialog");
-  screen.container.append(cover);
+  window.addEventListener("keydown", () => cover.remove(), { once: true });
   vi.advanceTimersByTime(60_000);
-  await userEvent.click(page.getByRole("dialog"));
-  cover.remove();
-  // The time starts again once it can be seen.
-  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  await userEvent.keyboard("{Escape}");
+  expect(cover.isConnected).toBe(false);
+  await userEvent.keyboard("a");
+  await expect.element(field).toHaveValue("a");
   await expect.element(banner()).toBeVisible();
   vi.advanceTimersByTime(2000);
-  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  await userEvent.keyboard("b");
   await expect.element(label()).toBeVisible();
 });
 
@@ -240,6 +241,11 @@ it("shrinks on Escape from inside, and the keyboard brings it back", async () =>
   await userEvent.keyboard("{Tab}{Escape}");
   await expect.element(label()).toHaveFocus();
   await userEvent.keyboard("{Enter}");
+  await expect.element(banner()).toHaveFocus();
+  await setEntries([alertsOn("first", [incident("shop"), incident("mail", { loudAt: later })])]);
+  await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
   await expect.element(banner()).toHaveFocus();
 });
 
@@ -439,12 +445,16 @@ it.each([
   await panel({ type: "show", view: "links" });
   await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
   await vi.waitFor(() => expect(covered()).toEqual([]));
-  const close = () =>
-    page.getByRole("button", { name: "Close side panel" }).element().getBoundingClientRect().left;
+  // Within the panel, which may still slide in.
+  const close = () => {
+    const button = page.getByRole("button", { name: "Close side panel" }).element();
+    const panelLeft = button.closest("[data-side-area]")!.getBoundingClientRect().left;
+    return button.getBoundingClientRect().left - panelLeft;
+  };
   const withLabel = close();
   await setEntries([]);
   await expect.element(label()).not.toBeInTheDocument();
-  expect(close()).toBe(withLabel);
+  expect(close()).toBeCloseTo(withLabel, 1);
   if (size.width < 1000) return;
 
   await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
