@@ -2656,8 +2656,16 @@ async function openRewindReasons(name: string) {
       const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
       await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
       for (const [reply, reason] of reasons.entries()) {
-        await userEvent.hover(buttons.nth(reply));
-        await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+        // A banner that comes or goes can move the button from under the pointer, so try again then.
+        await vi.waitFor(
+          async () => {
+            await userEvent.unhover(buttons.nth(reply));
+            await userEvent.hover(buttons.nth(reply));
+            const shown = page.getByText(reason, { exact: true });
+            await expect.element(shown, { timeout: 1_500 }).toBeVisible();
+          },
+          { timeout: 10_000 },
+        );
         await userEvent.unhover(buttons.nth(reply));
         await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
       }
