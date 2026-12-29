@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -16,7 +16,15 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -159,8 +167,7 @@ function TimelineList({
   const revision = channel.postsRevision ?? channel.latestPostAt;
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
-  const list = useRef<LegendListRef>(null);
-  const contentHeight = useRef(0);
+  const [unshowable, setUnshowable] = useState<ReadonlySet<string>>(() => new Set());
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
@@ -262,6 +269,13 @@ function TimelineList({
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
+  const pageFailed = (attachmentId: string) => {
+    if (unshowable.has(attachmentId)) return;
+    setUnshowable(new Set([...unshowable, attachmentId]));
+    // The post gives back the page's frame. At its end, the list would keep its place past the
+    // shorter content and stand empty, so it starts there again with the right sizes.
+    if (atBottom) setListVersion((previous) => previous + 1);
+  };
   const refresh = () => {
     registry.refresh(headAtom);
     for (const { atom } of pages) registry.refresh(atom);
@@ -301,14 +315,6 @@ function TimelineList({
       >
         <LegendList
           key={listVersion}
-          ref={list}
-          onContentSizeChange={(_width, height) => {
-            // A page that cannot be shown gives its frame back. The list would keep its place past
-            // its new end and stand empty.
-            if (height < contentHeight.current && atBottom)
-              list.current?.scrollToEnd({ animated: false });
-            contentHeight.current = height;
-          }}
           renderScrollComponent={NativeScrollView}
           initialScrollAtEnd
           maintainScrollAtEnd
@@ -320,7 +326,7 @@ function TimelineList({
           contentContainerStyle={{ paddingTop: barOverlap + 12 }}
           maintainVisibleContentPosition
           data={[...posts].reverse()}
-          extraData={{ expanded, firstUnread, canManage, now }}
+          extraData={{ expanded, firstUnread, canManage, now, unshowable }}
           keyExtractor={(post) => String(post.id)}
           onStartReached={loadOlder}
           onStartReachedThreshold={0.3}
@@ -399,6 +405,8 @@ function TimelineList({
                   onToggle={toggle}
                   action={(value) => act(post, value)}
                   onAnswers={() => onPage(post.id)}
+                  pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
+                  onPageFailed={pageFailed}
                   onThread={onThread}
                 />
               </View>
@@ -471,6 +479,10 @@ function TimelineList({
                 canManage={canManage && !gone && !openPost.gone}
                 now={now}
                 full
+                pageFailed={
+                  shownPost.page !== undefined && unshowable.has(shownPost.page.attachmentId)
+                }
+                onPageFailed={pageFailed}
                 action={(value) => act(shownPost, value)}
                 onThread={onThread}
               />
@@ -654,6 +666,8 @@ function PostCard({
   full,
   onToggle,
   onAnswers,
+  pageFailed,
+  onPageFailed,
   action,
   onThread,
 }: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread"> & {
@@ -664,11 +678,20 @@ function PostCard({
   readonly onToggle?: () => void;
   /** Absent where the answers already stand below the post. */
   readonly onAnswers?: () => void;
+  readonly pageFailed: boolean;
+  /** The post's page turned out not to be showable, after its frame stood there. */
+  readonly onPageFailed: (attachmentId: string) => void;
   readonly action: (value: PostAction) => void;
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
-  const [pageFailed, setPageFailed] = useState(false);
   const page = useFeedPage(environmentId, pageFailed ? undefined : post.page);
+  const [hadFrame] = useState(page !== null);
+  const failedPage = hadFrame && page === null && !pageFailed ? post.page?.attachmentId : undefined;
+  const reportFailed = useEffectEvent(onPageFailed);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the page is read outside React, and its list has to be measured again when it fails
+  useEffect(() => {
+    if (failedPage !== undefined) reportFailed(failedPage);
+  }, [failedPage]);
   const showsPage = post.page !== undefined && page !== null;
   const long = !showsPage && (post.body.length > 800 || post.body.split("\n").length > 12);
   const destination = parseFeedDestination(post.link);
@@ -711,7 +734,9 @@ function PostCard({
           cleaned={page}
           title={post.title}
           body={post.body}
-          onFailed={() => setPageFailed(true)}
+          onFailed={() => {
+            if (post.page) onPageFailed(post.page.attachmentId);
+          }}
         />
       ) : post.body ? (
         <FeedPostBody body={post.body} collapsed={long && !full} />

@@ -29,6 +29,8 @@ const failedQueries = vi.hoisted(() => new Set<number | undefined>());
 const menus = vi.hoisted(
   () => new Map<string | undefined, (event: { nativeEvent: { event: string } }) => void>(),
 );
+/** What reading a page has led to, by its file. */
+const pages = vi.hoisted(() => new Map<string, { html: string; links: boolean } | null>());
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -293,11 +295,7 @@ vi.mock("./FeedPageView", () => ({
 }));
 vi.mock("./useFeedPage", () => ({
   useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
-    page?.attachmentId === "ready"
-      ? { html: "<p>Page</p>", links: false }
-      : page?.attachmentId === "loading"
-        ? undefined
-        : null,
+    page === undefined ? null : pages.get(page.attachmentId),
 }));
 vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
@@ -1404,6 +1402,7 @@ it("keeps asking for the computer while one comes and goes, and creates the chan
 });
 
 it("shows a post's page once it is ready, and its text until then", () => {
+  pages.set("ready", { html: "<p>Page</p>", links: false }).set("unreadable", null);
   const timeline = (attachmentId: string) => {
     server.set(undefined, {
       posts: [{ ...post, body: "The text", page: { attachmentId, height: 300 } }],
@@ -1434,4 +1433,45 @@ it("shows a post's page once it is ready, and its text until then", () => {
   expect(timeline("unreadable")).toContain('data-markdown="The text"');
   expect(timeline("ready")).toContain("data-page");
   expect(timeline("ready")).not.toContain("The text");
+});
+
+it("starts the list again at its end when a page fails there, and once only", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  pages.delete("failing");
+  server.set(undefined, {
+    posts: [{ ...post, body: "The text", page: { attachmentId: "failing", height: 300 } }],
+    nextCursor: null,
+  });
+  const list = () => container.querySelector("[data-scroll]");
+  const render = (revision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
+            channel={{ ...channel, postsRevision: revision }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage={false}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await render(1);
+  const first = list();
+  expect(container.innerHTML).toContain("data-frame");
+  pages.set("failing", null);
+  await render(2);
+  const second = list();
+  expect(second).not.toBe(first);
+  expect(container.innerHTML).not.toContain("data-frame");
+  await render(3);
+  expect(list()).toBe(second);
+  await act(async () => root.unmount());
+  registry.dispose();
 });
