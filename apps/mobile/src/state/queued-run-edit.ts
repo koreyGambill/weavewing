@@ -24,6 +24,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   areComposerDraftOperationsMoving,
+  hasComposerDraftOperations,
 } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
@@ -37,6 +38,7 @@ import {
   readQueuedEditTypedAt,
   setAsideEditsAtom,
   startQueuedEditDraft,
+  takeBackSetAsideEdit,
   updateComposerDraftContent,
   type InterruptedEditCause,
   type SetAsideEdit,
@@ -96,11 +98,45 @@ const isAnswerOf = (message: LeftMessage | undefined, record: ComposerContextRec
   (record.kind === "page-answer" || record.kind === "artifact-answer") &&
   message?.context?.records.some((given) => Equal.equals(given, record)) === true;
 
+/** Leaves out answers that the agent got with the message, as it holds them. */
+function dropDeliveredAnswers(draftKey: string, message: LeftMessage | undefined): void {
+  updateComposerDraftContent(draftKey, ({ text, context }) => ({
+    context,
+    text: replaceComposerContextReferences(text, ({ contextId, source }) =>
+      context?.records.some(
+        (record) => record.contextId === contextId && isAnswerOf(message, record),
+      )
+        ? ""
+        : source,
+    ),
+  }));
+}
+
+/** The message of a waiting edit, and whether the agent surely has it. */
+function messageOf(editKey: string, projection: ThreadProjection) {
+  const run = projection?.runs.find(({ id }) => editKey.endsWith(`~${id}`));
+  const message = projection?.messages.find(({ id }) => id === run?.userMessageId);
+  if (run === undefined || message === undefined) return null;
+  const how = howQueuedMessageLeft(projection, { runId: run.id, messageId: message.id });
+  return { message, isQueued: run.status === "queued", isDelivered: how === "sent" };
+}
+
+/** Adds a waiting edit to the thread's draft. False, changing nothing, when its files do not fit. */
+export function takeBackEdit(
+  threadKey: string,
+  editKey: string,
+  projection: ThreadProjection,
+): boolean {
+  const left = messageOf(editKey, projection);
+  if (left?.isDelivered) dropDeliveredAnswers(editKey, left.message);
+  return takeBackSetAsideEdit(threadKey, editKey);
+}
+
 /** Whether the message says all of this already, such as after a save the app did not see finish. */
 export function isAlreadyInMessage(edit: SetAsideEdit, projection: ThreadProjection): boolean {
-  const run = projection?.runs.find(({ id }) => edit.key.endsWith(`~${id}`));
-  const message = projection?.messages.find(({ id }) => id === run?.userMessageId);
-  if (message === undefined) return false;
+  const left = messageOf(edit.key, projection);
+  if (left === null || !(left.isQueued || left.isDelivered)) return false;
+  const { message } = left;
   const { text, attachments, context, messageEdit } = edit.draft;
   const words = (value: string) =>
     replaceComposerContextReferences(value, ({ kind, label, source }) =>
@@ -111,10 +147,8 @@ export function isAlreadyInMessage(edit: SetAsideEdit, projection: ThreadProject
     (context?.records ?? []).every(
       (record) => !record.kind.endsWith("-answer") || isAnswerOf(message, record),
     ) &&
-    attachments.every(({ name, mimeType, sizeBytes }) =>
-      message.attachments.some(
-        (sent) => sent.name === name && sent.mimeType === mimeType && sent.sizeBytes === sizeBytes,
-      ),
+    attachments.every(({ uploadedAttachmentId }) =>
+      message.attachments.some(({ id }) => id === uploadedAttachmentId),
     ) &&
     !message.attachments.some(({ id }) => messageEdit?.removedAttachmentIds?.includes(id))
   );
@@ -137,32 +171,29 @@ async function keepInterruptedEdit(
   replaced: boolean,
 ): Promise<boolean> {
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  if (!isEditChanged(getComposerDraftSnapshot(draftKey))) return true;
   const how = howQueuedMessageLeft(projection, edit);
   const cause = replaced && how === "unknown" ? "replaced" : how;
-  if (how === "sent") {
-    // Answers the agent got with the message, as it holds them, are not kept for a second time.
-    const message = projection?.messages.find(({ id }) => id === edit.messageId);
-    updateComposerDraftContent(draftKey, ({ text, context }) => ({
-      context,
-      text: replaceComposerContextReferences(text, ({ contextId, source }) =>
-        context?.records.some(
-          (record) => record.contextId === contextId && isAnswerOf(message, record),
-        )
-          ? ""
-          : source,
-      ),
-    }));
+  const missing = hasComposerDraftOperations(draftKey)
+    ? ["An attachment you were adding is missing."]
+    : [];
+  const say = (...outcome: ReadonlyArray<string>) =>
+    setThreadComposerError(threadKey, [interruptedEditMessage[cause], ...outcome].join(" "));
+  if (!isEditChanged(getComposerDraftSnapshot(draftKey))) {
+    if (missing.length > 0) say(...missing);
+    return true;
   }
-  const say = (outcome: string) =>
-    setThreadComposerError(threadKey, `${interruptedEditMessage[cause]} ${outcome}`);
+  if (how === "sent")
+    dropDeliveredAnswers(
+      draftKey,
+      projection?.messages.find(({ id }) => id === edit.messageId),
+    );
   if (!hasContent(draftKey)) return true;
   const waits = replaced || hasContent(threadKey);
   if (!(await moveInterruptedEdit(draftKey, cause, waits ? null : threadKey))) {
     say("Your changes could not be stored, so they stay open. Free up space on this device.");
     return false;
   }
-  if (!waits) say("Your changes are in the message box.");
+  if (!waits) say("Your changes are in the message box.", ...missing);
   return true;
 }
 

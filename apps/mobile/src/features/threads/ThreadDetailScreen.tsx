@@ -2359,6 +2359,7 @@ function ThreadDetailBody(
                         threadRef={props.selectedThreadDetailRef}
                         threadKey={selectedThreadKey}
                         composerBusy={props.queuedRunEdit !== null}
+                        connected={props.connectionStateLabel === "connected"}
                       />
                     )}
                     {composerError !== null ? (

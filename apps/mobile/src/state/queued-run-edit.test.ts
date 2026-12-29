@@ -22,6 +22,7 @@ import {
   endQueuedRunEdit,
   forgetThreadDrafts,
   isAlreadyInMessage,
+  takeBackEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
   removeQueuedRunEditAttachment,
@@ -524,10 +525,10 @@ describe("an unsaved edit that something interrupts", () => {
     leave({ status: "running" });
     await vi.advanceTimersByTimeAsync(2_000);
     const [kept] = setAside();
-    const said = (text: string, more: object = {}, change: object = {}) =>
+    const said = (text: string, more: object = {}, change: object = {}, run: object = {}) =>
       isAlreadyInMessage({ ...kept!, draft: { ...kept!.draft, ...change } }, {
-        runs: [{ id: RUN, userMessageId: "message-1" }],
-        messages: [{ id: "message-1", text, attachments: [], ...more }],
+        runs: [{ id: RUN, userMessageId: "message-1", status: "queued", ...run }],
+        messages: [{ id: "message-1", runId: RUN, text, attachments: [], ...more }],
         providerTurns: [],
       } as never);
     expect(said("changed")).toBe(true);
@@ -535,7 +536,12 @@ describe("an unsaved edit that something interrupts", () => {
     expect(isAlreadyInMessage(kept!, null)).toBe(false);
     const shot = image("shot");
     const { previewUri: _uri, ...local } = picture("local");
-    const own = { ...local, name: shot.name, sizeBytes: shot.sizeBytes };
+    const alike = { ...local, name: shot.name, sizeBytes: shot.sizeBytes };
+    const own = { ...alike, uploadedAttachmentId: "shot" };
+    expect(said("changed", { attachments: [shot] }, { attachments: [alike] })).toBe(false);
+    // A message that was cancelled, or may not have arrived, says nothing.
+    expect(said("changed", {}, {}, { status: "cancelled" })).toBe(false);
+    expect(said("changed", {}, {}, { status: "running", activeAttemptId: "a" })).toBe(false);
     expect(said("changed", { attachments: [shot] }, { attachments: [own] })).toBe(true);
     expect(said("changed", {}, { attachments: [own] })).toBe(false);
     const removed = { messageEdit: { originalText: "original", removedAttachmentIds: ["shot"] } };
@@ -585,6 +591,57 @@ describe("an unsaved edit that something interrupts", () => {
         key.startsWith(threadKey),
       ),
     ).toEqual([]);
+  });
+
+  it("leaves an answer behind that arrived before the edit is taken back", async () => {
+    const answer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("ctx-p"),
+      label: "Palette",
+      pageAttachmentId: "thread-1b9f2c3d-0000-4000-8000-000000000001",
+      title: "Palette",
+      text: "Harbor",
+    };
+    const original = "Go with [Palette](weave-context://v1/page-answer/ctx-p) now";
+    const message = { version: 1 as const, records: [answer] };
+    const { type, leave } = openEdit({
+      edit: { ...edit([]), originalText: original, context: message },
+    });
+    type(`${original} please`);
+    leave({ status: "running" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const [kept] = setAside();
+    expect(kept?.draft.context?.records).toEqual([answer]);
+    const taken = takeBackEdit(threadKey, kept!.key, {
+      runs: [{ id: RUN, userMessageId: "message-1", status: "running", activeAttemptId: "a" }],
+      messages: [
+        { id: "message-1", runId: RUN, text: original, attachments: [], context: message },
+      ],
+      providerTurns: [{ runAttemptId: "a", status: "running", promptAcknowledged: true }],
+    } as never);
+    expect(taken).toBe(true);
+    const { text, context } = getComposerDraftSnapshot(threadKey);
+    expect(text.replace(/ +/g, " ")).toBe("other work\n\nGo with now please");
+    expect(context?.records ?? []).toEqual([]);
+  });
+
+  it.each([
+    { change: "changed", draft: "changed", notice: "Your changes are in the message box. " },
+    { change: null, draft: "", notice: "" },
+  ])("mentions a missing picture without the row, too ($change)", async (expected) => {
+    const { key, type, leave } = openEdit({ draft: "" });
+    if (expected.change !== null) type(expected.change);
+    startComposerDraftOperation(key);
+    leave({ status: "running" });
+    // Past the picker of the test before, whose clock ran ahead.
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(getQueuedRunEdit(threadKey)).toBeNull();
+    expect(getComposerDraftSnapshot(threadKey).text).toBe(expected.draft);
+    expect(setAside()).toEqual([]);
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
+      `Your message left the queue before you saved your edit. ${expected.notice}An attachment you were adding is missing.`,
+    );
   });
 
   it("goes for good only once Undo has run out", async () => {

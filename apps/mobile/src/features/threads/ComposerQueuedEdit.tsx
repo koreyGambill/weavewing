@@ -18,13 +18,10 @@ import {
   finishDeleteSetAsideEdit,
   interruptedEditMessage,
   isAlreadyInMessage,
+  takeBackEdit,
   undoDeleteSetAsideEdit,
 } from "../../state/queued-run-edit";
-import {
-  clearComposerDraft,
-  setAsideEditsAtom,
-  takeBackSetAsideEdit,
-} from "../../state/use-composer-drafts";
+import { clearComposerDraft, setAsideEditsAtom } from "../../state/use-composer-drafts";
 import { environmentThreadDetails } from "../../state/threads";
 
 /** The newest edit that something interrupted, until the user takes it back or deletes it. */
@@ -33,10 +30,15 @@ export function SetAsideEditRow(props: {
   readonly threadKey: string;
   /** The composer holds something else, such as another edit. */
   readonly composerBusy: boolean;
+  readonly connected: boolean;
 }) {
   const stored = useAtomValue(setAsideEditsAtom(props.threadKey));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
-  const saved = stored.filter((edit) => isAlreadyInMessage(edit, thread?.projection));
+  // Before that, the message may have changed or gone out without this phone knowing.
+  const isCurrent =
+    useAtomValue(environmentThreadDetails.statusAtom(props.threadRef)) === "live" &&
+    props.connected;
+  const saved = stored.filter((edit) => isCurrent && isAlreadyInMessage(edit, thread?.projection));
   const edits = stored.filter((edit) => !saved.includes(edit));
   const savedKeys = saved.map(({ key }) => key).join("\n");
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes stored edits that turn out to be in their message once the thread has loaded from the server
@@ -60,7 +62,7 @@ export function SetAsideEditRow(props: {
   const { text, attachments, messageEdit } = edit.draft;
   const words = readableMessageText(text).trim().replace(/\s+/g, " ");
   const takeBack = () => {
-    if (!takeBackSetAsideEdit(props.threadKey, edit.key))
+    if (!takeBackEdit(props.threadKey, edit.key, thread?.projection))
       Dialog.alert("Too many attachments", "Remove some from your message to take this edit back.");
   };
   return (
@@ -75,7 +77,10 @@ export function SetAsideEditRow(props: {
         </Text>
         <View className="flex-row items-center justify-end gap-2">
           <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-            {edits.length > 1 ? `${edits.length} unsaved edits` : ""}
+            {[
+              ...(isCurrent ? [] : [props.connected ? "Checking…" : "Waiting for the connection"]),
+              ...(edits.length > 1 ? [`${edits.length} unsaved edits`] : []),
+            ].join(" · ")}
           </Text>
           <Button
             label="Delete"
@@ -88,7 +93,7 @@ export function SetAsideEditRow(props: {
             tone="secondary"
             size="compact"
             accessibilityLabel="Take unsaved edit back into the message box"
-            disabled={props.composerBusy}
+            disabled={props.composerBusy || !isCurrent}
             onPress={takeBack}
           />
         </View>

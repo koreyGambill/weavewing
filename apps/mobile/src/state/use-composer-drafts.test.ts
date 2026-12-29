@@ -747,6 +747,21 @@ describe("mobile composer drafts", () => {
       expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["waits", "changed"]]);
     });
 
+    it("is stored once more when someone types while it is being written", async () => {
+      await waitForComposerDraftsLoaded();
+      startQueuedEditDraft(editKey, "original", undefined);
+      setComposerDraftText(editKey, "changed");
+      await flushComposerDrafts();
+      composerDraftFileMocks.setOnWrite(() => {
+        composerDraftFileMocks.setOnWrite(null);
+        setComposerDraftText(editKey, "changed again");
+      });
+      expect(await moveInterruptedEdit(editKey, "unknown", null)).toBe(true);
+      // Read at once, before the usual delayed write.
+      const stored = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+      expect(texts(stored.drafts)).toEqual([["waits", "changed again"]]);
+    });
+
     it("is stored before it leaves the composer, and stays there when storage refuses", async () => {
       await waitForComposerDraftsLoaded();
       startQueuedEditDraft(editKey, "original", undefined);

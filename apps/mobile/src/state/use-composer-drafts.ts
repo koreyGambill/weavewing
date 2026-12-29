@@ -1550,19 +1550,23 @@ export async function moveInterruptedEdit(
       ? { ...others, [key]: edit }
       : mergeComposerDraftContentState(others, emptyThreadKey, edit);
   };
+  const read = () => appAtomRegistry.get(composerDraftsAtom);
   try {
     await waitForComposerDraftsLoaded();
-    await persistenceQueue.run(() =>
-      writePersistedComposerState(
-        move(appAtomRegistry.get(composerDraftsAtom)),
-        appAtomRegistry.get(stickyComposerModelSelectionAtom),
-      ),
-    );
+    // Written again when someone typed meanwhile, so the last letter is stored as well.
+    for (let written; written !== read()[draftKey];) {
+      written = read()[draftKey];
+      await persistenceQueue.run(() =>
+        writePersistedComposerState(
+          move(read()),
+          appAtomRegistry.get(stickyComposerModelSelectionAtom),
+        ),
+      );
+    }
   } catch (error) {
     console.warn("[composer-drafts] could not store an interrupted edit", error);
     return false;
   }
-  // Applied to the drafts as they are now, so nothing typed during the write is lost.
   updateComposerDrafts(move);
   clearComposerDraft(draftKey);
   return true;
