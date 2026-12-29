@@ -7,6 +7,7 @@ import {
 import {
   ComposerContextId,
   EnvironmentId,
+  type ArtifactAnswerContextRecord,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -41,6 +42,7 @@ import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -2284,6 +2286,120 @@ it("stashing a message takes its answer chip along, and restoring brings it back
   expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 
+it("restoring a stashed answer in another thread opens its own and brings it back there", async () => {
+  for (const entry of usePromptStashStore.getState().entries)
+    usePromptStashStore.getState().takeEntry(entry.id);
+  const elsewhere = threadWithHistory("thread-answer-stash-elsewhere", 1);
+  using answering = await answerChipScene("thread-answer-stash-home", "open", "answer", [
+    elsewhere,
+  ]);
+  const { threadRef } = answering.scene;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+
+  await answering.router.navigate({ to: `/${ENVIRONMENT_ID}/${elsewhere.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-answer-stash-elsewhere.")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
+
+  await expect
+    .poll(() => answering.router.state.location.pathname)
+    .toBe(`/${ENVIRONMENT_ID}/${threadRef.threadId}`);
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
+  ).toHaveLength(1);
+});
+
+it.each([
+  { fate: "deleted", title: "The thread of these answers was deleted" },
+  { fate: "archived", title: "The thread of these answers is archived" },
+])("offers the text of a stash whose thread is $fate, and keeps the stash", async (expected) => {
+  const thread = threadWithHistory("thread-stash-reader", 1);
+  const lost = { ...threadWithHistory("thread-stash-lost", 1), archived: true as const };
+  using _environment = installFakeEnvironment(
+    expected.fate === "archived" ? [thread, lost] : [thread],
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const answer: ArtifactAnswerContextRecord = {
+    version: 1,
+    kind: "artifact-answer",
+    contextId: ComposerContextId.make("answer_gone_Q1"),
+    label: "Q1: Merge checks",
+    artifactId: "thread-questions",
+    questionId: "Q1",
+    answerRevision: 1,
+    title: "Q1: Merge checks",
+    artifactVersion: 1,
+    question: "Which checks should block a merge?",
+    choice: "Lint, Unit tests",
+    note: "Not the slow ones.",
+  };
+  const chip = formatInlineContextReference({ ...answer, kind: "artifact-answer" });
+  const entry = { createdAt: "2026-01-01T00:00:00.000Z", attachments: [], droppedImageNames: [] };
+  const inThread = (id: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(id));
+  usePromptStashStore.setState({
+    entries: [
+      {
+        ...entry,
+        id: "gone",
+        prompt: `Go with ${chip} please`,
+        records: [answer],
+        thread: inThread(lost.id),
+      },
+      { ...entry, id: "here", prompt: "Still at home", thread: inThread(thread.id) },
+      { ...entry, id: "plain", prompt: "No answers" },
+    ],
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  const copyText = page.getByRole("button", { name: "Copy text" });
+  await expect.element(copyText).toBeVisible();
+  expect(copyText.elements()).toHaveLength(1);
+  expect(copyText.element().closest("[data-stash-entry]")).toHaveAttribute(
+    "data-stash-entry",
+    "gone",
+  );
+
+  await userEvent.click(copyText);
+  const text = [
+    "Go with Q1: Merge checks please",
+    "",
+    "Question: Which checks should block a merge?",
+    "Answer: Lint, Unit tests",
+    "Note: Not the slow ones.",
+  ].join("\n");
+  expect(copy).toHaveBeenCalledExactlyOnceWith(text);
+
+  // Restoring says why it cannot, instead of leaving the thread that is open.
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt: Go with/ }));
+  const notice = page.getByRole("dialog", { name: expected.title });
+  await expect.element(notice).toBeVisible();
+  await userEvent.click(notice.getByRole("button", { name: "Copy text" }));
+  await vi.waitFor(() => expect(copy.mock.calls).toEqual([[text], [text]]));
+  await expect.element(notice).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  expect(usePromptStashStore.getState().entries).toHaveLength(3);
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
@@ -2791,6 +2907,66 @@ it("keeps a sent message in every frame until its answer starts", async () => {
   await expect
     .poll(() => page.getByText("Next question", { exact: true }).elements().length)
     .toBe(1);
+});
+
+it("keeps every letter typed into an edit while its waiting message goes out", async () => {
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  const thread = threadWithHistory("typed-through", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await startAnswer(thread.id);
+  const messageId = MessageId.make(`${thread.id}-waiting`);
+  const waiting = runningRun(thread.id, `${thread.id}-waiting`, 8, messageId);
+  const queued = { ...waiting, status: "queued" as const, queuePosition: 1 };
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: queued }));
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "message.updated",
+      payload: {
+        id: messageId,
+        threadId: thread.id,
+        runId: waiting.id,
+        nodeId: null,
+        role: "user",
+        text: "Check the refunds",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: waiting.requestedAt,
+        updatedAt: waiting.requestedAt,
+      },
+    }),
+  );
+  const editor = page.getByTestId("composer-editor");
+  const shown = () =>
+    editor
+      .element()
+      .textContent?.replace(/[\s\u200b\ufeff]+/g, " ")
+      .trim();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Other draft");
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  await expect.poll(shown).toBe("Check the refunds");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.keyboard(" for orders");
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: waiting }));
+  await userEvent.keyboard(" over 100{Enter} today");
+
+  const edited = "Check the refunds for orders over 100 today";
+  await expect.poll(shown).toBe(edited);
+  await expect
+    .poll(() => usePromptStashStore.getState().entries.map(({ prompt }) => prompt), {
+      timeout: 5_000,
+    })
+    .toEqual([edited]);
+  await expect.poll(shown).toBe("Other draft");
+  // Nothing here proves that the agent has the message, so the notice does not say so.
+  await expect
+    .element(page.getByText("Your message left the queue before you saved your edit").first())
+    .toBeVisible();
+  expect(dispatchedCommands().filter(({ type }) => !type.startsWith("thread.visit"))).toEqual([]);
 });
 
 it("keeps the working line while late news of the previous turn arrives", async () => {

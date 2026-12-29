@@ -33,6 +33,7 @@ import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentU
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_STALL_MS = 30_000;
 
 interface AttachmentUploadStore {
   readonly uploadsByImageId: Readonly<Record<string, AttachmentUploadState>>;
@@ -63,6 +64,16 @@ type DraftFileOwner = Pick<UploadJob, "image" | "environmentId" | "draftTarget">
 const jobsByImageId = new Map<string, UploadJob>();
 const queue: UploadJob[] = [];
 const activeUploadsByEnvironment = new Map<EnvironmentId, number>();
+/** When any upload to the environment last made progress; a queued one waits for the others. */
+const uploadsMovedAt = new Map<EnvironmentId, number>();
+
+/** False for an upload that is over, and for one that has stood still for 30 seconds. */
+export function isAttachmentUploadMoving(imageId: string): boolean {
+  const upload = readAttachmentUpload(imageId);
+  if (upload?.status !== "uploading") return false;
+  const movedAt = uploadsMovedAt.get(upload.environmentId) ?? Number.NEGATIVE_INFINITY;
+  return performance.now() - movedAt < UPLOAD_STALL_MS;
+}
 
 function setUploadState(imageId: string, upload: AttachmentUploadState): void {
   useAttachmentUploadStore.setState((state) => ({
@@ -289,6 +300,7 @@ async function runUpload(job: UploadJob): Promise<void> {
         file,
         mimeType,
         onProgress: (progress) => {
+          uploadsMovedAt.set(job.environmentId, performance.now());
           const step = Math.floor(progress * 20);
           if (step === lastStep || job.cancelled) {
             return;
@@ -361,6 +373,7 @@ function pumpUploads(): void {
       continue;
     }
     activeUploadsByEnvironment.set(job.environmentId, active + 1);
+    uploadsMovedAt.set(job.environmentId, performance.now());
     void runUpload(job)
       .catch(() => {
         if (!job.cancelled) {

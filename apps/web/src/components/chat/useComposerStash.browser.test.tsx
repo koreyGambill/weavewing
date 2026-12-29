@@ -7,6 +7,7 @@ import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { isMacPlatform } from "../../lib/utils";
 import {
+  changePromptStash,
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
@@ -17,6 +18,15 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { useComposerStash } from "./useComposerStash";
+
+// These threads exist nowhere, and no environment is connected to say so.
+vi.mock(import("./stashThread"), async (original) => ({
+  ...(await original()),
+  readStashThread: async () => "open" as const,
+}));
+
+/** Waits its turn behind every change of the stash that was asked for by now. */
+const stashSettled = () => act(() => changePromptStash(() => {}));
 
 type StashInput = Parameters<typeof useComposerStash>[0];
 
@@ -58,6 +68,7 @@ function stashInput({
     setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
+    openThread: vi.fn(),
   };
 }
 
@@ -95,12 +106,13 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
     );
   });
 
+  await stashSettled();
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(promptRef.current).toBe("Describe this screenshot");
   expect(countPreparingComposerImages(target)).toBe(1);
 });
 
-it("stashes a page answer with the prompt and restores its chip only into its own thread", async () => {
+it("stashes a page answer with the prompt and restores both in their own thread", async () => {
   const environmentId = EnvironmentId.make("stash-env");
   const own = { environmentId, threadId: ThreadId.make("thread-page-stash") };
   const other = { environmentId, threadId: ThreadId.make("thread-page-elsewhere") };
@@ -123,6 +135,7 @@ it("stashes a page answer with the prompt and restores its chip only into its ow
     title: "Palette",
     text: "Palette: Harbor",
   });
+  const openThread = vi.fn();
   store.setPrompt(own, "Go with this");
   store.setPageAnswers(own, [answer]);
   const stashInput = (target: typeof own, promptRef: { current: string }) =>
@@ -151,6 +164,7 @@ it("stashes a page answer with the prompt and restores its chip only into its ow
       // The composer imports a page answer only into its own thread (see useComposerContextImport).
       importContextRecords: () => new Map(),
       expandMobileComposer: vi.fn(),
+      openThread,
     }) satisfies StashInput;
   const stashKey = () => {
     const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -163,14 +177,59 @@ it("stashes a page answer with the prompt and restores its chip only into its ow
   {
     await using _screen = await render(<Harness input={stashInput(own, ownPrompt)} />);
     await act(stashKey);
+    await stashSettled();
   }
   expect(usePromptStashStore.getState().entries[0]?.records).toEqual([answer]);
   expect(store.getComposerDraft(own)?.pageAnswers ?? []).toEqual([]);
 
   const otherPrompt = { current: "" };
-  await using _screen = await render(<Harness input={stashInput(other, otherPrompt)} />);
-  await act(stashKey);
-  expect(otherPrompt.current.trimEnd()).toBe("Go with this");
+  {
+    await using _screen = await render(<Harness input={stashInput(other, otherPrompt)} />);
+    await act(stashKey);
+    await stashSettled();
+    expect(openThread).toHaveBeenCalledExactlyOnceWith(own);
+  }
+  // Nothing is taken out before its own thread is open.
+  expect(otherPrompt.current).toBe("");
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
+
+  const restored = { current: "" };
+  await using _screen = await render(<Harness input={stashInput(own, restored)} />);
+  await vi.waitFor(() => expect(restored.current.trimEnd()).toContain("Go with this"));
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+});
+
+it("keeps stashed answers while their thread's composer edits a queued message", async () => {
+  const environmentId = EnvironmentId.make("stash-env");
+  const thread = { environmentId, threadId: ThreadId.make("stash-thread") };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  usePromptStashStore.getState().stashEntry({
+    id: "answers",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Which color?",
+    attachments: [],
+    droppedImageNames: [],
+    thread,
+  });
+  const promptRef = { current: "" };
+  const target = DraftId.make("queued-edit:stash");
+  await using _screen = await render(
+    <Harness input={stashInput({ environmentId, target, promptRef })} />,
+  );
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
+    );
+  });
+  await stashSettled();
+  expect(promptRef.current).toBe("");
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
 });
 
 it("restores every attachment of a prompt set aside past the limit", async () => {
@@ -231,6 +290,7 @@ it("restores every attachment of a prompt set aside past the limit", async () =>
     setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
+    openThread: vi.fn(),
   } satisfies StashInput;
   await using _screen = await render(<Harness input={input} />);
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -245,6 +305,46 @@ it("restores every attachment of a prompt set aside past the limit", async () =>
     ),
   );
   expect(usePromptStashStore.getState().entries).toEqual([]);
+});
+
+it("restores answer tracking in its own thread", async () => {
+  const environmentId = EnvironmentId.make("stash-env");
+  const target = { environmentId, threadId: ThreadId.make("stash-tracked") };
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  usePromptStashStore.getState().stashEntry({
+    id: "tracked",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: "Which color?",
+    attachments: [],
+    droppedImageNames: [],
+    thread: target,
+    trackedAnswer: { track: true, discuss: [] },
+  });
+  const promptRef = { current: "" };
+  const input = {
+    ...stashInput({ environmentId, target: DraftId.make("unused"), promptRef }),
+    composerDraftTarget: target,
+    routeThreadRef: target,
+  };
+  await using _screen = await render(<Harness input={input} />);
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
+    );
+  });
+  await vi.waitFor(() => expect(promptRef.current).toBe("Which color?"));
+  expect(store.getComposerDraft(target)?.trackedAnswer).toEqual({
+    track: true,
+    discuss: [],
+  });
 });
 
 it("keeps the browser's save dialog shut, and the draft, for a chat without a message box", async () => {

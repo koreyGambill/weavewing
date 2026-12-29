@@ -538,7 +538,7 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
-const TrackedAnswerDraft = Schema.Struct({
+export const TrackedAnswerDraft = Schema.Struct({
   track: Schema.Boolean,
   discuss: Schema.Array(Schema.Struct({ id: TrackedAskId, question: TrackedQuestion })).check(
     Schema.isMaxLength(20),
@@ -2130,6 +2130,9 @@ function questionNoteImagesAfterChipChange(
 }
 
 const QUEUED_RUN_EDIT_DRAFT_PREFIX = "queued-edit:";
+
+export const isQueuedRunEditDraft = (draftId: DraftId) =>
+  draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX);
 
 // Thread and run ids both contain colons, so the run id is encoded to keep the thread key parseable.
 export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string): DraftId {
