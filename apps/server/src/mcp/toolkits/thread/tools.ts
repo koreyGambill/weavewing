@@ -15,7 +15,6 @@ import {
   OrchestrationV2ThreadTransferCommand,
   MonitoringFindingId,
   MonitoringFinding,
-  ChannelIncident,
   ChannelIncidentUpdate,
   IncidentNeed,
   ChannelPost,
@@ -445,13 +444,14 @@ const AlertUpdateTool = Tool.make("weave_alert_update", {
       }),
     ),
   }),
-  success: ChannelIncident,
+  success: Schema.Struct({ alert: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     NotificationService.NotificationService,
+    SecureRandom.SecureRandom,
   ],
 })
   .annotate(Tool.Destructive, false)

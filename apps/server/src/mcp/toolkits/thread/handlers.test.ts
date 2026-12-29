@@ -558,6 +558,13 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
           Effect.provideService(Invocation.McpInvocationContext, scope(true, threadId)),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+    // Others wrote parts of what it returns, so it comes in the frame of a channel's reports.
+    const acted = (args: Record<string, unknown>) =>
+      act(args).pipe(
+        Effect.map(({ structuredContent }): unknown =>
+          JSON.parse(channelReportJson((structuredContent as { alert: string }).alert)!),
+        ),
+      );
     for (const [thread, reason] of [
       ["linked-work", "act on this environment's alerts"],
       ["linked-full", "started from outside this machine"],
@@ -576,18 +583,19 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     );
     expect(byProgram.message).toContain("not found");
     expect(JSON.stringify((yield* act({ resolved: true })).content)).toContain("Take it on first");
-    expect((yield* act({ takeOn: true })).structuredContent).toMatchObject({
+    expect(yield* acted({ takeOn: true })).toMatchObject({
       workerThreadId: callerId,
       endedAt: null,
     });
     expect(
       JSON.stringify((yield* act({ takeOn: true }, ThreadId.make("notify-target"))).content),
     ).toContain("still working");
-    expect(
-      (yield* act({ body: "Reading the logs.", need: "Store the password" })).structuredContent,
-    ).toMatchObject({ summary: "Reading the logs.", need: "Store the password" });
+    expect(yield* acted({ body: "Reading the logs.", need: "Store the password" })).toMatchObject({
+      summary: "Reading the logs.",
+      need: "Store the password",
+    });
 
-    const over = (sessionId: string) =>
+    const over = (sessionId: string, postingIdentity?: string) =>
       server
         .callTool({
           name: "weave_channel_alert",
@@ -601,10 +609,21 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         .pipe(
           Effect.provideService(Invocation.McpInvocationContext, {
             ...scope(false),
-            client: { sessionId, label: "Fixture CLI", access: "full-access" },
+            client: {
+              sessionId,
+              label: "Fixture CLI",
+              access: "full-access",
+              ...(postingIdentity === undefined ? {} : { postingIdentity }),
+            },
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+    // An agent's command speaks for this machine, unless its thread came from outside.
+    const byCommand = (threadId: string) => over("cli", Invocation.localCliIdentity(threadId));
+    expect(JSON.stringify((yield* byCommand("linked-full")).content)).toContain(
+      "started from outside this machine",
+    );
+    expect((yield* byCommand(callerId)).structuredContent).toEqual({ ignored: true });
     expect((yield* over("other-session")).structuredContent).toEqual({ ignored: true });
     expect((yield* over("private-session")).structuredContent).toMatchObject({ id: alertId });
     expect((yield* over("private-session")).structuredContent).toEqual({ ignored: true });

@@ -6,6 +6,7 @@ import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  ChannelIncident,
   type ChannelPost,
   type ChannelPostInput,
   type ChannelPostPage,
@@ -215,6 +216,7 @@ const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
   `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
 const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
+const encodeIncident = Schema.encodeEffect(Schema.fromJsonString(ChannelIncident));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 
 const channelFailure = (error: ChannelError) =>
@@ -274,6 +276,12 @@ const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function
   const { runtimeMode, interactionMode } = context.limits;
   return { runtimeMode, interactionMode, ...(limited ? { limited: true as const } : {}) };
 });
+
+const outsideCannotAct = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: "Work that was started from outside this machine cannot act on its alerts.",
+  });
 
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
   html,
@@ -459,11 +467,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const context = yield* readCaller();
       const { thread } = yield* McpInvocationContext.requireThreadScope(context.scope, "This tool");
       yield* assertNotLinked(context, "act on this environment's alerts");
-      if ((yield* feedMessageOrigin()) === "outside")
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "Work that was started from outside this machine cannot act on its alerts.",
-        });
+      if ((yield* feedMessageOrigin()) === "outside") return yield* outsideCannotAct();
       const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
       if (Option.isSome(limits) && !(yield* limits.value.allowsNotify(thread.threadId)))
         return yield* new OrchestratorMcpFailure({
@@ -472,7 +476,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         });
       const threads = yield* ThreadManagement.ThreadManagementService;
       const notifications = yield* NotificationService.NotificationService;
-      return yield* notifications
+      const random = yield* SecureRandom.SecureRandom;
+      const incident = yield* notifications
         .updateIncident(input, thread.threadId, (worker) =>
           threads.getThreadShell(worker).pipe(
             Effect.map((shell) => shell !== null && isWorkingShell(shell)),
@@ -481,6 +486,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ),
         )
         .pipe(Effect.mapError(channelFailure));
+      // Its title, summary and need can be another author's words.
+      const json = yield* encodeIncident(incident).pipe(Effect.mapError(unavailable));
+      return { alert: frameChannelReports(json, yield* random.uuidV4()) };
     }),
   ),
   weave_channel_alert: McpToolAccess.writes(({ resolved, ...post }) =>
@@ -499,6 +507,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             code: "invalid_request",
             message: "Pass the dedupeKey of the alert that is over.",
           });
+        // A program ends its own alerts from outside. A command of an agent here speaks for this
+        // machine, so work that came from outside may not end this machine's alerts with it.
+        if (
+          McpInvocationContext.isLocalCli(caller.client) &&
+          (yield* feedMessageOrigin()) === "outside"
+        )
+          return yield* outsideCannotAct();
         const ended = yield* notifications
           .resolveAlert(
             { dedupeKey: post.dedupeKey, title: post.title, body: post.body },
