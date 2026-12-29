@@ -48,6 +48,8 @@ robot marks a label an agent added; point at it to see which thread did, and cho
 off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
 To make an agent's label yours, type its name and choose **Add**.
 
+Labels do not travel along when a thread moves to another computer.
+
 ## Arrange the thread list
 
 On web and desktop, the eye button above the list opens its options, and your choices are
