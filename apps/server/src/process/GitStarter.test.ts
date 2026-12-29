@@ -41,9 +41,12 @@ const folder = () => {
   return path;
 };
 
-/** Shell: waits for a file, or for the end of the test, which removes its folder. */
-const waitsFor = (file: string) =>
-  `until [ -e ${file} ] || [ ! -d ${NodePath.dirname(file)} ]; do sleep 0.02; done`;
+/**
+ * Shell: waits for a file, or for the end of the test, which removes its folder. A cancelled run
+ * removes nothing, so it also waits for the end of the process that runs the tests.
+ */
+const waitsFor = (file: string, tests = process.pid) =>
+  `until [ -e ${file} ] || [ ! -d ${NodePath.dirname(file)} ] || ! kill -0 ${tests} 2>/dev/null; do sleep 0.02; done`;
 
 /** A program named git, which the tests can hold at any point. */
 const fakeGit = (script: string) => {
@@ -244,6 +247,15 @@ describe.runIf(linux)("GitStarter", () => {
     expect((await once(held, "exit"))[0]).toBe(0);
   });
 
+  it("leaves no held Git behind when the run is cancelled", async () => {
+    const run = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"]);
+    await once(run, "spawn");
+    const held = NodeChildProcess.spawn(fakeGit(waitsFor(`${folder()}/go`, run.pid)), []);
+    await once(held, "spawn");
+    run.kill("SIGKILL");
+    expect((await once(held, "exit"))[0]).toBe(0);
+  });
+
   it("knows since when Git has gone the same way", async () => {
     const hour = 3_600_000;
     let now = 48 * hour + 5;
@@ -355,7 +367,7 @@ describe.runIf(linux)("GitStarter", () => {
 
   it("stops Git by its process group, as the server does", async () => {
     const { starter } = await start();
-    const child = starter.spawn(fakeGit("sleep 600 & echo started; wait"), [], {
+    const child = starter.spawn(fakeGit("sleep 60 & echo started; wait"), [], {
       stdio: pipes,
       detached: true,
     });

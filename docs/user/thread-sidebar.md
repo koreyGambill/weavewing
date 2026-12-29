@@ -40,8 +40,10 @@ label it has.
 
 ## Arrange the thread list
 
-On web and desktop, the eye button above the list opens its options. They stay open beside the
-list while you use it, and your choices are kept on this device.
+On web and desktop, the eye button above the list opens its options, and your choices are
+kept on this device. A click outside the options closes them. Pin them with the pin beside the close
+button to keep them open while you use the list. This device remembers the pin. Escape, the close
+button and the eye button close them either way.
 
 - **Group** lists threads under their arcs, in one list with **None**, or under **More** by
   project, computer, provider, model, or label.
@@ -129,8 +131,9 @@ the edge of the list counts them; choose it to go to the nearest one.
 
 ### Filter the list
 
-The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
-open while you use the list, and says how many of your open threads are shown.
+The filter button, beside the eye, opens a panel that decides which threads the list holds,
+and says how many of your open threads are shown. It closes and pins as the options do, with a pin of
+its own.
 
 - **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
   time. With only one
@@ -392,6 +395,14 @@ the current channel. Choose **Display** and then **Show UTC** to compare timesta
 Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
 post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
 none. An answer reaches an agent only through a thread that listens to the feed.
+
+When someone else answers under a post you wrote or answered, the channel's number and the Feed
+button show it as new, also when the channel's posts show only in the list. A muted channel stays
+silent. The line **1 new answer** at the top of the channel, or at its bottom on the phone, opens
+the post. The answer stops being new, on all your devices, once it was on your screen or you chose
+**Mark all read**. In the open conversation it stays marked **New** until you fold it or leave the
+channel. On desktop you also get a notification if the channel notifies for every post and the
+answered post is among its ten newest.
 
 To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
 has at most one, on the same machine. Then choose what it hears:

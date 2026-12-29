@@ -37,7 +37,8 @@ export function ChannelName({
   let alerts = 0;
   let pending = 0;
   for (const { channel } of entries) {
-    if (channel.settings.unreadDot !== "muted") unread += channel.unreadCount;
+    if (channel.settings.unreadDot !== "muted")
+      unread += channel.unreadCount + (channel.unreadAnswers?.count ?? 0);
     urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
     alerts += channel.unacknowledgedAlerts?.important ?? 0;
     if (channel.settings.mustAcknowledge) pending += channel.unacknowledgedCount;

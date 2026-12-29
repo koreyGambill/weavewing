@@ -1,12 +1,93 @@
-import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { EllipsisIcon, PencilIcon, PinIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
+import { type ReactNode, type RefObject, useRef } from "react";
 
 import { cn } from "~/lib/utils";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import type { SavedCopies } from "../../hooks/useSavedSidebarViews";
+import { HeaderToggle } from "../HeaderToggle";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+
+const CLOSE_REASONS: readonly string[] = ["escape-key", "trigger-press"];
+
+/** Whether a panel stays open on a click outside it, remembered on this device. */
+export function usePanelPin(panel: "filters" | "options", setOpen: (open: boolean) => void) {
+  const [pinned, setPinned] = useLocalStorage(
+    `weave:sidebar:${panel}-pinned`,
+    false,
+    Schema.Boolean,
+  );
+  const pressedInside = useRef(false);
+  return {
+    pinned,
+    togglePin: () => setPinned(!pinned),
+    /** For the popup. Presses in the menus and lists it opens reach it too. */
+    onPointerDownCapture: () => {
+      pressedInside.current = true;
+      const release = () => {
+        pressedInside.current = false;
+      };
+      document.addEventListener("pointerdown", release, { capture: true, once: true });
+    },
+    onOpenChange: (open: boolean, details: PopoverPrimitive.Root.ChangeEventDetails) => {
+      const { reason, event } = details;
+      // A drag out of the panel ends in a click outside it. A keyboard's click has no press.
+      const isDragOut = pressedInside.current && "detail" in event && event.detail > 0;
+      if (
+        open ||
+        CLOSE_REASONS.includes(reason) ||
+        (reason === "outside-press" && !pinned && !isDragOut)
+      ) {
+        setOpen(open);
+      } else {
+        // Left uncancelled, the focus leaving would make Base UI ignore the click that moved it.
+        details.cancel();
+      }
+    },
+  };
+}
+
+/** The pin and the close button of a panel. */
+export function PanelControls(props: {
+  /** What the panel holds, such as "thread filters". */
+  name: string;
+  pinned: boolean;
+  onTogglePin: () => void;
+  onClose: () => void;
+  closeRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const { name, pinned, closeRef } = props;
+  return (
+    <span className="flex shrink-0 items-center">
+      <HeaderToggle
+        size="icon-xs"
+        label={`${pinned ? "Unpin" : "Pin"} ${name}`}
+        hint={
+          pinned
+            ? "Pinned: stays open when you click elsewhere"
+            : "Pin: keep open when you click elsewhere"
+        }
+        pressed={pinned}
+        onClick={props.onTogglePin}
+      >
+        <PinIcon />
+      </HeaderToggle>
+      <Button
+        ref={closeRef}
+        size="icon-xs"
+        variant="ghost-muted"
+        aria-label={`Close ${name}`}
+        onClick={props.onClose}
+      >
+        <XIcon />
+      </Button>
+    </span>
+  );
+}
 
 /** A labelled row of choices, of which one holds. */
 export function PanelChoice<Id extends string>(props: {
@@ -155,11 +236,12 @@ function SavedPill(props: {
 
 function CopyName(props: {
   name: string;
+  onName: (name: string) => void;
   noun: string;
   onSave: (name: string) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(props.name);
+  const { name } = props;
   return (
     <form
       className="flex items-center gap-1"
@@ -181,7 +263,7 @@ function CopyName(props: {
         placeholder={`Name this ${props.noun}`}
         maxLength={40}
         value={name}
-        onChange={(event) => setName(event.currentTarget.value)}
+        onChange={(event) => props.onName(event.currentTarget.value)}
       />
       <Button type="submit" size="xs" disabled={!name.trim()}>
         Save
@@ -194,7 +276,12 @@ function CopyName(props: {
 }
 
 /** The copy being named: one by its id, a new one as null, and what had the focus before. */
-export type Naming = { readonly id: string | null; readonly from: HTMLElement | null } | null;
+export type Naming = {
+  readonly id: string | null;
+  readonly from: HTMLElement | null;
+  /** What was typed, which outlives the panel closing. */
+  readonly draft?: string;
+} | null;
 
 /** Saved copies as pills along the top of a panel. */
 export function SavedPills(props: {
@@ -241,14 +328,15 @@ export function SaveCopy(props: {
   const { saved, noun, naming, onNaming, focusRef } = props;
   if (naming) {
     const finish = () => {
-      (naming.from ?? focusRef.current)?.focus();
+      (naming.from?.isConnected ? naming.from : focusRef.current)?.focus();
       onNaming(null);
     };
     return (
       <CopyName
         key={naming.id ?? "new"}
         noun={noun}
-        name={saved.views.find(({ id }) => id === naming.id)?.name ?? ""}
+        name={naming.draft ?? saved.views.find(({ id }) => id === naming.id)?.name ?? ""}
+        onName={(draft) => onNaming({ ...naming, draft })}
         onCancel={finish}
         onSave={(name) => {
           if (naming.id === null) saved.save(name);
