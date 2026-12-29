@@ -58,7 +58,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
-import { cleanSenderName } from "@weave/shared/feedSender";
+import { cleanSenderName, LOCAL_CLI_LABEL } from "@weave/shared/feedSender";
 import { feedListenerTitle } from "@weave/shared/feedListenerPrompt";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
@@ -451,7 +451,10 @@ const make = Effect.gen(function* () {
       updatedAt: row.updated_at,
       severity: row.severity,
       title:
-        source.kind === "report" && row.channel_id === ALERTS_ID
+        source.kind === "report" &&
+        row.channel_id === ALERTS_ID &&
+        // Only a post from here is known to come from this machine's own command line.
+        !(source.origin === "here" && source.authorId === LOCAL_CLI_LABEL)
           ? outsideAlertTitle(source.authorId, row.title)
           : row.title,
       ...(row.body === null || row.body.trim() === ""

@@ -657,6 +657,32 @@ describe("what others write", () => {
   );
 });
 
+describe("a pop-up's title", () => {
+  it.effect("names a program, but not this machine's own command line", () =>
+    Effect.gen(function* () {
+      const { service, announced } = yield* setup;
+      const title = (id: string, origin: "here" | "outside") =>
+        service
+          .postChannel(
+            { ...failed, dedupeKey: `${id} ${origin}` },
+            { kind: "system", id },
+            { sourceIdentity: `mcp:${id}:${origin}`, origin },
+          )
+          .pipe(
+            Effect.andThen(announced),
+            Effect.map((item) => item.title),
+          );
+      assert.strictEqual(yield* title("weave thread cli", "here"), failed.title);
+      assert.strictEqual(yield* title("deploy-bot", "outside"), `deploy-bot: ${failed.title}`);
+      // A program from outside cannot pass for it by taking its name.
+      assert.strictEqual(
+        yield* title("weave thread cli", "outside"),
+        `weave thread cli: ${failed.title}`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
 describe("another feed", () => {
   it.effect("keeps the post of an open incident past its history, and folds no new failure", () =>
     Effect.gen(function* () {
