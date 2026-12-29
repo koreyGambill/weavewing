@@ -398,10 +398,19 @@ alert. A post or answer you wrote that was not sent stays on the phone. Its chan
 **Not sent**, and while the computer is offline the text has its own row in **Feed**. It is never
 sent by itself.
 
-Use the channel picker in a narrow panel or the channel list in a wider one.
-Choose **Create channel** to add a channel where you have permission. Channels
-with the same name on different machines stay separate. **Filter posts** narrows
-the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
+Use the channel picker in a narrow panel or the channel list in a wider one. Choose **Create
+channel** to add a channel where you have permission. New posts in a new channel show at the Feed
+button; its settings change that. Channels with the same name on different machines stay separate.
+**Filter posts** narrows the current channel. Choose **Display** and then **Show UTC** to compare
+timestamps.
+
+To silence a channel, choose **Mute channel**, or **Mute for…** and 1, 8 or 24 hours. Right-click
+the channel in the list or use its **…** button, open the channel's settings menu, or search the
+command palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A
+muted channel shows no number at the Feed button, for new answers either. An urgent alert that is
+still open stays in the banner on the desktop; the channel's own banner setting turns that off. Its
+entry says until when it is muted. **Unmute channel** stands where muting was. Afterwards the
+channel shows what it showed before, and posts from the muted time are unread without notifying you.
 
 Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
 post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take

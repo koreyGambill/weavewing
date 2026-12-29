@@ -52,6 +52,7 @@ import { channelsAtom as mockedChannelsAtom } from "~/state/channels";
 import { toastManager } from "../ui/toast";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useChannelSelection } from "./channelNavigation";
+import { channelBellAttention } from "./channelAttention";
 import { IncidentHost, useHiddenIncidents } from "./IncidentHost";
 
 const channelsAtom = mockedChannelsAtom as unknown as Atom.Writable<readonly Entry[]>;
@@ -136,6 +137,29 @@ async function mount(entries: readonly Entry[], beside?: ReactNode) {
     </RegistryContext.Provider>,
   );
 }
+
+it("keeps what is open in sight while its channel is muted, and rings no bell for it", async () => {
+  const muted = alertsOn("first", [incident("shop")], { unreadDot: "muted" });
+  const urgent = {
+    ...muted,
+    channel: { ...muted.channel, unacknowledgedAlerts: { urgent: 1, important: 0 } },
+  };
+  await using _screen = await mount([urgent]);
+  await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
+  expect(channelBellAttention([urgent.channel])).toEqual({
+    alerts: 0,
+    pendingPosts: 0,
+    unreadPosts: 0,
+  });
+  // The channel's own setting turns the banner off.
+  await setEntries([
+    alertsOn("first", [incident("shop")], {
+      unreadDot: "muted",
+      banner: { size: "off", color: "red", priority: "high" },
+    }),
+  ]);
+  await expect.element(banner()).not.toBeInTheDocument();
+});
 
 it("opens the post of the incident it shows, and says how many more are open", async () => {
   await using _screen = await mount([

@@ -12,6 +12,8 @@ export interface NotificationInbox {
   readonly items: ReadonlyArray<Notification>;
   /** When the last event arrived; a snooze-wake upsert lands after its snooze ends. */
   readonly receivedAt: number;
+  /** When the last mute of Alerts ended, as of the last snapshot. */
+  readonly quietThrough?: string;
 }
 
 export const EMPTY_NOTIFICATION_INBOX: NotificationInbox = {
@@ -39,12 +41,17 @@ export function applyNotificationEvent(
     maxUnreadSeverity: event.maxUnreadSeverity,
     receivedAt,
   };
-  if (event.type === "snapshot") return { ...counts, items: event.items.slice(0, MAX_ITEMS) };
+  if (event.type === "snapshot")
+    return {
+      ...counts,
+      items: event.items.slice(0, MAX_ITEMS),
+      ...(event.quietThrough === undefined ? {} : { quietThrough: event.quietThrough }),
+    };
   const changed = new Set(event.items.map((item) => item.id));
   const items = [...event.items, ...inbox.items.filter((item) => !changed.has(item.id))]
     .sort(newestFirst)
     .slice(0, MAX_ITEMS);
-  return { ...counts, items };
+  return { ...inbox, ...counts, items };
 }
 
 export type NotificationTab = "inbox" | "snoozed" | "dismissed";
@@ -58,14 +65,19 @@ export function notificationTab(item: Notification, nowMs: number): Notification
 /**
  * Picks the items worth an OS alert: a warning or critical that is unread in the inbox tab and was
  * just raised (or raised again), or whose snooze just ended. The first observation only primes,
- * and the viewer's own actions (mark unread, restore, unsnooze) never alert.
+ * and the viewer's own actions (mark unread, restore, unsnooze) never alert. Nor does what came in
+ * during a mute, which ended at `quietThrough`; a snooze that ended with it or later still does.
  */
 export function createNotificationAlertGate() {
   let primed = false;
   let newest = "";
   let snoozed = new Map<string, boolean>();
   return {
-    observe(items: ReadonlyArray<Notification>, nowMs: number): ReadonlyArray<Notification> {
+    observe(
+      items: ReadonlyArray<Notification>,
+      nowMs: number,
+      quietThrough = "",
+    ): ReadonlyArray<Notification> {
       const alerts: Notification[] = [];
       const next = new Map<string, boolean>();
       let nextNewest = newest;
@@ -76,9 +88,12 @@ export function createNotificationAlertGate() {
         if (!primed || item.severity === "info" || item.readAt !== null || tab !== "inbox")
           continue;
         // A repeat moves updatedAt; a restore or mark-unread of an older row does not.
-        const raised = item.updatedAt > newest;
+        const raised = item.updatedAt > newest && item.updatedAt > quietThrough;
         // The server keeps an ended snooze's time; an unsnooze clears it.
-        const woke = snoozed.get(item.id) === true && item.snoozedUntil !== null;
+        // One that was out of sight during the mute counts from the mute's end.
+        const woke =
+          item.snoozedUntil !== null &&
+          (snoozed.get(item.id) ?? Date.parse(item.snoozedUntil) >= Date.parse(quietThrough));
         if (raised || woke) alerts.push(item);
       }
       primed = true;

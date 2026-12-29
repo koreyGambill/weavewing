@@ -679,6 +679,10 @@
       "types": "./src/feedAddress.ts",
       "import": "./src/feedAddress.ts"
     },
+    "./channelMute": {
+      "types": "./src/channelMute.ts",
+      "import": "./src/channelMute.ts"
+    },
     "./feedPostState": {
       "types": "./src/feedPostState.ts",
       "import": "./src/feedPostState.ts"

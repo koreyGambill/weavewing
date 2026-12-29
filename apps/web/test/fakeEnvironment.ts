@@ -768,6 +768,7 @@ export function installFakeEnvironment(
     /** Advertise the list of answered approvals. */
     readonly approvalHistory?: boolean;
     readonly goalKeepChecking?: boolean;
+    channelMute?: boolean;
     /** Advertise messages that the server sends later. */
     readonly scheduledMessages?: boolean;
     readonly xwingEnvironments?: boolean;
@@ -811,6 +812,7 @@ export function installFakeEnvironment(
     options?.librarySearch ||
     options?.approvalHistory ||
     options?.goalKeepChecking ||
+    options?.channelMute ||
     options?.scheduledMessages ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
@@ -849,6 +851,7 @@ export function installFakeEnvironment(
               }
             : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
+          ...(options.channelMute ? { channelMute: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),

@@ -127,6 +127,8 @@ export const NotificationStreamEvent = Schema.Union([
     type: Schema.Literal("snapshot"),
     ...NotificationCounts,
     items: Schema.Array(Notification),
+    /** The last mute of Alerts ended then. What came in before it is shown without a pop-up. */
+    quietThrough: Schema.optionalKey(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("upsert"),

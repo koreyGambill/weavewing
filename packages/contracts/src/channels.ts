@@ -180,13 +180,20 @@ export const ChannelIncident = Schema.Struct({
 export type ChannelIncident = typeof ChannelIncident.Type;
 export const MAX_CHANNEL_INCIDENTS = 20;
 
+/** When a channel's mute ends; `forever` lasts until someone ends it. */
+const ChannelMutedUntil = Schema.Union([Schema.Literal("forever"), SnoozeTimestamp]);
+export type ChannelMutedUntil = typeof ChannelMutedUntil.Type;
+
 /** Channel metadata and the retained unread count for this environment. */
 export const Channel = Schema.Struct({
   id: ChannelId,
   slug: ChannelSlug,
   name: ChannelName,
   kind: Schema.Literals(["feed", "alerts"]),
+  /** While the channel is muted, `unreadDot` reads "muted" and what it was comes back afterwards. */
   settings: ChannelSettings,
+  /** Absent while not muted, and for one that was muted before servers kept an end. */
+  mutedUntil: Schema.optionalKey(ChannelMutedUntil),
   unreadHasIssues: Schema.Boolean,
   pendingOverrideCount: Schema.optionalKey(NonNegativeInt),
   unacknowledgedAlerts: Schema.optionalKey(
@@ -456,6 +463,19 @@ export const ChannelDispatchInput = Schema.Union([
     type: Schema.Literal("channel.set-settings"),
     channelId: ChannelId,
     settings: ChannelSettings,
+    /** The user left "Unread dot" alone, so it and any mute stay whatever `unreadDot` says. */
+    keepUnreadDot: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** Mutes the channel for that long by the server's clock, or ends its mute with null. Needs `channelMute`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.mute"),
+    channelId: ChannelId,
+    forMinutes: Schema.NullOr(
+      Schema.Union([
+        Schema.Literal("forever"),
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 525_600 })),
+      ]),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("channel.post-action"),

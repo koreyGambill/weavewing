@@ -16,6 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdownText.types";
 import { Alert } from "react-native";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline, type FeedPage } from "./FeedTimeline";
@@ -283,13 +284,24 @@ vi.mock("../../components/ui/Sheet", () => ({
     children,
     onBack,
     action,
+    menu,
   }: {
+    menu?: { items: readonly AppBarMenuItem[] };
     children?: ReactNode;
     onBack?: () => void;
     action?: { accessibilityLabel: string; onPress: () => void };
   }) => (
     <>
       {action ? <button onClick={action.onPress}>{action.accessibilityLabel}</button> : null}
+      {menu?.items
+        .flatMap((item) => ("items" in item ? item.items : [item]))
+        .map((item) =>
+          "items" in item ? null : (
+            <button key={item.id} data-open-menu={item.id} onClick={item.onPress}>
+              {item.title}
+            </button>
+          ),
+        )}
       {onBack ? <button onClick={onBack}>Header back</button> : null}
       <section data-sheet>{children}</section>
     </>
@@ -326,22 +338,24 @@ vi.mock("../../components/ui/Menu", () => ({
   }: {
     children?: ReactNode;
     accessibilityLabel?: string;
-    actions: { id: string; title: string }[];
+    actions: { id: string; title: string; subactions?: { id: string; title: string }[] }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
   }) => {
     menus.set(accessibilityLabel, onPressAction);
     return (
       <div>
         {children}
-        {actions.map(({ id, title }) => (
-          <button
-            key={id}
-            data-action={id}
-            onClick={() => onPressAction({ nativeEvent: { event: id } })}
-          >
-            {title}
-          </button>
-        ))}
+        {actions
+          .flatMap((item) => item.subactions ?? [item])
+          .map(({ id, title }) => (
+            <button
+              key={id}
+              data-action={id}
+              onClick={() => onPressAction({ nativeEvent: { event: id } })}
+            >
+              {title}
+            </button>
+          ))}
       </div>
     );
   },
@@ -504,6 +518,7 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
           inbox: null,
           failed: false,
           canUpdate: false,
+          hasMuteTimes: true,
         },
       ]}
       offline={[]}
@@ -542,6 +557,7 @@ it("keeps the read-only timeline visible without write controls or a read dispat
     inbox: null,
     failed: false,
     canUpdate: false,
+    hasMuteTimes: true,
   };
   const render = (channelList: typeof environment.channels, canManage: boolean) =>
     act(async () =>
@@ -610,6 +626,7 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
             inbox: null,
             failed: false,
             canUpdate: false,
+            hasMuteTimes: true,
           },
         ]}
         offline={[]}
@@ -1087,6 +1104,7 @@ it("reads a channel as one sentence and asks for the computer of a new one", asy
     inbox: null,
     failed: false,
     canUpdate: false,
+    hasMuteTimes: true,
   });
   const show = (environments: ReturnType<typeof host>[], offline: string[] = []) =>
     act(async () =>
@@ -1104,7 +1122,7 @@ it("reads a channel as one sentence and asks for the computer of a new one", asy
       ),
     );
   const labels = () =>
-    [...container.querySelectorAll("[data-scroll] button")].map((item) =>
+    [...container.querySelectorAll("[data-scroll] button:not([data-action])")].map((item) =>
       item.getAttribute("aria-label"),
     );
   const press = (name: string) =>
@@ -1161,6 +1179,7 @@ it("shows unread alerts from legacy connections beside the Feed channels", () =>
           inbox: { ...EMPTY_NOTIFICATION_INBOX, unreadCount: 2 },
           failed: false,
           canUpdate: false,
+          hasMuteTimes: true,
         },
       ]}
       offline={[]}
@@ -1307,6 +1326,7 @@ it("answers a post, and keeps the text through a lost connection, a like answer 
                       inbox: null,
                       failed: false,
                       canUpdate: false,
+                      hasMuteTimes: true,
                     },
                   ]
             }
@@ -1391,6 +1411,7 @@ it("writes a new post that survives closing the page, and refuses to queue it wi
     inbox: null,
     failed: false,
     canUpdate: false,
+    hasMuteTimes: true,
   };
   const render = (connected: boolean) =>
     act(async () =>
@@ -1551,6 +1572,7 @@ it("keeps asking for the computer while one comes and goes, and creates the chan
     inbox: null,
     failed: false,
     canUpdate: false,
+    hasMuteTimes: true,
   });
   const show = (...hosts: string[]) =>
     act(async () =>
@@ -1792,6 +1814,7 @@ it("opens a page over the whole sheet, and goes back to where it was opened", as
               inbox: null,
               failed: false,
               canUpdate: false,
+              hasMuteTimes: true,
             },
           ]}
           offline={[]}
@@ -1977,6 +2000,87 @@ it("marks all posts read, goes to the newest, and never acknowledges one", async
   registry.dispose();
 });
 
+it("mutes a channel from its row and its own menu, and says until when", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-01T10:00:00Z"), toFake: ["Date"] });
+  clock.minute = Date.parse("2026-12-01T10:00:00Z");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("mute-environment");
+  const show = (item: Channel, hasMuteTimes = true) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={[
+            {
+              environmentId,
+              label: "Example",
+              channels: AsyncResult.success([item]),
+              legacy: false,
+              canManage: true,
+              hasMuteTimes,
+              inbox: null,
+              failed: false,
+              canUpdate: false,
+            },
+          ]}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const labels = (attribute: string) =>
+    [...container.querySelectorAll(`[${attribute}]`)].map(({ textContent }) => textContent);
+  const press = (attribute: string, label: string) =>
+    act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>(`[${attribute}]`)]
+        .find(({ textContent }) => textContent === label)
+        ?.click(),
+    );
+  const mute = (forMinutes: number | "forever" | null) =>
+    expect(updateFeed).toHaveBeenLastCalledWith(environmentId, {
+      type: "channel.mute",
+      channelId: channel.id,
+      forMinutes,
+    });
+  const lengths = ["Mute channel", "1 hour", "8 hours", "24 hours", "Until I turn it back on"];
+  await show(channel);
+  expect(labels("data-action")).toEqual(lengths);
+  await press("data-action", "Mute channel");
+  mute("forever");
+  await press("data-action", "8 hours");
+  mute(480);
+
+  const mutedUntil = new Date(2026, 11, 1, 14, 30).toISOString();
+  const muted: Channel = {
+    ...channel,
+    mutedUntil,
+    settings: { ...channel.settings, unreadDot: "muted" },
+  };
+  await show(muted);
+  expect(container.textContent).toMatch(/Muted until 2:30\sPM/);
+  expect(labels("data-action")).toEqual(["Unmute channel"]);
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>(`[aria-label^="${channel.name}"]`)?.click(),
+  );
+  expect(labels("data-open-menu")).toEqual(["Settings", "Unmute channel"]);
+  await press("data-open-menu", "Unmute channel");
+  mute(null);
+  await show(channel);
+  expect(labels("data-open-menu")).toEqual(["Settings", ...lengths]);
+  // An older server knows only the setting.
+  await show(channel, false);
+  expect(labels("data-open-menu")).toEqual(["Settings", "Mute channel"]);
+  await press("data-open-menu", "Mute channel");
+  expect(updateFeed).toHaveBeenLastCalledWith(environmentId, {
+    type: "channel.set-settings",
+    channelId: channel.id,
+    settings: { ...channel.settings, unreadDot: "muted" },
+  });
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+});
+
 it("says what was not sent, leads there, and keeps it in reach while the computer is away", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -1999,6 +2103,7 @@ it("says what was not sent, leads there, and keeps it in reach while the compute
                       inbox: null,
                       failed: false,
                       canUpdate: false,
+                      hasMuteTimes: true,
                     },
                   ]
             }

@@ -8,6 +8,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
+import { hasBanner, isChannelMuted } from "@weave/shared/channelMute";
 import { plainLine } from "@weave/shared/feedSender";
 
 /** One incident as its banner shows it. */
@@ -231,8 +232,8 @@ const rank = ({ view, highPriority }: StandingIncident) =>
 
 /**
  * Every incident a banner may show, the one to show first: open before over, then by the feed's
- * priority, then those that need the user, then the latest news. A muted feed and one whose banner
- * is off show none.
+ * priority, then those that need the user, then the latest news. A feed whose banner is off shows
+ * none. A muted one still shows what is open, because muting must not hide that something is wrong.
  */
 export function standingIncidents(
   channels: ReadonlyArray<ChannelOfMachine>,
@@ -242,21 +243,21 @@ export function standingIncidents(
   return channels
     .flatMap((entry): ReadonlyArray<StandingIncident> => {
       const { channel } = entry;
-      if (channel.settings.unreadDot === "muted") return [];
+      const muted = isChannelMuted(channel);
       const older = fromOlderServer(entry);
-      if (older !== null) return [older];
+      // Its banner has no setting of its own, so muting is the only way to turn it off.
+      if (older !== null) return muted ? [] : [older];
       if (!hasBanner(channel)) return [];
       return (channel.incidents ?? [])
-        .filter(({ endedAt }) => endedAt === null || now - Date.parse(endedAt) < OVER_KEPT_MS)
+        .filter(
+          ({ endedAt }) => endedAt === null || (!muted && now - Date.parse(endedAt) < OVER_KEPT_MS),
+        )
         .map((incident) => standing(incident, entry, workers, now));
     })
     .toSorted(
       (left, right) => rank(right) - rank(left) || lastNews(right).localeCompare(lastNews(left)),
     );
 }
-
-const hasBanner = ({ settings }: Channel) =>
-  settings.unreadDot !== "muted" && settings.banner !== undefined && settings.banner.size !== "off";
 
 /** How many more incidents are open than the machines had room to send. */
 export const incidentsLeftOut = (channels: ReadonlyArray<ChannelOfMachine>) =>

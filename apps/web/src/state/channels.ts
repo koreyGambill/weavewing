@@ -143,3 +143,13 @@ export const channelPost = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "channels-post",
   tag: WS_METHODS.channelsPost,
 });
+
+/** The connected environments whose channels this device may change. */
+export const changeableChannelEnvironmentsAtom = Atom.make(
+  (get): ReadonlySet<EnvironmentId> =>
+    new Set(
+      get(environmentSummaries.connectedEnvironmentIdsAtom).filter((environmentId) =>
+        get(channelDispatch.permissionAtom(environmentId)),
+      ),
+    ),
+);

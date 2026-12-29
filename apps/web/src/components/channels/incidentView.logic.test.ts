@@ -117,7 +117,10 @@ it("puts what is open first, then the feed's priority, then what needs the user"
         incident("handled", { workerThreadId: "helper" }),
         incident("alone"),
       ]),
-      channel("muted", [incident("muted")], { unreadDot: "muted" }),
+      channel("muted", [incident("muted"), incident("muted and over", { endedAt: at(1) })], {
+        unreadDot: "muted",
+        banner: quiet,
+      }),
       channel("off", [incident("off")], { banner: { ...quiet, size: "off" } }),
     ],
     helper(true),
@@ -129,6 +132,8 @@ it("puts what is open first, then the feed's priority, then what needs the user"
     ["backup failed", true],
     // A quieter feed asks for nothing by itself.
     ["late failed", false],
+    // Muting silences a channel, but what is open there stays in sight.
+    ["muted failed", false],
     ["over failed", false],
   ]);
 });
@@ -186,7 +191,7 @@ it("counts what the machines had no room to send, in feeds with a banner", () =>
       channel("muted", [], { unreadDot: "muted" }, more),
       channel("off", [], { banner: { size: "off", color: "red", priority: "high" } }, more),
     ]),
-  ).toBe(6);
+  ).toBe(9);
 });
 
 it("puts the one that was loud last in front of its equals", () => {

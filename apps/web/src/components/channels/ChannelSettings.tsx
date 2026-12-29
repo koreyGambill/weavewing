@@ -1,3 +1,5 @@
+import { savedUnreadDot } from "@weave/shared/channelMute";
+import { useMutedText } from "./ChannelMute";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
@@ -164,7 +166,9 @@ export function ChannelSettings({
 }) {
   const [name, setName] = useState(channel.name);
   const [historyDays, setHistoryDays] = useState(String(channel.settings.historyDays));
-  const [settings, setSettings] = useState(channel.settings);
+  const [opened] = useState(channel.settings);
+  const [settings, setSettings] = useState(opened);
+  const mutedText = useMutedText(channel);
   const defaultPostsPerHour = channel.kind === "alerts" ? 20 : 100;
   const configuredPostsPerHour = channel.settings.postsPerHour;
   const [postsPerHour, setPostsPerHour] = useState(
@@ -237,6 +241,11 @@ export function ChannelSettings({
               const trimmed = draft?.trim();
               const next = {
                 ...attention,
+                unreadDot: savedUnreadDot(
+                  opened.unreadDot,
+                  settings.unreadDot,
+                  channel.settings.unreadDot,
+                ),
                 historyDays: Number(historyDays),
                 mustAcknowledge: channel.kind === "alerts" || settings.mustAcknowledge,
                 ...(trimmed ? { guidance: trimmed } : {}),
@@ -249,6 +258,7 @@ export function ChannelSettings({
                   type: "channel.set-settings",
                   channelId: channel.id,
                   settings: next,
+                  keepUnreadDot: settings.unreadDot === opened.unreadDot,
                 })) &&
                 (await listener.save())
               )
@@ -351,6 +361,9 @@ export function ChannelSettings({
                 </SelectPopup>
               </Select>
             </div>
+            {settings.unreadDot === "muted" && mutedText !== null ? (
+              <p className="-mt-2 text-xs text-muted-foreground">{mutedText}</p>
+            ) : null}
             {settings.banner ? (
               <BannerSettings
                 banner={settings.banner}

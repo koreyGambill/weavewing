@@ -138,6 +138,34 @@ describe("notification alert gate", () => {
     expect(gate.observe([repeat, raised, snoozed], later).map((x) => x.id)).toEqual(["snoozed"]);
   });
 
+  it("stays quiet about what came in during a mute, but not about a snooze that ended with it", () => {
+    const gate = createNotificationAlertGate();
+    const end = "2026-11-14T13:00:00.000Z";
+    const observe = (items: Notification[], at: string) => {
+      const inbox = applyNotificationEvent(
+        EMPTY_NOTIFICATION_INBOX,
+        {
+          type: "snapshot",
+          unreadCount: items.length,
+          maxUnreadSeverity: "warning",
+          items,
+          ...(at < end ? {} : { quietThrough: end }),
+        },
+        Date.parse(at),
+      );
+      return gate.observe(inbox.items, Date.parse(at), inbox.quietThrough).map(({ id }) => id);
+    };
+    observe([item("old")], "2026-11-14T12:00:00.000Z");
+    observe([], "2026-11-14T12:01:00.000Z");
+    const during = item("during", { updatedAt: "2026-11-14T12:30:00.000Z" });
+    const slept = item("slept", { snoozedUntil: "2026-11-14T12:30:00.000Z" });
+    const woke = item("woke", { snoozedUntil: end });
+    const shown = [during, slept, woke, item("old")];
+    expect(observe(shown, end)).toEqual(["woke"]);
+    const after = item("after", { updatedAt: "2026-11-14T13:00:01.000Z" });
+    expect(observe([after, ...shown], "2026-11-14T13:00:01.000Z")).toEqual(["after"]);
+  });
+
   it("stays quiet when the viewer unsnoozes", () => {
     const gate = createNotificationAlertGate();
     const snoozed = item("s", { snoozedUntil: "2026-11-14T13:00:00.000Z" });

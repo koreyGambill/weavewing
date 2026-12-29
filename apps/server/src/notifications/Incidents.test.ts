@@ -531,6 +531,33 @@ describe("following the agents", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("keeps an open incident in a muted channel, without the bell", () =>
+    Effect.gen(function* () {
+      const { service, channel, send, incident } = yield* setup;
+      const { channelId } = yield* send();
+      const bell = Effect.gen(function* () {
+        const events = yield* Queue.unbounded<NotificationStreamEvent>();
+        yield* Stream.runForEach(service.subscribe(), (event) => Queue.offer(events, event)).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        return (yield* Queue.take(events)).unreadCount;
+      });
+      assert.strictEqual(yield* bell, 1);
+      const open = yield* incident;
+      assert.strictEqual(open?.endedAt, null);
+
+      yield* service.dispatchChannel(
+        { type: "channel.mute", channelId, forMinutes: "forever" },
+        user,
+      );
+      assert.deepStrictEqual(yield* incident, open);
+      assert.strictEqual((yield* channel("alerts")).settings.unreadDot, "muted");
+      assert.strictEqual(yield* bell, 0);
+      yield* service.dispatchChannel({ type: "channel.mute", channelId, forMinutes: null }, user);
+      assert.strictEqual(yield* bell, 1);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("finds the incidents of a thread by an index, because every turn asks", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
