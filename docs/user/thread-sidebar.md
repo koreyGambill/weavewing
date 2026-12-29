@@ -907,8 +907,9 @@ only those. Four pins show at first, and **Show all** opens the rest. A pin stay
 thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
 your other devices show them too. Agents cannot see or change them.
 
-A result opens over the list, which keeps your search and your place in it. A file from another thread
-opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
+A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
+Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
+window is wide enough. A file from another thread opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
 thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and
 links that only a subagent or side chat mentioned are left out.
 

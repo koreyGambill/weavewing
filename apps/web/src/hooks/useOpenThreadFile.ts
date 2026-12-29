@@ -97,18 +97,18 @@ export async function threadFileUnavailable({
   };
 }
 
+/** Opens a file in its thread. `leave` clears what is in its way, and says whether Back returns there. */
 export function useOpenThreadFile() {
   const router = useRouter();
   const navigate = useNavigate();
-  return (file: ThreadFile, leave?: () => void) => {
+  return (file: ThreadFile, leave?: () => boolean) => {
     const route = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
     showThreadFile(file);
-    if (
+    const isHere =
       route?.threadId === file.source.threadId &&
-      route?.environmentId === file.source.environmentId
-    )
-      return;
-    leave?.();
+      route?.environmentId === file.source.environmentId;
+    const hasLeft = leave?.() ?? false;
+    if (isHere && !hasLeft) return;
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(file.source) });
   };
 }

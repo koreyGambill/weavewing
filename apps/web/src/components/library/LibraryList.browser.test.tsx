@@ -200,6 +200,44 @@ it.each([1280, 390])(
   },
 );
 
+it.each([
+  [1280, false],
+  [1280, true],
+  [390, true],
+])(
+  "shows a file of this thread beside the Library or in its place at %i px, pinned: %s",
+  async (width, isPinned) => {
+    using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+      Effect.succeed({ entries: [{ kind: "file" as const }] }),
+    );
+    const file = { ...namedFile, threadId: thread.id, threadTitle: thread.title };
+    const { panel, field, results, fixtures, router } = await mountSearch(
+      () => Effect.succeed({ entries: [file], nextCursor: null, reached: null, looking: false }),
+      width,
+    );
+    await using _app = fixtures;
+    if (isPinned) await act(() => useToolSidebarStore.getState().dispatch({ type: "pin" }));
+    await field.fill("guide");
+    await userEvent.click(results.getByRole("link", { name: file.title }));
+    const tab = page.getByRole("tab", { name: "source-guide.md", exact: true });
+    await expect.element(tab).toBeVisible();
+    const staysBeside = isPinned && width > 1000;
+    if (staysBeside) {
+      const tile = tab.element().closest("[data-tile-id], section")!;
+      await vi.waitFor(() =>
+        expect(tile.getBoundingClientRect().right).toBeLessThanOrEqual(
+          panel.element().getBoundingClientRect().left + 1,
+        ),
+      );
+      return;
+    }
+    await expect.element(panel).not.toBeInTheDocument();
+    await act(() => router.history.back());
+    await expect.element(field).toHaveValue("guide");
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  },
+);
+
 it("explains a missing file and shows the source conversation", async () => {
   using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
     Effect.succeed({ entries: [null] }),
