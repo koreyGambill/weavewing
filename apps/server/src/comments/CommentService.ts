@@ -233,6 +233,20 @@ const make = Effect.gen(function* () {
       .getThreadComments(threadId)
       .pipe(Effect.catchCause(() => Effect.succeed<ThreadComments>({ comments: [], entries: [] })));
 
+  /** A comment's check can move to another profile, and then neither reads nor answers it. */
+  const requireSameHome = Effect.fn("CommentService.requireSameHome")(function* (
+    checkThreadId: ThreadId,
+    ownerThreadId: ThreadId,
+  ) {
+    if (checkThreadId === ownerThreadId) return;
+    const [check, owner] = yield* Effect.all([
+      projections.getThreadHome(checkThreadId),
+      projections.getThreadHome(ownerThreadId),
+    ]).pipe(Effect.orElseSucceed(() => [null, null] as const));
+    if (check === null || owner === null || check.homeProfileId !== owner.homeProfileId)
+      return yield* new CommentServiceError({ reason: "The commented thread is out of reach." });
+  });
+
   const answererInstance = Effect.gen(function* () {
     const instances = yield* providers.listInstances;
     return (
@@ -849,6 +863,7 @@ const make = Effect.gen(function* () {
       return yield* new CommentServiceError({
         reason: `Only the check started for comment ${input.commentId} can answer it, and this thread is not that check.`,
       });
+    yield* requireSameHome(input.callerThreadId, comment.threadId);
     const running = yield* projections
       .getRunningTurnContext(input.callerThreadId)
       .pipe(Effect.orElseSucceed(() => ({ run: undefined })));
@@ -907,6 +922,7 @@ const make = Effect.gen(function* () {
         caller.thread.lineage.comment !== undefined && caller.thread.lineage.parentThreadId !== null
           ? caller.thread.lineage.parentThreadId
           : caller.thread.id;
+      yield* requireSameHome(input.callerThreadId, ownerThreadId);
       const state = yield* commentsOf(ownerThreadId);
       const wanted = input.ids === undefined ? null : new Set<string>(input.ids);
       const missing = input.ids?.filter(

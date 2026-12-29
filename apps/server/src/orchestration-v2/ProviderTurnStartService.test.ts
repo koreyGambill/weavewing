@@ -31,6 +31,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ProviderDriverKind,
+  ProfileId,
   ProviderInstanceId,
   ProviderSetupError,
   RunAttemptId,
@@ -572,6 +573,8 @@ function makeLocalCommandHarness(input: {
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
   /** How often something has moved, read whenever the server asks. */
   readonly moveCount?: () => number;
+  /** There is a second profile, and this is where a thread belongs. */
+  readonly homeOf?: (threadId: ThreadId) => ProfileId | undefined;
   /** What the conversation's last guidance delivery covered. */
   readonly guidanceBefore?: { readonly covered: number | null; readonly digest: string | null };
   /** The adapter carries channel guidance itself. */
@@ -1737,6 +1740,12 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
           getMoveCount: Effect.sync(() => input.moveCount?.() ?? 0),
+          hasProfiles: Effect.sync(() => input.homeOf !== undefined),
+          getThreadHome: (id) =>
+            Effect.sync(() => {
+              const homeProfileId = input.homeOf?.(id);
+              return { id, ...(homeProfileId === undefined ? {} : { homeProfileId }) };
+            }),
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getNonUserPromptMessageIds,
@@ -6683,6 +6692,35 @@ effectIt.effect.each([
     expect(sent).not.toContain("Zephyrquartz");
     if (input.starts > 0) expect(sent).toContain("regression reports");
   }),
+);
+
+effectIt.effect.each(["queued", "running"] as const)(
+  "leaves out an excerpt whose chat moved to another profile while the message was %s",
+  (when) =>
+    Effect.gen(function* () {
+      let moves = when === "queued" ? 1 : 0;
+      const excerpt = (threadId: string, text: string) =>
+        JSON.stringify({ threadId, title: threadId, role: "assistant", text });
+      const harness = makeLocalCommandHarness({
+        text: "My own prompt",
+        threadRecord: "Keep release notes short.",
+        sideChatRefresh: [
+          excerpt("chat-here", "Stays readable"),
+          excerpt("chat-moving", "Zephyrquartz"),
+        ].join("\n"),
+        moveCount: () => moves,
+        homeOf: (id) =>
+          moves > 0 && id === "chat-moving" ? ProfileId.make("personal") : undefined,
+      });
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      harness.writeIfRunCurrent.mockImplementation((given) =>
+        Effect.tap(write(given), () => Effect.sync(() => void (moves = 1))),
+      );
+      yield* harness.start;
+      const text = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(text).toContain("Stays readable");
+      expect(text).not.toContain("Zephyrquartz");
+    }),
 );
 
 effectIt.effect("makes the prompt again when a thread changed its profile during startup", () =>

@@ -781,6 +781,7 @@ export interface ProjectionStoreV2Shape {
     sourceThreadId: ThreadId,
     targetThreadId: ThreadId,
   ) => Effect.Effect<number | undefined, ProjectionStoreV2Error>;
+  /** Excerpts of the thread's related chats that share its profile, one JSON line each. */
   readonly getSideChatRefresh: (
     threadId: ThreadId,
     window?: {
@@ -8235,6 +8236,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               )
             )
             AND trim(json_extract(message.payload_json, '$.text')) <> ''
+            -- A related chat can move to another profile alone.
+            AND (NOT EXISTS (SELECT 1 FROM profiles) OR (
+              SELECT json_extract(source.payload_json, '$.homeProfileId')
+                IS json_extract(reader.payload_json, '$.homeProfileId')
+              FROM orchestration_v2_projection_threads source,
+                orchestration_v2_projection_threads reader
+              WHERE source.thread_id = tree.thread_id AND reader.thread_id = ${threadId}
+            ))
           ORDER BY ${window === undefined ? sql`` : sql`run.completed_at DESC,`}
             message.created_at DESC, message.message_id DESC
           LIMIT ${window?.kind === "automatic" ? 4 : 8}
