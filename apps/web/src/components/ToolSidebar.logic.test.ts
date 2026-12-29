@@ -474,6 +474,7 @@ describe("side area", () => {
       threadSection: null,
       hidden: [],
       revealSection: null,
+      revealDocument: null,
       arrival: null,
       workTab: "work-map:map",
       contextTab: "details:thread",
