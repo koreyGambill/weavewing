@@ -56,3 +56,55 @@ export function feedNewDivider(
     return undefined;
   return posts.findLast((post) => post.id > (readThrough ?? 0))?.id;
 }
+
+/** Pages of older posts that a channel loads by itself to find the first unread one. */
+const MAX_START_PAGES = 5;
+
+/**
+ * Where a channel opens: at a post's id, at its end, or not before older posts are there. It opens
+ * at the first unread post, or at the oldest loaded one when the unread ones reach too far back.
+ */
+export function feedStart(input: {
+  /** Newest first. */
+  readonly posts: readonly ChannelPost[];
+  readonly readThrough: number | null | undefined;
+  readonly cursor: number | null | undefined;
+  readonly olderPages: number;
+  readonly failed: boolean;
+}): number | "end" | "older" {
+  const { posts, readThrough, cursor } = input;
+  const newest = posts[0]?.id;
+  if (newest === undefined || readThrough === undefined || newest <= (readThrough ?? 0))
+    return "end";
+  const divider = feedNewDivider(posts, readThrough, cursor);
+  if (divider !== undefined) return divider;
+  return input.failed || input.olderPages >= MAX_START_PAGES ? posts.at(-1)!.id : "older";
+}
+
+/** The posts between the highest and the lowest one that were on screen since the list started. */
+export interface SeenPosts {
+  readonly first: number;
+  readonly last: number;
+}
+
+/**
+ * How far a channel is read: to the lowest post seen, if every unread one above it was seen too.
+ * A list moves without gaps, so what lies between two posts it showed was on screen as well.
+ */
+export function feedReadThrough(input: {
+  /** Those the list shows, newest first. */
+  readonly shown: readonly ChannelPost[];
+  readonly posts: readonly ChannelPost[];
+  readonly readThrough: number | null | undefined;
+  readonly cursor: number | null | undefined;
+  readonly seen: SeenPosts | null;
+}): number | null {
+  const { shown, readThrough, seen } = input;
+  if (seen === null || seen.last <= (readThrough ?? 0)) return null;
+  // An older server does not say what is read, only that its end was reached.
+  if (readThrough === undefined) return seen.last === shown[0]?.id ? seen.last : null;
+  const divider = feedNewDivider(input.posts, readThrough, input.cursor);
+  const first =
+    divider === undefined ? undefined : shown.findLast((post) => post.id >= divider)?.id;
+  return first !== undefined && seen.first <= first ? seen.last : null;
+}

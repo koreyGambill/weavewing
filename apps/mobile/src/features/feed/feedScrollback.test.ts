@@ -1,6 +1,12 @@
 import type { ChannelPost } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
+import {
+  feedNewDivider,
+  feedReadThrough,
+  feedStart,
+  mergeFeedPages,
+  reconcileFeedHead,
+} from "./feedScrollback";
 
 const page = (ids: readonly number[], nextCursor: number | null) => ({
   posts: ids.map((id) => ({ id }) as ChannelPost),
@@ -38,4 +44,48 @@ it("bridges overlapping head pages without extending any page beyond its query r
   const posts = mergeFeedPages([latest.received, updatedBridge]);
   expect(posts.map(({ id }) => id)).toEqual([10, 9, 8, 7, 5]);
   expect(feedNewDivider(posts, 5, null)).toBe(7);
+});
+
+it("starts a channel at its first unread post, or at its end when all is read", () => {
+  const { posts } = page([9, 8, 7, 6], 6);
+  const at = (over: Partial<Parameters<typeof feedStart>[0]>) =>
+    feedStart({ posts, readThrough: 7, cursor: 6, olderPages: 0, failed: false, ...over });
+  expect(at({})).toBe(8);
+  expect(at({ readThrough: 9 })).toBe("end");
+  expect(at({ posts: [] })).toBe("end");
+  expect(at({ readThrough: null, cursor: null })).toBe(6);
+  // An older server does not say what is read.
+  expect(at({ readThrough: undefined })).toBe("end");
+  expect(at({ readThrough: 2 })).toBe("older");
+  // Too many to load them all, or no way to: as far back as it can.
+  expect(at({ readThrough: 2, olderPages: 5 })).toBe(6);
+  expect(at({ readThrough: 2, failed: true })).toBe(6);
+});
+
+it("reads a channel only as far as every unread post above was seen", () => {
+  const { posts } = page([9, 8, 7, 6], 6);
+  const read = (
+    first: number,
+    last: number,
+    over: Partial<Parameters<typeof feedReadThrough>[0]> = {},
+  ) =>
+    feedReadThrough({
+      shown: posts,
+      posts,
+      readThrough: 6,
+      cursor: 6,
+      seen: { first, last },
+      ...over,
+    });
+  expect(read(7, 8)).toBe(8);
+  expect(read(6, 9)).toBe(9);
+  // Opened at the end: 7 and 8 stand above, unseen.
+  expect(read(9, 9)).toBeNull();
+  expect(read(6, 6)).toBeNull();
+  // An unread post may stand above what is loaded.
+  expect(read(6, 9, { readThrough: 3 })).toBeNull();
+  // A dismissed alert that the list leaves out does not hold the others up.
+  expect(read(8, 9, { shown: posts.filter(({ id }) => id !== 7) })).toBe(9);
+  expect(read(8, 9, { readThrough: undefined })).toBe(9);
+  expect(read(6, 8, { readThrough: undefined })).toBeNull();
 });

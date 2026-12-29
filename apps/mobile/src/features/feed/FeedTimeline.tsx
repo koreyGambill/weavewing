@@ -59,7 +59,14 @@ import {
 import { updateFeed } from "./updateFeed";
 import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
 
-import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
+import {
+  feedNewDivider,
+  feedReadThrough,
+  feedStart,
+  mergeFeedPages,
+  reconcileFeedHead,
+  type SeenPosts,
+} from "./feedScrollback";
 
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
@@ -84,6 +91,11 @@ interface TimelineProps {
 
 /** A post counts as on screen with its first line. */
 const ANY_PART = { viewAreaCoveragePercentThreshold: 0 };
+/**
+ * It was seen once all of it was there, or once it filled half of the screen. The list first
+ * guesses how tall posts are, so a moment has to pass, or too many count.
+ */
+const SEEN = { viewAreaCoveragePercentThreshold: 50, minimumViewTime: 300 };
 
 const pagesAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -101,6 +113,8 @@ const pagesAtom = Atom.family((key: string) =>
     });
   }),
 );
+
+type Viewable = { readonly viewableItems: ReadonlyArray<{ readonly item: ChannelPost }> };
 
 export function FeedTimeline(props: TimelineProps) {
   const [filter, setFilter] = useState<FeedFilter>("all");
@@ -175,6 +189,9 @@ function TimelineList({
   const revision = channel.postsRevision ?? channel.latestPostAt;
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
+  // Where the list starts, once its posts are there. A list that starts anew does so at its end.
+  const [start, setStart] = useState<number | "end" | null>(filter === "all" ? null : "end");
+  const [seen, setSeen] = useState<SeenPosts | null>(null);
   const [unshowable, setUnshowable] = useState<ReadonlySet<string>>(() => new Set());
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
@@ -242,18 +259,32 @@ function TimelineList({
   ]);
   const now = useFeedNow(settledPosts);
   const posts = settledPosts.filter((post) => postMatchesFeedFilter(post, filter, now));
-  const newest = posts[0]?.id;
+  const lastFailed = failed.length > 0;
+  if (start === null && window !== null) {
+    const found = feedStart({
+      posts,
+      readThrough,
+      cursor,
+      olderPages: cursors.length,
+      failed: lastFailed,
+    });
+    if (found !== "older") {
+      setStart(found);
+      if (found !== "end") setAtBottom(false);
+    } else if (cursor != null && !cursors.includes(cursor) && !lastPage.result.waiting)
+      setCursors([...cursors, cursor]);
+  }
   const unread =
-    filter === "all" &&
-    atBottom &&
-    !gap &&
-    window !== null &&
-    canManage &&
-    newest !== undefined &&
-    newest > (channel.readThroughPostId ?? 0)
-      ? newest
+    filter === "all" && !gap && canManage && page === null
+      ? feedReadThrough({
+          shown: posts,
+          posts: settledPosts,
+          readThrough: channel.readThroughPostId,
+          cursor,
+          seen,
+        })
       : null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- persist the read position while the newest post is visible
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- persist the read position once posts were on screen
   useEffect(() => {
     if (unread !== null)
       void updateFeed(environmentId, {
@@ -271,13 +302,37 @@ function TimelineList({
       setCursors((previous) => (previous.includes(cursor) ? previous : [...previous, cursor]));
     }
   };
+  const restartAtEnd = useCallback(() => {
+    setStart("end");
+    setSeen(null);
+    setAtBottom(true);
+    setListVersion((previous) => previous + 1);
+  }, []);
   const latest = () => {
     if (head) setSettled(reconcileFeedHead(null, head, true));
     setCursors([]);
-    setAtBottom(true);
-    setListVersion((previous) => previous + 1);
+    restartAtEnd();
   };
   const [onScreen, setOnScreen] = useState<readonly number[] | null>(null);
+  // The list keeps the first ones it is given.
+  const [viewability] = useState(() => [
+    {
+      viewabilityConfig: { id: "open", ...ANY_PART },
+      onViewableItemsChanged: ({ viewableItems }: Viewable) =>
+        setOnScreen(viewableItems.map(({ item }) => item.id)),
+    },
+    {
+      viewabilityConfig: { id: "seen", ...SEEN },
+      onViewableItemsChanged: ({ viewableItems }: Viewable) => {
+        const ids = viewableItems.map(({ item }) => item.id);
+        if (ids.length > 0)
+          setSeen((previous) => ({
+            first: Math.min(previous?.first ?? Infinity, ...ids),
+            last: Math.max(previous?.last ?? 0, ...ids),
+          }));
+      },
+    },
+  ]);
   const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
@@ -285,7 +340,7 @@ function TimelineList({
     setUnshowable((previous) => new Set([...previous, attachmentId]));
     // The post gives back the page's frame. At its end, the list would keep its place past the
     // shorter content and stand empty, so it starts there again with the right sizes.
-    if (atBottom) setListVersion((previous) => previous + 1);
+    if (atBottom) restartAtEnd();
   };
   const refresh = () => {
     registry.refresh(headAtom);
@@ -304,10 +359,9 @@ function TimelineList({
     onPage(null);
     // The user comes back to what they just wrote.
     setCursors([]);
-    setAtBottom(true);
-    setListVersion((previous) => previous + 1);
+    restartAtEnd();
     registry.refresh(headAtom);
-  }, [headAtom, onPage, registry]);
+  }, [headAtom, onPage, registry, restartAtEnd]);
   const pagePostId =
     typeof page === "object" ? (page?.whole ?? null) : page === "new" ? null : page;
   const openPost = useOpenPost({
@@ -327,9 +381,20 @@ function TimelineList({
         importantForAccessibility={page === null ? "auto" : "no-hide-descendants"}
       >
         <LegendList
-          key={listVersion}
+          // It takes its first position from the posts it starts with.
+          key={start === null ? "loading" : listVersion}
           renderScrollComponent={NativeScrollView}
-          initialScrollAtEnd
+          {...(typeof start === "number"
+            ? {
+                initialScrollIndex: {
+                  index: Math.max(
+                    0,
+                    posts.length - 1 - posts.findLastIndex((post) => post.id >= start),
+                  ),
+                  viewOffset: barOverlap,
+                },
+              }
+            : { initialScrollAtEnd: true })}
           maintainScrollAtEnd
           alignItemsAtEnd
           estimatedItemSize={150}
@@ -338,12 +403,9 @@ function TimelineList({
           contentContainerClassName="px-4"
           contentContainerStyle={{ paddingTop: barOverlap + 12 }}
           maintainVisibleContentPosition
-          data={[...posts].reverse()}
+          data={start === null ? [] : [...posts].reverse()}
           extraData={{ expanded, firstUnread, canManage, now, unshowable, open: openPages.join() }}
-          viewabilityConfig={ANY_PART}
-          onViewableItemsChanged={({ viewableItems }) =>
-            setOnScreen(viewableItems.map(({ item }) => item.id))
-          }
+          viewabilityConfigCallbackPairs={viewability}
           keyExtractor={(post) => String(post.id)}
           onStartReached={loadOlder}
           onStartReachedThreshold={0.3}
@@ -376,7 +438,8 @@ function TimelineList({
               {AsyncResult.isFailure(headResult) ||
               pages.some(({ result }) => AsyncResult.isFailure(result))
                 ? "Could not load posts."
-                : AsyncResult.isInitial(headResult) ||
+                : start === null ||
+                    AsyncResult.isInitial(headResult) ||
                     pages.some(({ result }) => AsyncResult.isInitial(result))
                   ? "Loading posts…"
                   : cursor != null
