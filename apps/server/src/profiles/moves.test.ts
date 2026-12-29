@@ -13,10 +13,11 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { threadsElsewhere } from "./homes.ts";
-import { moveCount, whileUnmoved } from "./moves.ts";
+import { moveCount, readUnmoved, whileUnmoved } from "./moves.ts";
 import {
   as,
   environmentId,
@@ -238,6 +239,86 @@ it.live("a new thread's first message is made again without a thread that left",
       return reached;
     }).pipe(Effect.provide(layer)),
   ),
+);
+
+it.live("a tool that reads never answers with the words of a thread that has left", () =>
+  atEveryStatement((nth) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const engine = yield* OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const mine = yield* start("mine", { homeProfileId: personal });
+      const beside = yield* start("beside", { homeProfileId: personal });
+      yield* engine.dispatch({ ...message(beside, "said", SECRET), creationSource: "web" });
+      const before = yield* moveCount(sql);
+      const { exit, reached } = yield* movedBefore(
+        nth,
+        beside,
+        beside,
+        readUnmoved(sql)(texts(beside)).pipe(as({ thread: mine })),
+      );
+      const moved = (yield* moveCount(sql)) > before;
+      assert.equal(exit._tag, moved ? "Failure" : "Success", `statement ${nth}`);
+      return reached;
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
+it.effect("a tool that has stored something answers once, and its write compared the count", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const beside = yield* start("beside", { homeProfileId: personal });
+    const store = (id: string) =>
+      engine.dispatch({ ...message(mine, id, "x"), creationSource: "mcp" });
+    let runs = 0;
+    const after = Effect.gen(function* () {
+      runs += 1;
+      yield* store("after");
+      yield* move(beside, null);
+      return "answer";
+    });
+    assert.equal(yield* readUnmoved(sql)(after).pipe(as({ thread: mine })), "answer");
+    assert.equal(runs, 1);
+    // Something moves between what it read and its write, so it reads again before it stores.
+    runs = 0;
+    const between = Effect.gen(function* () {
+      runs += 1;
+      if (runs === 1) yield* move(beside, personal);
+      yield* store("between");
+      return "answer";
+    });
+    assert.equal(yield* readUnmoved(sql)(between).pipe(as({ thread: mine })), "answer");
+    assert.equal(runs, 2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a turn does not start with a prompt made before something moved", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const sink = yield* EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const beside = yield* start("beside", { homeProfileId: personal });
+    yield* engine.dispatch({ ...message(mine, "first", "x"), creationSource: "web" });
+    const { runs } = yield* engine.getThreadRecords(mine, ["runs"]);
+    const run = runs[0]!;
+    const begunAt = yield* moveCount(sql);
+    const write = sink.writeIfRunCurrent({
+      threadId: mine,
+      runId: run.id,
+      activeAttemptId: run.activeAttemptId!,
+      expectedStatus: run.status,
+      begunAt,
+      events: [],
+    });
+    assert.isTrue((yield* write).committed);
+    yield* move(beside, null);
+    assert.deepInclude(yield* write, { committed: false, threadsMoved: true });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("stops after a few tries while threads keep moving", () =>

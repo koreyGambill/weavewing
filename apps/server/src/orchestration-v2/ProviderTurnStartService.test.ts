@@ -272,6 +272,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed(projection);
           },
+          getMoveCount: Effect.succeed(0),
           getTurnStartContext: () => {
             projectionReadCount += 1;
             return Effect.succeed({
@@ -1732,6 +1733,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
+          getMoveCount: Effect.succeed(0),
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getNonUserPromptMessageIds,
@@ -6647,6 +6649,20 @@ effectIt.effect("starts again under a runtime mode the thread changed to during 
           : [],
       ),
     ).toEqual(["approval-required"]);
+  }),
+);
+
+effectIt.effect("makes the prompt again when a thread changed its profile during startup", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    harness.writeIfRunCurrent.mockImplementationOnce(() =>
+      Effect.succeed({ committed: false, threadsMoved: true as const, storedEvents: [] }),
+    );
+    harness.writeIfRunCurrent.mockImplementation(write);
+    yield* Effect.exit(harness.start);
+    expect(harness.writeIfRunCurrent.mock.calls.map(([input]) => input.begunAt)).toEqual([0, 0]);
+    expect(harness.resolveRuntimePolicy).toHaveBeenCalledTimes(2);
   }),
 );
 

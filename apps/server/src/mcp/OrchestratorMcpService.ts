@@ -242,6 +242,7 @@ import {
   STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
+import { CurrentReading } from "../profiles/moves.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
@@ -6065,6 +6066,10 @@ const make = Effect.gen(function* () {
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
+      // Waiting again because of a move would double the wait, so the answer counts from here.
+      const reading = yield* CurrentReading;
+      if (reading !== undefined && (yield* reading.fromHere.pipe(Effect.orElseSucceed(() => true))))
+        yield* loadScopedThread(scope, input.threadId, []);
       const status =
         result.run === null
           ? "idle"

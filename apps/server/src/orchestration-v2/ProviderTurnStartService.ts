@@ -1635,7 +1635,8 @@ export const layer: Layer.Layer<
       return { readSources, handoffContextForThread, prepareRetryHandoff };
     };
 
-    const RUNTIME_MODE_CHANGED_DURING_START = "runtime-mode-changed-during-start" as const;
+    /** The thread changed its access level, or some thread its profile, before the prompt left. */
+    const CHANGED_DURING_START = "changed-during-start" as const;
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
       input: {
         readonly threadId: ThreadId;
@@ -1646,6 +1647,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
       const { runId } = input;
+      const begunAt = yield* projectionStore.getMoveCount;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -2835,10 +2837,13 @@ export const layer: Layer.Layer<
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
           expectedThreadRuntimeMode: projection.thread.runtimeMode,
+          // The prompt was made of what this thread's profile held when the start began.
+          begunAt,
           events,
         }),
       );
-      if (runningWrite.runtimeModeChanged === true) return RUNTIME_MODE_CHANGED_DURING_START;
+      if (runningWrite.runtimeModeChanged === true || runningWrite.threadsMoved === true)
+        return CHANGED_DURING_START;
       if (!runningWrite.committed) {
         return;
       }
@@ -5239,18 +5244,14 @@ export const layer: Layer.Layer<
                     path.resolve(cwd),
                     withWorkspaceLease(path.resolve(cwd), start(input, captureStartingRun)),
                   );
-            const MAX_RUNTIME_MODE_START_RETRIES = 8;
+            const MAX_CHANGED_START_RETRIES = 8;
             let providerTurn = yield* startOnce;
-            // Nothing reached the provider, so starting again resolves the thread's new mode.
-            for (
-              let retries = 0;
-              providerTurn === RUNTIME_MODE_CHANGED_DURING_START;
-              retries += 1
-            ) {
-              if (retries >= MAX_RUNTIME_MODE_START_RETRIES) {
+            // Nothing reached the provider, so starting again resolves the new mode or profile.
+            for (let retries = 0; providerTurn === CHANGED_DURING_START; retries += 1) {
+              if (retries >= MAX_CHANGED_START_RETRIES) {
                 return yield* new ProviderTurnStartError({
                   runId: input.runId,
-                  cause: "Thread access level kept changing while starting the turn.",
+                  cause: "Thread access levels or profiles kept changing while starting the turn.",
                 });
               }
               providerTurn = yield* startOnce;

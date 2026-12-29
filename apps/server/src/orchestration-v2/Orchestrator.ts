@@ -206,7 +206,7 @@ import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { ActsFor, isKeptToProfile } from "../profiles/callerHome.ts";
 import type { DispatchedCommand } from "../profiles/wordsOf.ts";
-import { BegunAt, ThreadsMovedError } from "../profiles/moves.ts";
+import { BegunAt, CurrentReading, ThreadsMovedError } from "../profiles/moves.ts";
 import { makeProfileWall } from "../profiles/ProfileWall.ts";
 import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -19975,7 +19975,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * The count of moves a command counts from. A message made of several threads' words brings the
-   * one it was begun with; an agent's other commands begin here. The user's own need none.
+   * one it was begun with, and so does a tool that reads. An agent's other commands begin here. The
+   * user's own need none.
    */
   const begunAt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     const brought =
@@ -19983,6 +19984,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? yield* BegunAt
         : undefined;
     if (brought !== undefined) return { at: brought, brought: true };
+    const reading = yield* CurrentReading;
+    if (reading?.over === false) return { at: reading.begunAt, brought: true };
     if (yield* isKeptToProfile)
       return { at: yield* mapDispatchError(command)(projectionStore.getMoveCount), brought: false };
     return { at: undefined, brought: false };
@@ -21331,16 +21334,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: Effect.fnUntraced(function* (sent) {
-      if (!("wordsOf" in sent)) return yield* dispatchWithReceipt(sent);
-      const { wordsOf, ...command } = sent;
-      const dispatched = dispatchWithReceipt(command as OrchestrationV2ServerCommand);
-      if (wordsOf === undefined) return yield* dispatched;
-      const counted = Effect.provideService(dispatched, BegunAt, wordsOf.begunAt);
-      return yield* "threadId" in wordsOf || "homeProfileId" in wordsOf
-        ? Effect.provideService(counted, ActsFor, wordsOf)
-        : counted;
-    }),
+    dispatch: Effect.fnUntraced(
+      function* (sent) {
+        if (!("wordsOf" in sent)) return yield* dispatchWithReceipt(sent);
+        const { wordsOf, ...command } = sent;
+        const dispatched = dispatchWithReceipt(command as OrchestrationV2ServerCommand);
+        if (wordsOf === undefined) return yield* dispatched;
+        const counted = Effect.provideService(dispatched, BegunAt, wordsOf.begunAt);
+        return yield* "threadId" in wordsOf || "homeProfileId" in wordsOf
+          ? Effect.provideService(counted, ActsFor, wordsOf)
+          : counted;
+      },
+      Effect.tap(() =>
+        Effect.map(CurrentReading, (reading) => {
+          if (reading !== undefined) reading.wrote = true;
+        }),
+      ),
+    ),
     dispatchApprovedProviderSwitch: Effect.fn("OrchestratorV2.dispatchApprovedProviderSwitch")(
       function* (command, approved) {
         return yield* threadDispatch.withLock(

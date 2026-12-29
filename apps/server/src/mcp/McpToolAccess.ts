@@ -34,6 +34,9 @@ import {
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+import { isThreadsMoved, readUnmoved, type ThreadsMovedError } from "../profiles/moves.ts";
 import {
   assertFullAccess,
   assertLiveCaller,
@@ -151,6 +154,9 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
 
+/** Declarations whose answer can hold words of other threads, which may move while they read. */
+const ofOtherThreads = new WeakSet<Declaration<unknown>>();
+
 /** Declarations that only read; a limited automation may still route these to a link. */
 const readOnlyDeclarations = new WeakSet<Declaration<unknown>>();
 
@@ -160,6 +166,7 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
     () => Effect.void,
   );
   readOnlyDeclarations.add(declaration);
+  ofOtherThreads.add(declaration);
   return declaration;
 };
 
@@ -182,6 +189,15 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
+
+/** As `readsAsCaller`, for what other threads hold too, such as rules in force for a project. */
+export const readsAsCallerOfOthers = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => {
+  const declaration = readsAsCaller(handle);
+  ofOtherThreads.add(declaration);
+  return declaration;
+};
 
 export const actsAsCaller = <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -527,6 +543,12 @@ const takesLinkedEnvironment = (tool: Tool.Any) => {
   );
 };
 
+/** What comparing the count of moves adds to a tool's own failures, as its caller is told it. */
+const asToolFailure = <E>(error: E | ThreadsMovedError | SqlError.SqlError) =>
+  isThreadsMoved(error) || SqlError.isSqlError(error)
+    ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message })
+    : error;
+
 const linksUnavailable = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "This environment cannot reach linked environments.",
@@ -545,10 +567,19 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  // Likewise; the server's own layers always hold the database.
+  const database = yield* Effect.serviceOption(SqlClient.SqlClient);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
     if (tool === undefined) continue;
+    if (Option.isSome(database) && ofOtherThreads.has(declaration)) {
+      const read = handlers[name] as (
+        params: object,
+      ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+      handlers[name] = (params: object) =>
+        readUnmoved(database.value)(read(params)).pipe(Effect.mapError(asToolFailure));
+    }
     const remote = remoteCheckOf(declaration);
     if (
       remote === undefined &&

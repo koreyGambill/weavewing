@@ -20,7 +20,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -59,6 +61,8 @@ const [arc, goal, hiddenArc, hiddenGoal, fresh] = [1, 2, 3, 4, 5].map((n) =>
 ) as [GroupId, GroupId, GroupId, GroupId, GroupId];
 const caller = ThreadId.make("thread:caller");
 const hidden = ThreadId.make("thread:hidden");
+/** Shares the profile of `hidden` until that one moves away. */
+const peer = ThreadId.make("thread:peer");
 const hiddenOverride = "00000000-0000-4000-8000-000000000009";
 const adapter = {
   instanceId,
@@ -265,6 +269,7 @@ const seed = Effect.fnUntraced(function* (root: string) {
   for (const [threadId, name, home] of [
     [caller, "Office", undefined],
     [hidden, SECRET, personal],
+    [peer, "Garden", personal],
   ] as const) {
     yield* threads.dispatch({
       type: "thread.create",
@@ -339,6 +344,39 @@ const stored = Effect.gen(function* () {
   };
 });
 
+/** Calls tools as the agent of a thread, over the same server that agents reach. */
+const toolCaller = Effect.gen(function* () {
+  const server = yield* McpServer.McpServer;
+  const callAs = (threadId: ThreadId, name: string, args: Record<string, unknown>) =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId,
+        requestNamespace: "every-tool",
+        thread: { threadId, providerSessionId: "s", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set<McpInvocationContext.McpCapability>([
+          "orchestration",
+          "worktree",
+          "pull-requests",
+          "terminal",
+          "preview",
+          "device",
+          "questions",
+          "context-rewind",
+          "context-rewind-turn",
+        ]),
+        issuedAt: 1,
+      }),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+      // A tool whose service is a stand-in here dies, and has shown nothing.
+      Effect.exit,
+      Effect.map((exit) =>
+        Exit.isSuccess(exit) ? JSON.stringify(exit.value) : `died: ${String(exit.cause)}`,
+      ),
+    );
+  return { server, callAs };
+});
+
 it.live("no tool shows an agent, or lets it change, anything of another profile", () =>
   Effect.gen(function* () {
     const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
@@ -346,34 +384,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
     });
     yield* Effect.gen(function* () {
       yield* seed(root);
-      const server = yield* McpServer.McpServer;
-      const callAs = (threadId: ThreadId, name: string, args: Record<string, unknown>) =>
-        server.callTool({ name, arguments: args }).pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            environmentId,
-            requestNamespace: "every-tool",
-            thread: { threadId, providerSessionId: "s", providerInstanceId: instanceId },
-            client: undefined,
-            capabilities: new Set<McpInvocationContext.McpCapability>([
-              "orchestration",
-              "worktree",
-              "pull-requests",
-              "terminal",
-              "preview",
-              "device",
-              "questions",
-              "context-rewind",
-              "context-rewind-turn",
-            ]),
-            issuedAt: 1,
-          }),
-          Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          // A tool whose service is a stand-in here dies, and has shown nothing.
-          Effect.exit,
-          Effect.map((exit) =>
-            Exit.isSuccess(exit) ? JSON.stringify(exit.value) : `died: ${String(exit.cause)}`,
-          ),
-        );
+      const { server, callAs } = yield* toolCaller;
       let before = JSON.stringify(yield* stored);
       const problems: Array<string> = [];
       const shown = new Set<string>();
@@ -425,6 +436,50 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           "thread_record_read",
         ],
       );
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("a tool answers without a thread that leaves while it reads", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-moving-tool-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const { callAs } = yield* toolCaller;
+      const sql = yield* SqlClient.SqlClient;
+      const home = (homeProfileId: string | null) => sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.homeProfileId', ${homeProfileId})
+        WHERE thread_id = ${hidden}`;
+      for (const [name, args] of [
+        ["weave_thread_read", { threadId: hidden, view: "messages" }],
+        ["weave_thread_search", { query: "lighthouse" }],
+        ["weave_thread_list", {}],
+        ["thread_record_preview", {}],
+      ] as const) {
+        assert.include(yield* callAs(peer, name, args), SECRET, `${name} shows it before`);
+        for (let nth = 1, reached = true; reached; nth += 1) {
+          let seen = 0;
+          const step: Statement.Transformer = (statement) =>
+            Effect.gen(function* () {
+              const inside = yield* Effect.serviceOption(sql.transactionService);
+              if (Option.isNone(inside) && ++seen === nth)
+                yield* home(null).pipe(
+                  Effect.provideService(Statement.CurrentTransformer, undefined),
+                  Effect.orDie,
+                );
+              return statement;
+            });
+          const answer = yield* callAs(peer, name, args).pipe(
+            Effect.provideService(Statement.CurrentTransformer, step),
+          );
+          reached = seen >= nth;
+          if (reached) assert.notInclude(answer, SECRET, `${name}, statement ${nth}`);
+          yield* home("personal");
+        }
+      }
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

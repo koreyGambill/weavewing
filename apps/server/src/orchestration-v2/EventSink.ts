@@ -40,7 +40,7 @@ import * as SqlError from "effect/sql/SqlError";
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { settleThreadHomes } from "../profiles/homes.ts";
-import { requireUnmoved, ThreadsMovedError } from "../profiles/moves.ts";
+import { moveCount, requireUnmoved, ThreadsMovedError } from "../profiles/moves.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -234,6 +234,8 @@ export interface EventSinkV2Shape {
     readonly expectedStatus: OrchestrationV2Run["status"];
     /** Also refuse, reporting it, when the thread's runtime mode is no longer this one. */
     readonly expectedThreadRuntimeMode?: RuntimeMode;
+    /** Also refuse, reporting it, when a thread changed its profile since this count of moves. */
+    readonly begunAt?: number;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -245,6 +247,7 @@ export interface EventSinkV2Shape {
     {
       readonly committed: boolean;
       readonly runtimeModeChanged?: true;
+      readonly threadsMoved?: true;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
     EventSinkV2Error
@@ -869,6 +872,12 @@ const layerBase: Layer.Layer<
                 };
               }
             }
+            if (input.begunAt !== undefined && (yield* moveCount(sql)) !== input.begunAt)
+              return {
+                committed: false as const,
+                threadsMoved: true as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             // The last moment at which the end of a check still keeps its agent from starting.
             if (
               isGoalLookThread(input.threadId) &&
