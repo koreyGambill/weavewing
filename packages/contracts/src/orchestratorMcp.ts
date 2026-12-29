@@ -600,6 +600,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** Set when nobody confirmed what the thread brought from another computer. */
+  unconfirmed: Schema.optional(Schema.String),
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
@@ -646,6 +648,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  /** Who sent a `user_message` that the user did not write, or may not have written. */
+  sender: Schema.optional(Schema.String),
   /** Task wake provenance for linked followers that collect the run's answers. */
   taskAnswerOrigin: Schema.optional(
     Schema.Union([

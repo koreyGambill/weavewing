@@ -1,6 +1,6 @@
-import { ProviderInstanceId, type ModelSelection } from "@weave/contracts";
+import { DEFAULT_MODEL, ProviderInstanceId, type ModelSelection } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveNewThreadModelSelectionOverride } from "./chatThreadActions";
+import { resolveNewThreadModelSelectionOverride, threadAgentIsUnchosen } from "./chatThreadActions";
 
 const PROJECT_DEFAULT_SELECTION: ModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -21,6 +21,26 @@ describe("chatThreadActions", () => {
         destinationDraftId: "draft-a",
       }),
     ).toBeNull();
+  });
+
+  it("takes only the server's own untouched first thread for one nobody chose an agent for", () => {
+    type Thread = Parameters<typeof threadAgentIsUnchosen>[0];
+    const opened = {
+      latestRun: null,
+      itemCount: 0,
+      runtime: null,
+      source: { createdBy: "system", creationSource: "server" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+    } as Thread;
+    expect(threadAgentIsUnchosen(opened)).toBe(true);
+    expect(threadAgentIsUnchosen({ ...opened, itemCount: 1 })).toBe(false);
+    expect(threadAgentIsUnchosen({ ...opened, modelSelection: CARRIED_SELECTION })).toBe(false);
+    expect(
+      threadAgentIsUnchosen({
+        ...opened,
+        source: { createdBy: "user", creationSource: "web" },
+      } as Thread),
+    ).toBe(false);
   });
 
   it("keeps the project default above any carried selection", () => {

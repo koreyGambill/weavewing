@@ -90,7 +90,7 @@ export interface ThreadQuestionCardProps {
 
 /**
  * One agent question from the thread's workspace: options, a note, Snooze or Reopen, Dismiss, and
- * Add to message or Cancel, which stage or unstage its one chip. A snooze or dismissal the server
+ * Add to message or Take out, which stage or unstage its one chip. A snooze or dismissal the server
  * took unstages it and keeps the draft. A closed question shows its outcome in one line. Renders
  * nothing until the question loads.
  */
@@ -671,9 +671,11 @@ function QuestionCard(props: {
         fullWidth
         size="row"
         tone={staged || !canAdd ? "secondary" : "primary"}
-        label={staged ? "Cancel" : "Add to message"}
+        label={staged ? "Take out" : "Add to message"}
         accessibilityLabel={
-          staged ? `Take ${original.id} out of your message` : `Add ${original.id} to your message`
+          staged
+            ? `Take out ${original.id} from your message`
+            : `Add ${original.id} to your message`
         }
         accessibilityHint={
           staged

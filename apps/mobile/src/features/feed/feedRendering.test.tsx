@@ -6,7 +6,7 @@ import {
   type ChannelPostsPage,
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
-import { Schema } from "effect";
+import { Cause, Schema } from "effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import { act, type ReactNode } from "react";
@@ -19,9 +19,16 @@ import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../state/atom-registry";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
+/** Each menu's current handler, by its label: an open native menu answers through it. */
+const menus = vi.hoisted(
+  () => new Map<string | undefined, (event: { nativeEvent: { event: string } }) => void>(),
+);
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -108,11 +115,36 @@ vi.mock("react-native", () => ({
     </div>
   ),
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
-    <button onClick={onPress}>{children}</button>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <button aria-label={accessibilityLabel} onClick={onPress}>
+      {children}
+    </button>
   ),
   ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
-  TextInput: () => <input />,
+  TextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+  }: {
+    accessibilityLabel?: string;
+    value?: string;
+    onChangeText?: (text: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value ?? ""}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+    />
+  ),
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: ({
@@ -162,13 +194,25 @@ vi.mock("@legendapp/list/react-native", () => ({
   ),
 }));
 vi.mock("../../components/ui/Sheet", () => ({
-  Sheet: ({ children, onBack }: { children?: ReactNode; onBack?: () => void }) => (
+  Sheet: ({
+    children,
+    onBack,
+    action,
+  }: {
+    children?: ReactNode;
+    onBack?: () => void;
+    action?: { accessibilityLabel: string; onPress: () => void };
+  }) => (
     <>
+      {action ? <button onClick={action.onPress}>{action.accessibilityLabel}</button> : null}
       {onBack ? <button onClick={onBack}>Header back</button> : null}
       <section data-sheet>{children}</section>
     </>
   ),
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/useLargeText", () => ({ useLargeText: () => false }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => children,
 }));
@@ -193,20 +237,29 @@ vi.mock("../../components/ui/Menu", () => ({
     children,
     actions,
     onPressAction,
+    accessibilityLabel,
   }: {
     children?: ReactNode;
+    accessibilityLabel?: string;
     actions: { id: string; title: string }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
-  }) => (
-    <div>
-      {children}
-      {actions.map(({ id, title }) => (
-        <button key={id} onClick={() => onPressAction({ nativeEvent: { event: id } })}>
-          {title}
-        </button>
-      ))}
-    </div>
-  ),
+  }) => {
+    menus.set(accessibilityLabel, onPressAction);
+    return (
+      <div>
+        {children}
+        {actions.map(({ id, title }) => (
+          <button
+            key={id}
+            data-action={id}
+            onClick={() => onPressAction({ nativeEvent: { event: id } })}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("../../lib/clock", async (importOriginal) => ({
@@ -215,14 +268,61 @@ vi.mock("../../lib/clock", async (importOriginal) => ({
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
+vi.mock("../keyboard/useSoftKeyboardShowing", () => ({ useSoftKeyboardShowing: () => false }));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../components/ui/IconButton", () => ({
+  IconButton: (props: { accessibilityLabel: string; disabled?: boolean; onPress?: () => void }) => (
+    <button disabled={props.disabled} onClick={props.onPress}>
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/ErrorBanner", () => ({
+  ErrorBanner: ({ message }: { message: string }) => <p role="alert">{message}</p>,
+}));
+vi.mock("./FeedReachLine", () => ({ FeedReachLine: () => null }));
+vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
+  runAtomCommand: vi.fn(),
+}));
+vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
+vi.mock("../../state/use-composer-drafts", async () => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("../../state/atom-registry");
+  type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
+  const draft = Atom.family((_key: string) => Atom.make<Draft>({ text: "" }).pipe(Atom.keepAlive));
+  const read = (key: string) => appAtomRegistry.get(draft(key));
+  return {
+    getComposerDraftSnapshot: read,
+    setComposerDraftText: (key: string, text: string) =>
+      appAtomRegistry.set(draft(key), { ...read(key), text }),
+    setComposerDraftFeedRequest: (key: string, request: Draft["feedRequest"] | null) =>
+      appAtomRegistry.set(draft(key), {
+        text: read(key).text,
+        ...(request ? { feedRequest: request } : {}),
+      }),
+    flushComposerDrafts: async () => {},
+    useComposerDraft: (key: string | null) => useAtomValue(draft(key ?? "")),
+  };
+});
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
   const queries = Atom.family((key: string) =>
     Atom.make(() => {
-      const { channelId, before } = JSON.parse(key) as {
+      const { channelId, before, postId } = JSON.parse(key) as {
         channelId: Channel["id"];
         before?: number;
+        postId?: number;
       };
+      if (postId !== undefined)
+        return AsyncResult.success({
+          posts: (server.get(undefined)?.posts ?? []).filter(({ id }) => id === postId),
+          nextCursor: null,
+        });
       if (failedQueries.has(before)) return AsyncResult.fail(new Error("Offline"));
       return AsyncResult.success(
         server.get(before) ?? {
@@ -233,6 +333,8 @@ vi.mock("../../state/feed", async () => {
     }),
   );
   return {
+    feedDispatch: {},
+    feedPublish: {},
     feedPosts: ({ input }: { input: { channelId: Channel["id"]; before?: number } }) =>
       queries(JSON.stringify(input)),
   };
@@ -272,6 +374,10 @@ it("passes only the post body to Markdown and keeps labels literal", () => {
   );
   const timeline = renderToStaticMarkup(
     <FeedTimeline
+      connected
+      gone={false}
+      page={null}
+      onPage={() => {}}
       channel={channel}
       environmentId={environmentId}
       canManage={false}
@@ -327,7 +433,9 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(preview?.closest('[aria-hidden="true"]')).toBeNull();
   expect(container.textContent).toContain("Needs acknowledgment");
   expect(container.textContent).not.toContain("Settings");
-  expect(container.textContent).not.toContain("Actions");
+  expect(container.textContent).toContain("Copy");
+  expect(container.textContent).not.toContain("Delete post");
+  expect(container.textContent).not.toContain("Acknowledge");
   expect(updateFeed).not.toHaveBeenCalled();
   await render(environment.channels, true);
   expect(updateFeed).toHaveBeenCalledWith(environmentId, {
@@ -335,6 +443,11 @@ it("keeps the read-only timeline visible without write controls or a read dispat
     channelId: channel.id,
     postId: post.id,
   });
+  expect(container.textContent).toContain("Delete post");
+  // What the post waits for is a button on it, so its menu does not repeat it.
+  expect(
+    [...container.querySelectorAll("button")].filter((item) => item.textContent === "Acknowledge"),
+  ).toHaveLength(1);
   await render(AsyncResult.success([]), false);
   expect(container.textContent).not.toContain("Back");
   await act(async () => root.unmount());
@@ -385,20 +498,18 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
     expect(target).toBeDefined();
     await act(async () => target?.click());
   };
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   expect(container.textContent).not.toContain("Header back");
   await click(channel.name);
   expect(page()?.textContent).not.toContain("Back");
-  expect(pinned()?.textContent).toContain("Back");
-  expect(pinned()?.textContent).toContain("Settings");
+  expect(pinned()?.textContent).not.toContain("Settings");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Settings");
   expect(page()?.getAttribute("data-avoids-keyboard")).toBe("true");
-  expect(page()?.textContent).toContain("Back");
   await click("Header back");
   expect(page()?.textContent).toContain("Review the latest report.");
   await click("Header back");
-  expect(page()?.textContent).toContain("New channel");
+  expect(container.textContent).toContain("New channel");
   await act(async () => root.unmount());
 });
 
@@ -435,6 +546,10 @@ it.each([
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
             channel={{ ...alertChannel, readThroughPostId: alertPost.id }}
             environmentId={environmentId}
             canManage
@@ -470,6 +585,10 @@ it("offers the existing snooze durations before dispatching the selected one", a
   await act(async () =>
     root.render(
       <FeedTimeline
+        connected
+        gone={false}
+        page={null}
+        onPage={() => {}}
         channel={{ ...alertChannel, readThroughPostId: post.id }}
         environmentId={environmentId}
         canManage
@@ -515,6 +634,10 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -545,6 +668,10 @@ it("shows a folded report's count and last time in its post line", () => {
   const timeline = renderToStaticMarkup(
     <RegistryContext.Provider value={registry}>
       <FeedTimeline
+        connected
+        gone={false}
+        page={null}
+        onPage={() => {}}
         channel={channel}
         environmentId={EnvironmentId.make("test-environment")}
         canManage={false}
@@ -567,6 +694,10 @@ it("says older pages may hold snoozed alerts when the loaded ones have none", as
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
           channel={alertChannel}
           environmentId={EnvironmentId.make("test-environment")}
           canManage={false}
@@ -599,6 +730,10 @@ it("refreshes bridged posts after flagging and deletion during a gap and drops t
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={environmentId}
             canManage
@@ -677,6 +812,10 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
             channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
             environmentId={EnvironmentId.make("test-environment")}
             canManage={false}
@@ -722,6 +861,59 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   expect(element.textContent).not.toContain("Retry loading posts");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("reads a channel as one sentence and asks for the computer of a new one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string, over: Partial<typeof channel>) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([{ ...channel, ...over }]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (environments: ReturnType<typeof host>[], offline: string[] = []) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={environments}
+          offline={offline.map((label) => ({
+            environmentId: EnvironmentId.make(label),
+            label,
+            lastKnown: null,
+          }))}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const labels = () =>
+    [...container.querySelectorAll("[data-scroll] button")].map((item) =>
+      item.getAttribute("aria-label"),
+    );
+  const press = (name: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === name)?.click(),
+    );
+  const office = host("Office", { name: "Budget", unacknowledgedCount: 2 });
+  const garden = host("Garden", { name: "Sensors", unacknowledgedCount: 0 });
+  // With one computer its name would only lengthen every row; a saved one that is off counts too.
+  await show([office]);
+  expect(labels()).toEqual(["Budget, 2 to acknowledge"]);
+  await show([office], ["Garden"]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge"]);
+  await show([office, garden]);
+  expect(labels()).toEqual(["Budget on Office, 2 to acknowledge", "Sensors on Garden"]);
+  await press("New channel");
+  expect(labels()).toContain("Office");
+  expect(labels()).toContain("Garden");
+  await press("Garden");
+  expect(container.querySelector("[data-avoids-keyboard]")).not.toBeNull();
+  await act(async () => root.unmount());
 });
 
 it("names an unreachable computer instead of asking to connect one", () => {
@@ -785,6 +977,10 @@ it("names the post and the channel in their delete confirmations", async () => {
     root.render(
       <RegistryContext.Provider value={registry}>
         <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
           channel={channel}
           environmentId={environmentId}
           canManage
@@ -797,7 +993,6 @@ it("names the post and the channel in their delete confirmations", async () => {
   await act(async () =>
     root.render(
       <FeedSettings
-        navigation={null}
         environmentId={environmentId}
         channel={channel}
         onDone={() => {}}
@@ -826,6 +1021,10 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
             channel={shown}
             environmentId={environmentId}
             canManage={canManage}
@@ -864,4 +1063,330 @@ it("says why messages wait, lets the thread go on and opens the one without a fo
   expect(container.textContent).not.toContain("Messages wait.");
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("answers a post, and keeps the text through a lost connection, a like answer and the post's deletion", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const reply = {
+    id: 1,
+    author: { kind: "user" as const, id: "local-user" },
+    body: "First answer",
+    createdAt: "2026-12-01T00:05:00Z",
+    origin: "here" as const,
+  };
+  server.set(undefined, { posts: [{ ...post, replies: [reply] }], nextCursor: null });
+  const render = (environments: "here" | "away", revision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={
+              environments === "away"
+                ? []
+                : [
+                    {
+                      environmentId,
+                      label: "Example",
+                      channels: AsyncResult.success([{ ...channel, postsRevision: revision }]),
+                      legacy: false,
+                      canManage: true,
+                      inbox: null,
+                      failed: false,
+                      canUpdate: false,
+                    },
+                  ]
+            }
+            offline={[]}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      (element.textContent || element.ariaLabel || "").includes(label),
+    )!;
+  const field = () =>
+    container.querySelector<HTMLInputElement>('[aria-label="Answer Post **title**"]')!;
+  const type = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field(),
+        text,
+      );
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await render("here", 1);
+  await act(async () => button(channel.name).click());
+  await act(async () => button("1 answer").click());
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+
+  vi.mocked(runAtomCommand).mockResolvedValue(
+    AsyncResult.failure(Cause.fail({ _tag: "RpcClientError" })) as never,
+  );
+  await type("Forty left?");
+  await act(async () => button("Send answer").click());
+  expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
+    environmentId,
+    input: {
+      type: "channel.post-action",
+      channelId: channel.id,
+      postId: post.id,
+      action: { type: "reply", body: "Forty left?", requestId: "request-1" },
+    },
+  });
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("connection was lost");
+
+  // The computer goes away: the post, its answers and the text stay.
+  await render("away", 1);
+  expect(field().value).toBe("Forty left?");
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+
+  // The same words from another device are no proof that this send arrived.
+  server.set(undefined, {
+    posts: [{ ...post, replies: [reply, { ...reply, id: 2, body: "Forty left?" }] }],
+    nextCursor: null,
+  });
+  await render("here", 2);
+  expect(field().value).toBe("Forty left?");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("not appear twice");
+
+  // Another device deletes the post: the text stays, to read and to copy.
+  server.set(undefined, { posts: [], nextCursor: null });
+  await render("here", 3);
+  expect(field().value).toBe("Forty left?");
+  expect(container.textContent).toContain("This post was deleted, so your answer can’t be sent.");
+  expect(container.innerHTML).toContain('data-markdown="First answer"');
+  expect(button("Send answer")).toBeUndefined();
+  await act(async () => button("Copy your answer").click());
+  expect(copyTextWithHaptic).toHaveBeenCalledWith("Forty left?");
+  await act(async () => root.unmount());
+});
+
+it("writes a new post that survives closing the page, and refuses to queue it without a connection", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environment = {
+    environmentId,
+    label: "Example",
+    channels: AsyncResult.success([channel]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  };
+  const render = (connected: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={connected ? [environment] : []}
+            offline={[]}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      (element.textContent || element.ariaLabel || "").includes(label),
+    )!;
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  const type = (label: string, text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field(label),
+        text,
+      );
+      field(label).dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  vi.mocked(runAtomCommand)
+    .mockReset()
+    .mockResolvedValue(AsyncResult.success({}) as never);
+  await render(true);
+  await act(async () => button(channel.name).click());
+  await act(async () => button("New post in").click());
+  await type("Title", "How much is left? ");
+  await type("Text", "For food");
+  await act(async () => button("Header back").click());
+  await act(async () => button("New post in").click());
+  expect(field("Title").value).toBe("How much is left? ");
+
+  await render(false);
+  await act(async () => button("Send post").click());
+  expect(runAtomCommand).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("not connected");
+  expect(field("Text").value).toBe("For food");
+
+  await render(true);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => button("Send post").click());
+  expect(vi.mocked(runAtomCommand).mock.lastCall?.[2]).toEqual({
+    environmentId,
+    input: {
+      name: channel.name,
+      channelId: channel.id,
+      title: "How much is left?",
+      body: "For food",
+      requestId: "request-1",
+    },
+  });
+  expect(field("Title")).toBeNull();
+  await act(async () => button("New post in").click());
+  expect(field("Title").value).toBe("");
+
+  // A slow send ends after its page closed: the page opened since stays.
+  let finish = () => {};
+  vi.mocked(runAtomCommand).mockImplementation((async () => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return AsyncResult.success({});
+  }) as never);
+  await type("Title", "And rent?");
+  await act(async () => button("Send post").click());
+  await act(async () => button("Header back").click());
+  await act(async () => button("Answer").click());
+  await act(async () => finish());
+  expect(container.querySelector('[aria-label="Answer Post **title**"]')).not.toBeNull();
+
+  // The channel is deleted while a post is written in it.
+  await act(async () => button("Header back").click());
+  await act(async () => button("New post in").click());
+  await type("Title", "Too late");
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <FeedSheet
+          environments={[{ ...environment, channels: AsyncResult.success([]) }]}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  expect(field("Title").value).toBe("Too late");
+  expect(container.textContent).toContain("This channel was deleted");
+  await act(async () => button("Copy post").click());
+  expect(copyTextWithHaptic).toHaveBeenLastCalledWith("Too late");
+  await act(async () => button("Header back").click());
+  expect(field("Title")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("runs what an open menu showed, or nothing when the post no longer offers it", async () => {
+  const environmentId = EnvironmentId.make("test-environment");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const show = (acknowledgedAt: string | null, postsRevision: number) => {
+    server.set(undefined, { posts: [{ ...post, acknowledgedAt }], nextCursor: null });
+    return act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
+            channel={{ ...channel, postsRevision, readThroughPostId: post.id }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const shown = (label: string) =>
+    [...container.querySelectorAll<HTMLElement>("[data-action]")].find(
+      (item) => item.textContent === label,
+    )!.dataset.action!;
+  const tap = (event: string) =>
+    act(async () => menus.get(`Actions for ${post.title}`)!({ nativeEvent: { event } }));
+
+  await show("2026-12-01T01:00:00Z", 1);
+  const [unflag, unacknowledge] = [shown("Undo flag"), shown("Undo acknowledge")];
+  // Another device takes the acknowledgment back while the menu is open.
+  await show(null, 2);
+  vi.mocked(Alert.alert).mockClear();
+  await tap(unflag);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(vi.mocked(updateFeed).mock.calls).toEqual([
+    [environmentId, expect.objectContaining({ action: { type: "unflag" } })],
+  ]);
+  await tap(unacknowledge);
+  expect(updateFeed).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps asking for the computer while one comes and goes, and creates the channel on the chosen one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const host = (label: string) => ({
+    environmentId: EnvironmentId.make(label),
+    label,
+    channels: AsyncResult.success([]),
+    legacy: false,
+    canManage: true,
+    inbox: null,
+    failed: false,
+    canUpdate: false,
+  });
+  const show = (...hosts: string[]) =>
+    act(async () =>
+      root.render(
+        <FeedSheet
+          environments={hosts.map(host)}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />,
+      ),
+    );
+  const button = (name: string) =>
+    [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === name || item.ariaLabel === name,
+    );
+  const press = (name: string) => act(async () => button(name)!.click());
+  const asks = () => container.textContent.includes("On which computer");
+  const name = () => container.querySelector<HTMLInputElement>('[aria-label="Channel name"]');
+
+  await show("Office", "Garden");
+  await press("New channel");
+  await show("Garden");
+  expect(asks()).toBe(true);
+  expect(button("Office")).toBeUndefined();
+  await press("Header back");
+  await show("Office", "Garden");
+  expect(asks()).toBe(false);
+
+  await press("New channel");
+  await press("Garden");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      name(),
+      "Sensors",
+    );
+    name()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The chosen computer goes and comes back: the form and what was typed stay.
+  await show("Office");
+  await show("Office", "Garden");
+  expect(name()?.value).toBe("Sensors");
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  await press("Create channel");
+  expect(updateFeed).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("Garden"), {
+    type: "channel.create",
+    name: "Sensors",
+  });
+  expect(asks()).toBe(false);
+  await act(async () => root.unmount());
 });

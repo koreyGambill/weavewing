@@ -305,6 +305,18 @@ export const ChannelPostInput = Schema.Struct({
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
 
+/** Names one send, so a repeat of it after a lost connection is not stored a second time. */
+export const ChannelRequestId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID());
+
+/** What a signed-in client posts. Servers from before `feedWriting` know only the name. */
+export const ChannelPublishInput = Schema.Struct({
+  ...ChannelPostInput.fields,
+  /** Posts to this channel and no other, even if a new one has its name. */
+  channelId: Schema.optionalKey(ChannelId),
+  requestId: Schema.optionalKey(ChannelRequestId),
+});
+export type ChannelPublishInput = typeof ChannelPublishInput.Type;
+
 export const ChannelPostsInput = Schema.Struct({
   channelId: ChannelId,
   before: Schema.optionalKey(ChannelPostId),
@@ -359,7 +371,11 @@ export const ChannelDispatchInput = Schema.Union([
         ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
-      Schema.Struct({ type: Schema.Literal("reply"), body: ChannelReplyBody }),
+      Schema.Struct({
+        type: Schema.Literal("reply"),
+        body: ChannelReplyBody,
+        requestId: Schema.optionalKey(ChannelRequestId),
+      }),
     ]),
   }),
   Schema.Struct({
@@ -395,6 +411,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "storage",
     "channel-not-allowed",
     "poster-rate-limited",
+    "request-mismatch",
   ]),
   // Set on rate-limited, so the message can name the channel and its limit.
   channel: Schema.optionalKey(ChannelName),
@@ -408,6 +425,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
         return `This sign-in may post only to ${(this.allowedChannels ?? []).join(", ") || "no channels"}${this.channel === undefined ? "" : `, not ${this.channel}`}. Ask whoever issued its code to add the channel.`;
       case "poster-rate-limited":
         return `This sign-in may post at most ${this.postsPerHour ?? "a few"} times an hour. Try again later.`;
+      case "request-mismatch":
+        return "Something else was already sent under this request. Send it again as a new one.";
       case "unacknowledged-limit":
         return "Acknowledge existing posts before posting more to this channel.";
       case "channel-limit":

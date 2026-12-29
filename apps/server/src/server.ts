@@ -42,7 +42,7 @@ import { recordStartupTiming } from "./startupTiming.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as SpawnWorker from "./process/SpawnWorker.ts";
+import * as GitStarter from "./process/GitStarter.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
@@ -104,6 +104,7 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerSignInHttp from "./mcp/mcpServerSignInHttp.ts";
+import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as XwingEnvironments from "./xwing/XwingEnvironments.ts";
@@ -345,7 +346,7 @@ const layerResourceDiagnostics = Layer.mergeAll(
 );
 
 // NodeServices and NodeHttpServer each output Node's own spawner, so each is followed by this one.
-const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
+const layerSpawner = GitStarter.layerServer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
@@ -1232,9 +1233,14 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(
-        McpServerSignIn.layer.pipe(
-          Layer.provide(ServerSecretStore.layer),
+        McpServerTest.layer.pipe(
           Layer.provide(layerServerSettings),
+          Layer.provideMerge(
+            McpServerSignIn.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(layerServerSettings),
+            ),
+          ),
         ),
       ),
       Layer.provide(layerActivation),

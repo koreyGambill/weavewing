@@ -76,6 +76,24 @@ export function Sheet(props: SheetProps) {
                   : []
               }
               headerRightBarButtonItems={[
+                ...(props.action === undefined
+                  ? []
+                  : [
+                      {
+                        type: "button" as const,
+                        icon: {
+                          name:
+                            typeof props.action.icon === "string"
+                              ? props.action.icon
+                              : props.action.icon.ios,
+                          type: "sfSymbol" as const,
+                        },
+                        accessibilityLabel: props.action.accessibilityLabel,
+                        identifier: `app-sheet-action-${screenId}`,
+                        disabled: props.dismissDisabled,
+                        onPress: props.action.onPress,
+                      },
+                    ]),
                 {
                   type: "button",
                   icon: { name: "xmark", type: "sfSymbol" },

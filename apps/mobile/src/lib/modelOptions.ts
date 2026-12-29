@@ -278,12 +278,21 @@ export function resolveNewTaskModelSelection(input: {
   readonly draftSelection: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
   readonly stickySelection: ModelSelection | null;
+  /** From `firstReadyAgentSelection`; used only when the list offers it. */
+  readonly readySelection: ModelSelection | null;
   readonly modelOptions: ReadonlyArray<ModelOption>;
 }): ModelSelection | null {
+  const { readySelection } = input;
   return (
     input.draftSelection ??
     input.projectDefaultSelection ??
     input.stickySelection ??
+    input.modelOptions.find(
+      ({ selection, isUnavailable }) =>
+        !isUnavailable &&
+        selection.instanceId === readySelection?.instanceId &&
+        selection.model === readySelection.model,
+    )?.selection ??
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null

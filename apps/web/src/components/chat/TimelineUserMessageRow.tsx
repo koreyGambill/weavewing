@@ -19,6 +19,7 @@ import {
 import {
   nonUserMessageOrigin,
   resolveUserMessagePresentation,
+  systemSenderName,
 } from "@weave/client-runtime/user-message";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { useQuietThreadShell } from "../../state/entities";
@@ -308,7 +309,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
   return origin ? (
     <>
       <MessageAuthorHeading>
-        {"title" in origin ? origin.title : APP_BASE_NAME}
+        {"title" in origin ? origin.title : systemSenderName(origin)}
       </MessageAuthorHeading>
       <SenderCard
         text={resolveUserMessagePresentation(row.message).text}

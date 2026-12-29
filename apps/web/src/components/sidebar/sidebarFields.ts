@@ -3,6 +3,7 @@ import type { SidebarList } from "@weave/contracts/settings";
 /** Every field a row or heading can show, with the density that shows it from the start. */
 export const SIDEBAR_FIELDS = [
   { id: "need", label: "What it needs", part: "Row", compact: true, detailed: true },
+  { id: "reply", label: "Unread reply", part: "Row", compact: true, detailed: true },
   { id: "time", label: "Time", part: "Row", compact: true, detailed: true },
   { id: "wrap", label: "Wrap titles", part: "Row", compact: false, detailed: false },
   { id: "small", label: "Smaller titles", part: "Row", compact: false, detailed: false },

@@ -404,6 +404,39 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
   act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
 }
 
+it("keeps the agent a draft began with when another one turns ready", async () => {
+  using screen = setup();
+  const agent = (instanceId: string, ready: boolean) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    status: ready ? "ready" : "warning",
+    auth: { status: ready ? "authenticated" : "unknown" },
+    models: [
+      { slug: "main", name: instanceId, isCustom: false, isDefault: true, capabilities: null },
+    ],
+    slashCommands: [],
+    skills: [],
+  });
+  const report = async (codex: boolean, claude: boolean) => {
+    mocks.serverConfig.mockReturnValue({
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [agent("codex", codex), agent("claudeAgent", claude)],
+    });
+    await screen.render(true);
+  };
+  await report(false, false);
+  act(() => screen.current.setProject(screen.projects[0]!));
+  expect(screen.current.selectedModel?.instanceId).toBe("codex");
+  await report(false, true);
+  expect(screen.current.selectedModel?.instanceId).toBe("claudeAgent");
+
+  act(() => screen.current.setPrompt("Start here"));
+  await report(true, true);
+  expect(screen.current.selectedModel?.instanceId).toBe("claudeAgent");
+});
+
 it("takes a triage draft's session along when its machine changes", async () => {
   using screen = setup();
   await renderTriageDraft(screen);

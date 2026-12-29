@@ -170,6 +170,9 @@ export const ThreadTurnOrigin = Schema.Struct({
 /** The system event of a message from a program that no thread speaks for, through the agent API. */
 export const OUTSIDE_PROGRAM_EVENT = "agent API";
 
+/** The system event of a message moved from a computer that did not say who wrote it. */
+export const UNKNOWN_SENDER_EVENT = "sender unknown";
+
 export const TurnOrigin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   ThreadTurnOrigin,
@@ -3092,6 +3095,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunCutOffByRestart: Schema.optional(Schema.Literal(true)),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
+  /**
+   * The start of the latest run's reply as one plain line, cut short. Only on a thread the user still
+   * has to open: absent once visited, on settled threads and subagents, and from older servers.
+   */
+  unreadReplyLine: Schema.optional(Schema.String),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),

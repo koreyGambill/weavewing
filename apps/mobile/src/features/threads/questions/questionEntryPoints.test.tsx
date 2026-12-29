@@ -286,7 +286,7 @@ it("adds an answer from All questions as its one chip and leaves the sheet open"
   await using sheet = await allQuestions(onClose);
   await sheet.press("Add to message");
   expect(chips()).toEqual(["answer Q1"]);
-  expect(sheet.labels()).toContain("Cancel");
+  expect(sheet.labels()).toContain("Take out");
   expect(onClose).not.toHaveBeenCalled();
 });
 
@@ -360,7 +360,7 @@ it("adds a pane's answer and Cancel takes it back out, without closing the pane"
   await using card = await pane("Q1", onDone);
   await card.press("Add to message");
   expect(chips()).toEqual(["answer Q1"]);
-  await card.press("Cancel");
+  await card.press("Take out");
   expect(chips()).toEqual([]);
   expect(onDone).not.toHaveBeenCalled();
 });

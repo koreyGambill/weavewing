@@ -2268,6 +2268,97 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells carry the start of a finished thread's reply until the user opens it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("unread-reply");
+    const initial = yield* store.getThreadProjection(threadId);
+    const run = initial.runs[0]!;
+    const nodeId = run.rootNodeId!;
+    const at = (minutes: number) => DateTime.add(initial.updatedAt, { minutes });
+    let sequence = 0;
+    const apply = (event: { readonly type: string; readonly payload: unknown }) =>
+      store.apply({
+        id: EventId.make(`event:unread-reply:${sequence++}`),
+        threadId,
+        occurredAt: initial.updatedAt,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const visit = (minutes: number, changes: object = {}) =>
+      Effect.flatMap(store.getThreadProjection(threadId), ({ thread }) =>
+        apply({
+          type: "thread.visited",
+          payload: { ...thread, lastVisitedAt: at(minutes), ...changes },
+        }),
+      );
+    const reply = (text: string, status: "completed" | "failed" | "interrupted" = "completed") =>
+      Effect.gen(function* () {
+        yield* apply({
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make("item:unread-reply"),
+            threadId,
+            runId: run.id,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            title: null,
+            startedAt: at(1),
+            updatedAt: at(2),
+            ordinal: 3,
+            type: "assistant_message",
+            messageId: MessageId.make("message:unread-reply"),
+            text,
+            streaming: false,
+            status: "completed",
+            completedAt: at(2),
+          },
+        });
+        yield* apply({ type: "run.updated", payload: { ...run, status, completedAt: at(2) } });
+      });
+    const expectLine = (line: string | undefined, why: string) =>
+      Effect.gen(function* () {
+        const listed = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+        for (const shell of [
+          yield* store.getThreadShell(threadId),
+          listed,
+          ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        ])
+          assert.equal(shell?.unreadReplyLine, line, why);
+      });
+
+    yield* visit(0);
+    yield* reply(`## Answer\n\n**All** prices are right.\n\n${"More text. ".repeat(500)}`);
+    const shell = yield* store.getThreadShell(threadId);
+    assert.match(shell?.unreadReplyLine ?? "", /^All prices are right\. More text\..*…$/);
+    assert.isAtMost(shell!.unreadReplyLine!.length, 140);
+    yield* expectLine(shell!.unreadReplyLine, "every read agrees");
+
+    yield* visit(3);
+    yield* expectLine(undefined, "the user opened it");
+    yield* visit(0);
+    yield* expectLine(shell!.unreadReplyLine, "marked unread again");
+
+    yield* visit(0, { settledOverride: "settled" });
+    yield* expectLine(undefined, "settled");
+    yield* visit(0, {
+      settledOverride: null,
+      lineage: { ...initial.thread.lineage, relationshipToParent: "subagent" },
+    });
+    yield* expectLine(undefined, "a subagent");
+    yield* visit(0, { lineage: initial.thread.lineage });
+
+    yield* reply("[react 1:ack]");
+    yield* expectLine(undefined, "only an acknowledgement");
+    for (const status of ["failed", "interrupted"] as const) {
+      yield* reply("Half a sen", status);
+      yield* expectLine(undefined, status);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL shells flag only an active turn blocked solely on Weave thread waits", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -85,6 +85,11 @@ export function useThreadFindState(threadKey: string): ThreadFind | null {
   return find?.threadKey === threadKey ? find : null;
 }
 
+/** Whether the thread's search is open, for what gives way to it, without every letter typed. */
+export function useThreadFindOpen(threadKey: string): boolean {
+  return useAtomValue(findAtom, (find) => find?.threadKey === threadKey);
+}
+
 /** The message, plan or answer that holds the match the reader is at. */
 export function useThreadFoundEntryId(threadKey: string): string | null {
   const found = useAtomValue(foundAtom);

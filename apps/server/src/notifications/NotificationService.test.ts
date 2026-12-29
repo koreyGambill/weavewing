@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ChannelDispatchInput,
+  type ChannelError,
+  type ChannelPost,
   GroupId,
   MonitoringFindingId,
   NotificationId,
@@ -2331,5 +2333,94 @@ it.effect("keeps override alerts pending until explicitly acknowledged", () =>
       unacknowledged: true,
     });
     assert.lengthOf(older.posts, 1);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const owner = { kind: "user", id: "local-user" } as const;
+
+it.effect("a post goes to the channel it was written in, never to a new one with its name", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const input = { name: "budget", title: "How much is left?", body: "" };
+    const { channelId } = yield* service.postChannel(input, owner);
+    // The id decides, also when the channel has another name by now.
+    const renamed = yield* service.postChannel({ ...input, name: "household" }, owner, {
+      channelId,
+    });
+    assert.strictEqual(renamed.channelId, channelId);
+
+    yield* service.dispatchChannel({ type: "channel.delete", channelId }, owner);
+    const other = yield* service.postChannel(input, owner);
+    assert.notStrictEqual(other.channelId, channelId);
+    const refused = yield* service.postChannel(input, owner, { channelId }).pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "channel-not-found");
+    const { posts } = yield* service.pageChannel({ channelId: other.channelId });
+    assert.deepStrictEqual(
+      posts.map(({ id }) => id),
+      [other.id],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a repeated send of the same request stores one post and one answer", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const requestId = "5c4f9a3e-6a3b-4a59-9d0e-0f6c1f1b7a01";
+    const answerId = "5c4f9a3e-6a3b-4a59-9d0e-0f6c1f1b7a02";
+    const input = { name: "budget", title: "How much is left?", body: "" };
+    const post = yield* service.postChannel(input, owner, { requestId });
+    const { channelId } = post;
+    assert.strictEqual((yield* service.postChannel(input, owner, { requestId })).id, post.id);
+    const answer = (id: string, { postId = post.id, body = "And rent?" } = {}) =>
+      service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId,
+          action: { type: "reply", body, requestId: id },
+        },
+        owner,
+      );
+    yield* answer(answerId);
+    yield* answer(answerId);
+    const page = yield* service.pageChannel({ channelId });
+    assert.strictEqual(page.posts.length, 1);
+    assert.strictEqual(page.posts[0]?.replies?.length, 1);
+
+    // An id that stood for something else is refused, so no new words get lost as a repeat.
+    const refused = (effect: Effect.Effect<ChannelPost | void, ChannelError>) =>
+      effect.pipe(
+        Effect.flip,
+        Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
+      );
+    const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
+    const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
+    yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));
+    yield* refused(service.postChannel(input, owner, { channelId: other.channelId, requestId }));
+    yield* refused(service.postChannel(input, owner, { requestId: answerId }));
+    yield* refused(answer(answerId, { body: "And food?" }));
+    yield* refused(answer(answerId, { postId: second.id }));
+    yield* refused(answer(requestId));
+    const after = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      after.posts.map(({ id, replies }) => [id, replies?.length ?? 0]),
+      [
+        [second.id, 0],
+        [post.id, 1],
+      ],
+    );
+
+    // A repeat does not bring back a post that was deleted since.
+    yield* service.dispatchChannel(
+      { type: "channel.post-action", channelId, postId: post.id, action: { type: "delete" } },
+      owner,
+    );
+    const deleted = yield* service.postChannel(input, owner, { requestId }).pipe(Effect.flip);
+    assert.strictEqual(deleted.reason, "post-not-found");
+    const { posts } = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      posts.map(({ id }) => id),
+      [second.id],
+    );
   }).pipe(Effect.provide(testLayer)),
 );

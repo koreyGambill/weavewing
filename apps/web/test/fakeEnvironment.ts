@@ -232,6 +232,9 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
+      | "lastVisitedAt"
+      | "settledAt"
+      | "unreadReplyLine"
       | "pullRequests"
       | "automationTaskId"
       | "branch"
@@ -740,8 +743,8 @@ export function installFakeEnvironment(
     readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
-    /** Advertise the search over every thread, so Everything reads `library.search`. */
-    readonly librarySearch?: boolean;
+    /** Advertise `library.search`, or only what a server from before its filters knows. */
+    readonly librarySearch?: boolean | "older";
     readonly goalKeepChecking?: boolean;
     /** Advertise messages that the server sends later. */
     readonly scheduledMessages?: boolean;
@@ -813,7 +816,9 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
-          ...(options.librarySearch ? { librarySearch: true } : {}),
+          ...(options.librarySearch
+            ? { librarySearch: true, libraryFilters: options.librarySearch !== "older" }
+            : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
@@ -1026,6 +1031,15 @@ export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
   }
+}
+
+/** Reports new agent statuses, as a finished status check does. */
+export function setFakeProviders(providers: ReadonlyArray<unknown>) {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  setFakeServerSettings({});
 }
 
 export function setFakeAutoLoadRemoteMedia(enabled: boolean) {
