@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   PROMPT_SECTION_MAX_BYTES,
   promptSectionBytes,
   type EnvironmentId,
@@ -8,12 +9,15 @@ import {
 import { parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { useState } from "react";
+import { create } from "zustand";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { resolveDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentScope } from "../../state/session";
+import { ManagedNotice } from "../ManagedPolicy";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -24,6 +28,9 @@ import {
   savedPromptSection,
   type SuggestedSection,
 } from "./promptSections.logic";
+
+// Leaving Settings or choosing another computer unmounts the editor before the text is saved.
+const usePromptSectionDrafts = create<Readonly<Record<string, string | undefined>>>(() => ({}));
 
 /** The parts of Weavewing's prompt a person can replace, each beside today's suggestion. */
 export function PromptSectionRows({
@@ -38,20 +45,27 @@ export function PromptSectionRows({
   const edits = useEnvironmentSettings(environmentId, (settings) => settings.promptSectionEdits);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const policy = useManagedPolicy(environmentId);
   return (
     <div className="border-t border-border/60">
       <p className="px-4 py-2.5 text-xs text-muted-foreground">
         Your version applies to new sessions. A thread that is already open takes it when its
-        session next opens, except in Cursor, where only new threads do. Pi gets only Questions;
-        Muse, helper threads and sessions without waiting cards get neither section.
+        session next opens; in Cursor, only once its conversation has been compacted. Pi gets only
+        Questions; Muse, helper threads and sessions without waiting cards get neither section.
       </p>
       <ul className="divide-y divide-border/60 border-t border-border/60">
         {sections.map((section) => (
           <PromptSectionRow
             key={section.id}
+            draftKey={`${environmentId}:${section.id}`}
             section={section}
             edit={edits[section.id]}
             canWrite={canWrite}
+            managedBy={
+              isManagedSettingPath(policy, `promptSectionEdits.${section.id}`)
+                ? policy?.organization
+                : undefined
+            }
             onChange={(edit, onStored) =>
               updateSettings(
                 { promptSectionEdits: { [section.id]: edit } },
@@ -71,20 +85,28 @@ export function PromptSectionRows({
 }
 
 function PromptSectionRow({
+  draftKey,
   section,
   edit,
-  canWrite,
+  canWrite: hasScope,
+  managedBy,
   onChange,
 }: {
+  readonly draftKey: string;
   readonly section: SuggestedSection;
   readonly edit: PromptSectionEdit | undefined;
   readonly canWrite: boolean;
+  readonly managedBy: string | undefined;
   readonly onChange: (edit: PromptSectionEdit | null, onStored?: () => void) => void;
 }) {
   const copy = PROMPT_SECTION_COPY[section.id];
   const state = promptSectionState(edit, section);
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
+  const canWrite = hasScope && managedBy === undefined;
+  const stored = usePromptSectionDrafts((drafts) => drafts[draftKey]);
+  const draft = canWrite ? (stored ?? null) : null;
+  const setDraft = (text: string | undefined) =>
+    usePromptSectionDrafts.setState({ [draftKey]: text });
   return (
     <li className="grid gap-2 px-4 py-2" aria-label={copy.title}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -115,6 +137,7 @@ function PromptSectionRow({
           {open ? "Hide" : edit === undefined ? "Inspect" : "Compare"}
         </Button>
       </div>
+      {managedBy !== undefined && <ManagedNotice>Managed by {managedBy}.</ManagedNotice>}
       {state.tooLong && (
         <p role="alert" className="text-xs text-warning-foreground">
           Your text in the settings file is over {PROMPT_SECTION_MAX_BYTES.toLocaleString()} bytes,
@@ -130,8 +153,13 @@ function PromptSectionRow({
           lost={copy.lost}
           draft={draft}
           onDraft={setDraft}
-          onCancel={() => setDraft(null)}
-          onSave={() => onChange(savedPromptSection(draft, section), () => setDraft(null))}
+          onCancel={() => setDraft(undefined)}
+          onSave={() =>
+            onChange(savedPromptSection(draft, section), () => {
+              // What was typed while saving is not saved yet.
+              if (usePromptSectionDrafts.getState()[draftKey] === draft) setDraft(undefined);
+            })
+          }
         />
       )}
       {open &&

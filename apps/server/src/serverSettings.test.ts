@@ -871,6 +871,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("drops control characters from a prompt section on saving and on loading", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const promptSectionEdits = { questions: { text: "a\u0000b\u001b\u0085\tc\r\nd é" } };
+      const cleaned = { questions: { text: "ab\tc\r\nd é" } };
+      const saving = yield* decodeServerSettingsPatch({ promptSectionEdits });
+      assert.deepStrictEqual(saving.promptSectionEdits, cleaned);
+      yield* fs.writeFileString(config.settingsPath, JSON.stringify({ promptSectionEdits }));
+      assert.deepStrictEqual((yield* service.getSettings).promptSectionEdits, cleaned);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("saves turned-off guide topics and reads them back, defaulting to none", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

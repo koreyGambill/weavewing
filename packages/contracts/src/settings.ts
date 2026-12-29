@@ -1757,10 +1757,21 @@ export type PromptSectionId = typeof PromptSectionId.Type;
 export const PROMPT_SECTION_MAX_BYTES = 3_950;
 export const promptSectionBytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
+/** Some providers get the text through a process environment, which cannot hold a NUL. */
+const PromptSectionText = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (text) => text.replace(/[^\P{Cc}\t\n\r]/gu, ""),
+      encode: (text) => text,
+    }),
+  ),
+);
+
 /** No length check here: a check that fails would discard the text, or every setting beside it. */
 export const PromptSectionEdit = Schema.Struct({
   /** Empty leaves the section out. */
-  text: Schema.String,
+  text: PromptSectionText,
   /** Weavewing's suggestion when the text was saved. */
   basedOn: Schema.optionalKey(Schema.String),
   /** Revision of the newer suggestion the person decided against. */

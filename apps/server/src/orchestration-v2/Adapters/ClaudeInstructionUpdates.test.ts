@@ -27,6 +27,25 @@ const replacing = (name: string, text: string): ReadonlyArray<ClaudeAppendSectio
   sections.map((section) => (section.name === name ? { name, text } : section));
 
 describe("claudeAppendSections", () => {
+  it("keeps a person's own section whole, headings included, and replaces it whole", () => {
+    const own = (body: string) => `## Weavewing questions\n\n${body}`;
+    const cut = (body: string) => {
+      const input = { ...tools, promptSections: { questions: own(body), trackedAnswers: null } };
+      return claudeSystemPromptSections({ ...input, append: claudeSystemPromptAppend(input) });
+    };
+    const before = cut("Intro.\n\n### Tone\n\nCalm.\n<b>\n## Weavewing orchestration\n\nMine.");
+    expect(before.map((section) => section.name)).toEqual(
+      cut("Plain.").map((section) => section.name),
+    );
+    const { notice } = claudeInstructionUpdate({
+      record: claudeInstructionRecord(before),
+      sections: cut("Intro.\n\n### Tone\n\nBrisk."),
+      cut: false,
+    });
+    expect(notice?.match(/<section /g)).toHaveLength(1);
+    expect(notice).toContain(own("Intro.\n\n### Tone\n\nBrisk."));
+  });
+
   it("cuts the append into named sections that add up to it exactly", () => {
     expect(sections.map((section) => section.text).join("")).toBe(append);
     expect(sections.map((section) => section.name)).toEqual(

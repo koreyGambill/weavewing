@@ -2467,7 +2467,11 @@ export function claudeSystemPromptAppend(
 export function claudeSystemPromptSections(
   input: ClaudeWeaveAppendInput & { readonly append: string },
 ): ReadonlyArray<ClaudeAppendSection> {
-  return claudeAppendSections(input.append, claudeWeaveAppend(input));
+  return claudeAppendSections(
+    input.append,
+    claudeWeaveAppend(input),
+    Object.values(input.promptSections ?? {}).filter((text) => text !== null),
+  );
 }
 
 /**

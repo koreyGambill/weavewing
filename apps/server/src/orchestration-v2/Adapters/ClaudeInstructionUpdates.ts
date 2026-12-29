@@ -58,14 +58,20 @@ function displayName(name: string): string {
 
 /**
  * Cuts the append into named sections whose texts concatenate to it exactly. Weave's text is cut at
- * its headings and tags; the user's own launch-argument append stays one section.
+ * its headings and tags, except inside `whole` texts, which a person wrote and may use headings
+ * in; the user's own launch-argument append stays one section too.
  */
 export function claudeAppendSections(
   append: string,
   weaveText: string,
+  whole: ReadonlyArray<string> = [],
 ): ReadonlyArray<ClaudeAppendSection> {
   const weavePart = append.startsWith(weaveText) ? weaveText : append;
-  const starts = [0, ...[...weavePart.matchAll(SECTION_BOUNDARY)].map((match) => match.index + 1)];
+  const kept = whole.map((text) => ({ start: weavePart.indexOf(text), length: text.length }));
+  const cuts = [...weavePart.matchAll(SECTION_BOUNDARY)]
+    .map((match) => match.index + 1)
+    .filter((cut) => !kept.some(({ start, length }) => cut > start && cut < start + length));
+  const starts = [0, ...cuts];
   const chunks = starts.map((start, index) => weavePart.slice(start, starts[index + 1]));
   const sections: ClaudeAppendSection[] = [];
   let carried = "";

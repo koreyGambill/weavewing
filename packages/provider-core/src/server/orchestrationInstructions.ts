@@ -114,6 +114,10 @@ const splitHeading = (section: string) => {
 export const suggestedPromptSectionBody = (id: PromptSectionId) =>
   splitHeading(SUGGESTED_PROMPT_SECTIONS[id]).body;
 
+/** The tags Weavewing wraps instructions and messages in, which a person's text must not end. */
+const WRAPPER_TAG =
+  /<(?=\s*\/?\s*(?:section|system-reminder|user_request|runtime_info|pull_request_linking|weave_\w+)\b)/gi;
+
 export function resolvePromptSections(edits: PromptSectionEdits): PromptSections {
   const resolve = (id: PromptSectionId) => {
     const suggestion = SUGGESTED_PROMPT_SECTIONS[id];
@@ -121,7 +125,8 @@ export function resolvePromptSections(edits: PromptSectionEdits): PromptSections
     // Only a hand-edited settings file gets past the size check on saving.
     if (text === undefined || promptSectionBytes(text) > PROMPT_SECTION_MAX_BYTES)
       return suggestion;
-    return text === "" ? null : splitHeading(suggestion).heading + text;
+    // One byte for one byte, so a text that fits the limit still does.
+    return text === "" ? null : splitHeading(suggestion).heading + text.replace(WRAPPER_TAG, "[");
   };
   return { questions: resolve("questions"), trackedAnswers: resolve("trackedAnswers") };
 }
