@@ -115,7 +115,7 @@ function unavailableReason(state: FileLinkState): string {
   if (link._tag === "Available") return "";
   switch (link.reason) {
     case "not-repository":
-      return "This file is not in a git repository with a remote";
+      return "Not in a Git repository with a remote";
     case "unsupported-host":
       return `${PRODUCT_NAME} cannot link files on ${link.host ?? "this remote's host"}`;
     case "no-branch":

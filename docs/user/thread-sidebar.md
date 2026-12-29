@@ -245,10 +245,9 @@ The thread's views open in the side panel on the right:
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** has three tabs. **Links** collects files, web links, tickets, pull
-  requests and related threads. **Artifacts** holds documents agents publish
-  and the questions attached to them. **Everything** is all of it in one list, for
-  this thread or for every thread.
+- **Library** opens on **Everything**: all that agents made or pointed to in one list, for this
+  thread or for every thread. **Links** and **Artifacts** beside it show only the thread's links, and only
+  the documents agents publish with the questions attached to them.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before

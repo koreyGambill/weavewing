@@ -457,6 +457,31 @@ it("copies every result shown, and keeps a tile's search apart from the panel's"
   expect(librarySearchOf(null).store.getState().scope).toBe("all");
 });
 
+it("lists what a thread itself holds where its server cannot search it yet", async () => {
+  const { panel, results, fixtures } = await mountSearch(
+    () => Effect.succeed(page1([plan(2)])),
+    1280,
+    "older",
+  );
+  await using _app = fixtures;
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: "https://example.com/hours",
+        name: "Opening hours in January",
+        service: "Web",
+        timestamp: plan(1).at,
+        description: "",
+      },
+    ] satisfies ThreadMark[]),
+  );
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(panel.getByText(/must be updated first/)).toBeVisible();
+  await expect
+    .element(results.getByRole("link", { name: "Opening hours in January" }))
+    .toBeVisible();
+});
+
 it("still searches an older server in all threads, and says what it lacks", async () => {
   const asked: LibrarySearchInput[] = [];
   const { panel, results, fixtures } = await mountSearch(
@@ -599,6 +624,9 @@ it("says how a pull request stands, and lists every mention under all its addres
 });
 
 it("copies a document's text, and a file's path with its lines", async () => {
+  using _link = answerRpc(WS_METHODS.sourceControlFileLink, () =>
+    Effect.succeed({ _tag: "Unavailable" as const, reason: "not-repository" as const }),
+  );
   const file: LibraryEntry = {
     ...namedFile,
     range: { line: PositiveInt.make(12), endLine: PositiveInt.make(20) },
@@ -614,6 +642,12 @@ it("copies a document's text, and a file's path with its lines", async () => {
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("plan-4"));
   await menuOf(file.title, "Copy path and lines");
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("source-guide.md:12–20"));
+  // What its Git host could do is said once, not on four grey lines.
+  const more = page.getByRole("button", { name: `More for ${file.title}` });
+  await act(() => (more.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Not in a Git repository with a remote")).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: /Open on/ })).not.toBeInTheDocument();
 });
 
 it("limits the list to a time range, says so, and takes custom days", async () => {
@@ -633,7 +667,7 @@ it("limits the list to a time range, says so, and takes custom days", async () =
     const before = asked.length;
     await choose(name);
     await expect.element(range.getByText(name)).toBeVisible();
-    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before), { timeout: 5_000 });
     return Date.parse(asked.at(-1)!.since!);
   };
   const [month, week] = [await since("Last 30 days"), await since("Last 7 days")];

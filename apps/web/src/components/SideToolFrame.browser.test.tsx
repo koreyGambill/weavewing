@@ -163,7 +163,7 @@ it("reads Links from the index a page at a time, with annotations, scope, kind a
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });
@@ -232,7 +232,7 @@ it("opens link tab results from the keyboard and switches the displayed time zon
   using consoleErrors = vi.spyOn(console, "error");
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });
@@ -290,7 +290,11 @@ it("keeps link controls and rows within the host and groups references from mess
   const { stack } = await mountTools([thread]);
   await using _app = stack;
   using consoleErrors = vi.spyOn(console, "error");
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" }),
+  );
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const strip = panel.getByRole("group", { name: "Links controls" });
   const table = panel.getByRole("table", { name: "Thread links" });
@@ -613,7 +617,11 @@ it("finds a delegated role and the model used in each run after the thread switc
   await userEvent.hover(bar);
   await expect.element(page.getByText("Started 8 Dec 00:00 UTC", { exact: true })).toBeVisible();
 
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" }),
+  );
   const linksUtc = panel.getByRole("button", { name: "Show times in UTC" });
   await expect.element(linksUtc).toHaveAttribute("aria-pressed", "true");
   await linksUtc.click();
@@ -655,7 +663,7 @@ function indexedEntry(
 async function showIndexedLinks() {
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   return page.getByRole("complementary", { name: "Side panel" });

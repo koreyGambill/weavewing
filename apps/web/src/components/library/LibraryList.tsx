@@ -331,7 +331,8 @@ function LibraryBody({
     kinds,
     range,
     oldest,
-    complete: settled && !more && !looking,
+    // With no server to search, this is all there is to list.
+    complete: (settled && !more && !looking) || computers.searched.length === 0,
   });
   const questions = [...sources.values()].reduce(
     (total, source) => total + (source.unanswered?.questions ?? 0),
@@ -362,6 +363,12 @@ function LibraryBody({
               placeholder={inThread ? "Search this thread" : "Search all threads"}
               value={text}
               onChange={(event) => store.setState({ text: event.currentTarget.value })}
+              // The panel around it closes on the next one.
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || text === "") return;
+                event.preventDefault();
+                store.setState({ text: "" });
+              }}
             />
           </InputGroup>
           <Menu>

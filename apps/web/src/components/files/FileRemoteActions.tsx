@@ -166,11 +166,19 @@ export function FileRemoteHeaderActions(props: {
   );
 }
 
+function MenuNote({ children }: { readonly children: string }) {
+  return <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">{children}</p>;
+}
+
 /** Menu rows for remote actions; a disabled row shows its reason, since rows have no tooltip. */
 function FileRemoteMenuItems(props: {
   readonly actions: ReadonlyArray<FileRemoteAction>;
   readonly onRun: (action: FileRemoteAction) => void;
 }) {
+  const [first, ...others] = props.actions;
+  // Said once for all of them, rather than four times in grey.
+  if (first?.disabledReason && others.every((one) => one.disabledReason === first.disabledReason))
+    return <MenuNote>{first.disabledReason}</MenuNote>;
   return props.actions.map((action) => (
     <MenuItem
       key={action.id}
