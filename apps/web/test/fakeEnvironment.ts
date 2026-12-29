@@ -607,6 +607,16 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
+  [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) =>
+    Effect.sync(() =>
+      Object.fromEntries(
+        threads
+          .filter(({ id }) => input.threadIds.includes(id))
+          .map(({ id }) => [id, `Thread ${id}`]),
+      ),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.subagentOf ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);

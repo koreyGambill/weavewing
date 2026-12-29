@@ -27,6 +27,7 @@ import {
   type PromptStashEntry,
   usePromptStashStore,
 } from "../../promptStashStore";
+import { isStashThreadGone } from "./stashThread";
 import { stashPrompt, stashRecords } from "./stashPrompt";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
@@ -194,11 +195,19 @@ export function useComposerStash(input: {
   });
 
   /** Answers go back only into their own thread, so an entry with some is restored over there. */
-  const sendToOwnThread = (menuEntry: PromptStashEntry) => {
+  const sendToOwnThread = async (menuEntry: PromptStashEntry) => {
     const { thread } = menuEntry;
     if (!thread) return false;
     const threadKey = scopedThreadKey(thread);
     if (threadKey !== scopedThreadKey(routeThreadRef)) {
+      if (await isStashThreadGone(thread)) {
+        toastManager.add({
+          type: "info",
+          title: "The thread of these answers was deleted",
+          description: "Choose Copy text under Stashes to use them elsewhere.",
+        });
+        return true;
+      }
       setIsStashMenuOpen(false);
       usePromptStashStore.setState({
         restoreRequest: { entryId: menuEntry.id, threadKey, requestedAt: Date.now() },
@@ -430,7 +439,7 @@ export function useComposerStash(input: {
   };
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
-    if (sendToOwnThread(menuEntry)) return;
+    if (menuEntry.thread && (await sendToOwnThread(menuEntry))) return;
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({

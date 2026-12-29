@@ -19,6 +19,12 @@ import {
 } from "./preparingComposerImages";
 import { useComposerStash } from "./useComposerStash";
 
+// These threads exist nowhere, and no environment is connected to say so.
+vi.mock(import("./stashThread"), async (original) => ({
+  ...(await original()),
+  isStashThreadGone: async () => false,
+}));
+
 /** Waits its turn behind every change of the stash that was asked for by now. */
 const stashSettled = () => act(() => changePromptStash(() => {}));
 

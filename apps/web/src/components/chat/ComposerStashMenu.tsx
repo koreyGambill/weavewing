@@ -6,6 +6,8 @@ import { RelativeTime } from "../RelativeTime";
 import { cn } from "~/lib/utils";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
+import { MessageCopyButton } from "./MessageCopyButton";
+import { stashEntryText, useStashThreadGone } from "./stashThread";
 
 const SNIPPET_MAX_CHARS = 90;
 
@@ -30,6 +32,21 @@ export function stashEntrySnippet(entry: PromptStashEntry): string {
   }
   const label = imageCount > 0 && fileCount > 0 ? "attachment" : fileCount > 0 ? "file" : "image";
   return `(${attachmentCount} ${label}${attachmentCount === 1 ? "" : "s"})`;
+}
+
+/** The way out for answers whose thread was deleted, as they can be restored nowhere else. */
+function CopyTextOfGoneThread({ entry }: { entry: PromptStashEntry }) {
+  if (!useStashThreadGone(entry.thread)) return null;
+  return (
+    <span className="z-10" onPointerDown={(event) => event.preventDefault()}>
+      <MessageCopyButton
+        text={stashEntryText(entry)}
+        label="Copy text"
+        size="icon-xs"
+        variant="ghost"
+      />
+    </span>
+  );
 }
 
 /** Window capture gives the open menu priority over composer key handlers. */
@@ -230,6 +247,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   >
                     <RelativeTime timestamp={entry.createdAt} />
                   </time>
+                  {entry.thread ? <CopyTextOfGoneThread entry={entry} /> : null}
                   <ComposerBanner.Dismiss
                     className="z-10"
                     aria-label="Delete stashed prompt"

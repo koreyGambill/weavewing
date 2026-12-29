@@ -203,7 +203,8 @@ to restore or delete a saved prompt. With an empty composer, the same shortcut
 restores a single stash or opens the menu when there are several.
 
 A stashed prompt with answers belongs to its thread: restoring it anywhere else opens that thread
-and restores it there.
+and restores it there. If that thread was deleted, **Copy text** beside the prompt under **Stashes** copies
+its text and answers, and the prompt stays there.
 
 Stashes containing uploaded files must be restored in their original environment.
 Those files are retained for 24 hours. After an upload expires, restore the prompt

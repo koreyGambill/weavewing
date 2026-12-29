@@ -7,6 +7,7 @@ import {
 import {
   ComposerContextId,
   EnvironmentId,
+  type ArtifactAnswerContextRecord,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -41,6 +42,7 @@ import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -2259,6 +2261,75 @@ it("restoring a stashed answer in another thread opens its own and brings it bac
   expect(
     useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
   ).toHaveLength(1);
+});
+
+it("offers the text and answers of a stash whose thread was deleted, and keeps the stash", async () => {
+  const thread = threadWithHistory("thread-stash-reader", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const answer: ArtifactAnswerContextRecord = {
+    version: 1,
+    kind: "artifact-answer",
+    contextId: ComposerContextId.make("answer_gone_Q1"),
+    label: "Q1: Merge checks",
+    artifactId: "thread-questions",
+    questionId: "Q1",
+    answerRevision: 1,
+    title: "Q1: Merge checks",
+    artifactVersion: 1,
+    question: "Which checks should block a merge?",
+    choice: "Lint, Unit tests",
+    note: "Not the slow ones.",
+  };
+  const chip = formatInlineContextReference({ ...answer, kind: "artifact-answer" });
+  const entry = { createdAt: "2026-01-01T00:00:00.000Z", attachments: [], droppedImageNames: [] };
+  const inThread = (id: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(id));
+  usePromptStashStore.setState({
+    entries: [
+      {
+        ...entry,
+        id: "gone",
+        prompt: `Go with ${chip} please`,
+        records: [answer],
+        thread: inThread("thread-stash-deleted"),
+      },
+      { ...entry, id: "here", prompt: "Still at home", thread: inThread(thread.id) },
+      { ...entry, id: "plain", prompt: "No answers" },
+    ],
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  const copyText = page.getByRole("button", { name: "Copy text" });
+  await expect.element(copyText).toBeVisible();
+  expect(copyText.elements()).toHaveLength(1);
+  expect(copyText.element().closest("[data-stash-entry]")).toHaveAttribute(
+    "data-stash-entry",
+    "gone",
+  );
+
+  await userEvent.click(copyText);
+  expect(copy).toHaveBeenCalledExactlyOnceWith(
+    [
+      "Go with Q1: Merge checks please",
+      "",
+      "Question: Which checks should block a merge?",
+      "Answer: Lint, Unit tests",
+      "Note: Not the slow ones.",
+    ].join("\n"),
+  );
+
+  // Restoring says why it cannot, instead of leaving the thread that is open.
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt: Go with/ }));
+  await expect.element(page.getByText("The thread of these answers was deleted")).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  expect(usePromptStashStore.getState().entries).toHaveLength(3);
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
