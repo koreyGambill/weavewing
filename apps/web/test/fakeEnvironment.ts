@@ -659,6 +659,25 @@ const client = new Proxy(handlers, {
 
 let dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
 let unreachable: ConnectionAttemptError | null = null;
+let heldSession: { readonly answer: Promise<"later" | "failed">; isAsked: boolean } | null = null;
+
+/**
+ * Keeps back what this client may do, as right after the page loads. The page's own question, which
+ * comes first and without which it shows nothing, is answered. `fail` breaks the answer off, as a
+ * connection that is still coming back does; the next question is answered.
+ */
+export function holdSession(): Disposable & { readonly fail: () => void } {
+  let settle = (_: "later" | "failed") => {};
+  const answer = new Promise<"later" | "failed">((resolve) => {
+    settle = resolve;
+  });
+  heldSession = { answer, isAsked: false };
+  const end = (how: "later" | "failed") => {
+    settle(how);
+    heldSession = null;
+  };
+  return { fail: () => end("failed"), [Symbol.dispose]: () => end("later") };
+}
 
 /** Ends the connection and refuses new ones, as a computer that goes offline, until disposed. */
 export async function goOffline(): Promise<Disposable> {
@@ -866,6 +885,9 @@ export function installFakeEnvironment(
       return json(encodeHttpShell(shellSnapshot().snapshot));
     }
     if (url.pathname === "/api/auth/session") {
+      const held = heldSession;
+      if (held?.isAsked && (await held.answer) === "failed") return json({}, 503);
+      if (held) held.isAsked = true;
       return json({
         authenticated: true,
         auth,

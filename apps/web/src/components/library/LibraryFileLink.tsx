@@ -29,14 +29,14 @@ export function useOpenLibraryFile(linksPosition?: () => LibraryLinksPosition) {
   return async (file: ThreadFile, messageId?: MessageId) => {
     const here = router.latestLocation;
     const links = linksPosition?.();
-    const reason = await threadFileUnavailable(file);
+    const problem = await threadFileUnavailable(file);
     if (router.latestLocation !== here) return;
-    if (reason === null) {
+    if (problem === null) {
       openFile(file, () => leaveLibraryForFile(router, links));
       return;
     }
     leaveLibraryForFile(router, links);
-    toastManager.add(stackedThreadToast({ type: "error", title: reason }));
+    toastManager.add(stackedThreadToast({ type: "error", title: problem.reason }));
     if (messageId === undefined) openThread(file.source);
     else reveal(file.source, { messageId });
   };
