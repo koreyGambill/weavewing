@@ -890,6 +890,7 @@ copies the title and address of all results shown, looks for new things and swit
 time range hides something.
 
 A row says where a thing is by its site, repository or folder, and its tooltip has the whole address or path.
+With **All threads**, a narrow panel shows the thread instead; widen it to see both.
 It also says how a pull request or ticket stands, which lines of a file are meant, and what the agent wrote
 about a link. Choose **2 mentions** to see who mentioned it, where and when, and choose a line number there
 to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
