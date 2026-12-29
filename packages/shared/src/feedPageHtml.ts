@@ -465,6 +465,13 @@ const HEAVY_PROPERTY =
 const HEAVY_FUNCTION =
   /(?:matrix3d|perspective|(?:translate|scale)(?:3d|z)|rotate(?:3d|[xyz]))(?=\s*\()/gi;
 
+/**
+ * A box that scrolls by itself becomes a view in the app's own memory. `overflow` stays only with
+ * one word that cannot scroll; for one side alone, the other side would turn to `auto` by itself.
+ */
+const SCROLLING =
+  /(?<!text-)overflow(?:-(?:x|y|inline|block)\s*:|\s*:(?!\s*(?:hidden|clip|visible)\s*(?:!\s*important\s*)?(?:[;}]|$)))/gi;
+
 /** A comment that never ends takes the rest. The phone's engine is slow at this as a pattern. */
 function withoutComments(css: string): string {
   const parts: string[] = [];
@@ -508,6 +515,7 @@ export function cssWithoutAddresses(css: string, files = NO_FILES): string {
       .replace(/@(?:-[a-z]{1,9}-)?keyframes/gi, "@x-none")
       .replace(HEAVY_PROPERTY, "x-none")
       .replace(HEAVY_FUNCTION, "x-none")
+      .replace(SCROLLING, "x-none:")
       .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none("),
     files,
   );

@@ -387,6 +387,36 @@ it("takes heavy effects out of CSS and leaves simple ones", () => {
   expect(clean(simple)).toBe(simple);
 });
 
+it("lets no box on a page scroll by itself", () => {
+  for (const css of [
+    "overflow:scroll",
+    "overflow : auto",
+    "OVERFLOW:auto !important",
+    "overflow:hidden auto",
+    "overflow:-webkit-paged-x",
+    "--a:scroll;overflow:var(--a)",
+    "overflow-x:auto",
+    // The other side turns to auto.
+    "overflow-y:hidden",
+    "overflow-block:scroll",
+    "over\\66low:scroll",
+  ])
+    for (const page of [`<style>i{${css}}</style>x`, `<i style="${css}">x</i>`]) {
+      expect(clean(page), css).toContain("x-none:");
+      expect(clean(page), css).not.toMatch(/overflow[a-z-]*\s*:/i);
+    }
+  for (const css of [
+    "overflow:hidden",
+    "overflow: clip ",
+    "overflow:hidden !important;color:red",
+    "text-overflow:ellipsis",
+    "overflow-wrap:anywhere",
+  ])
+    expect(clean(`<style>i{${css}}</style><i style="${css}">x</i>`)).toBe(
+      `<style>i{${css}}</style><i style="${css}">x</i>`,
+    );
+});
+
 it("refuses every page when the parser no longer shows the tag it is in", () => {
   const make = Parser.getFragmentParser.bind(Parser);
   const parser = vi.spyOn(Parser, "getFragmentParser").mockImplementation((...given) => {
