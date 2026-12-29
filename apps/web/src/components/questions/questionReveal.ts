@@ -50,7 +50,7 @@ export function requestQuestionReveal(
   };
   let handled = false;
   for (const listener of current) handled = listener(target, reportOnce, search) || handled;
-  if (!handled && (approvalRevealId(target) ?? answeredApprovalReveal(target)) !== null) {
+  if (!handled && approvalRevealId(target) !== null) {
     // The chat only declines an approval whose card is still on its way.
     pending.set(threadKey, { target, notFound, search });
     return "pending";
@@ -157,9 +157,9 @@ export function revealApprovalInChat(threadKey: string, requestId: string) {
 
 const ANSWERED_APPROVAL_REVEAL_PREFIX = "answered-approval:";
 
-type AnsweredApprovalPlace = Pick<AnsweredApproval, "requestId" | "runId" | "itemId">;
+type AnsweredApprovalPlace = Pick<AnsweredApproval, "requestId" | "itemId">;
 
-/** The answered approval a reveal asks for, with its turn, or null for another kind. */
+/** The answered approval a reveal asks for, or null for another kind. */
 export const answeredApprovalReveal = (target: string) =>
   target.startsWith(ANSWERED_APPROVAL_REVEAL_PREFIX)
     ? (JSON.parse(target.slice(ANSWERED_APPROVAL_REVEAL_PREFIX.length)) as AnsweredApprovalPlace)
@@ -168,9 +168,9 @@ export const answeredApprovalReveal = (target: string) =>
 /** Scrolls the thread's chat to an approval that no longer waits, opening its turn when folded. */
 export function revealAnsweredApprovalInChat(
   threadKey: string,
-  { requestId, runId, itemId }: AnsweredApprovalPlace,
+  { requestId, itemId }: AnsweredApprovalPlace,
 ) {
-  const target = JSON.stringify({ requestId, runId, itemId });
+  const target = JSON.stringify({ requestId, itemId });
   requestQuestionReveal(threadKey, `${ANSWERED_APPROVAL_REVEAL_PREFIX}${target}`, () =>
     toastManager.add({
       type: "info",

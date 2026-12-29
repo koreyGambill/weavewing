@@ -117,6 +117,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
+  locateApproval,
   timelineRowHoldsApproval,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -150,6 +151,7 @@ import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
   answeredApprovalReveal,
   approvalRevealId,
+  requestQuestionReveal,
   parseAnswerReveal,
   pendingApprovalElementId,
   revealTaskInChat,
@@ -1272,25 +1274,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     const answered = answeredApprovalReveal(target);
     if (answered !== null) {
-      const { requestId, runId, itemId } = answered;
-      const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
-        list.findIndex((row) => timelineRowHoldsApproval(row, requestId));
-      if (runId !== null && locate(rows) < 0 && !expandedRunIds.has(runId)) {
-        setExpandedRunIds((existing) => new Set(existing).add(runId));
-        // Its folded turn is loaded, so the rows it opens to ask for this again.
-        if (rows.some((row) => row.kind === "turn-fold" && row.runId === runId)) return false;
+      const { requestId, itemId } = answered;
+      const locate = (list: ReadonlyArray<MessagesTimelineRow>) => locateApproval(list, requestId);
+      const askAgain = () => requestQuestionReveal(routeThreadKey, target, notFound);
+      const closed = rows[locate(rows)];
+      // A folded turn can hold a closed group of calls, so each opens before the next is looked for.
+      if (
+        closed?.kind === "turn-fold" ||
+        closed?.kind === "work-toggle" ||
+        closed?.kind === "work-live"
+      ) {
+        if (closed.kind === "turn-fold")
+          setExpandedRunIds((existing) => new Set(existing).add(closed.runId));
+        else setExpandedWorkGroupIds((existing) => new Set(existing).add(closed.groupId));
+        requestAnimationFrame(askAgain);
+        return true;
       }
       const found = revealOrSearch({
         notFound,
         jumpIfUnbuffered: true,
         throughEntryId: itemId ?? undefined,
         locate,
-        // The list scrolled to its closed group, or to a row whose height it did not know yet.
         afterScroll: (row) => {
-          if (row.kind === "work-toggle" || row.kind === "work-live")
-            flushSync(() =>
-              setExpandedWorkGroupIds((existing) => new Set(existing).add(row.groupId)),
-            );
+          if (row.kind !== "work") {
+            askAgain();
+            return;
+          }
+          // The list did not know the height of a row that had just opened.
           requestAnimationFrame(() =>
             listRef.current
               ?.getScrollableNode()

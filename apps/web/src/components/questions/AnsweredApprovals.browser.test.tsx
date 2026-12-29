@@ -67,6 +67,21 @@ function threadWithApproval(name: string): FakeThread {
               output: "",
               exitCode: 0,
             } as never,
+            // Words between two rounds of calls give each round a fold of its own.
+            assistantItem(
+              thread.id,
+              run.id,
+              "between",
+              item.ordinal - 0.2,
+              "I looked at the folder.",
+            ),
+            {
+              ...assistantItem(thread.id, run.id, "last-call", item.ordinal - 0.1, ""),
+              type: "command_execution",
+              input: "ls dist",
+              output: "",
+              exitCode: 0,
+            } as never,
             item,
           ]
         : [item],

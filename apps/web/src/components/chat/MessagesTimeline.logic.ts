@@ -610,7 +610,6 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId?: RunId | null;
       groupId: string;
-      /** The approvals among its calls, so a search finds one while the group is closed. */
       approvalRequestIds?: ReadonlyArray<string>;
       hiddenCount: number;
       expanded: boolean;
@@ -631,6 +630,8 @@ type MessagesTimelineRowContent =
   | {
       kind: "turn-fold";
       deferredWorkItemIds?: ReadonlyArray<string>;
+      /** The approvals inside, so a search finds one while the turn is folded. */
+      approvalRequestIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
       runId: RunId;
@@ -1692,15 +1693,34 @@ function timelineEntryWaitsForUser(entry: TimelineEntry): boolean {
   return type === "approval_request" || type === "user_input_request" || type === "secret_request";
 }
 
-/** Whether a row shows the approval with this request id, or would once its group is open. */
+/** Whether a row shows the approval with this request id. */
 export function timelineRowHoldsApproval(row: MessagesTimelineRow, requestId: string) {
   return (
-    (row.kind === "work-toggle" && row.approvalRequestIds?.includes(requestId) === true) ||
-    ((row.kind === "work" || row.kind === "work-live") &&
-      row.groupedEntries.some(({ projectedItem }) => {
-        const item = projectedItem?.item;
-        return item?.type === "approval_request" && item.requestId === requestId;
-      }))
+    (row.kind === "work" || row.kind === "work-live") &&
+    row.groupedEntries.some(({ projectedItem }) => {
+      const item = projectedItem?.item;
+      return item?.type === "approval_request" && item.requestId === requestId;
+    })
+  );
+}
+
+const approvalRequestIds = (entries: ReadonlyArray<WorkLogEntry>) =>
+  entries.flatMap(({ projectedItem }) =>
+    projectedItem?.item.type === "approval_request" ? [projectedItem.item.requestId] : [],
+  );
+
+/** The row that shows an approval, or else the closed row it is in; -1 when neither is loaded. */
+export function locateApproval(rows: ReadonlyArray<MessagesTimelineRow>, requestId: string) {
+  const shown = rows.findIndex(
+    (row) => row.kind === "work" && timelineRowHoldsApproval(row, requestId),
+  );
+  if (shown >= 0) return shown;
+  return rows.findIndex(
+    (row) =>
+      (row.kind === "work-live" && !row.expanded && timelineRowHoldsApproval(row, requestId)) ||
+      ((row.kind === "turn-fold" || row.kind === "work-toggle") &&
+        !row.expanded &&
+        row.approvalRequestIds?.includes(requestId) === true),
   );
 }
 
@@ -2275,6 +2295,12 @@ export function deriveMessagesTimelineRows(input: {
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+        approvalRequestIds: approvalRequestIds(
+          [...turnFold.entryIds].flatMap((entryId) => {
+            const entry = timelineEntryById.get(entryId);
+            return entry?.kind === "work" ? [entry.entry] : [];
+          }),
+        ),
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
         label: turnFold.label,
@@ -2478,9 +2504,7 @@ export function deriveMessagesTimelineRows(input: {
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
-            approvalRequestIds: visibleGroupedEntries.flatMap(({ projectedItem }) =>
-              projectedItem?.item.type === "approval_request" ? [projectedItem.item.requestId] : [],
-            ),
+            approvalRequestIds: approvalRequestIds(visibleGroupedEntries),
             hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
@@ -3318,6 +3342,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
+        (a.kind !== "turn-fold" ||
+          a.approvalRequestIds?.length === (bf as typeof a).approvalRequestIds?.length) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );
