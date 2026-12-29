@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { RunId, RuntimeRequestId, ThreadId } from "./baseSchemas.ts";
+import { RunId, RuntimeRequestId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 import { ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 
 /** Who gave an approval its answer: the user in a Weavewing app, or a program. */
@@ -31,6 +31,8 @@ export const AnsweredApproval = Schema.Struct({
   /** The thread that started this one as its helper. */
   lead: Schema.optional(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
   runId: Schema.NullOr(RunId),
+  /** Its place in the thread's chat. */
+  itemId: Schema.NullOr(TurnItemId),
   kind: ProviderRequestKind,
   action: Schema.optional(Schema.String),
   outcome: ApprovalOutcome,

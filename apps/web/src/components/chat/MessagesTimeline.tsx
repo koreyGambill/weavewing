@@ -148,6 +148,7 @@ import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
+  answeredApprovalReveal,
   approvalRevealId,
   parseAnswerReveal,
   pendingApprovalElementId,
@@ -1199,7 +1200,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         null,
         TIMELINE_MINIMAP_TARGET_OFFSET,
       );
-      if (shown) afterScroll?.();
+      if (shown) afterScroll?.(rows[index]!.id);
       return shown;
     }
     // A list that is not mounted cannot show the row, so the reveal reports failure.
@@ -1223,7 +1224,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         stopListening?.();
         // Holds the row while cards above it fill in, unless a later move has replaced this one.
         if (!navigatedAway) list.anchorVisibleContent({ key: rowId });
-        afterScroll?.();
+        afterScroll?.(rowId);
       });
     return true;
   };
@@ -1267,6 +1268,29 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return true;
       }
       return revealOrSearch({ notFound, jumpIfUnbuffered: true, locate, afterScroll: focusCard });
+    }
+    const answered = answeredApprovalReveal(target);
+    if (answered !== null) {
+      const { requestId, runId, itemId } = answered;
+      const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
+        list.findIndex((row) => timelineRowHoldsApproval(row, requestId));
+      if (runId !== null && locate(rows) < 0 && !expandedRunIds.has(runId)) {
+        setExpandedRunIds((existing) => new Set(existing).add(runId));
+        // Its folded turn is loaded, so the rows it opens to ask for this again.
+        if (rows.some((row) => row.kind === "turn-fold" && row.runId === runId)) return false;
+      }
+      return revealOrSearch({
+        notFound,
+        jumpIfUnbuffered: true,
+        throughEntryId: itemId ?? undefined,
+        locate,
+        // A row that has just unfolded had no measured height yet when the list scrolled to it.
+        afterScroll: (rowId) =>
+          listRef.current
+            ?.getScrollableNode()
+            ?.querySelector(`[data-timeline-row-id="${CSS.escape(rowId)}"]`)
+            ?.scrollIntoView({ block: "center" }),
+      });
     }
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);

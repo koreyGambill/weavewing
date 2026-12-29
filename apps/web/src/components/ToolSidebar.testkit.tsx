@@ -62,6 +62,7 @@ export async function mountApp(
     installFakeEnvironment(threads, {
       messageBookmarks: true,
       librarySearch,
+      approvalHistory: true,
       ...(scopes ? { scopes } : {}),
     }),
   );

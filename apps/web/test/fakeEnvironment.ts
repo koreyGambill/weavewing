@@ -764,6 +764,8 @@ export function installFakeEnvironment(
     readonly linksIndex?: boolean;
     /** Advertise `library.search`, or only what a server from before its filters knows. */
     readonly librarySearch?: boolean | "older";
+    /** Advertise the list of answered approvals. */
+    readonly approvalHistory?: boolean;
     readonly goalKeepChecking?: boolean;
     /** Advertise messages that the server sends later. */
     readonly scheduledMessages?: boolean;
@@ -806,6 +808,7 @@ export function installFakeEnvironment(
     options?.comments ||
     options?.linksIndex ||
     options?.librarySearch ||
+    options?.approvalHistory ||
     options?.goalKeepChecking ||
     options?.scheduledMessages ||
     options?.xwingEnvironments ||
@@ -823,6 +826,7 @@ export function installFakeEnvironment(
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
+          ...(options.approvalHistory ? { approvalHistory: true } : {}),
           ...(options.sideChats ? { sideChats: true } : {}),
           ...(options.summaryHandoff ? { summaryHandoff: true } : {}),
           ...(options.summaryHandoffOptions ? { summaryHandoffOptions: true } : {}),

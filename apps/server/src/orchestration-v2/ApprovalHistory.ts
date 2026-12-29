@@ -133,10 +133,12 @@ const make = Effect.gen(function* () {
           : yield* sql<{
               readonly requestId: string;
               readonly runId: AnsweredApproval["runId"];
+              readonly itemId: AnsweredApproval["itemId"];
               readonly prompt: string | null;
               readonly reason: string | null;
             }>`
               SELECT json_extract(payload_json, '$.requestId') AS "requestId", run_id AS "runId",
+                turn_item_id AS "itemId",
                 json_extract(payload_json, '$.prompt') AS prompt,
                 json_extract(payload_json, '$.reason') AS reason
               FROM orchestration_v2_projection_turn_items
@@ -159,6 +161,7 @@ const make = Effect.gen(function* () {
               ? {}
               : { lead: { threadId: row.leadId, title: row.leadTitle ?? "" } }),
             runId: item?.runId ?? null,
+            itemId: item?.itemId ?? null,
             kind: row.kind,
             ...(action === undefined ? {} : { action }),
             outcome: outcomeOf(row),

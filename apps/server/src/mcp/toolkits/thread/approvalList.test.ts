@@ -30,6 +30,7 @@ const row = (requestId: string, threadId: ThreadId, lead?: ThreadId): AnsweredAp
   threadTitle: `Title of ${threadId}`,
   ...(lead === undefined ? {} : { lead: { threadId: lead, title: `Title of ${lead}` } }),
   runId: null,
+  itemId: null,
   kind: "command",
   action: "ls",
   outcome: "approved",

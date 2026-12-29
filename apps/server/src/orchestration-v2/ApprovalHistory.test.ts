@@ -101,6 +101,7 @@ it.effect("says what was asked, the outcome, when, for whom and why, never the f
         threadTitle: "Title of helper",
         lead: { threadId: "lead", title: "Title of lead" },
         runId: "run:a",
+        itemId: "item:a",
         kind: "command",
         action: page.approvals[0]!.action,
         outcome: "approved",

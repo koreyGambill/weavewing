@@ -39,7 +39,11 @@ const hideSecrets = (text: string) =>
   SECRET_VALUES.reduce((shown, pattern) => shown.replace(pattern, `$1${HIDDEN}`), text);
 
 // Newlines and characters that hide or reorder text would make a row show something else.
-const oneLine = (text: string) => text.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
+const oneLine = (text: string) =>
+  text
+    .replace(/\p{Cf}+/gu, "")
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .trim();
 
 const shorten = (text: string, limit: number) => {
   const characters = Array.from(text);
@@ -48,7 +52,7 @@ const shorten = (text: string, limit: number) => {
 
 const line = (text: string | null, limit: number) => {
   // Hidden before it is shortened, so a cut never leaves the start of a secret.
-  const shown = oneLine(hideSecrets((text ?? "").slice(0, READ_CHARS)));
+  const shown = hideSecrets(oneLine((text ?? "").slice(0, READ_CHARS)));
   return shown === "" ? undefined : shorten(shown, limit);
 };
 
