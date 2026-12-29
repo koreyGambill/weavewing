@@ -405,18 +405,6 @@ describe("side area", () => {
     expect(fromStart).toMatchObject({ open: true, arrival: null });
   });
 
-  it("keeps a view a link opened without a thread for the first thread opened, and no longer", () => {
-    const routeTo = (thread: typeof threadA) =>
-      ({ type: "routeChanged", context: { route: thread, selected: thread } }) as const;
-    const linked = run(INITIAL_SIDE_AREA, { type: "show", view: "links", arriving: true });
-    const first = run(linked, routeTo(threadA));
-    expect(first).toMatchObject({ open: true, view: "links", locked: null, arrival: null });
-    expect(run(first, routeTo(threadB)).open).toBe(false);
-    // Opened by the reader since, it follows the usual rule.
-    const chosen = run(linked, { type: "show", view: "checklist" });
-    expect(run(chosen, routeTo(threadA)).open).toBe(false);
-  });
-
   it("keeps Waiting open on arrival without locking it to the thread it was opened for", () => {
     const waiting = (arriving: boolean, route: typeof threadA) =>
       run(INITIAL_SIDE_AREA, {

@@ -602,8 +602,8 @@ export interface SideAreaState {
   readonly revealSection: ViewSectionId | null;
   /** The document the Library opens with that section; without a thread it is of the one shown. */
   readonly revealDocument: RevealedDocument | null;
-  /** A thread a view was opened for while navigating to it, or any; arriving there keeps it open. */
-  readonly arrival: ScopedThreadRef | "any" | null;
+  /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
+  readonly arrival: ScopedThreadRef | null;
 }
 
 export const INITIAL_SIDE_AREA: SideAreaState = {
@@ -654,7 +654,7 @@ export type SideAreaAction =
       section?: ViewSectionId;
       document?: RevealedDocument;
       thread?: ScopedThreadRef;
-      /** Set while navigating to `thread`, or without one to any, so arriving there keeps the view open. */
+      /** Set while navigating to `thread`, so arriving there keeps the view open. */
       arriving?: boolean;
       /** Where the request was made: the route's thread and the thread the panel follows there. */
       context?: SideAreaContext;
@@ -1093,10 +1093,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         open: true,
       };
       const { thread, context } = action;
-      if (thread === undefined) {
-        const arrival = state.arrival === "any" ? null : state.arrival;
-        return { ...opened, arrival: action.arriving ? "any" : arrival };
-      }
+      if (thread === undefined) return opened;
       // Navigating there: the target is settled on arrival, against the thread followed there.
       if (action.arriving && !sameThread(context?.route ?? null, thread)) {
         return { ...opened, arrival: thread };
@@ -1106,8 +1103,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
     }
     case "routeChanged": {
       const { arrival } = state;
-      if (arrival === "any" && action.context.route !== null) return { ...state, arrival: null };
-      if (arrival !== null && arrival !== "any" && sameThread(arrival, action.context.route)) {
+      if (arrival !== null && sameThread(arrival, action.context.route)) {
         return viewSpansThreads(state.view)
           ? { ...state, arrival: null }
           : { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };

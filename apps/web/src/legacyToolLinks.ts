@@ -50,20 +50,14 @@ function stayBeside(thread: ScopedThreadRef | null = readSideAreaContext().route
     : redirect({ to: "/", replace: true });
 }
 
-/**
- * Opens a retired `/view/<id>` link's tool in the side panel, where it stays for the first thread
- * opened when there is none yet. A preload opens nothing.
- */
+/** Opens a retired `/view/<id>` link's tool in the side panel. A preload opens nothing. */
 export function redirectLegacyViewLink(
   viewId: string,
   search: { readonly tab?: unknown; readonly initiative?: unknown },
   preload: boolean,
 ): never {
   const target = preload ? null : legacyViewTarget(viewId, search);
-  if (target) {
-    const arriving = readSideAreaContext().route === null;
-    useToolSidebarStore.getState().dispatch({ type: "show", ...target, arriving });
-  }
+  if (target) useToolSidebarStore.getState().dispatch({ type: "show", ...target });
   throw stayBeside();
 }
 
