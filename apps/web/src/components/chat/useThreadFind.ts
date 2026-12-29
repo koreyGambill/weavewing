@@ -6,6 +6,7 @@ import { orchestrationEnvironment } from "~/state/orchestration";
 import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
+import { useClientSettings } from "~/hooks/useSettings";
 import {
   type ThreadFindMatch,
   type ThreadFindStart,
@@ -191,6 +192,16 @@ export function useThreadFind({
     refreshAfterSearchRef.current = false;
     if (!remote.error) refreshLiveResults();
   }, [remote.isPending, remote.error]);
+  const placed = remote.data?.navigation?.find((entry) => entry.entryId === match?.entryId);
+  const misplaced =
+    localSelection !== null &&
+    localSelection.base !== remote.data &&
+    !remote.isPending &&
+    (placed === undefined || localSelection.match.occurrence >= placed.count);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the server for the number of a stepped-to match that the finished count holds beyond its neighbour list
+  useEffect(() => {
+    if (misplaced) refreshLiveResults();
+  }, [misplaced]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content changes
   useEffect(() => {
     if (lastContentRef.current === content) return;
@@ -282,6 +293,7 @@ function useServerResults(
   progressive: boolean,
 ) {
   const skillLabels = skills.map(({ name, displayName }) => ({ name, displayName }));
+  const toolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const normalizedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, 100);
   const environmentId = thread?.environmentId;
@@ -293,7 +305,7 @@ function useServerResults(
           input: {
             threadId,
             query: debouncedQuery,
-            work: true,
+            work: toolCallVisibility,
             ...(start ? { start } : {}),
             ...(offset !== 0 ? { offset } : {}),
             skills: skillLabels,

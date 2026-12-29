@@ -32,7 +32,7 @@ export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 export function ThreadFindBar(props: ThreadFindBarProps) {
   const {
     label: name = "Find in thread",
-    emptyHint = "Searches messages and work steps, not tool output",
+    emptyHint = "Searches messages and visible steps, not tool output",
   } = props;
   const inputRef = useRef<HTMLInputElement | null>(null);
 

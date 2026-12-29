@@ -126,7 +126,6 @@ import {
 import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
-import { useThreadFindStore } from "./threadFindStore";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -2052,15 +2051,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const loadDeferredWork = (workAnchorId: string) => {
-    if (!citationThreadRef) return;
-    const { environmentId, threadId } = citationThreadRef;
-    void loadWork({ environmentId, input: { threadId, workAnchorId } }).then((result) => {
-      if (result._tag === "Failure" || result.value._tag === "error")
-        useThreadFindStore.setState({ unopenedNavigationId: findNavigationId });
+  const loadDeferredWork = async (workAnchorId: string) =>
+    citationThreadRef &&
+    loadWork({
+      environmentId: citationThreadRef.environmentId,
+      input: { threadId: citationThreadRef.threadId, workAnchorId },
     });
-  };
   useThreadFindNavigation({
+    threadKey: routeThreadKey,
     // Find reveals its match only after the opening restore settles; both
     // scroll the list directly, so the restore would otherwise pull it back.
     listReady: findListReady && !restoringThreadPosition,

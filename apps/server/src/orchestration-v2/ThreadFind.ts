@@ -37,7 +37,12 @@ interface FindRow {
 }
 interface WorkRow extends FindRow {
   readonly runId: OrchestrationV2TurnItem["runId"];
+  readonly type: string;
   readonly settled: boolean;
+}
+interface WorkText {
+  readonly text: string;
+  readonly failed: boolean;
 }
 const WORK_TYPES: ReadonlySet<string> = new Set([
   "command_execution",
@@ -48,6 +53,10 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
   "reasoning",
   "todo_list",
 ]);
+/** Steps a timeline shows even when its tool calls are hidden. */
+const NON_TOOL_WORK: ReadonlySet<string> = new Set(["reasoning", "todo_list"]);
+/** Characters of settled steps kept while find is warm, more than the longest threads hold. */
+const WORK_TEXT_LIMIT = 33_554_432;
 /** Small enough that other reads on the same connection get their turn in between. */
 const WORK_BATCH = 500;
 interface FindPayload extends FindRow {
@@ -61,6 +70,7 @@ interface FindDocument extends FindRow {
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly count: number;
+  readonly work?: true;
 }
 interface RenderedDocument extends Omit<FindDocument, "count"> {
   readonly segments: readonly string[];
@@ -157,10 +167,25 @@ function countSegments(segments: readonly string[], query: string) {
   return segments.reduce((sum, text) => sum + countThreadSearchOccurrences(text, query), 0);
 }
 
-function selectMatch(
-  documents: readonly FindDocument[],
-  input: Pick<OrchestrationV2SearchThreadInput, "index" | "start" | "offset">,
-) {
+type Selection = Pick<OrchestrationV2SearchThreadInput, "index" | "start" | "offset">;
+
+/**
+ * Messages are counted before work, so a search that starts at no match goes to a message whenever
+ * one matches. One rule for every count keeps a repeated search on the same result.
+ */
+function selectMatch(documents: readonly FindDocument[], input: Selection) {
+  const startsAtMatch = documents.some(
+    (doc) => doc.entryId === input.start?.entryId && doc.count > input.start.occurrence,
+  );
+  if (input.index === undefined && !input.offset && !startsAtMatch) {
+    const messages = documents.filter((doc) => !doc.work);
+    const { document, occurrence } = selectIn(messages, input);
+    if (document) return selectIn(documents, { start: { entryId: document.entryId, occurrence } });
+  }
+  return selectIn(documents, input);
+}
+
+function selectIn(documents: readonly FindDocument[], input: Selection) {
   const totalMatches = documents.reduce((sum, doc) => sum + doc.count, 0);
   let requestedIndex = input.index ?? 0;
   if (input.index === undefined && input.start) {
@@ -234,7 +259,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId: ThreadId,
         cwd: Schema.optional(Schema.String),
         query: Schema.optional(Schema.String),
-        work: Schema.optional(Schema.Boolean),
+        work: OrchestrationV2SearchThreadInput.fields.work,
         skills: OrchestrationV2SearchThreadInput.fields.skills,
       }),
     ),
@@ -295,14 +320,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   // Tool output stays unread. Rows show one line, so a long text is matched by its beginning.
-  const loadWorkTexts = Effect.fn("ThreadFind.loadWorkTexts")(function* (
-    rows: readonly WorkRow[],
-    texts: Map<TurnItemId, string>,
-  ) {
+  const loadWorkTexts = Effect.fn("ThreadFind.loadWorkTexts")(function* (rows: readonly WorkRow[]) {
     const ids = yield* encodeSources(
       rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
     );
-    const loaded = yield* sql<{ id: TurnItemId; text: string }>`
+    return yield* sql<{ id: TurnItemId; text: string | null; failed: number }>`
         SELECT item.turn_item_id AS id, substr(CASE item.type
           WHEN 'command_execution' THEN json_extract(item.payload_json, '$.input')
           WHEN 'reasoning' THEN json_extract(item.payload_json, '$.text')
@@ -317,13 +339,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             json_extract(item.payload_json, '$.input.path'),
             json_extract(item.payload_json, '$.input.pattern'),
             json_extract(item.payload_json, '$.input.query'))
-        END || char(10) || coalesce(json_extract(item.payload_json, '$.title'), ''), 1, 2000) AS text
+        END || char(10) || coalesce(json_extract(item.payload_json, '$.title'), ''), 1, 2000) AS text,
+          item.status = 'failed' OR coalesce(json_extract(item.payload_json, '$.exitCode'), 0) <> 0
+            OR json_extract(item.payload_json, '$.outputIndicatesFailure') IS 1 AS failed
         FROM orchestration_v2_projection_turn_items AS item
         JOIN json_each(${ids}) AS wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')
       `;
-    for (const row of loaded) texts.set(row.id, row.text ?? "");
   }, NodeSqliteClient.readOnly);
   const makeTextCache = (capacity: number) =>
     Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
@@ -338,7 +361,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       largeText: makeTextCache(32),
       scans: Effect.sync((): CompletedScans => new Map()),
       rendered: Effect.sync((): RenderedSnapshot => ({ current: undefined })),
-      workTexts: Effect.sync(() => new Map<TurnItemId, string>()),
+      workTexts: Effect.sync(() => ({ byId: new Map<TurnItemId, WorkText>(), size: 0 })),
     }),
     idleTimeToLive: "1 minute",
   });
@@ -382,7 +405,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         query: input.query,
-        work: input.work,
+        ...(input.work === undefined ? {} : { work: input.work }),
         skills: input.skills ?? [],
       });
       const cached = scans.get(cacheKey);
@@ -442,7 +465,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           // The timeline shows no row for a step that ended without a result.
           ["completed", "failed", "running"].includes(item.status) &&
           !answerIds.has(JSON.stringify([row.sourceThreadId, row.sourceItemId]))
-            ? [{ ...row, position, runId: item.runId, settled: item.status !== "running" }]
+            ? [
+                {
+                  ...row,
+                  position,
+                  runId: item.runId,
+                  type: item.type,
+                  settled: item.status !== "running",
+                },
+              ]
             : [],
         ));
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
@@ -592,28 +623,51 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           );
         });
         const countWork = Effect.gen(function* () {
-          const steps = workRows();
-          const missing = steps.filter((row) => !row.settled || !workTexts.has(row.sourceItemId));
-          for (let start = 0; start < missing.length; start += WORK_BATCH) {
-            yield* loadWorkTexts(missing.slice(start, start + WORK_BATCH), workTexts);
-          }
-          const matching = steps.flatMap(({ settled: _settled, ...row }): FindDocument[] =>
-            countThreadSearchOccurrences(workTexts.get(row.sourceItemId) ?? "", input.query) > 0
-              ? [{ ...row, entryId: row.sourceItemId, count: 1 }]
-              : [],
+          const steps = workRows().filter(
+            ({ type }) =>
+              input.work === "showAll" ||
+              input.work === "hideSuccessful" ||
+              NON_TOOL_WORK.has(type),
           );
-          // The text of a running step can still grow.
-          for (const row of steps) if (!row.settled) workTexts.delete(row.sourceItemId);
-          return matching;
+          const texts = new Map<TurnItemId, WorkText>();
+          const missing = new Map<TurnItemId, WorkRow>();
+          for (const row of steps) {
+            // A running step's text can still grow, so it is read by every search.
+            const kept = row.settled ? workTexts.byId.get(row.sourceItemId) : undefined;
+            if (kept) texts.set(row.sourceItemId, kept);
+            else missing.set(row.sourceItemId, row);
+          }
+          const unread = [...missing.values()];
+          for (let start = 0; start < unread.length; start += WORK_BATCH) {
+            for (const row of yield* loadWorkTexts(unread.slice(start, start + WORK_BATCH))) {
+              const loaded = { text: row.text ?? "", failed: row.failed === 1 };
+              texts.set(row.id, loaded);
+              if (!missing.get(row.id)?.settled || workTexts.byId.has(row.id)) continue;
+              if (workTexts.size + loaded.text.length > WORK_TEXT_LIMIT) {
+                workTexts.byId.clear();
+                workTexts.size = 0;
+              }
+              workTexts.byId.set(row.id, loaded);
+              workTexts.size += loaded.text.length;
+            }
+          }
+          return steps.flatMap(({ settled, type, ...row }): FindDocument[] => {
+            const step = texts.get(row.sourceItemId);
+            const hidden =
+              input.work === "hideSuccessful" &&
+              settled &&
+              !step?.failed &&
+              !NON_TOOL_WORK.has(type);
+            return !hidden && countThreadSearchOccurrences(step?.text ?? "", input.query) > 0
+              ? [{ ...row, entryId: row.sourceItemId, count: 1, work: true }]
+              : [];
+          });
         }).pipe(
           Effect.mapError(
             (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
           ),
         );
-        const finish = Effect.fnUntraced(function* (
-          messages: readonly FindDocument[],
-          selection: Parameters<typeof selectMatch>[1] = input,
-        ) {
+        const finish = Effect.fnUntraced(function* (messages: readonly FindDocument[]) {
           const ordered = input.work
             ? [...messages, ...(yield* countWork)].sort((a, b) => a.position - b.position)
             : messages;
@@ -623,12 +677,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const oldest = scans.keys().next().value;
             if (oldest !== undefined) scans.delete(oldest);
           }
-          return resultForSelection(selectMatch(ordered, selection), ordered, sequence);
+          return resultForSelection(selectMatch(ordered, input), ordered, sequence);
         });
         const finishAll = Stream.fromEffect(Effect.flatMap(countMessages, (all) => finish(all)));
         // A start inside the work can only be placed once the work is counted.
         const startsInWork =
-          input.work === true &&
+          input.work !== undefined &&
           input.start !== undefined &&
           workRows().some((row) => row.sourceItemId === input.start?.entryId);
         if (input.index !== undefined || (input.offset ?? 0) !== 0 || startsInWork)
@@ -637,13 +691,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           Effect.map(countMessages, (messages) => {
             const selected = selectMatch(messages, input);
             const found = resultForSelection(selected, messages, sequence);
-            // The match already shown stays selected when earlier work rows join the count.
-            const kept = found.match
-              ? { start: { entryId: found.match.entryId, occurrence: found.match.occurrence } }
-              : input;
             return Stream.concat(
               Stream.succeed({ ...found, complete: false, searchingWork: true }),
-              Stream.fromEffect(finish(messages, kept)),
+              Stream.fromEffect(finish(messages)),
             );
           }),
         );

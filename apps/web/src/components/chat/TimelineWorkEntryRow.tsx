@@ -135,19 +135,22 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <div key={entry.id} data-work-entry-id={entry.id}>
+          <div data-thread-find-text>
+            <ChatMarkdown
+              className="text-foreground"
+              text={entry.detail ?? ""}
+              cwd={ctx.markdownCwd}
+              threadRef={ctx.threadRef ?? undefined}
+              skills={ctx.skills}
+              isStreaming={isStreaming(entry)}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onImageExpand={ctx.onImageExpand}
+              lineBreaks
+            />
+          </div>
+        </div>
       ))}
     </WorkLogDetails>
   );

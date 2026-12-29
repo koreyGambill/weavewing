@@ -7,7 +7,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { useThreadFindStore } from "./threadFindStore";
+import { openThreadFind, useThreadFindStore } from "./threadFindStore";
 
 const loadWork = vi.hoisted(() =>
   vi.fn(async (_request: unknown) => ({ _tag: "Success", value: { _tag: "loaded" } })),
@@ -68,6 +68,31 @@ function step(id: string, runId: RunId, deferredWork?: object): Entry {
   } as unknown as Entry;
 }
 
+const baseProps = {
+  isWorking: false,
+  latestRun: null,
+  turnDiffSummaries: [],
+  runs: [],
+  onOpenTurnDiff: () => {},
+  onOpenThread: () => {},
+  onForkFromRun: async () => {},
+  supportsConversationRollback: false,
+  onRevertToTurnCount: () => {},
+  isRevertingCheckpoint: false,
+  onImageExpand: () => {},
+  activeThreadEnvironmentId: EnvironmentId.make("environment-local"),
+  markdownCwd: undefined,
+  resolvedTheme: "light",
+  timestampFormat: "locale",
+  workspaceRoot: undefined,
+  anchorMessageId: null,
+  onAnchorReady: () => {},
+  onAnchorSizeChanged: () => {},
+  contentInsetEndAdjustment: 120,
+  emptyPlaceholderInset: 0,
+  onIsAtEndChange: () => {},
+} satisfies Partial<TimelineProps>;
+
 /** Every turn's work is folded; the loaded turn also has its steps from `loadedFrom` on. */
 function timeline(loadedTurn?: number, loadedFrom = 0): Entry[] {
   return Array.from({ length: TURNS }, (_, turn) => {
@@ -101,30 +126,9 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
   const listRef = createRef<LegendListRef | null>();
   const element = (turn: number | undefined, found?: string, navigation = 0, loadedFrom = 0) => (
     <MessagesTimeline
-      isWorking={false}
+      {...baseProps}
       listRef={listRef}
-      latestRun={null}
-      turnDiffSummaries={[]}
-      runs={[]}
       routeThreadKey="environment-local:find-work"
-      onOpenTurnDiff={() => {}}
-      onOpenThread={() => {}}
-      onForkFromRun={async () => {}}
-      supportsConversationRollback={false}
-      onRevertToTurnCount={() => {}}
-      isRevertingCheckpoint={false}
-      onImageExpand={() => {}}
-      activeThreadEnvironmentId={EnvironmentId.make("environment-local")}
-      markdownCwd={undefined}
-      resolvedTheme="light"
-      timestampFormat="locale"
-      workspaceRoot={undefined}
-      anchorMessageId={null}
-      onAnchorReady={() => {}}
-      onAnchorSizeChanged={() => {}}
-      contentInsetEndAdjustment={120}
-      emptyPlaceholderInset={0}
-      onIsAtEndChange={() => {}}
       liveFollowEnabled={found === undefined}
       timelineEntries={timeline(turn, loadedFrom)}
       {...(found === undefined
@@ -160,9 +164,21 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
       expect(row!.contains((marked as Range).startContainer)).toBe(true);
     });
 
-  loadWork.mockResolvedValueOnce({ _tag: "Success", value: { _tag: "error" } });
+  openThreadFind("environment-local:find-work");
+  const failed = { _tag: "Success", value: { _tag: "error" } };
+  let failOlder = () => {};
+  const older = new Promise<typeof failed>((resolve) => {
+    failOlder = () => resolve(failed);
+  });
+  loadWork.mockReturnValueOnce(older);
+  await screen.rerender(element(undefined, "8-45", 7));
+  await vi.waitFor(() => expect(loadWork).toHaveBeenCalledOnce());
+  loadWork.mockResolvedValueOnce(failed);
   await screen.rerender(element(undefined, "8-45", 0));
   await vi.waitFor(() => expect(useThreadFindStore.getState().unopenedNavigationId).toBe(0));
+  failOlder();
+  await older;
+  expect(useThreadFindStore.getState().unopenedNavigationId).toBe(0);
   loadWork.mockClear();
 
   await screen.rerender(element(undefined, "8-45", 1));
@@ -187,4 +203,56 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
   const group = screen.getByRole("button", { name: `Ran ${STEPS} commands` });
   await group.click();
   await expect.element(group).toHaveAttribute("aria-expanded", "false");
+});
+
+it("marks the word in a long thought when its group holds only thoughts", async () => {
+  const runId = RunId.make("run-thoughts");
+  const thought = (id: string, detail: string) =>
+    ({
+      id,
+      kind: "work",
+      createdAt: CREATED_AT,
+      entry: {
+        id,
+        createdAt: CREATED_AT,
+        runId,
+        label: "Thinking",
+        detail,
+        tone: "info",
+        itemType: "reasoning",
+        toolLifecycleStatus: "completed",
+      },
+    }) as unknown as Entry;
+  const container = document.createElement("div");
+  container.style.cssText = "height: 700px; width: 900px; display: flex; flex-direction: column;";
+  await using _screen = await render(
+    <MessagesTimeline
+      {...baseProps}
+      listRef={createRef<LegendListRef | null>()}
+      routeThreadKey="environment-local:find-thought"
+      liveFollowEnabled={false}
+      timelineEntries={[
+        message("ask", "user", "Where is it?", runId),
+        thought("first", "Nothing yet."),
+        thought("second", `${"A line of thinking.\n\n".repeat(60)}The marmalade is here.`),
+        message("answer", "assistant", "Found it.", runId),
+      ]}
+      findOpen
+      findExpanded
+      findQuery="marmalade"
+      findNavigationId={1}
+      activeFindMatch={{ entryId: "second", runId, occurrence: 0 }}
+    />,
+    { container },
+  );
+  await vi.waitFor(() => {
+    const [marked] = CSS.highlights.get("weave-thread-find-active") ?? [];
+    expect(String(marked)).toBe("marmalade");
+    const text = (marked as Range).getBoundingClientRect();
+    const view = (marked as Range).startContainer
+      .parentElement!.closest("[data-work-log-text]")!
+      .getBoundingClientRect();
+    expect(text.top).toBeGreaterThanOrEqual(view.top);
+    expect(text.bottom).toBeLessThanOrEqual(view.bottom);
+  });
 });

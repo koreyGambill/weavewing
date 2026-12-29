@@ -262,7 +262,7 @@ describe("V2 thread find", () => {
       ]);
       const search = { threadId, query: "needle" } as const;
       assert.equal((yield* projection.searchThread(search)).totalMatches, 2);
-      const found = yield* projection.searchThread({ ...search, work: true });
+      const found = yield* projection.searchThread({ ...search, work: "showAll" });
       assert.deepEqual(
         found.navigation?.map(({ entryId, count }) => [entryId, count]),
         [
@@ -274,6 +274,44 @@ describe("V2 thread find", () => {
           ["read", 1],
         ],
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    ["showAll", ["failed", "passed", "thought"]],
+    ["hideSuccessful", ["failed", "thought"]],
+    ["hideAll", ["thought"]],
+    ["zen", ["thought"]],
+  ] as const)("counts only the steps a timeline set to %s shows", ([work, shown]) =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const command = { type: "command_execution", input: "needle" };
+      yield* putItems([
+        step("failed", 1, { ...command, exitCode: 1 }),
+        step("passed", 2, { ...command, exitCode: 0 }),
+        step("thought", 3, { type: "reasoning", text: "needle", streaming: false }),
+      ]);
+      const found = yield* projection.searchThread({ threadId, query: "needle", work });
+      assert.deepEqual(
+        found.navigation?.map(({ entryId }) => entryId),
+        [...shown],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("selects the same first match when a search is repeated", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("read", 1, "nothing here"),
+        step("early", 2, { type: "command_execution", input: "needle" }),
+        item("reply", 3, "needle"),
+      ]);
+      const search = { threadId, query: "needle", work: "showAll" } as const;
+      for (const input of [search, { ...search, start: { entryId: "read", occurrence: 0 } }]) {
+        for (const _ of ["fresh", "cached"])
+          assert.equal((yield* projection.searchThread(input)).match?.entryId, "reply");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -290,7 +328,7 @@ describe("V2 thread find", () => {
         item("reply", 2, "needle needle"),
         running,
       ]);
-      const search = { threadId, query: "needle", work: true } as const;
+      const search = { threadId, query: "needle", work: "showAll" } as const;
       const frames = yield* Stream.runCollect(projection.searchThreadStream(search));
       assert.deepEqual(
         frames.map(({ complete, searchingWork, totalMatches, activeIndex, match }) => [

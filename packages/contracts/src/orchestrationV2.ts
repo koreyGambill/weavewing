@@ -6529,8 +6529,11 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
     ).check(Schema.isMaxLength(1_000)),
   ),
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-  /** Also match what the agent's work rows stand for, one match per row; tool output never is. */
-  work: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Also match what the agent's work rows stand for, one match per row, among the rows this tool
+   * call visibility shows. Tool output is never searched.
+   */
+  work: Schema.optionalKey(Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"])),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(

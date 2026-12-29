@@ -1,7 +1,9 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import * as Predicate from "effect/Predicate";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindHighlights } from "./threadFindHighlights";
+import { useThreadFindStore } from "./threadFindStore";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
 
@@ -126,6 +128,13 @@ function revealThreadFindMatch(
     return;
   }
 
+  const thought = range.startContainer.parentElement?.closest("[data-work-log-text]");
+  if (thought) {
+    const view = thought.getBoundingClientRect();
+    const { top, bottom } = range.getBoundingClientRect();
+    if (top < view.top || bottom > view.bottom)
+      thought.scrollTop += (top + bottom - view.top - view.bottom) / 2;
+  }
   const codeScroller = range.startContainer.parentElement?.closest("pre");
   if (codeScroller) {
     const rect = range.getBoundingClientRect();
@@ -173,7 +182,15 @@ function revealThreadFindMatch(
   }
 }
 
+function loadFailed(result: unknown): boolean {
+  return (
+    Predicate.isTagged(result, "Failure") ||
+    (Predicate.hasProperty(result, "value") && Predicate.isTagged(result.value, "error"))
+  );
+}
+
 export function useThreadFindNavigation({
+  threadKey,
   container,
   query,
   match,
@@ -188,6 +205,7 @@ export function useThreadFindNavigation({
   deferredWorkItemId,
   loadDeferredWork,
 }: {
+  threadKey: string;
   container: HTMLElement | null;
   query: string;
   match: ThreadFindMatch | null;
@@ -203,12 +221,12 @@ export function useThreadFindNavigation({
         readonly hasMoreHistory: boolean;
         readonly loading: boolean;
         readonly error: string | null;
-        readonly onLoadEarlier: (throughEntryId?: string) => void;
+        readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
       }
     | undefined;
   /** Folded work that may hold the match; it loads before anything opens or scrolls. */
   deferredWorkItemId: string | null;
-  loadDeferredWork: (itemId: string) => void;
+  loadDeferredWork: (itemId: string) => Promise<unknown>;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -257,29 +275,36 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
+  // A load outlives the jump that asked for it, so only the jump still showing may report.
+  const reportOpening = useEffectEvent((forKey: string | null, failed: boolean) => {
+    const find = useThreadFindStore.getState();
+    if (forKey === matchKey && find.threadKey === threadKey)
+      useThreadFindStore.setState({ unopenedNavigationId: failed ? navigationId : null });
+  });
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
+    const open = (load: Promise<unknown>) =>
+      void load.then((result) => reportOpening(matchKey, loadFailed(result)));
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
     if (!match || !listReady) return;
     if (deferredWorkItemId !== null) {
       if (requestedPagesRef.current.pages.has(deferredWorkItemId)) return;
       requestedPagesRef.current.pages.add(deferredWorkItemId);
-      loadDeferredWork(deferredWorkItemId);
+      open(loadDeferredWork(deferredWorkItemId));
       return;
     }
     if (rowIndex >= 0 || entries.some((entry) => entry.id === match.entryId)) return;
-    if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
-      return;
+    if (!historyControls?.hasMoreHistory || historyControls.loading) return;
     const cursor = entries[0]?.id ?? "first";
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId);
+    open(historyControls.onLoadEarlier(match.entryId));
   }, [
     deferredWorkItemId,
     entries,
