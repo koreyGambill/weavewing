@@ -3,9 +3,9 @@ import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
-import LinkMentionsByThreadTime from "./160_LinkMentionsByThreadTime.ts";
+import LinkMentionsByThreadTime from "./159_LinkMentionsByThreadTime.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("160_LinkMentionsByThreadTime", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("159_LinkMentionsByThreadTime", (it) => {
   it.effect("lists mentions from before and after it by thread and time, and keeps them all", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -22,7 +22,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("160_LinkMentionsByTh
       yield* insert("later", "one", "2026-01-02");
       yield* insert("other", "two", "2026-01-01");
       yield* insert("first", "one", "2026-01-01");
-      yield* runMigrations({ toMigrationInclusive: 160 });
+      yield* runMigrations({ toMigrationInclusive: 159 });
       yield* insert("last", "one", "2026-01-03");
       yield* LinkMentionsByThreadTime;
       assert.deepEqual(yield* indexed, ["first", "later", "last"]);
