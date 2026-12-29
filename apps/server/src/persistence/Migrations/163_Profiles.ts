@@ -22,12 +22,6 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE UNIQUE INDEX IF NOT EXISTS profiles_first_idx ON profiles(is_first) WHERE is_first = 1
   `;
-  // Only threads outside the first profile are in it, so it costs nothing without profiles.
-  yield* sql`
-    CREATE INDEX IF NOT EXISTS orchestration_v2_threads_home_profile_idx
-    ON orchestration_v2_projection_threads(json_extract(payload_json, '$.homeProfileId'))
-    WHERE json_extract(payload_json, '$.homeProfileId') IS NOT NULL
-  `;
   const columns = yield* sql<{ name: string }>`PRAGMA table_info(scheduled_tasks)`;
   if (!columns.some(({ name }) => name === "home_profile_id"))
     yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN home_profile_id TEXT`;
