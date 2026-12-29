@@ -7,6 +7,79 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAssetUrl } from "../../state/assets";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { useAtomValue } from "@effect/atom-react";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
+import * as Dialog from "../../components/ui/Dialog";
+import { Toast } from "../../components/ui/Toast";
+import {
+  deletedEditsAtom,
+  deleteSetAsideEdit,
+  finishDeleteSetAsideEdit,
+  interruptedEditMessage,
+  undoDeleteSetAsideEdit,
+} from "../../state/queued-run-edit";
+import { setAsideEditsAtom, takeBackSetAsideEdit } from "../../state/use-composer-drafts";
+
+/** The newest edit that something interrupted, until the user takes it back or deletes it. */
+export function SetAsideEditRow(props: {
+  readonly threadKey: string;
+  /** The composer holds something else, such as another edit. */
+  readonly composerBusy: boolean;
+}) {
+  const edits = useAtomValue(setAsideEditsAtom(props.threadKey));
+  const deleted = useAtomValue(deletedEditsAtom);
+  const undoable = edits.find(({ key }) => key in deleted);
+  if (undoable !== undefined)
+    return (
+      <View className="px-4 pb-3">
+        <Toast
+          message="Edit deleted"
+          action={{ label: "Undo", onPress: () => undoDeleteSetAsideEdit(undoable.key) }}
+          onDismiss={() => finishDeleteSetAsideEdit(undoable.key)}
+        />
+      </View>
+    );
+  const [edit] = edits;
+  if (edit === undefined) return null;
+  const { text, attachments, messageEdit } = edit.draft;
+  const words = readableMessageText(text).trim().replace(/\s+/g, " ");
+  const files = `${attachments.length} ${attachments.length === 1 ? "attachment" : "attachments"}`;
+  const takeBack = () => {
+    if (!takeBackSetAsideEdit(props.threadKey, edit.key))
+      Dialog.alert("Too many attachments", "Remove some from your message to take this edit back.");
+  };
+  return (
+    <View className="px-4 pb-3">
+      <View className="gap-2 rounded-2xl border border-border bg-card p-3">
+        <Text className="text-xs text-foreground-muted" accessibilityLiveRegion="polite">
+          {interruptedEditMessage[messageEdit?.interruptedBy ?? "unknown"]}
+        </Text>
+        <Text className="text-foreground" numberOfLines={1}>
+          {words || files}
+        </Text>
+        <View className="flex-row items-center justify-end gap-2">
+          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+            {edits.length > 1 ? `${edits.length} unsaved edits` : ""}
+          </Text>
+          <Button
+            label="Delete"
+            tone="text"
+            accessibilityLabel="Delete unsaved edit"
+            onPress={() => deleteSetAsideEdit(edit.key)}
+          />
+          <Button
+            label="Take back"
+            tone="secondary"
+            size="compact"
+            accessibilityLabel="Take unsaved edit back into the message box"
+            disabled={props.composerBusy}
+            onPress={takeBack}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
 
 export function ComposerQueuedEditBanner(props: {
   readonly saving: boolean;

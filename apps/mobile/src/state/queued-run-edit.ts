@@ -6,24 +6,36 @@ import type {
   UploadChatAttachment,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import {
+  replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "@weave/shared/composerContextReferences";
+import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
+import {
+  howQueuedMessageLeft,
   makeQueuedRunEditStore,
-  resolveQueuedEditExit,
   type QueuedRunsAtom,
 } from "@weave/client-runtime/queued-run-edit";
 
 import { uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
-import { abortComposerDraftOperations } from "./composerDraftOperations";
+import {
+  abortComposerDraftOperations,
+  hasComposerDraftOperations,
+} from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
   clearComposerDraft,
   getComposerDraftSnapshot,
-  mergeComposerDraftContent,
+  readQueuedEditTypedAt,
   setComposerDraftContext,
-  setComposerDraftText,
+  setQueuedEditAside,
+  startQueuedEditDraft,
+  takeBackSetAsideEdit,
+  updateComposerDraftContent,
+  type InterruptedEditCause,
 } from "./use-composer-drafts";
 
 export interface QueuedRunEdit {
@@ -65,69 +77,148 @@ export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
-/**
- * The run started or was cancelled elsewhere. A changed edit goes back into
- * the thread's composer when that is empty; otherwise it is dropped. Either
- * way the thread says so, wherever the user is when it happens.
- */
-function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
-  const editDraftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const editDraft = getComposerDraftSnapshot(editDraftKey);
-  const threadDraft = getComposerDraftSnapshot(threadKey);
-  const editRestorable = editDraft.text.trim().length > 0 || editDraft.attachments.length > 0;
-  const recovery = resolveQueuedEditExit({
-    editChanged:
-      editDraft.text !== edit.originalText ||
-      editDraft.attachments.length > 0 ||
-      edit.removedExistingAttachment === true,
-    // A cleared edit has nothing to put back, so it can only be discarded.
-    threadDraftEmpty:
-      editRestorable &&
-      threadDraft.text.trim().length === 0 &&
-      threadDraft.attachments.length === 0,
+export const interruptedEditMessage: Record<InterruptedEditCause, string> = {
+  sent: "Your message was sent before you saved your edit.",
+  removed: "Your message was removed before you saved your edit.",
+  unknown: "Your message left the queue before you saved your edit.",
+  replaced: "You opened another message before you saved your edit.",
+  restarted: "The app closed before you saved your edit.",
+};
+
+/** Answers the agent surely has are not kept for a second time. */
+function dropAnswersOf(edit: QueuedRunEdit, draftKey: string): void {
+  const given = new Map(edit.context?.records.map((record) => [record.contextId, record]));
+  updateComposerDraftContent(draftKey, ({ text, context }) => {
+    const gone = new Set(
+      (context?.records ?? [])
+        .filter(
+          (record) =>
+            (record.kind === "page-answer" || record.kind === "artifact-answer") &&
+            Equal.equals(given.get(record.contextId), record),
+        )
+        .map(({ contextId }) => contextId),
+    );
+    return {
+      text: replaceComposerContextReferences(text, (reference) =>
+        gone.has(reference.contextId) ? "" : reference.source,
+      ),
+      context,
+    };
   });
-  if (recovery === "kept") {
-    // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
-    mergeComposerDraftContent(threadKey, {
-      text: editDraft.text,
-      attachments: editDraft.attachments,
-      ...(editDraft.context ? { context: editDraft.context } : {}),
-    }).catch((error: unknown) => {
-      console.warn("[queued-run-edit] could not persist the recovered edit", error);
-    });
-  }
-  clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
-  if (recovery === "clean") return;
-  setThreadComposerError(
-    threadKey,
-    recovery === "kept"
-      ? "That message already started. Your edit is back in the composer."
-      : "That message already started, so the edit was discarded.",
-  );
 }
+
+/**
+ * Ends an unsaved edit. A changed one goes back into the thread's composer when that is empty, and
+ * waits above it otherwise. Another message being opened leaves the composer to that one.
+ */
+function interruptQueuedRunEdit(
+  threadKey: string,
+  edit: QueuedRunEdit,
+  cause: InterruptedEditCause,
+): void {
+  const draftKey = queuedEditDraftKey(threadKey, edit.runId);
+  const hasContent = (key: string) => {
+    const { text, attachments } = getComposerDraftSnapshot(key);
+    return text.trim().length > 0 || attachments.length > 0;
+  };
+  const { text, attachments } = getComposerDraftSnapshot(draftKey);
+  const changed =
+    text !== edit.originalText || attachments.length > 0 || edit.removedExistingAttachment === true;
+  if (changed && cause === "sent") dropAnswersOf(edit, draftKey);
+  if (!changed || !hasContent(draftKey)) {
+    clearComposerDraft(draftKey);
+    return;
+  }
+  const editKey = setQueuedEditAside(draftKey, cause);
+  if (cause === "replaced" || hasContent(threadKey)) return;
+  if (takeBackSetAsideEdit(threadKey, editKey))
+    setThreadComposerError(
+      threadKey,
+      `${interruptedEditMessage[cause]} Your changes are in the message box.`,
+    );
+}
+
+const TYPING_PAUSE_MS = 1_000;
+const BUSY_RETRY_MS = 200;
+
+/** Waits until nobody types in the open edit, its pictures are ready and no save is under way. */
+function whenEditRests(threadKey: string, draftKey: string, run: () => void): void {
+  const busy =
+    hasComposerDraftOperations(draftKey) ||
+    threadKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
+  const wait = Math.max(
+    readQueuedEditTypedAt(draftKey) + TYPING_PAUSE_MS - Date.now(),
+    busy ? BUSY_RETRY_MS : 0,
+  );
+  if (wait <= 0) return run();
+  setTimeout(() => whenEditRests(threadKey, draftKey, run), wait);
+}
+
+/** The message whose pencil was pressed last in each thread, which alone counts after a wait. */
+const lastPencil = new Map<string, QueuedRunEdit>();
 
 /** `runs` is the thread's runs; the edit ends when its run leaves the queue. */
 export function beginQueuedRunEdit(
   threadKey: string,
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
+  readProjection: () => Parameters<typeof howQueuedMessageLeft>[0] = () => null,
 ): void {
+  lastPencil.set(threadKey, edit);
   const previous = getQueuedRunEdit(threadKey);
-  if (previous !== null && previous.runId !== edit.runId) {
-    clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
-  }
-  // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
-  abortComposerDraftOperations(threadKey);
-  const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const originalText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
-  clearComposerDraft(draftKey);
-  setComposerDraftText(draftKey, originalText);
-  setComposerDraftContext(draftKey, edit.context);
-  queuedRunEdits.begin(
-    threadKey,
-    { ...edit, originalText },
-    { runs, onRunLeftQueue: exitQueuedRunEdit },
-  );
+  // Its pencil was pressed again, so the open edit goes on.
+  if (previous?.runId === edit.runId) return;
+  const open = () => {
+    const waits = appAtomRegistry
+      .get(runs)
+      ?.some(({ id, status }) => id === edit.runId && status === "queued");
+    if (lastPencil.get(threadKey) !== edit || waits === false) return;
+    const replaced = getQueuedRunEdit(threadKey);
+    if (replaced !== null) interruptQueuedRunEdit(threadKey, replaced, "replaced");
+    // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
+    abortComposerDraftOperations(threadKey);
+    const draftKey = queuedEditDraftKey(threadKey, edit.runId);
+    const originalText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
+    clearComposerDraft(draftKey);
+    startQueuedEditDraft(draftKey, originalText);
+    setComposerDraftContext(draftKey, edit.context);
+    queuedRunEdits.begin(
+      threadKey,
+      { ...edit, originalText },
+      {
+        runs,
+        delayExit: (exit) => whenEditRests(threadKey, draftKey, exit),
+        onRunLeftQueue: (_, left) =>
+          interruptQueuedRunEdit(threadKey, left, howQueuedMessageLeft(readProjection(), left)),
+      },
+    );
+  };
+  if (previous === null) open();
+  else whenEditRests(threadKey, queuedEditDraftKey(threadKey, previous.runId), open);
+}
+
+const UNDO_MS = 5_000;
+/** Deleted edits that can still come back, by key. The app closing in between keeps them. */
+export const deletedEditsAtom = Atom.make<Readonly<Record<string, ReturnType<typeof setTimeout>>>>(
+  {},
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:deleted-set-aside-edits"));
+
+export function undoDeleteSetAsideEdit(editKey: string): void {
+  const { [editKey]: timer, ...others } = appAtomRegistry.get(deletedEditsAtom);
+  clearTimeout(timer);
+  appAtomRegistry.set(deletedEditsAtom, others);
+}
+
+export function finishDeleteSetAsideEdit(editKey: string): void {
+  clearComposerDraft(editKey);
+  undoDeleteSetAsideEdit(editKey);
+}
+
+export function deleteSetAsideEdit(editKey: string): void {
+  appAtomRegistry.set(deletedEditsAtom, {
+    ...appAtomRegistry.get(deletedEditsAtom),
+    [editKey]: setTimeout(() => finishDeleteSetAsideEdit(editKey), UNDO_MS),
+  });
 }
 
 export function removeQueuedRunEditAttachment(threadKey: string, attachmentId: string): void {

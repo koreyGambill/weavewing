@@ -4,7 +4,7 @@
  * once, when the projection reports it, wherever the user is in the app. It also
  * owns the edit's save, because a save outlives the view that started it.
  */
-import type { RunId } from "@weave/contracts";
+import type { MessageId, OrchestrationV2ThreadProjection, RunId } from "@weave/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 export interface QueuedRunStatus {
@@ -59,6 +59,38 @@ export function resolveQueuedEditExit(input: {
 }): "kept" | "discarded" | "clean" {
   if (!input.editChanged) return "clean";
   return input.threadDraftEmpty ? "kept" : "discarded";
+}
+
+/** How an edited message left the queue, as far as that is certain. */
+export function howQueuedMessageLeft(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">
+    | null
+    | undefined,
+  edit: { readonly runId: RunId; readonly messageId: MessageId },
+): "sent" | "removed" | "unknown" {
+  const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
+  const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
+  // A message that joined a running or a shared turn ends its own run as cancelled, too.
+  if (
+    run?.status === "cancelled" &&
+    run.mergedIntoRunId === undefined &&
+    message?.runId === edit.runId
+  )
+    return "removed";
+  const carrier =
+    run?.mergedIntoRunId === undefined
+      ? run
+      : projection?.runs.find((candidate) => candidate.id === run.mergedIntoRunId);
+  // A run can start and still fail to reach the agent. Only these two prove that it did.
+  const sent =
+    carrier?.activeAttemptId != null &&
+    projection?.providerTurns.some(
+      (turn) =>
+        turn.runAttemptId === carrier.activeAttemptId &&
+        (turn.promptAcknowledged === true || turn.status === "completed"),
+    );
+  return sent ? "sent" : "unknown";
 }
 
 /**

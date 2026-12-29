@@ -24,6 +24,9 @@ export function startComposerDraftOperation(draftKey: string): {
   };
 }
 
+export const hasComposerDraftOperations = (draftKey: string): boolean =>
+  operationsByDraftKey.has(draftKey);
+
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;

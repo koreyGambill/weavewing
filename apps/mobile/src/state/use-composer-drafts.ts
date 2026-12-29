@@ -35,7 +35,7 @@ import { draftModelPickMatchesThread } from "@weave/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
-import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
+import { isQueuedEditDraftKey, isSetAsideEditKey, setAsideEditKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -479,6 +479,22 @@ export interface ComposerDraft {
   readonly project?: ComposerDraftProject;
   /** A channel message sent from here whose arrival nobody confirmed; a repeat names its id. */
   readonly feedRequest?: FeedRequest;
+  /** The waiting message this draft edits, or edited until something interrupted it. */
+  readonly messageEdit?: MessageEdit;
+}
+
+export type InterruptedEditCause = typeof InterruptedEditCause.Type;
+const InterruptedEditCause = Schema.Literals([
+  "sent",
+  "removed",
+  "unknown",
+  "replaced",
+  "restarted",
+]);
+
+interface MessageEdit {
+  readonly originalText: string;
+  readonly interruptedBy?: InterruptedEditCause | undefined;
 }
 
 export interface FeedRequest {
@@ -566,6 +582,12 @@ const ComposerDraftSchema = Schema.Struct({
       id: Schema.String,
       texts: Schema.Array(Schema.String),
       remembered: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  messageEdit: Schema.optional(
+    Schema.Struct({
+      originalText: Schema.String,
+      interruptedBy: Schema.optional(InterruptedEditCause),
     }),
   ),
 });
@@ -795,6 +817,34 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
+/** The message keeps its own pictures and files, so their chips become words in the edit. */
+function interruptedEdit(
+  draftKey: string,
+  draft: ComposerDraft,
+  interruptedBy: InterruptedEditCause,
+  at: string,
+): readonly [string, ComposerDraft] {
+  const own = new Set(draft.attachments.map(({ id }) => id));
+  const left = new Set(
+    (draft.context?.records ?? [])
+      .filter((record) => "attachmentId" in record && !own.has(record.attachmentId))
+      .map(({ contextId }) => contextId),
+  );
+  const text = replaceComposerContextReferences(draft.text, (reference) =>
+    left.has(reference.contextId) ? reference.label : reference.source,
+  );
+  const context = referencedComposerContext(text, draft.context);
+  return [
+    setAsideEditKey(draftKey, at),
+    {
+      text,
+      attachments: draft.attachments,
+      ...(context ? { context } : {}),
+      messageEdit: { originalText: draft.messageEdit?.originalText ?? "", interruptedBy },
+    },
+  ];
+}
+
 export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
   readonly stickyModelSelection: ModelSelection | null;
@@ -823,8 +873,13 @@ export function decodePersistedComposerState(value: unknown): {
         )
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
-        // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        // Queued-edit sessions are memory-only, so a changed edit from before the restart is set aside.
+        .flatMap(([key, draft]) => {
+          if (!isQueuedEditDraftKey(key)) return [[key, draft] as const];
+          const changed =
+            draft.attachments.length > 0 || draft.text !== (draft.messageEdit?.originalText ?? "");
+          return changed ? [interruptedEdit(key, draft, "restarted", now)] : [];
+        }),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -1431,7 +1486,46 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
+/** When the text of an open queued edit last changed, to leave it alone while someone types. */
+const queuedEditTypedAt = new Map<string, number>();
+export const readQueuedEditTypedAt = (draftKey: string) => queuedEditTypedAt.get(draftKey) ?? 0;
+
+/** Fills the draft of a queued edit; nobody typed this. */
+export function startQueuedEditDraft(draftKey: string, originalText: string): void {
+  setComposerDraftText(draftKey, originalText);
+  queuedEditTypedAt.delete(draftKey);
+  updateComposerDrafts((current) => ({
+    ...current,
+    [draftKey]: { ...normalizeDraft(current[draftKey]), messageEdit: { originalText } },
+  }));
+}
+
+/** Moves an interrupted edit out of the composer in one write, and returns where it waits. */
+export function setQueuedEditAside(draftKey: string, interruptedBy: InterruptedEditCause): string {
+  const [key, edit] = interruptedEdit(
+    draftKey,
+    getComposerDraftSnapshot(draftKey),
+    interruptedBy,
+    new Date().toISOString(),
+  );
+  updateComposerDrafts(({ [draftKey]: _moved, ...others }) => ({ ...others, [key]: edit }));
+  clearComposerDraft(draftKey);
+  return key;
+}
+
+/** Adds an interrupted edit to the thread's draft. False, changing nothing, when its files do not fit. */
+export function takeBackSetAsideEdit(threadKey: string, editKey: string): boolean {
+  const files = [threadKey, editKey].flatMap((key) => getComposerDraftSnapshot(key).attachments);
+  if (files.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
+  updateComposerDrafts((current) => {
+    const { [editKey]: edit, ...others } = current;
+    return edit ? mergeComposerDraftContentState(others, threadKey, edit) : current;
+  });
+  return true;
+}
+
 export function setComposerDraftText(draftKey: string, value: string): void {
+  if (isQueuedEditDraftKey(draftKey)) queuedEditTypedAt.set(draftKey, Date.now());
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
@@ -2365,6 +2459,26 @@ const hasComposerDraftAtom = Atom.family((draftKey: string) =>
     const draft = get(composerDraftAtom(draftKey));
     return draft.text.trim().length > 0 || draft.attachments.length > 0;
   }),
+);
+
+export interface SetAsideEdit {
+  readonly key: string;
+  readonly draft: ComposerDraft;
+}
+
+/** The thread's interrupted edits, newest first. */
+export const setAsideEditsAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): ReadonlyArray<SetAsideEdit> =>
+    Object.entries(get(composerDraftsAtom))
+      .filter(([key]) => isSetAsideEditKey(key, threadKey))
+      .map(([key, draft]) => ({ key, draft }))
+      .sort((a, b) => b.key.localeCompare(a.key)),
+  ).pipe(
+    Atom.withEquality(
+      (a: ReadonlyArray<SetAsideEdit>, b: ReadonlyArray<SetAsideEdit>) =>
+        a.length === b.length && a.every(({ draft }, index) => draft === b[index]?.draft),
+    ),
+  ),
 );
 
 export function useHasComposerDraft(draftKey: string): boolean {
