@@ -19,11 +19,12 @@ import { Alert } from "react-native";
 import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline, type FeedPage } from "./FeedTimeline";
+import { FeedUnsentText } from "./FeedUnsentText";
 import { updateFeed } from "./updateFeed";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { setComposerDraftText } from "../../state/use-composer-drafts";
+import { setComposerDraftFeedRequest, setComposerDraftText } from "../../state/use-composer-drafts";
 import { feedAnswerDraftKey, feedPostDraftKeys } from "./feedSending";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
@@ -1966,6 +1967,52 @@ it("says what was not sent, leads there, and keeps it in reach while the compute
   await press("Delete");
   expect(container.textContent).not.toContain("Gifts");
   expect(button(channel.name)).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+it("says of a waiting text that it may have arrived when its sending broke off", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("unsure-environment");
+  const key = feedAnswerDraftKey(environmentId, channel.id, post.id);
+  const show = (deleted: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedUnsentText
+            unsent={{ environmentId, channelId: channel.id, page: post.id, text: "Thank you" }}
+            channelDeleted={deleted}
+            onDeleted={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const request = { id: "request-1", texts: ["Thank you"], remembered: true };
+  const deletes = async () => {
+    vi.mocked(Alert.alert).mockClear();
+    vi.mocked(Alert.alert).mockImplementationOnce(() => {});
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === "Delete",
+    );
+    await act(async () => button?.click());
+    return vi.mocked(Alert.alert).mock.calls[0]?.[1];
+  };
+  await act(async () => setComposerDraftText(key, "Thank you"));
+  await show(false);
+  expect(container.textContent).not.toContain("may have arrived");
+  expect(await deletes()).toContain("It was not sent");
+  await act(async () => setComposerDraftFeedRequest(key, request));
+  expect(container.textContent).toContain("may have arrived");
+  expect(container.textContent).toContain("it will not appear twice");
+  expect(await deletes()).toContain("may have arrived");
+  // Changed since, or first tried on a server that keeps no record, it could appear twice.
+  await act(async () => setComposerDraftFeedRequest(key, { ...request, remembered: false }));
+  expect(container.textContent).toContain("may have arrived");
+  expect(container.textContent).not.toContain("twice");
+  await show(true);
+  expect(container.textContent).toContain("Its channel was deleted");
+  expect(container.textContent).toContain("may have arrived");
+  await act(async () => setComposerDraftFeedRequest(key, null));
   await act(async () => root.unmount());
 });
 
