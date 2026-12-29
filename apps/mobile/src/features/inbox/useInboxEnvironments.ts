@@ -52,6 +52,7 @@ export function useInboxEnvironments() {
       channels,
       legacy,
       canManage,
+      hasMuteTimes: environment.serverConfig?.environment.capabilities.channelMute === true,
       inbox: result ? AsyncResult.getOrElse(result, () => null) : null,
       failed: result ? AsyncResult.isFailure(result) : false,
       canUpdate,

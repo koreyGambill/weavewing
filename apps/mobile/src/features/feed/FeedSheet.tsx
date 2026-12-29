@@ -13,6 +13,7 @@ import { FeedSettings } from "./FeedSettings";
 
 import { FeedChannelList, FeedRow, FeedRows } from "./FeedChannelList";
 import { feedSections, type OfflineFeed } from "./feed.logic";
+import { feedMuteItems } from "./feedMute";
 import { FeedUnsentText } from "./FeedUnsentText";
 import { useUnsentFeedTexts } from "./feedUnsent";
 import { offlineFeedText } from "./feedLabels";
@@ -142,21 +143,29 @@ export function FeedSheet(props: {
   const nested = channel !== undefined || unsentShown !== undefined || showSettings || choosingHost;
   const headerAction = (() => {
     if (showSettings || choosingHost || page !== null) return undefined;
-    if (channel !== undefined)
-      return environment?.canManage
-        ? {
-            icon: "gearshape" as const,
-            accessibilityLabel: `Settings for ${channel.name}`,
-            onPress: () => setSettings(true),
-          }
-        : undefined;
-    if (creatable.length === 0) return undefined;
+    if (channel !== undefined || creatable.length === 0) return undefined;
     return {
       icon: "plus" as const,
       accessibilityLabel: "New channel",
       onPress: () => (creatable.length === 1 ? createOn(creatable[0]!) : setChoosingHost(true)),
     };
   })();
+  const headerMenu =
+    channel !== undefined && environment?.canManage && !showSettings && page === null
+      ? {
+          icon: "ellipsis" as const,
+          title: `More for ${channel.name}`,
+          items: [
+            {
+              id: "settings",
+              title: "Settings",
+              icon: "gearshape",
+              onPress: () => setSettings(true),
+            },
+            ...feedMuteItems(environment, channel),
+          ],
+        }
+      : undefined;
   return (
     <Sheet
       title={
@@ -175,6 +184,7 @@ export function FeedSheet(props: {
               : (channel?.name ?? (unsentShown ? "Not sent" : "Feed"))
       }
       action={headerAction}
+      menu={headerMenu}
       open={!leaving}
       onClose={() => dismissal.complete(afterClose ?? (() => props.onClose(null)))}
       {...(nested

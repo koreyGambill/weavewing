@@ -1,7 +1,7 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { useId, useState } from "react";
 import { Platform, View } from "react-native";
-import { FormSheet, ScreenStack } from "react-native-screens";
+import { FormSheet, ScreenStack, type HeaderBarButtonItemWithMenu } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
 import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
@@ -12,7 +12,27 @@ import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
 export type { SheetProps } from "./Sheet.types";
+import type { AppBarMenuItem } from "./AppBar.types";
 import type { SheetProps } from "./Sheet.types";
+
+const barMenuItems = (
+  items: ReadonlyArray<AppBarMenuItem>,
+): HeaderBarButtonItemWithMenu["menu"]["items"] =>
+  items.map((item) => {
+    const icon =
+      item.icon === undefined
+        ? {}
+        : { icon: { type: "sfSymbol" as const, name: item.icon as never } };
+    return "items" in item
+      ? { type: "submenu", title: item.title, ...icon, items: barMenuItems(item.items) }
+      : {
+          type: "action",
+          title: item.title,
+          subtitle: item.subtitle,
+          ...icon,
+          onPress: item.onPress,
+        };
+  });
 
 /** Native presentation. Scrollable children use automatic insets beneath the iOS header. */
 export function Sheet(props: SheetProps) {
@@ -92,6 +112,24 @@ export function Sheet(props: SheetProps) {
                         identifier: `app-sheet-action-${screenId}`,
                         disabled: props.dismissDisabled,
                         onPress: props.action.onPress,
+                      },
+                    ]),
+                ...(props.menu === undefined
+                  ? []
+                  : [
+                      {
+                        type: "menu" as const,
+                        icon: {
+                          name:
+                            typeof props.menu.icon === "string"
+                              ? props.menu.icon
+                              : props.menu.icon.ios,
+                          type: "sfSymbol" as const,
+                        },
+                        accessibilityLabel: props.menu.title,
+                        identifier: `app-sheet-menu-${screenId}`,
+                        disabled: props.dismissDisabled,
+                        menu: { items: barMenuItems(props.menu.items) },
                       },
                     ]),
                 {

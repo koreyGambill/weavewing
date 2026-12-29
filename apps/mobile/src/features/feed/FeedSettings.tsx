@@ -5,6 +5,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { savedUnreadDot } from "@weave/shared/channelMute";
+import { useNowMinuteMs } from "../../lib/clock";
+import { feedMutedText } from "./feedMute";
 import { updateFeed } from "./updateFeed";
 
 const dotOptions = [
@@ -30,7 +33,10 @@ export function FeedSettings({
   onDelete: () => void;
 }) {
   const [name, setName] = useState(channel?.name ?? "");
-  const [settings, setSettings] = useState<Channel["settings"] | undefined>(channel?.settings);
+  const [opened] = useState(channel?.settings);
+  const [settings, setSettings] = useState(opened);
+  const now = useNowMinuteMs();
+  const mutedText = channel && feedMutedText(channel, new Date(now));
   const [history, setHistory] = useState(String(channel?.settings.historyDays ?? ""));
   const [rate, setRate] = useState(String(channel?.settings.postsPerHour ?? ""));
   const [guidance, setGuidance] = useState(channel?.settings.guidance ?? "");
@@ -43,13 +49,18 @@ export function FeedSettings({
           (!rate.trim() && channel?.settings.postsPerHour === undefined))));
   const save = async () => {
     setSaving(true);
-    if (channel && settings) {
+    if (channel && settings && opened) {
       const { guidance: _guidance, postsPerHour: _rate, ...remaining } = settings;
       const ok = await updateFeed(environmentId, {
         type: "channel.set-settings",
         channelId: channel.id,
         settings: {
           ...remaining,
+          unreadDot: savedUnreadDot(
+            opened.unreadDot,
+            settings.unreadDot,
+            channel.settings.unreadDot,
+          ),
           historyDays: Number(history),
           ...(rate.trim() ? { postsPerHour: Number(rate) } : {}),
           ...(guidance.trim() ? { guidance: guidance.trim() } : {}),
@@ -102,6 +113,9 @@ export function FeedSettings({
             options={dotOptions}
             onSelect={(unreadDot) => setSettings({ ...settings, unreadDot })}
           />
+          {settings.unreadDot === "muted" && mutedText ? (
+            <Text className="text-sm text-foreground-secondary">{mutedText}</Text>
+          ) : null}
           <Text>Notify</Text>
           <SegmentedControl
             role="tab"

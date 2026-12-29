@@ -83,7 +83,7 @@ it("keeps urgent and important counts distinct and excludes muted or quiet chann
       { ...base, settings: { ...base.settings, raiseBell: false } },
       { ...base, settings: { ...base.settings, mustAcknowledge: false } },
     ]),
-  ).toEqual({ urgent: 2, important: 16, unread: 12 });
+  ).toEqual({ urgent: 2, important: 16, unread: 24 });
 });
 
 it("counts new answers to the user, but not as something to acknowledge", () => {
@@ -109,6 +109,9 @@ it("counts new answers to the user, but not as something to acknowledge", () => 
   const muted = { ...channel, settings: { ...settings, unreadDot: "muted" as const } };
   const strict = { ...channel, settings: { ...settings, mustAcknowledge: true } };
   expect(feedAttention([channel])).toEqual({ urgent: 0, important: 0, unread: 2 });
+  // As on the desktop, "Bell and list" is enough for posts to show at the button.
+  const shown = { ...channel, settings: { ...settings, unreadDot: "bell-and-list" as const } };
+  expect(feedAttention([shown])).toEqual({ urgent: 0, important: 0, unread: 5 });
   expect(feedAttention([muted])).toEqual({ urgent: 0, important: 0, unread: 0 });
   expect(channelNeed(channel)).toMatchObject({ section: "unread", count: 5, acknowledges: false });
   expect(channelNeed(muted)).toMatchObject({ section: "quiet", count: 0 });
