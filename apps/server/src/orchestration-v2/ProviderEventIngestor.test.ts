@@ -1726,6 +1726,85 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
+  it.effect("keeps with an approval the mode its thread had when it asked", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadEvent = yield* threadCreatedEvent(now);
+      const threadId = threadEvent.threadId;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({ events: [threadEvent] });
+      const request: OrchestrationV2RuntimeRequest = {
+        id: RuntimeRequestId.make(`${threadId}:request`),
+        nodeId: NodeId.make(`${threadId}:node`),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "live", providerSessionId },
+        createdAt: now,
+        resolvedAt: null,
+      };
+      const ingest = (runtimeRequest: OrchestrationV2RuntimeRequest) =>
+        ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+          event: {
+            type: "runtime_request.updated",
+            driver: CODEX_DRIVER,
+            threadId,
+            runtimeRequest,
+          },
+        });
+      yield* ingest(request);
+      const thread = yield* projectionStore.getThread(threadId);
+      const asked = thread.runtimeMode;
+      const changed = asked === "full-access" ? "approval-required" : "full-access";
+      const answered = {
+        ...request,
+        status: "resolved" as const,
+        decision: "accept" as const,
+        resolvedAt: now,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, runtimeMode: changed },
+          },
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...answered, runtimeMode: asked, answeredBy: "app" },
+          },
+        ],
+      });
+      // The adapter reports the answer too, and knows neither fact.
+      yield* ingest(answered);
+      const { runtimeRequests } = yield* projectionStore.getThreadProjection(threadId);
+      assert.deepEqual(
+        runtimeRequests.map(({ runtimeMode, answeredBy, decision }) => [
+          runtimeMode,
+          answeredBy,
+          decision,
+        ]),
+        [[asked, "app", "accept"]],
+      );
+    }),
+  );
+
   it.effect("persists a failed provider terminal as one expected error item", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

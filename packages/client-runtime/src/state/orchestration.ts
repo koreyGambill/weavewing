@@ -247,6 +247,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // Gate on `capabilities.approvalHistory`.
+    approvalHistory: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:approval-history",
+      tag: WS_METHODS.approvalHistory,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     setThreadToolOverrides: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:set-thread-tool-overrides",
       tag: ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,

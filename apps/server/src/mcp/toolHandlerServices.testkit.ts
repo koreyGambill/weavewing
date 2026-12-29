@@ -18,6 +18,7 @@ import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRe
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { McpServerRequests } from "../orchestration-v2/McpServerRequests.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ApprovalHistory } from "../orchestration-v2/ApprovalHistory.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { GroupService } from "../orchestration-v2/groups/GroupService.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
@@ -104,6 +105,7 @@ export const toolHandlerServices = Layer.mergeAll(
   Layer.mock(Terminal.TerminalManager)({}),
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
+  Layer.mock(ApprovalHistory)({}),
   Layer.mock(ContextRecords.ContextRecords)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

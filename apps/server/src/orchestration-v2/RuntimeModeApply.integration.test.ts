@@ -900,6 +900,64 @@ it.live(
     }),
 );
 
+it.live("an answered approval says whether the app or a program answered it", () =>
+  Effect.gen(function* () {
+    const scenario = yield* runtimeModeScenario("answered-by", pooledCapabilities);
+    const after = yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* scenario.create;
+      yield* scenario.untilTurnRuns(scenario.send("first"));
+      const running = yield* scenario.projection;
+      const run = running.runs[0]!;
+      const now = yield* DateTime.now;
+      for (const by of ["app", "program"] as const) {
+        const requestId = RuntimeRequestId.make(`request:answered-by:${by}`);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:answered-by:${by}`),
+              type: "runtime-request.updated",
+              threadId: running.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: run.rootNodeId!,
+                providerTurnId: running.providerTurns[0]!.id,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: running.providerSessions[0]!.id,
+                },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`command:answered-by:${by}`),
+          threadId: running.thread.id,
+          requestId,
+          decision: "accept",
+          ...(by === "app" ? { byUser: true } : {}),
+        });
+      }
+      return yield* scenario.projection;
+    }).pipe(Effect.provide(scenario.layer));
+    assert.deepEqual(after.runtimeRequests.map(({ answeredBy }) => answeredBy).toSorted(), [
+      "app",
+      "program",
+    ]);
+  }),
+);
+
 it.live(
   "stop-and-queue runtime-mode downgrade cancels pending runtime requests in the same commit",
   () =>

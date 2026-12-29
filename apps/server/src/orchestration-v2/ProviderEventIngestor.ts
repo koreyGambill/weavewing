@@ -5,6 +5,7 @@ import {
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ModelSelection,
@@ -295,6 +296,28 @@ export const layer: Layer.Layer<
           }),
         );
       });
+
+    /**
+     * An approval with the mode its thread had when it first asked, and with who answered it, which
+     * an adapter's later updates do not know. The list of answered approvals shows both. Failing to
+     * read them must not hold up the approval.
+     */
+    const withAskedMode = Effect.fn("ProviderEventIngestor.withAskedMode")(
+      function* (threadId: ThreadId, request: OrchestrationV2RuntimeRequest) {
+        if (request.kind === "user_input") return request;
+        const stored = yield* projections.getRuntimeRequest(threadId, request.id);
+        const runtimeMode =
+          stored === undefined
+            ? (yield* projections.getThread(threadId)).runtimeMode
+            : stored.runtimeMode;
+        return compactUndefined({
+          ...request,
+          runtimeMode,
+          answeredBy: request.answeredBy ?? stored?.answeredBy,
+        });
+      },
+      (effect, _threadId, request) => Effect.orElseSucceed(effect, () => request),
+    );
 
     const dismissNativeUserInputs = Effect.fn("ProviderEventIngestor.dismissNativeUserInputs")(
       function* (
@@ -596,7 +619,10 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "runtime-request.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.runtimeRequest,
+                  payload: yield* withAskedMode(
+                    input.event.threadId ?? input.threadId,
+                    input.event.runtimeRequest,
+                  ),
                   nodeId: input.event.runtimeRequest.nodeId,
                 }),
               ];

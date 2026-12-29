@@ -116,6 +116,7 @@ import {
   UserInputAttachmentAnswerPayload,
   RuntimeMode,
 } from "./providerPolicy.ts";
+import { ApprovalAnsweredBy } from "./approvalHistory.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
@@ -1954,6 +1955,9 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalOptionDecision),
   /** Declined so the user can discuss it with the agent before approving. */
   discussed: Schema.optional(Schema.Boolean),
+  /** An approval's thread's permission mode when it asked. Absent on older requests. */
+  runtimeMode: Schema.optional(RuntimeMode),
+  answeredBy: Schema.optional(ApprovalAnsweredBy),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
 });
