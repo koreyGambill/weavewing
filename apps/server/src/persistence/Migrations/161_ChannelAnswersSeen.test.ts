@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("162_ChannelAnswersSeen", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("161_ChannelAnswersSeen", (it) => {
   it.effect("starts with every answer that is already there as seen", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -17,7 +17,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("162_ChannelAnswersSe
         yield* sql`INSERT INTO channel_replies (notification_id, source_json, body, created_at)
           VALUES ('answered', '{}', ${body}, '2026-01-01')`;
       }
-      yield* runMigrations({ toMigrationInclusive: 162 });
+      yield* runMigrations({ toMigrationInclusive: 161 });
       assert.deepEqual(
         yield* sql`SELECT id, answers_seen_through AS seen FROM notifications ORDER BY id`,
         [
