@@ -24,13 +24,19 @@ export function createChannelNotificationObserver() {
 /** Emits answers to the user that arrive after the first page, where every post notifies. */
 export function createChannelAnswerObserver() {
   let newest: number | null = null;
+  let watched: ReadonlySet<number> = new Set();
   return (channel: Channel, posts: readonly ChannelPost[]) => {
     const previous = newest;
+    // An older post moves up when one is deleted, with answers that are no news.
+    const known = watched;
+    const newestPost = Math.max(0, ...known);
+    watched = new Set(posts.map(({ id }) => id));
     const ids = posts.flatMap((post) => post.replies?.map(({ id }) => id) ?? []);
     newest = Math.max(newest ?? 0, ...ids);
     const { notify, unreadDot } = channel.settings;
     if (previous === null || notify !== "every-post" || unreadDot === "muted") return [];
-    return posts.flatMap((post) =>
+    const watching = posts.filter(({ id }) => known.has(id) || id > newestPost);
+    return watching.flatMap((post) =>
       newAnswers(post.replies, post.newAnswersFrom)
         .filter(({ id }) => id > previous)
         .map((answer) => ({ post, answer })),
