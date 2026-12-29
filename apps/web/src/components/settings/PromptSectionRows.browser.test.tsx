@@ -97,7 +97,7 @@ it("compares both ways and keeps mine over today's suggestion only", async () =>
 it("says what an emptied section loses and offers the way back beside it", async () => {
   await using _screen = await setup({ questions: { text: "" } });
   const questions = row("Questions");
-  await expect.element(questions.getByText(/ask the same thing twice/)).toBeVisible();
+  await expect.element(questions.getByText(/ask in the reply instead of on a card/)).toBeVisible();
   await userEvent.click(questions.getByRole("button", { name: "Back to the suggestion" }));
   expect(state.update.mock.lastCall![0]).toEqual({ promptSectionEdits: { questions: null } });
 });

@@ -13,11 +13,11 @@ export const PROMPT_SECTION_COPY: Readonly<
 > = {
   questions: {
     title: "Questions",
-    lost: "Agents may ask the same thing twice, ask in the reply instead of on a card, or treat a snoozed question as answered.",
+    lost: "Agents may ask in the reply instead of on a card, leave a question open that you already answered in chat, or not come back to you when a condition in your answer isn't met.",
   },
   trackedAnswers: {
     title: "Tracked answers",
-    lost: "Agents may leave a tracked question unanswered, record a guess as the answer, or call a question closed that you still have open.",
+    lost: "Agents may record an answer before they know it.",
   },
 };
 
