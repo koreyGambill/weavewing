@@ -1200,7 +1200,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         null,
         TIMELINE_MINIMAP_TARGET_OFFSET,
       );
-      if (shown) afterScroll?.(rows[index]!.id);
+      if (shown) afterScroll?.(rows[index]!);
       return shown;
     }
     // A list that is not mounted cannot show the row, so the reveal reports failure.
@@ -1209,7 +1209,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const { startBuffered, endBuffered } = list.getState();
     const jump = jumpIfUnbuffered && (index < startBuffered || index > endBuffered);
     navigateTimeline();
-    const rowId = rows[index]!.id;
+    const row = rows[index]!;
+    const rowId = row.id;
     let navigatedAway = false;
     const stopListening = viewportRef.current?.subscribe(() => {
       navigatedAway = true;
@@ -1224,7 +1225,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         stopListening?.();
         // Holds the row while cards above it fill in, unless a later move has replaced this one.
         if (!navigatedAway) list.anchorVisibleContent({ key: rowId });
-        afterScroll?.(rowId);
+        afterScroll?.(row);
       });
     return true;
   };
@@ -1279,18 +1280,27 @@ const ConversationTimeline = memo(function ConversationTimeline({
         // Its folded turn is loaded, so the rows it opens to ask for this again.
         if (rows.some((row) => row.kind === "turn-fold" && row.runId === runId)) return false;
       }
-      return revealOrSearch({
+      const found = revealOrSearch({
         notFound,
         jumpIfUnbuffered: true,
         throughEntryId: itemId ?? undefined,
         locate,
-        // A row that has just unfolded had no measured height yet when the list scrolled to it.
-        afterScroll: (rowId) =>
-          listRef.current
-            ?.getScrollableNode()
-            ?.querySelector(`[data-timeline-row-id="${CSS.escape(rowId)}"]`)
-            ?.scrollIntoView({ block: "center" }),
+        // The list scrolled to its closed group, or to a row whose height it did not know yet.
+        afterScroll: (row) => {
+          if (row.kind === "work-toggle" || row.kind === "work-live")
+            flushSync(() =>
+              setExpandedWorkGroupIds((existing) => new Set(existing).add(row.groupId)),
+            );
+          requestAnimationFrame(() =>
+            listRef.current
+              ?.getScrollableNode()
+              ?.querySelector(`[data-work-entry-id="${CSS.escape(itemId ?? "")}"]`)
+              ?.scrollIntoView({ block: "center" }),
+          );
+        },
       });
+      if (!found) notFound();
+      return true;
     }
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);

@@ -59,6 +59,14 @@ function threadWithApproval(name: string): FakeThread {
               requestKind: "command",
               prompt: "rm -rf build && echo the-rest-of-the-command",
             } as never,
+            // A second call makes a group of the two, which starts closed.
+            {
+              ...assistantItem(thread.id, run.id, "after-approval", item.ordinal - 0.25, ""),
+              type: "command_execution",
+              input: "ls build",
+              output: "",
+              exitCode: 0,
+            } as never,
             item,
           ]
         : [item],
@@ -179,4 +187,13 @@ it("opens the request in its chat, in a turn that was folded", async () => {
   await expect.element(inChat).not.toBeInTheDocument();
   await list.getByRole("button", { name: /rm -rf build/ }).click();
   await expect.element(inChat.first()).toBeInViewport();
+});
+
+it("says so when the chat does not have the request", async () => {
+  const { fixtures, list } = await mountApprovals((thread) => [
+    row(thread, { runId: thread.runs[1]!.id, itemId: ITEM, action: "gone" }),
+  ]);
+  await using _app = fixtures;
+  await list.getByRole("button", { name: /gone/ }).click();
+  await expect.element(page.getByText("The chat does not show this approval")).toBeVisible();
 });

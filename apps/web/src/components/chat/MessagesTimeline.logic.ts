@@ -610,6 +610,8 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId?: RunId | null;
       groupId: string;
+      /** The approvals among its calls, so a search finds one while the group is closed. */
+      approvalRequestIds?: ReadonlyArray<string>;
       hiddenCount: number;
       expanded: boolean;
       summary: string;
@@ -1690,14 +1692,15 @@ function timelineEntryWaitsForUser(entry: TimelineEntry): boolean {
   return type === "approval_request" || type === "user_input_request" || type === "secret_request";
 }
 
-/** Whether a row shows the approval with this request id. */
+/** Whether a row shows the approval with this request id, or would once its group is open. */
 export function timelineRowHoldsApproval(row: MessagesTimelineRow, requestId: string) {
   return (
-    (row.kind === "work" || row.kind === "work-live") &&
-    row.groupedEntries.some(({ projectedItem }) => {
-      const item = projectedItem?.item;
-      return item?.type === "approval_request" && item.requestId === requestId;
-    })
+    (row.kind === "work-toggle" && row.approvalRequestIds?.includes(requestId) === true) ||
+    ((row.kind === "work" || row.kind === "work-live") &&
+      row.groupedEntries.some(({ projectedItem }) => {
+        const item = projectedItem?.item;
+        return item?.type === "approval_request" && item.requestId === requestId;
+      }))
   );
 }
 
@@ -2475,6 +2478,9 @@ export function deriveMessagesTimelineRows(input: {
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
+            approvalRequestIds: visibleGroupedEntries.flatMap(({ projectedItem }) =>
+              projectedItem?.item.type === "approval_request" ? [projectedItem.item.requestId] : [],
+            ),
             hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
