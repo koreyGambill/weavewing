@@ -36,6 +36,9 @@ export function FeedRow(props: {
 }) {
   const largeText = useLargeText();
   const { count } = props;
+  const unsent = props.unsent ? (
+    <Text className="font-weave-medium text-xs text-foreground">Not sent</Text>
+  ) : null;
   return (
     <Pressable
       accessibilityRole="button"
@@ -74,10 +77,9 @@ export function FeedRow(props: {
             {props.detail}
           </Text>
         )}
+        {largeText ? unsent : null}
       </View>
-      {props.unsent ? (
-        <Text className="font-weave-medium text-xs text-foreground">Not sent</Text>
-      ) : null}
+      {largeText ? null : unsent}
       {count === undefined ? null : (
         <View
           className={cn(
