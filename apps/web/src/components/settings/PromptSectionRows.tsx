@@ -116,7 +116,7 @@ function PromptSectionRow({
         ) : (
           <Badge variant="secondary">{state.sends === "nothing" ? "Left out" : "Yours"}</Badge>
         )}
-        {state.notice && <Badge variant="warning">The suggestion has changed</Badge>}
+        {state.notice && <Badge variant="info">The suggestion has changed</Badge>}
         <span className="flex-1" />
         {draft === null && (
           <Button
