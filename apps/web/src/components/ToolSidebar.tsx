@@ -149,6 +149,7 @@ import {
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
+import { HeaderToggle } from "./HeaderToggle";
 import { Button } from "./ui/button";
 import { ChannelRailEntries, ChannelRailToggle } from "./channels/ChannelsView";
 import { Input } from "./ui/input";
@@ -1008,35 +1009,6 @@ function SideArea({
         </div>
       )}
     </aside>
-  );
-}
-
-function HeaderToggle(props: {
-  label: string;
-  hint: string;
-  pressed?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-sm"
-            variant="ghost-toggle"
-            aria-label={props.label}
-            aria-pressed={props.pressed}
-            disabled={props.disabled}
-            onClick={props.onClick}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup>{props.hint}</TooltipPopup>
-    </Tooltip>
   );
 }
 

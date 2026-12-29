@@ -115,6 +115,7 @@ vi.mock("./ThreadQuestionCard", () => ({
   ThreadQuestionCard: (props: {
     questionId: string;
     addRequiresReopen?: boolean;
+    send?: { label: string; sending: boolean; onSend: () => void };
     renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
   }) => {
     if (props.renderFrame === undefined)
@@ -145,6 +146,11 @@ vi.mock("./ThreadQuestionCard", () => ({
         >
           {staged ? "Cancel" : "Add to message"}
         </button>
+        {staged && props.send ? (
+          <button type="button" disabled={props.send.sending} onClick={props.send.onSend}>
+            {props.send.label}
+          </button>
+        ) : null}
       </>,
     );
   },
@@ -311,6 +317,45 @@ it("sends the added answers from the review the arrows reach", async () => {
   expect(queue.container.textContent).toContain("1 question is still open.");
   await queue.press("Send 2 answers");
   expect(queue.onSend).toHaveBeenCalledOnce();
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
+it("sends every answer in the message from a question whose answer is among them", async () => {
+  await using queue = await renderQueue({ inComposer: ["Q5"] });
+  expect(queue.button("Send 1 answer")).toBeUndefined();
+  await queue.press("Add to message");
+  expect(queue.onSend).not.toHaveBeenCalled();
+  await queue.press("Send 2 answers");
+  expect(harness.events).toEqual(["flush Q2", "flush Q5", "sync", "send Q5,Q2"]);
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
+it("says on the question why the message did not send, until the user moves on", async () => {
+  await using queue = await renderQueue({ onSend: async () => "The connection is gone." });
+  await queue.press("Add to message");
+  await queue.press("Send 1 answer");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(queue.container.textContent).toContain(
+    "The connection is gone. Your answers stay in the message.",
+  );
+  expect(queue.onSent).not.toHaveBeenCalled();
+  expect(queue.button("Send 1 answer")?.disabled).toBe(false);
+  await queue.press("Next question");
+  expect(queue.container.textContent).not.toContain("The connection is gone.");
+});
+
+it("holds the question in place while its answer sends", async () => {
+  let finish = (_refusal: string | null) => {};
+  await using queue = await renderQueue({
+    onSend: () => new Promise((resolve) => (finish = resolve)),
+  });
+  await queue.press("Add to message");
+  await queue.press("Send 1 answer");
+  expect(queue.button("Send 1 answer")?.disabled).toBe(true);
+  await queue.press("Next question");
+  await queue.swipe("next");
+  expect(queue.cards()).toEqual(["Q2"]);
+  await act(async () => finish(null));
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
 

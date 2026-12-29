@@ -4,12 +4,23 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import type { EnvironmentId, LibraryPinnedThing, ScopedThreadRef } from "@weave/contracts";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
+import {
+  AuthFilesystemReadScope,
+  type EnvironmentId,
+  type LibraryPinnedThing,
+  type ScopedThreadRef,
+} from "@weave/contracts";
+import * as Option from "effect/Option";
 import { GlobeIcon, PinIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 
-import { threadFileUnavailable } from "../../hooks/useOpenThreadFile";
+import {
+  FILES_REFUSED,
+  type ThreadFileProblem,
+  threadFileUnavailable,
+} from "../../hooks/useOpenThreadFile";
 import { environmentConnected, type EnvironmentPresentation } from "../../state/environments";
 import {
   answeredPins,
@@ -19,6 +30,8 @@ import {
   readKeptPins,
   useLibraryPinsUpdate,
 } from "../../state/libraryPins";
+import { environmentProjects } from "../../state/projects";
+import { environmentSession, sessionHasScope, usePreparedConnection } from "../../state/session";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { Badge } from "../ui/badge";
@@ -178,38 +191,60 @@ const GONE = { thread: "Thread deleted", thing: "Document is gone" } as const;
 
 const KEPT = "It stays here until you unpin it.";
 
-/** Why a pin cannot be opened now, in a few words and in full; null while it can. */
+/** What this device may do with files there; `unknown` until the computer has said. */
+const useFileRights = (environmentId: EnvironmentId) =>
+  useAtomValue(environmentSession.sessionStateAtom(environmentId), (session) =>
+    sessionHasScope(session, AuthFilesystemReadScope)
+      ? "granted"
+      : sessionDeniesScope(session, AuthFilesystemReadScope)
+        ? "refused"
+        : "unknown",
+  );
+
+/** Why a pin cannot be opened now, in a few words and in full; null while it can or nobody knows. */
 function useMissing({ environmentId, pin, away }: ShownPin) {
-  const [unavailable, setUnavailable] = useState<string | null>(null);
   const { target, threadId } = pin;
   const path =
     away === null && pin.gone === undefined && (pin.kind === "file" || pin.kind === "picture")
       ? target
       : undefined;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the file's computer whether it is still there, once per file
+  const isOnDisk = path !== undefined && !/^https?:/i.test(path);
+  const rights = useFileRights(environmentId);
+  // The thread's project says where the file is, and can load after the pins.
+  const hasProjects = useAtomValue(environmentProjects.projectsAtom, (projects) =>
+    projects.some((project) => project.environmentId === environmentId),
+  );
+  const isConnected = Option.isSome(usePreparedConnection(environmentId));
+  const canAsk = isOnDisk && isConnected && rights === "granted" && hasProjects;
+  const [found, setFound] = useState<ThreadFileProblem | null>(null);
+  // An answer from before the computer went away says nothing about now.
+  if (!canAsk && found !== null) setFound(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the file's computer whether it is still there, once it can be asked and again when it is back
   useEffect(() => {
-    if (path === undefined || /^https?:/i.test(path)) return;
+    if (!canAsk || path === undefined) return;
     const asked = { current: true };
     void threadFileUnavailable({
       source: scopeThreadRef(environmentId, threadId),
       path,
       range: undefined,
     }).then(
-      (reason) => {
-        if (asked.current) setUnavailable(reason);
+      (problem) => {
+        if (asked.current) setFound(problem);
       },
       () => {},
     );
     return () => {
       asked.current = false;
     };
-  }, [environmentId, threadId, path]);
+  }, [canAsk, environmentId, threadId, path]);
   if (away !== null) return { short: away.short, full: `${away.full}. ${KEPT}` };
   if (pin.gone !== undefined) return { short: GONE[pin.gone], full: `${GONE[pin.gone]}. ${KEPT}` };
-  if (path === undefined || unavailable === null) return null;
-  return unavailable.startsWith("The file is no longer available")
-    ? { short: "File is gone", full: unavailable }
-    : { short: "Can't be opened", full: unavailable };
+  const problem = isOnDisk && rights === "refused" ? FILES_REFUSED : found;
+  if (problem === null || problem.kind === "unknown") return null;
+  return {
+    short: problem.kind === "gone" ? "File is gone" : "Can't be opened",
+    full: problem.reason,
+  };
 }
 
 export function PinnedThings({

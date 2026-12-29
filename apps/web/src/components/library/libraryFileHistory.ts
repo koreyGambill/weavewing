@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { flushSync } from "react-dom";
 
 import { readSideAreaContext, useToolSidebarStore } from "~/toolSidebarStore";
+import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -13,10 +14,23 @@ declare module "@tanstack/react-router" {
   }
 }
 
-export function leaveLibraryForFile(router: AnyRouter) {
+/** Puts a pinned panel beside the tiles, where the window has room for both. */
+function makeRoomBeside(panel: ReturnType<typeof useToolSidebarStore.getState>) {
+  if (!panel.pinned || !window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) return false;
+  if (panel.maximized) panel.dispatch({ type: "restore" });
+  if (!panel.takesRoom && !panel.floating) panel.dispatch({ type: "takeRoom" });
+  return true;
+}
+
+/**
+ * Clears the side panel's Library out of a file's way. A pinned one stays, beside the file; any
+ * other closes, and Back opens it again. Says whether it closed.
+ */
+export function leaveLibraryForFile(router: AnyRouter): boolean {
   const panel = useToolSidebarStore.getState();
   const thread = readSideAreaContext().route;
-  if (!panel.open || panel.view !== "links" || thread === null) return;
+  if (!panel.open || panel.view !== "links" || thread === null || makeRoomBeside(panel))
+    return false;
   const { history } = router;
   const { __TSR_key, __TSR_index: _index, key: _key, ...state } = history.location.state;
   history.replace(history.location.href, {
@@ -28,6 +42,7 @@ export function leaveLibraryForFile(router: AnyRouter) {
   });
   history.flush();
   panel.dispatch({ type: "close" });
+  return true;
 }
 
 export function useLibraryFileHistory() {

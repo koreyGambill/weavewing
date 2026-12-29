@@ -90,8 +90,16 @@ vi.mock("../CustomSnoozeSheet", () => ({
 }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { accessibilityLabel: string; onFocus?: () => void }) => (
-    <textarea aria-label={props.accessibilityLabel} onFocus={props.onFocus} />
+  AppTextInput: (props: {
+    accessibilityLabel: string;
+    onFocus?: () => void;
+    editable?: boolean;
+  }) => (
+    <textarea
+      disabled={props.editable === false}
+      aria-label={props.accessibilityLabel}
+      onFocus={props.onFocus}
+    />
   ),
 }));
 vi.mock("../../../components/ui/Menu", () => ({
@@ -484,7 +492,60 @@ it("tells the chat when the note takes the keyboard, and closes the keyboard onc
   expect(harness.dismissKeyboard).toHaveBeenCalledOnce();
 });
 
-it("turns Add to message into Cancel once added, which only takes the chip out", async () => {
+it("puts Cancel and Send in place of the other actions once the answer is in the message", async () => {
+  const onSend = vi.fn();
+  const send = { label: "Send 2 answers", sending: false, onSend };
+  const answered = {
+    canAct: true,
+    draftText: null,
+    options: choices,
+    answer: { chosenOptionIds: ["redis"], notes: "", submittedAt: null },
+  };
+  const footer = (card: Awaited<ReturnType<typeof framed>>) => [
+    ...card.container.querySelectorAll<HTMLButtonElement>("footer button"),
+  ];
+  setup(answered);
+  await using before = await framed({ send });
+  expect(before.button("Send 2 answers")).toBeUndefined();
+  setup({ ...answered, inComposer: true });
+  await using card = await framed({ send });
+  expect(footer(card).map((button) => button.textContent)).toEqual(["Cancel", "Send 2 answers"]);
+  expect(card.container.querySelector("textarea")?.disabled).toBe(false);
+  await act(async () => card.button("Send 2 answers")?.click());
+  expect(onSend).toHaveBeenCalledOnce();
+  expect(harness.removeResponse).not.toHaveBeenCalled();
+  await act(async () => card.button("Cancel")?.click());
+  expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
+  // On its way, neither the answer nor its note can change.
+  await using sending = await framed({ send: { ...send, sending: true } });
+  expect(footer(sending).every((button) => button.disabled)).toBe(true);
+  expect(sending.container.querySelector("textarea")?.disabled).toBe(true);
+});
+
+it("does not send on the second tap of a double tap on Add to message", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const onSend = vi.fn();
+    const answered = { canAct: true, draftText: null, options: choices, answer: noteOnly };
+    setup(answered);
+    await using card = await framed({ send: { label: "Send 1 answer", sending: false, onSend } });
+    harness.addResponse.mockReturnValue(true);
+    await act(async () => card.button("Add to message")?.click());
+    setup({ ...answered, inComposer: true });
+    await card.rerender();
+    // Send stands where Add to message stood.
+    vi.setSystemTime(Date.now() + 300);
+    await act(async () => card.button("Send 1 answer")?.click());
+    expect(onSend).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 700);
+    await act(async () => card.button("Send 1 answer")?.click());
+    expect(onSend).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers Take out outside the queue once added, which only takes the chip out", async () => {
   setup({
     canAct: true,
     draftText: null,
@@ -494,7 +555,7 @@ it("turns Add to message into Cancel once added, which only takes the chip out",
   });
   await using card = await framed();
   expect(card.button("Add to message")).toBeUndefined();
-  await act(async () => card.button("Cancel")?.click());
+  await act(async () => card.button("Take out")?.click());
   expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
   expect(harness.addResponse).not.toHaveBeenCalled();
   expect(harness.update).not.toHaveBeenCalled();

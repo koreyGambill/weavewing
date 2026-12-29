@@ -185,6 +185,9 @@ function buildMessageSearch(
 // in the address; messages are matched as they read.
 const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^)\s]*\)/g;
 
+// What makes a line a heading, a quote, a bullet or a task, which one line of text cannot show.
+const LINE_MARKS = /(^|\n)[ \t]*(?:(?:#{1,6}|>|[-*+])[ \t]+)+(?:\[[ xX]\][ \t]+)?/g;
+
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
 
@@ -204,8 +207,10 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   // Collapsing whitespace shortens the text, so read more of it.
   const rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
   // Emphasis and code marks do not show in a thread either.
+  const startsLine = start === 0 || text[start - 1] === "\n";
   const shown = text
     .slice(start, rawEnd)
+    .replace(LINE_MARKS, (marks, newline: string) => (newline || startsLine ? newline : marks))
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();

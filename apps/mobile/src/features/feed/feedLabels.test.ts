@@ -1,45 +1,17 @@
-import { Channel, EnvironmentId } from "@weave/contracts";
-import { Schema } from "effect";
+import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import {
+  feedAnswerPreview,
+  feedAuthorName,
+  feedAuthorThread,
   feedBellLabel,
-  feedChannelCount,
+  feedDayLabel,
   feedPostRepeatLabel,
   feedPostSender,
+  feedRefusedText,
+  feedTakenText,
   offlineFeedText,
 } from "./feedLabels";
-
-const channel = Schema.decodeSync(Channel)({
-  id: "ebfe481b-1075-488b-a572-4b88a8a15c22",
-  slug: "reports",
-  name: "Reports",
-  kind: "feed",
-  settings: {
-    unreadDot: "muted",
-    notify: "never",
-    historyDays: 30,
-    raiseBell: false,
-    mustAcknowledge: false,
-  },
-  unreadHasIssues: false,
-  unreadCount: 1,
-  unacknowledgedCount: 2,
-  latestPostAt: null,
-});
-
-it("shows acknowledgment counts for Alerts and must-acknowledge channels even when muted", () => {
-  expect(feedChannelCount({ ...channel, kind: "alerts" })).toBe("2 to acknowledge");
-  const mustAck = { ...channel, settings: { ...channel.settings, mustAcknowledge: true } };
-  expect(feedChannelCount(mustAck)).toBe("2 to acknowledge");
-  expect(feedChannelCount({ ...mustAck, unacknowledgedCount: 0 })).toBeNull();
-});
-
-it("shows only unread counts for unmuted ordinary channels", () => {
-  expect(feedChannelCount(channel)).toBeNull();
-  expect(
-    feedChannelCount({ ...channel, settings: { ...channel.settings, unreadDot: "list-only" } }),
-  ).toBe("1 unread");
-});
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
   expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false)).toBe(
@@ -137,4 +109,49 @@ it("labels a folded report with its count and last time, adding the date once it
   ).toBe(
     `Posted 2 times, last ${new Date("2026-12-02T08:00:00").toLocaleDateString()} ${at("2026-12-02T08:00:00")}`,
   );
+});
+
+it("names the day of a post by how long ago it was", () => {
+  const now = new Date(2026, 0, 2, 0, 5);
+  const label = (...day: [number, number, number, number]) =>
+    feedDayLabel(new Date(...day).toISOString(), now);
+  expect(label(2026, 0, 2, 0)).toBe("Today");
+  expect(label(2026, 0, 1, 23)).toBe("Yesterday");
+  expect(label(2025, 11, 30, 9)).toBe("Tue, Dec 30, 2025");
+});
+
+it("names an agent by its thread, the user as You, and what came from outside as such", () => {
+  const agent = { author: { kind: "agent", id: "agent:mcp:1" }, origin: "here" } as const;
+  expect(feedAuthorThread(agent.author)).toBe("mcp:1");
+  expect(feedAuthorName(agent, "Plan the budget")).toBe("Plan the budget");
+  expect(feedAuthorName(agent, undefined)).toBe("An agent");
+  expect(feedAuthorName({ ...agent, origin: "outside" }, "Plan the budget")).toBe(
+    "Outside · Plan the budget",
+  );
+  const user = { author: { kind: "user", id: "local-user" }, origin: "here" } as const;
+  expect(feedAuthorName(user, undefined)).toBe("You");
+});
+
+it("says who took a post, who got it from there and who was not woken", () => {
+  expect(feedTakenText("Plan the budget", undefined)).toBe("Plan the budget took this.");
+  expect(feedTakenText("Plan the budget", null)).toBe(
+    "Plan the budget took this and passed it to a deleted thread.",
+  );
+  expect(feedRefusedText("Plan the budget")).toBe(
+    "Didn’t wake Plan the budget: its permissions are wider than this agent’s.",
+  );
+});
+
+it("shortens an answer to plain text", () => {
+  for (const [body, text] of [
+    ["**187.70** is left, *not* 600.00.", "187.70 is left, not 600.00."],
+    ["## Left\n\n- Food: `187.70`\n- Home: -40.00", "Left Food: 187.70 Home: -40.00"],
+    [
+      "See [the report](https://example.test/a) and snake_case, 3 * 4",
+      "See the report and snake_case, 3 * 4",
+    ],
+    ["> Quoted\n1. One", "Quoted One"],
+  ] as const)
+    expect(feedAnswerPreview(body)).toBe(text);
+  expect(feedAnswerPreview("word ".repeat(1_000)).length).toBeLessThan(500);
 });

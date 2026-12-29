@@ -143,8 +143,8 @@ describe("grade a handoff summary", () => {
     for (const entry of [handoffCore, handoffInjection]) {
       expect(entry.source).toBe("Conversation handoff");
       expect(entry.message).not.toMatch(/^(?:Command|Exit code):/m);
-      expect(entry.message).toMatch(/^User: /m);
-      expect(entry.message).toMatch(/\n\nAssistant: /);
+      expect(entry.message).toMatch(/^User:\n> /m);
+      expect(entry.message).toMatch(/\n\nAssistant:\n> /);
     }
   });
 });

@@ -570,11 +570,8 @@ it("keeps a global view in the side panel, with tile and maximize controls but n
 it.each([1280, 390])(
   "opens a legacy view link's tool in the side panel at %i px",
   async (width) => {
-    const { stack, screen, router } = await mountApp(
-      [threadWithHistory("legacy-view", 1)],
-      width,
-      "/view/calendar",
-    );
+    const thread = threadWithHistory("legacy-view", 1);
+    const { stack, screen, router } = await mountApp([thread], width, "/view/calendar");
     await using _app = stack;
     // The start page hands over to the default place, and the tool stays open beside it.
     await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
@@ -587,6 +584,11 @@ it.each([1280, 390])(
           : panel.getByRole("button", { name: /^View: Calendar/ }),
       )
       .toBeVisible();
+    // It stays for the first thread opened, and then follows the panel's usual rule.
+    await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toContain(thread.id));
+    await expect.element(panel).toBeVisible();
+    expect(useToolSidebarStore.getState().arrival).toBeNull();
   },
 );
 

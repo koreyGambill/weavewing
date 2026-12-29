@@ -16,23 +16,35 @@ import {
 } from "@weave/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   queuedRunEditDraftId,
   useComposerDraftStore,
   useComposerThreadDraft,
+  type DraftId,
 } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
   environmentContextReference,
+  pageAnswerContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  changePromptStash,
+  PROMPT_STASH_STORAGE_KEY,
+  usePromptStashStore,
+  writePromptStashStorageForTest,
+} from "../../promptStashStore";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 
@@ -41,6 +53,11 @@ interface RunStatus {
   readonly status: string;
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
+  readonly mergedIntoRunId?: RunId;
+  /** The agent confirmed the prompt of this run's attempt. */
+  readonly confirmed?: true;
+  /** The run's message as the thread holds it, for tests that read it after the run left. */
+  readonly message?: unknown;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -65,6 +82,38 @@ vi.mock("../../hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
 }));
 
+const attachments = vi.hoisted(
+  (): {
+    moving: boolean;
+    packing: Promise<void> | null;
+    packed: Promise<unknown>;
+  } => ({
+    /** The picture packed last, once it is ready for the stash. */
+    packed: Promise.resolve(),
+    /** Whether a file marked as uploading still makes progress. */
+    moving: true,
+    /** Holds every picture on its way into the stash while set. */
+    packing: null,
+  }),
+);
+vi.mock(import("../../lib/attachmentUploadQueue"), async (original) => ({
+  ...(await original()),
+  isAttachmentUploadMoving: (id) =>
+    attachments.moving && readAttachmentUpload(id)?.status === "uploading",
+}));
+vi.mock(import("../../lib/imageCompression"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    compressImageForStash: (file) => {
+      const held = attachments.packing ?? Promise.resolve();
+      const packed = held.then(() => actual.compressImageForStash(file));
+      attachments.packed = packed;
+      return packed;
+    },
+  };
+});
+
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 vi.mock("../../state/threads", async () => {
@@ -87,7 +136,7 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              messages: runs.flatMap((run) => (run.message ? [run.message] : [])),
               contextTransfers: [],
               runtimeRequests: [],
               providerThreads: [],
@@ -100,7 +149,13 @@ vi.mock("../../state/threads", async () => {
               ],
               providerTurns: runs.flatMap((run) =>
                 run.activeAttemptId
-                  ? [{ runAttemptId: run.activeAttemptId, status: "running" }]
+                  ? [
+                      {
+                        runAttemptId: run.activeAttemptId,
+                        status: "running",
+                        promptAcknowledged: run.confirmed,
+                      },
+                    ]
                   : [],
               ),
             },
@@ -190,6 +245,8 @@ function view(
 function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
+  attachments.moving = true;
+  attachments.packing = null;
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -202,7 +259,10 @@ function requireHook(hook: { current: HookResult | null }): HookResult {
   return hook.current;
 }
 
-async function beginChangedEdit(hook: { current: HookResult | null }) {
+async function beginChangedEdit(
+  hook: { current: HookResult | null },
+  changed: string | null = "changed",
+) {
   await act(() =>
     requireHook(hook).beginEdit({
       runId: RUN,
@@ -211,8 +271,9 @@ async function beginChangedEdit(hook: { current: HookResult | null }) {
       attachments: [],
     }),
   );
+  if (changed === null) return;
   await act(() =>
-    useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, "changed"),
+    useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, changed),
   );
 }
 
@@ -227,6 +288,44 @@ const savedContent = (prompt: string) => ({
   environmentContexts: [],
   artifactAnswers: [],
 });
+
+async function addPicture(target: HookResult["draftTarget"]) {
+  const canvas = new OffscreenCanvas(8, 8);
+  canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
+  const file = new File([await canvas.convertToBlob()], "shot.png", { type: "image/png" });
+  await act(() =>
+    useComposerDraftStore.getState().addImages(target, [
+      {
+        type: "image",
+        id: "shot",
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: "",
+        file,
+      },
+    ]),
+  );
+}
+
+/** Waits its turn behind every change of the stash that was asked for by now. */
+const stashSettled = () =>
+  act(async () => {
+    await attachments.packed;
+    await changePromptStash(() => {});
+  });
+
+function holdPacking() {
+  let release = () => {};
+  attachments.packing = new Promise((resolve) => (release = resolve));
+  return async () => {
+    await act(release);
+    await stashSettled();
+  };
+}
+
+const stashedPictures = () =>
+  usePromptStashStore.getState().entries.map((entry) => entry.attachments.map(({ name }) => name));
 
 const promptOf = (ref: ScopedThreadRef) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
@@ -491,6 +590,504 @@ describe("useQueuedRunEdit", () => {
 
     expect(promptOf(THREAD_A)).toBe("changed");
   });
+
+  it("sets a changed edit aside when its message starts beside a separate draft", async () => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    using toast = vi.spyOn(toastManager, "add");
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    await beginChangedEdit(hook);
+
+    await act(() => setRuns(THREAD_A, "running"));
+    await stashSettled();
+
+    expect(promptOf(THREAD_A)).toBe("Separate draft");
+    expect(usePromptStashStore.getState().entries).toEqual([
+      expect.objectContaining({ prompt: "changed" }),
+    ]);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "info",
+        description: "Your changes are under Stashes, above the message box.",
+      }),
+    );
+  });
+
+  it("keeps both edits when two windows changed the same message differently", async () => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    // Each window sets its own edit aside when the message starts; the third repeats the second.
+    for (const changed of ["from the first", "from the second", "from the second"]) {
+      await act(() => setRuns(THREAD_A, "queued"));
+      await beginChangedEdit(hook, changed);
+      await act(() => setRuns(THREAD_A, "running"));
+      await stashSettled();
+    }
+    expect(usePromptStashStore.getState().entries.map(({ prompt }) => prompt)).toEqual([
+      "from the second",
+      "from the first",
+    ]);
+  });
+
+  it("keeps an edit and its picture in its draft until the stash holds both", async () => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    await beginChangedEdit(hook);
+    const target = requireHook(hook).draftTarget;
+    await addPicture(target);
+    const release = holdPacking();
+    await act(() => setRuns(THREAD_A, "running"));
+
+    const draft = () => useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft()).toMatchObject({
+      prompt: expect.stringContaining("changed"),
+      images: [expect.objectContaining({ id: "shot" })],
+    });
+    // A reload now must not find a half entry beside the draft.
+    expect(localStorage.getItem(PROMPT_STASH_STORAGE_KEY) ?? "").not.toContain("changed");
+
+    await release();
+    await expect.poll(stashedPictures).toEqual([["shot.png"]]);
+    expect(localStorage.getItem(PROMPT_STASH_STORAGE_KEY)).toContain("data:image/");
+    expect(draft()).toBeNull();
+  });
+
+  it("keeps an edit in its draft when browser storage has no room for its picture", async () => {
+    using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+    writePromptStashStorageForTest("");
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    using toast = vi.spyOn(toastManager, "add");
+    using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+    await beginChangedEdit(hook);
+    const target = requireHook(hook).draftTarget;
+    await addPicture(target);
+    const setItem = Storage.prototype.setItem;
+    using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === PROMPT_STASH_STORAGE_KEY && value.includes("data:image/"))
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    await act(() => setRuns(THREAD_A, "running"));
+
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          description: expect.stringContaining("could not be stashed"),
+        }),
+      ),
+    );
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(target)
+        ?.images.map(({ id }) => id),
+    ).toEqual(["shot"]);
+  });
+
+  describe("opening a second waiting message", () => {
+    const OTHER = RunId.make("run-2");
+    const openOther = async (hook: { current: HookResult | null }) => {
+      await act(() =>
+        requireHook(hook).beginEdit({
+          runId: OTHER,
+          messageId: MessageId.make("message-2"),
+          text: "second",
+          attachments: [],
+        }),
+      );
+      if (attachments.packing === null) await stashSettled();
+    };
+    const queueBoth = () =>
+      appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+        { id: RUN, status: "queued" },
+        { id: OTHER, status: "queued" },
+      ]);
+    const addUploadingFile = (target: HookResult["draftTarget"]) => {
+      const file = {
+        type: "file" as const,
+        id: "report",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 6,
+        file: new File(["report"], "report.pdf", { type: "application/pdf" }),
+      };
+      useComposerDraftStore.getState().addFiles(target, [file]);
+      useAttachmentUploadStore.setState({
+        uploadsByImageId: { report: { status: "uploading", environmentId: ENV, progress: 0 } },
+      });
+    };
+    const stashedPrompts = () => usePromptStashStore.getState().entries.map(({ prompt }) => prompt);
+
+    it("sets the first unsaved edit aside, each time anew", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      using toast = vi.spyOn(toastManager, "add");
+      await beginChangedEdit(hook);
+      await openOther(hook);
+
+      expect(requireHook(hook).editingRunId).toBe(OTHER);
+      expect(stashedPrompts()).toEqual(["changed"]);
+      expect(promptOf(THREAD_A)).toBe("");
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          title: "You opened another message before you saved your edit",
+          description: "Your changes are under Stashes, above the message box.",
+        }),
+      );
+
+      await beginChangedEdit(hook);
+      await act(() =>
+        useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, "changed again"),
+      );
+      await openOther(hook);
+      expect(stashedPrompts()).toEqual(["changed again", "changed"]);
+    });
+
+    it("says nothing about an edit without changes", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      using toast = vi.spyOn(toastManager, "add");
+      await openOther(hook);
+      await act(() =>
+        requireHook(hook).beginEdit({
+          runId: RUN,
+          messageId: MessageId.make("message-1"),
+          text: "original",
+          attachments: [],
+        }),
+      );
+      expect(requireHook(hook).editingRunId).toBe(RUN);
+      expect(stashedPrompts()).toEqual([]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it("goes on with the first edit when it is opened again while its picture is packed", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      const answer = pageAnswerContextRecord({
+        answerId: "palette",
+        pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+        title: "Palette",
+        text: "Palette: Harbor",
+      });
+      const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+      const message = {
+        id: MessageId.make("message-1"),
+        runId: RUN,
+        text,
+        attachments: [],
+        context: { version: 1, records: [answer] },
+      };
+      const openFirst = () =>
+        act(() =>
+          requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+        );
+      await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+      await openFirst();
+      const target = requireHook(hook).draftTarget;
+      await act(() => useComposerDraftStore.getState().setPrompt(target, `${text} please`));
+      await addPicture(target);
+      const release = holdPacking();
+      await openOther(hook);
+      expect(requireHook(hook).editingRunId).toBe(OTHER);
+      expect(stashedPrompts()).toEqual([]);
+
+      await openFirst();
+      await release();
+
+      const draft = useComposerDraftStore.getState().getComposerDraft(target);
+      expect(requireHook(hook).editingRunId).toBe(RUN);
+      // Saving must not take the answer out of a message that still waits.
+      expect(draft?.prompt).toContain(`${text} please`);
+      expect(draft?.pageAnswers).toEqual([answer]);
+      expect(draft?.images.map(({ id }) => id)).toEqual(["shot"]);
+      expect(stashedPrompts()).toEqual([]);
+    });
+
+    it("keeps the first edit whole when browser storage has no room for it", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      const answer = pageAnswerContextRecord({
+        answerId: "palette",
+        pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+        title: "Palette",
+        text: "Palette: Harbor",
+      });
+      const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+      const message = {
+        id: MessageId.make("message-1"),
+        runId: RUN,
+        text,
+        attachments: [],
+        context: { version: 1, records: [answer] },
+      };
+      await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+      using toast = vi.spyOn(toastManager, "add");
+      using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+      await act(() =>
+        requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+      );
+      const target = requireHook(hook).draftTarget;
+      await act(() => useComposerDraftStore.getState().setPrompt(target, `${text} please`));
+      const setItem = Storage.prototype.setItem;
+      using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+        this: Storage,
+        key,
+        value,
+      ) {
+        if (key === PROMPT_STASH_STORAGE_KEY)
+          throw new DOMException("Storage is full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      });
+      await openOther(hook);
+
+      expect(stashedPrompts()).toEqual([]);
+      const draft = useComposerDraftStore.getState().getComposerDraft(target);
+      expect(draft?.prompt).toBe(`${text} please`);
+      expect(draft?.pageAnswers).toEqual([answer]);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: "warning",
+          description: expect.stringContaining("could not be stashed"),
+        }),
+      );
+    });
+
+    it("claims nothing about an edit cancelled while its picture is packed", async () => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      using toast = vi.spyOn(toastManager, "add");
+      await beginChangedEdit(hook);
+      await addPicture(requireHook(hook).draftTarget);
+      const release = holdPacking();
+      await openOther(hook);
+      await beginChangedEdit(hook, null);
+      await act(() => requireHook(hook).cancelEdit());
+      await release();
+      expect(stashedPrompts()).toEqual([]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each(["typing", "a word in an input method", "a file upload"])(
+      "waits for %s before it leaves the first edit",
+      async (work) => {
+        using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+        writePromptStashStorageForTest("");
+        const { hook } = setup();
+        queueBoth();
+        await using _screen = await render(view(THREAD_A, "queued", hook));
+        await beginChangedEdit(hook);
+        if (work === "a file upload")
+          await act(() => addUploadingFile(requireHook(hook).draftTarget));
+        else window.dispatchEvent(new Event(work === "typing" ? "keydown" : "compositionstart"));
+
+        await openOther(hook);
+        expect(requireHook(hook).editingRunId).toBe(RUN);
+
+        attachments.moving = false;
+        if (work === "a word in an input method") window.dispatchEvent(new Event("compositionend"));
+        await expect.poll(() => requireHook(hook).editingRunId, { timeout: 5_000 }).toBe(OTHER);
+        await stashSettled();
+        expect(stashedPrompts()).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      { change: "the second message goes out", editing: RUN },
+      { change: "the first pencil is pressed again", editing: RUN },
+    ])("stays with the first edit when $change during the wait", async ({ change }) => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      queueBoth();
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      await beginChangedEdit(hook);
+      const target = requireHook(hook).draftTarget as DraftId;
+      addPreparingComposerImages(target, [
+        { id: "shot", name: "shot.png", file: new File([], "shot.png"), hidden: false },
+      ]);
+      using _timers = fakeTimers();
+      // Dates the last key press by the fake clock, so the typing pause can pass on it.
+      window.dispatchEvent(new Event("keydown"));
+      await openOther(hook);
+      if (change === "the first pencil is pressed again") await beginChangedEdit(hook, null);
+      else
+        await act(() =>
+          appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+            { id: RUN, status: "queued" },
+            { id: OTHER, status: "running" },
+          ]),
+        );
+      await act(() => {
+        removePreparingComposerImages(target, new Set(["shot"]));
+        vi.advanceTimersByTime(5_000);
+      });
+      await stashSettled();
+      expect(requireHook(hook).editingRunId).toBe(RUN);
+      expect(stashedPrompts()).toEqual([]);
+    });
+  });
+
+  it.each(["its message starts", "another message is opened"])(
+    "takes a picture along that is still being made smaller when %s",
+    async (interruption) => {
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      const other = { id: RunId.make("run-2"), status: "queued" };
+      const runs = mocks.threadRuns(runsKey(THREAD_A));
+      appAtomRegistry.set(runs, [{ id: RUN, status: "queued" }, other]);
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+      await beginChangedEdit(hook);
+      const target = requireHook(hook).draftTarget as DraftId;
+      const canvas = new OffscreenCanvas(8, 8);
+      canvas.getContext("2d")!.fillRect(0, 0, 8, 8);
+      const picture = new File([await canvas.convertToBlob()], "shot.png", { type: "image/png" });
+      addPreparingComposerImages(target, [
+        { id: "shot", name: picture.name, file: picture, hidden: false },
+      ]);
+
+      await act(() => {
+        if (interruption === "its message starts")
+          appAtomRegistry.set(runs, [{ id: RUN, status: "running" }, other]);
+        else
+          requireHook(hook).beginEdit({
+            runId: other.id,
+            messageId: MessageId.make("message-2"),
+            text: "second",
+            attachments: [],
+          });
+      });
+      expect(requireHook(hook).editingRunId).toBe(RUN);
+      expect(usePromptStashStore.getState().entries).toEqual([]);
+
+      await act(() => {
+        removePreparingComposerImages(target, new Set(["shot"]));
+        useComposerDraftStore.getState().addImages(target, [
+          {
+            type: "image",
+            id: "shot",
+            name: picture.name,
+            mimeType: picture.type,
+            sizeBytes: picture.size,
+            previewUrl: "",
+            file: picture,
+          },
+        ]);
+      });
+      await expect
+        .poll(() =>
+          usePromptStashStore
+            .getState()
+            .entries.map(({ attachments }) => attachments.map(({ name }) => name)),
+        )
+        .toEqual([["shot.png"]]);
+      expect(promptOf(THREAD_A)).toBe("Separate draft");
+    },
+  );
+
+  // Joining another turn and being removed both end the message's own run as cancelled.
+  it.each([
+    { how: "joined the running turn", left: { status: "cancelled" }, runId: "run-active" },
+    {
+      how: "went out together with another",
+      left: { status: "cancelled", mergedIntoRunId: RunId.make("run-active") },
+      runId: RUN,
+    },
+    {
+      how: "started its own turn",
+      left: { status: "running", activeAttemptId: "attempt-1" },
+      runId: RUN,
+    },
+    {
+      how: "reached the agent",
+      left: { status: "running", activeAttemptId: "attempt-1", confirmed: true as const },
+      runId: RUN,
+      keepsAnswer: false,
+      title: "Your message was sent before you saved your edit",
+    },
+    {
+      how: "was removed",
+      left: { status: "cancelled" },
+      runId: RUN,
+      title: "Your message was removed before you saved your edit",
+    },
+  ])(
+    "keeps answers unless they surely arrived, and says how, when the message $how",
+    async (expected) => {
+      const {
+        left,
+        runId,
+        keepsAnswer = true,
+        title = "Your message left the queue before you saved your edit",
+      } = expected;
+      using toast = vi.spyOn(toastManager, "add");
+      using _stash = { [Symbol.dispose]: () => writePromptStashStorageForTest("") };
+      writePromptStashStorageForTest("");
+      const { hook } = setup();
+      const answer = pageAnswerContextRecord({
+        answerId: "palette",
+        pageAttachmentId: "thread-a-1b9f2c3d-0000-4000-8000-000000000001",
+        title: "Palette",
+        text: "Palette: Harbor",
+      });
+      const text = `Go with ${formatInlineContextReference({ ...answer, kind: "page-answer" })} now`;
+      const message = {
+        id: MessageId.make("message-1"),
+        runId,
+        text,
+        attachments: [],
+        context: { version: 1, records: [answer] },
+      };
+      await using _screen = await render(view(THREAD_A, "queued", hook, [message]));
+      useComposerDraftStore.getState().setPrompt(THREAD_A, "Separate draft");
+      await act(() =>
+        requireHook(hook).beginEdit({ runId: RUN, messageId: message.id, text, attachments: [] }),
+      );
+      await act(() =>
+        useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, `${text} please`),
+      );
+
+      await act(() =>
+        appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [{ id: RUN, ...left, message }]),
+      );
+
+      await stashSettled();
+      const [entry] = usePromptStashStore.getState().entries;
+      expect(entry?.prompt).toBe(keepsAnswer ? `${text} please` : "Go with now please");
+      expect(entry?.records ?? []).toEqual(keepsAnswer ? [answer] : []);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title }));
+    },
+  );
 
   // Each case needs its own thread: a stored edit is looked for once per page load.
   it.each([

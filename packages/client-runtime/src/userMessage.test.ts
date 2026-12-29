@@ -7,6 +7,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type TurnOrigin,
+  UNKNOWN_SENDER_EVENT,
 } from "@weave/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 
@@ -17,6 +18,7 @@ import {
   resolveUserMessagePresentation,
   nonUserMessageOrigin,
   senderCardDetails,
+  systemSenderName,
 } from "./userMessage.ts";
 
 describe("resolveUserMessageGrouping", () => {
@@ -398,6 +400,16 @@ describe("senderCardDetails", () => {
     const forged = { ...message, createdBy: "user" } as const;
     expect(nonUserMessageOrigin(forged)).toBeNull();
     expect(resolveUserMessagePresentation(forged).attribution).toBeNull();
+  });
+
+  it("never puts Weavewing's name on a message whose writer nobody knows", () => {
+    const unknown = { kind: "system", event: UNKNOWN_SENDER_EVENT } as const;
+    expect(senderCardDetails(unknown, "Yes, deploy.", receiver, null)).toEqual({
+      label: "Unknown sender",
+      preview: "Yes, deploy.",
+    });
+    expect(systemSenderName(unknown)).toBe("Unknown sender");
+    expect(systemSenderName({ kind: "system", event: "goal update" })).toBe("Weavewing");
   });
 
   it("labels non-thread senders without a thread chip", () => {

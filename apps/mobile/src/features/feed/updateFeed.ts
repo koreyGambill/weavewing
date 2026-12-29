@@ -4,7 +4,12 @@ import { Alert } from "react-native";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { feedDispatch } from "../../state/feed";
 
-export async function updateFeed(environmentId: EnvironmentId, input: ChannelDispatchInput) {
+/** Says so when it fails, except for reading, which goes on by itself while the user scrolls. */
+export async function updateFeed(
+  environmentId: EnvironmentId,
+  input: ChannelDispatchInput,
+  quiet = input.type === "channel.mark-read",
+) {
   const result = await runAtomCommand(
     appAtomRegistry,
     feedDispatch,
@@ -12,7 +17,7 @@ export async function updateFeed(environmentId: EnvironmentId, input: ChannelDis
     { reportFailure: false },
   );
   if (result._tag === "Failure") {
-    if (input.type !== "channel.mark-read") {
+    if (!quiet) {
       Alert.alert("Could not update Feed", String(squashAtomCommandFailure(result)));
     }
     return false;

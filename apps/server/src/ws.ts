@@ -167,6 +167,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
+import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1601,6 +1602,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const calendar = yield* CalendarService.CalendarService;
       const mcpSignIn = yield* McpServerSignIn.McpServerSignIn;
+      const mcpServerTest = yield* McpServerTest.McpServerTest;
       const notifications = yield* NotificationService.NotificationService;
       const followUps = yield* MessageFollowUpService.MessageFollowUpService;
       const secretRequests = yield* SecretRequests.SecretRequests;
@@ -2624,8 +2626,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.channelsSubscribe]: () => notifications.subscribeChannels(),
         [WS_METHODS.channelsPosts]: (input) => notifications.pageChannel(input),
-        [WS_METHODS.channelsPost]: (input) =>
-          notifications.postChannel(input, { kind: "user", id: "local-user" }),
+        [WS_METHODS.channelsPost]: ({ channelId, requestId, ...input }) =>
+          notifications.postChannel(
+            input,
+            { kind: "user", id: "local-user" },
+            { channelId, requestId },
+          ),
         [WS_METHODS.channelsDispatch]: (input) =>
           notifications.dispatchChannel(input, { kind: "user", id: "local-user" }),
         [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
@@ -2641,6 +2647,7 @@ export const layerWsRpc = (
         [WS_METHODS.mcpSignInSubscribe]: () => mcpSignIn.subscribe(),
         [WS_METHODS.mcpSignInBegin]: (input) => mcpSignIn.begin(input),
         [WS_METHODS.mcpSignInSignOut]: (input) => mcpSignIn.signOut(input),
+        [WS_METHODS.mcpServerTest]: (input) => mcpServerTest.test(input),
         [WS_METHODS.bitwingTickets]: (input) => bitwing.tickets(input),
         [WS_METHODS.bitwingTicket]: (input) => bitwing.ticket(input),
         [WS_METHODS.bitwingGroups]: (input) => bitwing.groups(input),

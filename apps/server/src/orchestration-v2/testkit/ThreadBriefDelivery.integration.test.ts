@@ -418,7 +418,7 @@ const runSequence = (seed: boolean) =>
                 decisionsLayer,
                 workspaceLayer: workspaceWith(seededBrief),
                 configureMcp: true,
-                serverSettings: { waitingCardsEnabled: true },
+                serverSettings: { waitingCardsEnabled: true, chatReplayTokens: null },
                 groupLayer: Layer.mock(GroupService)({
                   list: () =>
                     Ref.get(seededBrief).pipe(

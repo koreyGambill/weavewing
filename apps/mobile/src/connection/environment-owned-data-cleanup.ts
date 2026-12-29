@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { clearFeedPagesForEnvironment } from "../features/feed/feedPageCache";
 import { clearPullRequestReviewDrafts } from "../features/pull-requests/usePullRequestReviewDraft";
 import { type Preferences, updatePreferences } from "../persistence/imperative";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -58,6 +59,7 @@ export const layer = Layer.succeed(
         yield* settle("attachment files", () => settleAttachmentFiles(environmentId, filesLeft));
         yield* settle("saved settings", async () => {
           clearThreadComposerErrorsForEnvironment(environmentId);
+          clearFeedPagesForEnvironment(environmentId);
           const transform = (preferences: Preferences) => {
             const { environmentAccents, ...others } = preferencesWithoutEnvironment(
               preferences,

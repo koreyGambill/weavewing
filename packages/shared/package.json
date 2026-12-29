@@ -467,6 +467,10 @@
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
     },
+    "./firstReadyAgent": {
+      "types": "./src/firstReadyAgent.ts",
+      "import": "./src/firstReadyAgent.ts"
+    },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
@@ -675,6 +679,18 @@
       "types": "./src/feedAddress.ts",
       "import": "./src/feedAddress.ts"
     },
+    "./feedPostState": {
+      "types": "./src/feedPostState.ts",
+      "import": "./src/feedPostState.ts"
+    },
+    "./feedPageHtml": {
+      "types": "./src/feedPageHtml.ts",
+      "import": "./src/feedPageHtml.ts"
+    },
+    "./feedListening": {
+      "types": "./src/feedListening.ts",
+      "import": "./src/feedListening.ts"
+    },
     "./feedListenerPrompt": {
       "types": "./src/feedListenerPrompt.ts",
       "import": "./src/feedListenerPrompt.ts"
@@ -710,6 +726,7 @@
     "micromark-extension-directive": "catalog:",
     "micromark-util-character": "catalog:",
     "micromark-util-decode-string": "catalog:",
+    "parse5": "^7.3.0",
     "property-information": "^7.2.0",
     "rehype-raw": "catalog:",
     "rehype-sanitize": "catalog:",

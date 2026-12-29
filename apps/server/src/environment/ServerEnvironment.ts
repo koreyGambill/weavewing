@@ -20,6 +20,7 @@ import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import * as GitStarter from "../process/GitStarter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { NATIVE_SESSION_DRIVERS } from "../peer/NativeSessionTransfer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -239,6 +240,7 @@ export const make = Effect.gen(function* () {
       rewindWithSummary: true,
       calendarSubscriptions: true,
       mcpServerSignIn: true,
+      mcpServerTest: true,
       automations: true,
       automationRunHistory: true,
       automationTriggerProjects: true,
@@ -283,7 +285,9 @@ export const make = Effect.gen(function* () {
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
       feedListeners: true,
+      feedWriting: true,
       ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
+      ...(GitStarter.isSupported() ? { gitStarter: true } : {}),
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
@@ -353,6 +357,7 @@ export const make = Effect.gen(function* () {
         ? { threadHandoffExternalCopies: true }
         : {}),
       threadHandoffDocumentSummaries: true,
+      threadHandoffSenders: true,
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),
       ),

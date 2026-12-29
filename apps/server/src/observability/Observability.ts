@@ -15,6 +15,7 @@ import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
 import packageJson from "../../package.json" with { type: "json" };
+import * as GitStarter from "../process/GitStarter.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ServerLogger from "../serverLogger.ts";
 import * as ActionTimes from "./ActionTimes.ts";
@@ -50,6 +51,7 @@ export const layer = Layer.unwrap(
           directory: path.join(config.logsDir, "action-times"),
           // Local builds share a version, so the commit tells them apart.
           version: `${packageJson.version} ${commit?.slice(0, 11) ?? "unbuilt"}`,
+          gitStarter: GitStarter.state,
         });
         const traceSink = yield* makeTraceSink({
           filePath: config.serverTracePath,

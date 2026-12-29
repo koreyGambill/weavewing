@@ -40,8 +40,10 @@ label it has.
 
 ## Arrange the thread list
 
-On web and desktop, the eye button above the list opens its options. They stay open beside the
-list while you use it, and your choices are kept on this device.
+On web and desktop, the eye button above the list opens its options, and your choices are
+kept on this device. A click outside the options closes them. Pin them with the pin beside the close
+button to keep them open while you use the list. This device remembers the pin. Escape, the close
+button and the eye button close them either way.
 
 - **Group** lists threads under their arcs, in one list with **None**, or under **More** by
   project, computer, provider, model, or label.
@@ -54,6 +56,11 @@ list while you use it, and your choices are kept on this device.
   you choose whether new threads go to the top or the bottom.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
+
+A thread with a new reply shows the start of that reply on a second line until you open the thread.
+A thread that needs you shows what it asks there instead, and one that failed says so. While you
+point at the list or scroll it, the lines stay as they are, so no row moves under the pointer. To
+hide the line, turn off **Unread reply** under **Fields**.
 
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
@@ -124,8 +131,9 @@ the edge of the list counts them; choose it to go to the nearest one.
 
 ### Filter the list
 
-The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
-open while you use the list, and says how many of your open threads are shown.
+The filter button, beside the eye, opens a panel that decides which threads the list holds,
+and says how many of your open threads are shown. It closes and pins as the options do, with a pin of
+its own.
 
 - **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
   time. With only one
@@ -371,6 +379,13 @@ is a separate action.
 While a computer is offline, the phone app's Feed button keeps the color of its last known alerts, and
 **Feed** says how many were waiting when the connection was lost. To read them, reconnect.
 
+On the phone, a channel opens at its first unread post, and a post counts as read once it was on
+screen. Posts you scroll past quickly count too. **Mark all read** stands over the posts while more
+unread ones wait, and goes to the newest. It never acknowledges a post and stops before a snoozed
+alert. A post or answer you wrote that was not sent stays on the phone. Its channel says
+**Not sent**, and while the computer is offline the text has its own row in **Feed**. It is never
+sent by itself.
+
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
@@ -421,8 +436,8 @@ change its prompt and its hourly limit. Agents can't change, run or delete it, o
 delete the project of its thread.
 
 Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
-**Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile
-show. A page in a post runs no script and loads nothing from the internet. Its links ask before
+**Show all** opens a tall one. The post keeps a text version, which search, notifications and the
+Android app show. A page in a post runs no script and loads nothing from the internet. Its links ask before
 they open, and parts that unfold still do. An interactive page belongs in a thread.
 
 Automations alert after two consecutive failed runs. Each failure episode
@@ -867,7 +882,9 @@ On web and desktop, open **Library** from the toolbar or the command palette.
 It is one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
-nothing in this thread matches your words, the list offers what the other threads have.
+nothing in this thread matches your words, the list offers what the other threads have. When something does, a
+line at the end says how many more there are in all threads, or offers to search them when it can't tell yet.
+A click shows them.
 
 The menu beside the switch picks kinds and counts them. To see only Slack, Notion, Linear or GitHub links,
 type the name. Documents are also found by their text and their thread's name; the rest by name, path or
@@ -890,7 +907,8 @@ thread was deleted or its computer is offline, and says so. Pins are kept on the
 your other devices show them too. Agents cannot see or change them.
 
 **Open as tile** gives the Library a tile of its own, and a second one while the panel shows only
-**Documents**. Each keeps its own search. Tiles saved from the earlier **Links** and **Artifacts** tabs still
+**Documents**. The tile takes the panel's search along, and **Move to side panel** brings it back. Each
+keeps its own search. Tiles saved from the earlier **Links** and **Artifacts** tabs still
 open, the latter on documents.
 
 A document opens on its latest version, and its version menu shows the others, which are read only. Answer
@@ -901,8 +919,9 @@ On mobile, the Library still has separate lists for links and artifacts. **Ticke
 shows only checklist tickets. Use **Older**, **Newer** and **Latest** to go through an artifact's versions,
 and **Save answers**, then **Add to composer**, to answer its questions.
 
-A result opens over the list, which keeps your search and your place in it. A file from another thread
-opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
+A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
+Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
+window is wide enough. A file from another thread opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
 thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and
 links that only a subagent or side chat mentioned are left out.
 

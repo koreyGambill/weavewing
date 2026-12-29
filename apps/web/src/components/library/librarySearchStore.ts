@@ -159,6 +159,24 @@ export function olderInput(question: LibraryQuestion): LibrarySearchInput | null
   return { kinds, ...(text === "" ? {} : { query: text }) };
 }
 
+/** What to ask a current server for. */
+export const searchInput = ({
+  text,
+  kinds,
+  thread,
+  oldest,
+  unanswered,
+  bounds,
+}: LibraryQuestion): LibrarySearchInput => ({
+  kinds,
+  pullRequestsApart: true,
+  ...(text === "" ? {} : { query: text }),
+  ...(thread === null ? {} : { threadId: thread.threadId }),
+  ...(oldest ? { order: "oldest" } : {}),
+  ...(unanswered ? { unanswered } : {}),
+  ...bounds,
+});
+
 /** One view's search. It outlives the view, so coming back finds the same text, rows and place. */
 export type LibrarySearch = ReturnType<typeof createLibrarySearch>;
 
@@ -332,19 +350,11 @@ export function createLibrarySearch(startKinds: ReadonlyArray<ShownKind> = []) {
         ...(state.answered === key ? {} : { scrollTop: 0 }),
       }));
       const { answered, scrollTop } = store.getState();
-      const { text, kinds, thread, oldest, unanswered, bounds } = question;
+      const { thread, oldest } = question;
       const current: Run = {
         key,
         place: placeKey(thread),
-        input: {
-          kinds,
-          pullRequestsApart: true,
-          ...(text === "" ? {} : { query: text }),
-          ...(thread === null ? {} : { threadId: thread.threadId }),
-          ...(oldest ? { order: "oldest" } : {}),
-          ...(unanswered ? { unanswered } : {}),
-          ...bounds,
-        },
+        input: searchInput(question),
         olderInput: olderInput(question),
         older,
         oldest,
@@ -448,6 +458,16 @@ export function createLibrarySearch(startKinds: ReadonlyArray<ShownKind> = []) {
     },
   };
 }
+
+/** What a reader chose, without what the servers answered to it. */
+function chosenIn({ store }: LibrarySearch) {
+  const { thread, scope, text, kinds, unanswered, oldest, range, days, opened } = store.getState();
+  return { thread, scope, text, kinds, unanswered, oldest, range, days, opened };
+}
+
+/** Gives one view's search to another, which asks for it anew. Null is the side panel's. */
+export const carryLibrarySearch = (from: string | null, to: string | null) =>
+  librarySearchOf(to).store.setState(chosenIn(librarySearchOf(from)));
 
 const SECTION_KINDS: { readonly [Section in LibrarySection]: ReadonlyArray<ShownKind> } = {
   "links:everything": [],

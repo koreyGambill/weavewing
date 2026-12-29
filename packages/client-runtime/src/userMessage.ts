@@ -13,6 +13,7 @@ import {
   OUTSIDE_PROGRAM_EVENT,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  UNKNOWN_SENDER_EVENT,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
@@ -191,6 +192,12 @@ export function messageThreadRole(
   return title ? `subagent of ${title}` : "another thread's subagent";
 }
 
+/** Who a message without a thread is from, as its heading names them. */
+export const systemSenderName = (origin: Exclude<TurnOrigin, { kind: "user" }>) =>
+  origin.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT
+    ? "Unknown sender"
+    : PRODUCT_NAME;
+
 function senderOriginLabel(
   origin: Exclude<TurnOrigin, { kind: "user" }>,
   receiver: ScopedThreadRef | null,
@@ -219,8 +226,8 @@ function senderOriginLabel(
     case "system":
       return {
         label:
-          origin.event === "message"
-            ? PRODUCT_NAME
+          origin.event === "message" || origin.event === UNKNOWN_SENDER_EVENT
+            ? systemSenderName(origin)
             : origin.event === OUTSIDE_PROGRAM_EVENT
               ? `Program outside ${PRODUCT_NAME}`
               : `${PRODUCT_NAME} · ${origin.event}`,

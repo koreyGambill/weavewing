@@ -971,34 +971,37 @@ it("opens Collaboration on all threads only when just other threads have somethi
   await expect.element(elsewhere).not.toBeInTheDocument();
 });
 
-it("hands Collaboration's keys to its list as the panel opens, not to the message box", async () => {
-  const thread = threadWithHistory("opens-with-keys", 1);
-  const asking: FakeThread = {
-    ...thread,
-    shell: {
-      waitingCounts: { question: 1, task: 0 },
-      waiting: [
-        { kind: "question", ref: "Q4", key: "q4", title: "Keep the retry cap?", state: "open" },
-      ],
-    },
-  };
-  const { stack, screen } = await mountApp([asking], 1280);
-  await using _app = stack;
-  const box = screen.getByTestId("composer-editor");
-  await expect.element(box).toBeVisible();
-  const empty = box.element().textContent;
-  await screen
-    .getByRole("toolbar", { name: "Side panel views" })
-    .getByRole("button", { name: "Collaboration", exact: true })
-    .click();
-  const row = screen
-    .getByRole("complementary", { name: "Side panel" })
-    .getByRole("button", { name: /^Q4 Keep the retry cap/ });
-  await expect.element(row).toBeVisible();
-  await userEvent.keyboard("2j");
-  await expect.element(row).toHaveAttribute("aria-expanded", "true");
-  expect(box.element().textContent).toBe(empty);
-});
+it.each(["2j", "j", "k", "n"])(
+  "hands Collaboration's keys to its list as the panel opens, not to the message box (%s)",
+  async (keys) => {
+    const thread = threadWithHistory("opens-with-keys", 1);
+    const asking: FakeThread = {
+      ...thread,
+      shell: {
+        waitingCounts: { question: 1, task: 0 },
+        waiting: [
+          { kind: "question", ref: "Q4", key: "q4", title: "Keep the retry cap?", state: "open" },
+        ],
+      },
+    };
+    const { stack, screen } = await mountApp([asking], 1280);
+    await using _app = stack;
+    const box = screen.getByTestId("composer-editor");
+    await expect.element(box).toBeVisible();
+    const empty = box.element().textContent;
+    await screen
+      .getByRole("toolbar", { name: "Side panel views" })
+      .getByRole("button", { name: "Collaboration", exact: true })
+      .click();
+    const row = screen
+      .getByRole("complementary", { name: "Side panel" })
+      .getByRole("button", { name: /^Q4 Keep the retry cap/ });
+    await expect.element(row).toBeVisible();
+    await userEvent.keyboard(keys);
+    await expect.element(row).toHaveAttribute("aria-expanded", "true");
+    expect(box.element().textContent).toBe(empty);
+  },
+);
 
 it("names each kind the Collaboration badge counts, on hover and to screen readers, with names shown or not", async () => {
   const thread = threadWithHistory("badge-breakdown", 1);

@@ -457,7 +457,7 @@ export function renderSavedContextHandoff(input: SavedContextInput): {
   }
   if (input.leftOutMessages > 0) {
     limits.push(
-      `${plural(input.leftOutMessages, "message")} from other agents, schedules, the system or failed turns ${input.leftOutMessages === 1 ? "is" : "are"} left out.`,
+      `${plural(input.leftOutMessages, "message")} from other agents, unknown senders, schedules, the system or failed turns ${input.leftOutMessages === 1 ? "is" : "are"} left out.`,
     );
   }
   limits.push(

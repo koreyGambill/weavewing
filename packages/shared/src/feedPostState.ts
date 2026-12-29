@@ -6,7 +6,7 @@ export function isChannelPostSnoozed(post: ChannelPost, nowMs: number): boolean 
   return until != null && Date.parse(until) > nowMs;
 }
 
-/** The newest read cursor that leaves hidden or unloaded alerts untouched. */
+/** The newest read cursor that leaves snoozed, unseen or unloaded alerts untouched. */
 export function alertReadThrough(
   page: ChannelPostsPage,
   readThrough: number,
@@ -15,9 +15,10 @@ export function alertReadThrough(
 ) {
   if (page.nextCursor !== null && (page.posts.at(-1)?.id ?? Infinity) > readThrough) return;
   let next: number | undefined;
-  for (const post of page.posts.toReversed()) {
+  for (const post of [...page.posts].reverse()) {
     if (post.id <= readThrough) continue;
-    if (post.alert?.dismissedAt || isChannelPostSnoozed(post, nowMs) || !seen(post)) break;
+    // A dismissed one is dealt with, and no list shows it. If it repeats, it waits for the user anew.
+    if (isChannelPostSnoozed(post, nowMs) || !(post.alert?.dismissedAt || seen(post))) break;
     next = post.id;
   }
   return next;

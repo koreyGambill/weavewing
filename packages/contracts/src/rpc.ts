@@ -3,7 +3,7 @@ import {
   ChannelError,
   ChannelList,
   ChannelPost,
-  ChannelPostInput,
+  ChannelPublishInput,
   ChannelPostsInput,
   ChannelPostsPage,
 } from "./channels.ts";
@@ -614,6 +614,7 @@ import {
   McpSignInServer,
   McpSignInStatus,
 } from "./mcpSignIn.ts";
+import { McpServerTestError, McpServerTestInput, McpServerTestResult } from "./mcpServerTest.ts";
 import {
   BitwingError,
   BitwingGroupList,
@@ -955,6 +956,7 @@ export const WS_METHODS = {
   mcpSignInSubscribe: "mcpSignIn.subscribe",
   mcpSignInBegin: "mcpSignIn.begin",
   mcpSignInSignOut: "mcpSignIn.signOut",
+  mcpServerTest: "mcpServers.test",
   bitwingTickets: "bitwing.tickets",
   bitwingTicket: "bitwing.ticket",
   bitwingGroups: "bitwing.groups",
@@ -2196,7 +2198,7 @@ const WsChannelsPostsRpc = Rpc.make(WS_METHODS.channelsPosts, {
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
 const WsChannelsPostRpc = Rpc.make(WS_METHODS.channelsPost, {
-  payload: ChannelPostInput,
+  payload: ChannelPublishInput,
   success: ChannelPost,
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
@@ -3226,6 +3228,11 @@ const WsMcpSignInSignOutRpc = Rpc.make(WS_METHODS.mcpSignInSignOut, {
   success: Schema.Void,
   error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
 });
+const WsMcpServerTestRpc = Rpc.make(WS_METHODS.mcpServerTest, {
+  payload: McpServerTestInput,
+  success: McpServerTestResult,
+  error: Schema.Union([McpServerTestError, EnvironmentAuthorizationError]),
+});
 
 const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
   payload: BitwingTicketListInput,
@@ -3436,6 +3443,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpSignInSubscribeRpc,
   WsMcpSignInBeginRpc,
   WsMcpSignInSignOutRpc,
+  WsMcpServerTestRpc,
   WsBitwingTicketsRpc,
   WsBitwingTicketRpc,
   WsBitwingGroupsRpc,

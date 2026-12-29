@@ -12,6 +12,7 @@ import {
 } from "@weave/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
+import { firstReadyAgent } from "@weave/shared/firstReadyAgent";
 import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@weave/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage } from "@weave/client-runtime/errors";
@@ -511,6 +512,14 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  // Nobody has chosen an agent yet.
+  const firstReadyId =
+    requestedInstanceId === undefined && !input.lockedProvider
+      ? firstReadyAgent(
+          compatibleEntries.filter(({ enabled }) => enabled).map(({ snapshot }) => snapshot),
+        )?.instanceId
+      : undefined;
+  const firstReadyEntry = compatibleEntries.find(({ instanceId }) => instanceId === firstReadyId);
   const selectedProviderEntry =
     input.candidateInstanceIds
       .map((candidate) =>
@@ -519,6 +528,7 @@ export function resolveComposerProviderSelection(input: {
         ),
       )
       .find((entry) => entry !== undefined) ??
+    firstReadyEntry ??
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,

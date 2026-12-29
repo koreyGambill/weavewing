@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a short synchronous fingerprint, not a secret.
+import * as NodeCrypto from "node:crypto";
 import {
   Channel,
   channelSlugFor,
@@ -168,6 +170,10 @@ export class NotificationService extends Context.Service<
         readonly page?: ChannelPostPage;
         /** Where it was written. Without one, anything but a person's post counts as outside. */
         readonly origin?: FeedMessageOrigin;
+        /** Posts to this channel and refuses when it is gone, whatever the name says. */
+        readonly channelId?: string | undefined;
+        /** Names the send: a repeat returns the post it stored, or fails if that one is gone. */
+        readonly requestId?: string | undefined;
       },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     /** An agent's answer under a post, or where the listening thread passed the post to. */
@@ -1169,6 +1175,51 @@ const make = Effect.gen(function* () {
     return row;
   });
 
+  const findChannelById = Effect.fn("NotificationService.findChannelById")(function* (id: string) {
+    const [row] = yield* sql<Pick<Channel, "id" | "slug" | "name"> & { posts_per_hour: number }>`
+      SELECT id, slug, name, posts_per_hour FROM channels WHERE id = ${id}`;
+    return row;
+  });
+
+  const sentCommandId = (requestId: string) => `channel-send:${requestId.toLowerCase()}`;
+
+  /** A send as its receipt names it: its kind, and a fingerprint of where it goes and what it says. */
+  const sentAs = (
+    kind: "post" | "answer",
+    channelId: string,
+    postId: number | null,
+    content: ReadonlyArray<string | null>,
+  ) => {
+    const said = JSON.stringify([channelId, postId, ...content]);
+    return `channel.${kind}:${NodeCrypto.createHash("sha256").update(said).digest("hex")}`;
+  };
+
+  /**
+   * The post that a send with this id went to, also after it was deleted. An id that stands for
+   * anything else is refused: "success" would lose the new words, and the old ones are not theirs.
+   */
+  const sentBefore = Effect.fnUntraced(function* (requestId: string, sent: string) {
+    const [receipt] = yield* sql<{ sent: string; channel_id: string; sequence: number }>`
+      SELECT command_type AS sent, aggregate_id AS channel_id, result_sequence AS sequence
+      FROM orchestration_command_receipts WHERE command_id = ${sentCommandId(requestId)}`;
+    if (receipt === undefined) return undefined;
+    if (receipt.sent !== sent) return yield* new ChannelError({ reason: "request-mismatch" });
+    return receipt;
+  });
+
+  /** Kept with the other command receipts, in the transaction that stores the message. */
+  const rememberSent = Effect.fnUntraced(function* (
+    send: { readonly requestId: string; readonly sent: string },
+    channelId: string,
+    postId: number,
+    now: string,
+  ) {
+    yield* sql`INSERT INTO orchestration_command_receipts (command_id, aggregate_kind,
+        aggregate_id, command_type, accepted_at, result_sequence, status, error)
+      VALUES (${sentCommandId(send.requestId)}, 'channel', ${channelId}, ${send.sent}, ${now},
+        ${postId}, 'accepted', NULL)`;
+  });
+
   const pageChannelByName = Effect.fn("NotificationService.pageChannelByName")(function* (
     name: string,
     input: Omit<ChannelPostsInput, "channelId">,
@@ -1197,6 +1248,8 @@ const make = Effect.gen(function* () {
         readonly feedGrant?: FeedGrant;
         readonly page?: ChannelPostPage;
         readonly origin?: FeedMessageOrigin;
+        readonly channelId?: string | undefined;
+        readonly requestId?: string | undefined;
       },
     ) {
       const page = options?.page;
@@ -1242,7 +1295,36 @@ const make = Effect.gen(function* () {
       const identity = options?.sourceIdentity ?? sourceKey(source);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const existing = yield* findChannelByName(input.name);
+          const existing =
+            options?.channelId === undefined
+              ? yield* findChannelByName(input.name)
+              : yield* findChannelById(options.channelId);
+          if (existing === undefined && options?.channelId !== undefined) {
+            return yield* new ChannelError({ reason: "channel-not-found" });
+          }
+          const requestId = options?.requestId;
+          const send =
+            requestId === undefined
+              ? undefined
+              : {
+                  requestId,
+                  sent: sentAs("post", options?.channelId ?? slug, null, [
+                    input.title,
+                    input.body ?? "",
+                    outcome,
+                    input.importance ?? null,
+                    input.link ?? null,
+                    input.linkLabel ?? null,
+                  ]),
+                };
+          const before =
+            send === undefined ? undefined : yield* sentBefore(send.requestId, send.sent);
+          if (before !== undefined) {
+            const [row] = yield* sql<Row>`SELECT * FROM notifications
+              WHERE channel_id = ${before.channel_id} AND channel_sequence = ${before.sequence}`;
+            if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
+            return { post: yield* toPost(row), repeated: true as const };
+          }
           if (feedGrant !== undefined) {
             // The channel the name resolves to, or the one it would create, must be allowed.
             if (!feedGrant.channels.includes(existing?.slug ?? slug)) {
@@ -1367,6 +1449,7 @@ const make = Effect.gen(function* () {
           if (row === undefined) return yield* channelStorageError();
           yield* pruneChannel(row.channel_id, now);
           const post = yield* toPost(row);
+          if (send !== undefined) yield* rememberSent(send, post.channelId, post.id, now);
           const tasksChanged = author.kind === "user" && (yield* resumeListener(post.channelId));
           if (repeat === undefined) {
             yield* storeChannelWake({
@@ -1376,9 +1459,10 @@ const make = Effect.gen(function* () {
               origin,
             }).pipe(withSql);
           }
-          return { post, displaced, tasksChanged };
+          return { post, displaced, tasksChanged, repeated: false as const };
         }),
       );
+      if (posted.repeated) return posted.post;
       const { post, displaced, tasksChanged } = posted;
       yield* PubSub.publish(taskNews, { tasksChanged });
       const rows =
@@ -1432,6 +1516,11 @@ const make = Effect.gen(function* () {
     body: string,
     now: string,
     origin: FeedMessageOrigin,
+    send?: {
+      readonly requestId: string;
+      readonly sent: string;
+      readonly postSequence: number;
+    },
   ) {
     if (channelId === ALERTS_ID) return yield* new ChannelError({ reason: "invalid-input" });
     // An expired post stays stored until the next post prunes it, but nobody can read it.
@@ -1454,6 +1543,7 @@ const make = Effect.gen(function* () {
     const [added] = yield* sql<ReplyRow>`
       INSERT INTO channel_replies (notification_id, source_json, body, created_at)
       VALUES (${postId}, ${source}, ${body}, ${now}) RETURNING *`;
+    if (send !== undefined) yield* rememberSent(send, channelId, send.postSequence, now);
     const tasksChanged = author.kind === "user" && (yield* resumeListener(channelId));
     const answer = added === undefined ? null : yield* toReply(added);
     if (answer === null) return yield* channelStorageError();
@@ -1680,6 +1770,17 @@ const make = Effect.gen(function* () {
           if (touched.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
           break;
         case "channel.post-action": {
+          const requestId = input.action.type === "reply" ? input.action.requestId : undefined;
+          const send =
+            input.action.type !== "reply" || requestId === undefined
+              ? undefined
+              : {
+                  requestId,
+                  sent: sentAs("answer", input.channelId, input.postId, [input.action.body]),
+                  postSequence: input.postId,
+                };
+          if (send !== undefined && (yield* sentBefore(send.requestId, send.sent)) !== undefined)
+            return;
           const [row] = yield* sql<Pick<Row, "id">>`SELECT id FROM notifications
           WHERE channel_id = ${input.channelId} AND channel_sequence = ${input.postId} AND ${delivered}`;
           if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
@@ -1706,6 +1807,7 @@ const make = Effect.gen(function* () {
                   action.body,
                   now,
                   author.kind === "user" ? "here" : "outside",
+                  send,
                 ),
               );
               break;

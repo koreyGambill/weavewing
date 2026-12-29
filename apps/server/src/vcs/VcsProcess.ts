@@ -23,6 +23,7 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import type { SourceControlProcessInput } from "@weave/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { gitOutcomeUnknown } from "../process/GitStarter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 export interface VcsProcessInput {
@@ -166,6 +167,11 @@ export const unsetInheritedRepositoryEnv = (
       .map((name) => [name, undefined]),
   );
 
+const unknownOutcome = (cause: unknown) => {
+  const detail = gitOutcomeUnknown(cause);
+  return detail === undefined ? {} : { detail };
+};
+
 const classifyNonZeroExit = (
   stderr: string,
   classifyFailure: VcsProcessInput["classifyFailure"],
@@ -287,6 +293,7 @@ export const make = Effect.gen(function* () {
                 ...baseError,
                 stream: error.stream,
                 cause: error.cause,
+                ...unknownOutcome(error.cause),
               }),
           }),
         ),

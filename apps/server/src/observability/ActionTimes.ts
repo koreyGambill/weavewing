@@ -8,8 +8,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import type { GitRoute } from "../process/GitStarter.ts";
+
 const KEEP_DAYS = 90;
-const MAX_VERSIONS_PER_DAY = 10;
+/** A version has up to three entries: without the Git starter, and with it on and off. */
+const MAX_ENTRIES_PER_DAY = 20;
 const SAVE_INTERVAL = "10 minutes";
 const DAY_FILE = /^\d{4}-\d\d-\d\d\.json$/;
 
@@ -101,6 +104,8 @@ export const bucketMs = (bucket: number) => 1.1 ** bucket;
 export const make = Effect.fn("ActionTimes.make")(function* (options: {
   readonly directory: string;
   readonly version: string;
+  /** Splits a version's times, asked at each record. */
+  readonly gitStarter?: () => GitRoute;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -120,23 +125,30 @@ export const make = Effect.fn("ActionTimes.make")(function* (options: {
       Effect.flatMap(decodeDay),
       Effect.orElseSucceed((): typeof DayTimes.Type => []),
     );
-    const own: VersionTimes = versions.find(({ version }) => version === options.version) ?? {
-      version: options.version,
-      load: 0,
-      saves: 0,
-      actions: {},
-    };
-    const others = versions.filter((entry) => entry !== own).slice(1 - MAX_VERSIONS_PER_DAY);
-    return { day, own, versions: [...others, own], changed: false };
+    return { day, versions: [...versions], changed: false };
   });
+  const own = (): VersionTimes => {
+    const side = options.gitStarter?.().side;
+    const version = options.version + (side === undefined ? "" : ` | git starter ${side}`);
+    const { versions } = current;
+    if (versions.at(-1)?.version !== version) {
+      const at = versions.findIndex((entry) => entry.version === version);
+      const [entry = { version, load: 0, saves: 0, actions: {} }] =
+        at < 0 ? [] : versions.splice(at, 1);
+      versions.push(entry);
+      versions.splice(0, versions.length - MAX_ENTRIES_PER_DAY);
+    }
+    return versions.at(-1)!;
+  };
   let current = yield* openToday;
 
   // Writes the whole day in one step, so a crash loses the last minutes and a restart adds nothing twice.
   const save = Effect.gen(function* () {
     if (current.changed) {
       current.changed = false;
-      current.own.load += NodeOS.loadavg()[2] ?? 0;
-      current.own.saves += 1;
+      const entry = own();
+      entry.load += NodeOS.loadavg()[2] ?? 0;
+      entry.saves += 1;
       const contents = yield* encodeDay(current.versions);
       yield* writeFileStringAtomically({ filePath: fileOf(current.day), contents });
     }
@@ -162,7 +174,9 @@ export const make = Effect.fn("ActionTimes.make")(function* (options: {
       const ms = Math.min(Math.max(record.durationMs, 0.1), 600_000);
       const bucket = Math.round(Math.log(ms) / Math.log(1.1));
       if (Number.isNaN(bucket)) return;
-      const counts = (current.own.actions[action] ??= {});
+      // Git went both ways during it, so it says nothing about either.
+      if (Number(record.startTimeUnixNano) / 1e6 < (options.gitStarter?.().since ?? 0)) return;
+      const counts = (own().actions[action] ??= {});
       counts[bucket] = (counts[bucket] ?? 0) + 1;
       current.changed = true;
     },

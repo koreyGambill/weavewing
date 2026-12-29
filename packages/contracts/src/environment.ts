@@ -147,6 +147,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   calendarSubscriptions: Schema.optionalKey(Schema.Boolean),
   /** Serves the `mcpSignIn.*` methods; hide Sign in on URL servers where absent. */
   mcpServerSignIn: Schema.optionalKey(Schema.Boolean),
+  /** Serves `mcpServers.test`; hide Test connection where absent. */
+  mcpServerTest: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),
@@ -216,8 +218,15 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** A thread can listen to a feed, and the owner can set a name for messages to address. */
   feedListeners: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Recognizes a repeated post or answer by its request id, posts by channel id, and wakes the
+   * listening thread for the user's answer under a post it wrote.
+   */
+  feedWriting: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  /** Sent by servers that honor the gitStarter setting. */
+  gitStarter: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
@@ -294,6 +303,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadHandoffCheckSnapshots: Schema.optionalKey(Schema.Boolean),
   threadHandoffExternalCopies: Schema.optionalKey(Schema.Boolean),
   threadHandoffDocumentSummaries: Schema.optionalKey(Schema.Boolean),
+  /** Keeps who sent each message of a handed-off thread. A source writes the sender into the text
+      for a server without it, which would show every message as the user's. */
+  threadHandoffSenders: Schema.optionalKey(Schema.Boolean),
   /** Drivers whose native session a handed-off workspace can carry here, so the next turn
       resumes it. A source sends a session only for a driver listed. */
   threadHandoffNativeSessions: Schema.optionalKey(Schema.Array(ProviderDriverKind)),

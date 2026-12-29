@@ -201,6 +201,7 @@ import {
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { ThreadFindBar } from "./ThreadFindBar";
+import { useThreadFindOpen } from "./threadFind";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -264,7 +265,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { useFloatingControlCoverage } from "./useFloatingControlCoverage";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
-import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
+import { ComposerQueuedEditBanner, SetAsideEditRow } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadWakesRow } from "./ThreadWakesRow";
 import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
@@ -385,6 +386,8 @@ export interface ThreadDetailScreenProps {
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
+  /** Follow-ups on their way into the queue, which the server does not list yet. */
+  readonly joiningQueueCount?: number;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: WeaveServerConfig | null;
@@ -622,6 +625,7 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const findOpen = useThreadFindOpen(selectedThreadKey);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -631,7 +635,8 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount =
+    useThreadQueuedCount(props.selectedThreadDetailRef) + (props.joiningQueueCount ?? 0);
   const restartHoldThreadRef =
     props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
   const queuedCount = useNoticeReplacesQueueButton({
@@ -2151,7 +2156,7 @@ function ThreadDetailBody(
                           ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
                           : null
                       }
-                      showScrollToEnd={showScrollToEndButton}
+                      showScrollToEnd={showScrollToEndButton && !findOpen}
                       onScrollToEnd={handleScrollToEnd}
                       onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
                       previousPrompt={
@@ -2349,6 +2354,14 @@ function ThreadDetailBody(
                       threadBusy={props.activeThreadBusy}
                       onReview={() => void composerSendRef.current?.send()}
                     />
+                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
+                      <SetAsideEditRow
+                        threadRef={props.selectedThreadDetailRef}
+                        threadKey={selectedThreadKey}
+                        composerBusy={props.queuedRunEdit !== null}
+                        connected={props.connectionStateLabel === "connected"}
+                      />
+                    )}
                     {composerError !== null ? (
                       <Animated.View
                         className="shrink-0"

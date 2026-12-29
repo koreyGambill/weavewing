@@ -45,9 +45,16 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "action-times-" });
     const saves = yield* Queue.unbounded<void>();
     yield* TestClock.setTime(noon);
-    const start = Effect.fn("start")(function* (version = "1.0.0 aaa") {
+    const start = Effect.fn("start")(function* (
+      version = "1.0.0 aaa",
+      gitStarter?: () => { side: "on" | "off" | undefined; since: number },
+    ) {
       const scope = yield* Scope.make();
-      const times = yield* ActionTimes.make({ directory, version }).pipe(
+      const times = yield* ActionTimes.make({
+        directory,
+        version,
+        ...(gitStarter && { gitStarter }),
+      }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           rename: (from, to) => fs.rename(from, to).pipe(Effect.tap(Queue.offer(saves, undefined))),
@@ -70,6 +77,36 @@ it.layer(NodeServices.layer)("the daily file of action times", (it) => {
     );
     return { fs, directory, saves, start, read, counts };
   });
+
+  it.effect("keeps times with and without the Git starter apart", () =>
+    Effect.gen(function* () {
+      const { start, counts } = yield* setup;
+      let side: "on" | "off" | undefined = "on";
+      let since = 0;
+      const times = yield* start("1.0.0 aaa", () => ({ side, since }));
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      side = "off";
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      side = "on";
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      side = undefined;
+      times.add(span("ws.orchestrationV2.subscribeThread", 100));
+      // Git changed its way while this one ran, so it counts for neither side.
+      const spanning = span("ws.orchestrationV2.subscribeThread", 100);
+      for (side of ["on", "off", undefined] as const) {
+        since = Number(spanning.startTimeUnixNano) / 1e6 + 1;
+        times.add(spanning);
+      }
+      yield* times.stop;
+      expect(yield* counts).toEqual([
+        ["1.0.0 aaa | git starter off", [2]],
+        ["1.0.0 aaa | git starter on", [3]],
+        ["1.0.0 aaa", [1]],
+      ]);
+    }),
+  );
 
   it.effect("adds up starts of one day, and keeps versions apart", () =>
     Effect.gen(function* () {

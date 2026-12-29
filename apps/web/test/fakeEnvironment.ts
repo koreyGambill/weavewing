@@ -232,6 +232,9 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
+      | "lastVisitedAt"
+      | "settledAt"
+      | "unreadReplyLine"
       | "pullRequests"
       | "automationTaskId"
       | "branch"
@@ -260,6 +263,8 @@ export interface FakeThread {
   >;
   /** Set on a thread deleted earlier, which the server still serves. */
   readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
+  /** Leaves it out of the shell and of its family, as the server does, but keeps its title. */
+  readonly archived?: true;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -388,7 +393,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     visibleItemCount: thread.items.length,
     createdAt: AT,
     updatedAt: AT,
-    archivedAt: null,
+    archivedAt: thread.archived ? AT : null,
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
     lastVisitedAt: AT,
@@ -428,7 +433,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       creationSource: "web",
       createdAt: AT,
       updatedAt: AT,
-      archivedAt: null,
+      archivedAt: thread.archived ? AT : null,
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
@@ -481,7 +486,10 @@ function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snaps
       projects,
       threads: threads
         .map(shellOf)
-        .filter((row) => !isOlderSettledThreadShell(row, Number.POSITIVE_INFINITY)),
+        .filter(
+          (row) =>
+            row.archivedAt === null && !isOlderSettledThreadShell(row, Number.POSITIVE_INFINITY),
+        ),
       archivedThreads: [],
     },
   };
@@ -607,13 +615,25 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
+  [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) =>
+    Effect.sync(() =>
+      Object.fromEntries(
+        threads
+          .filter(({ id }) => input.threadIds.includes(id))
+          .map(({ id }) => [id, `Thread ${id}`]),
+      ),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.subagentOf ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
       snapshotSequence: sequence,
       threads: requested
-        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+        ? threads
+            .filter((thread) => !thread.archived && rootOf(thread) === rootOf(requested))
+            .map(shellOf)
         : [],
     });
   },
@@ -639,6 +659,25 @@ const client = new Proxy(handlers, {
 
 let dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
 let unreachable: ConnectionAttemptError | null = null;
+let heldSession: { readonly answer: Promise<"later" | "failed">; isAsked: boolean } | null = null;
+
+/**
+ * Keeps back what this client may do, as right after the page loads. The page's own question, which
+ * comes first and without which it shows nothing, is answered. `fail` breaks the answer off, as a
+ * connection that is still coming back does; the next question is answered.
+ */
+export function holdSession(): Disposable & { readonly fail: () => void } {
+  let settle = (_: "later" | "failed") => {};
+  const answer = new Promise<"later" | "failed">((resolve) => {
+    settle = resolve;
+  });
+  heldSession = { answer, isAsked: false };
+  const end = (how: "later" | "failed") => {
+    settle(how);
+    heldSession = null;
+  };
+  return { fail: () => end("failed"), [Symbol.dispose]: () => end("later") };
+}
 
 /** Ends the connection and refuses new ones, as a computer that goes offline, until disposed. */
 export async function goOffline(): Promise<Disposable> {
@@ -847,6 +886,9 @@ export function installFakeEnvironment(
       return json(encodeHttpShell(shellSnapshot().snapshot));
     }
     if (url.pathname === "/api/auth/session") {
+      const held = heldSession;
+      if (held?.isAsked && (await held.answer) === "failed") return json({}, 503);
+      if (held) held.isAsked = true;
       return json({
         authenticated: true,
         auth,
@@ -924,13 +966,28 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
-/** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
-  const previous = handlers[method];
-  handlers[method] = handler;
+type RpcHandler = (input: never) => unknown;
+/** The answers tests gave a method, over the one it had before. The last one counts. */
+const answersByMethod = new Map<string, RpcHandler[]>();
+
+/**
+ * Answers one RPC method with `handler` until disposed. Answers may end in any order: a test that
+ * timed out goes on in the background, and must not take away what the next one answers.
+ */
+export function answerRpc(method: string, handler: RpcHandler): Disposable {
+  const usual = handlers[method];
+  const answers = answersByMethod.get(method) ?? (usual ? [usual] : []);
+  answersByMethod.set(method, answers);
+  // Its own function, as two tests may give the same one.
+  const answer: RpcHandler = (input) => handler(input);
+  answers.push(answer);
+  handlers[method] = answer;
   return {
     [Symbol.dispose]: () => {
-      if (previous) handlers[method] = previous;
+      if (!answers.includes(answer)) return;
+      answers.splice(answers.indexOf(answer), 1);
+      const last = answers.at(-1);
+      if (last) handlers[method] = last;
       else delete handlers[method];
     },
   };
@@ -1016,6 +1073,15 @@ export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
   }
+}
+
+/** Reports new agent statuses, as a finished status check does. */
+export function setFakeProviders(providers: ReadonlyArray<unknown>) {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  setFakeServerSettings({});
 }
 
 export function setFakeAutoLoadRemoteMedia(enabled: boolean) {

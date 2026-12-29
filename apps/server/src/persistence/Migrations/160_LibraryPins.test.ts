@@ -3,13 +3,13 @@ import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
-import LibraryPins from "./161_LibraryPins.ts";
+import LibraryPins from "./160_LibraryPins.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("161_LibraryPins", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("160_LibraryPins", (it) => {
   it.effect("keeps a thing once in each place, and its pins when it runs again", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 161 });
+      yield* runMigrations({ toMigrationInclusive: 160 });
       const insert = (id: string, place: string) =>
         sql`INSERT INTO library_pins ${sql.insert({
           pin_id: id,

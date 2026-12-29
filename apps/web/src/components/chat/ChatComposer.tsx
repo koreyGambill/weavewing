@@ -135,6 +135,7 @@ import {
 import { ComposerStashBadge, type ComposerStashBadgeProps } from "./ComposerStashBadge";
 import { ComposerLocalControlRow } from "./ComposerLocalControls";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
@@ -2838,6 +2839,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
+    openThread: (ref) =>
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
     onOpenMenu: () => {
       if (composerLocalArea.open !== null) composerLocalArea.select(null);
     },

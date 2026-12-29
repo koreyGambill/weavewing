@@ -10,6 +10,8 @@ import {
   type MessageCommentAnchor,
   type PullRequestReviewGuide,
 } from "@weave/contracts";
+import { quotedText } from "@weave/provider-core/server/quotedText";
+import { senderLabel, type SentMessage } from "@weave/provider-core/server/turnOriginText";
 
 /** The system prompt of the tool-less sessions that give comments their quick answers. */
 export const COMMENT_ANSWERER_SYSTEM_PROMPT = `You answer comments a person leaves on passages of a conversation between them and a coding agent, and on lines of code in diffs and pull requests they review with it.
@@ -334,7 +336,9 @@ ${workspaceCommit === undefined ? "" : `- The lines are from commit ${workspaceC
 /** One line per conversation message, newest last, for a quick session's base context. */
 export function renderConversationForAnswerer(input: {
   readonly title: string;
-  readonly messages: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  readonly messages: ReadonlyArray<
+    { readonly role: "user" | "assistant"; readonly text: string } & Partial<SentMessage>
+  >;
   readonly maxChars: number;
 }): string {
   const rendered: Array<string> = [];
@@ -342,7 +346,8 @@ export function renderConversationForAnswerer(input: {
   let omitted = 0;
   for (let index = input.messages.length - 1; index >= 0; index--) {
     const message = input.messages[index]!;
-    const block = `[${message.role}]\n${message.text.trim()}`;
+    const sender = message.role === "user" ? senderLabel({ createdBy: "user", ...message }) : null;
+    const block = `[${sender ?? message.role}]\n${quotedText(message.text.trim())}`;
     if (used + block.length > input.maxChars) {
       omitted = index + 1;
       break;

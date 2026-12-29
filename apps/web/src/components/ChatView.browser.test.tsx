@@ -7,6 +7,7 @@ import {
 import {
   ComposerContextId,
   EnvironmentId,
+  type ArtifactAnswerContextRecord,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -41,6 +42,7 @@ import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -74,10 +76,13 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openRevertConfirm } from "~/components/chat/ChatOverlayHosts";
 import { composerRowPickerBranchAtom } from "~/components/chat/composerRowPickerBranch";
+import { readEnvironmentProviders } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -95,6 +100,7 @@ import {
   runningRun,
   threadWithHistory,
   threadWithQuestion,
+  setFakeProviders,
   setFakeServerSettings,
   userItem,
   type FakeDriver,
@@ -364,7 +370,8 @@ it.each(["tile", "side area"] as const)(
       .elementLocator(
         await vi.waitFor(() => {
           const element = document.querySelector(tool);
-          expect(element?.querySelector(`a[aria-label="${child.title}"]`)).toBeTruthy();
+          const links = [...(element?.querySelectorAll("a") ?? [])];
+          expect(links.map(({ textContent }) => textContent)).toContain(child.title);
           return element!;
         }),
       )
@@ -856,6 +863,55 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
+it("a draft shows the first agent that is ready, and keeps it once the user has begun", async () => {
+  const signedOut = {
+    ...CODEX_PROVIDER,
+    status: "warning",
+    auth: { status: "unauthenticated" },
+  };
+  const unchecked = {
+    ...CLAUDE_PROVIDER,
+    installed: false,
+    status: "warning",
+    auth: { status: "unknown" },
+  };
+  using _environment = installFakeEnvironment([], { providers: [signedOut, unchecked] });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-first-ready-agent");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-first-ready-agent"),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  const picker = (model: string) => page.getByRole("button", { name: new RegExp(model) });
+  await expect.element(picker("GPT-5.4")).toBeVisible();
+
+  await act(() => setFakeProviders([signedOut, CLAUDE_PROVIDER]));
+  await expect.element(picker("Claude Opus 4.6")).toBeVisible();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("Start here");
+  await expect.element(editor).toHaveTextContent("Start here");
+  await act(() => setFakeProviders([CODEX_PROVIDER, CLAUDE_PROVIDER]));
+  await vi.waitFor(() =>
+    expect(readEnvironmentProviders(ENVIRONMENT_ID)?.map(({ status }) => status)).toEqual([
+      "ready",
+      "ready",
+    ]),
+  );
+  await expect.element(picker("Claude Opus 4.6")).toBeVisible();
+});
+
 it("an interrupted image-only first send of a new thread says it may not have been sent", async () => {
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
@@ -949,6 +1005,8 @@ it("shows one notice, which brings the message back, for a new thread that faile
   await userEvent.keyboard("next draft");
   await expect.element(editor).toHaveTextContent("next draft");
   await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/thread-in-sight` }));
+  // The new thread is out of sight only once the other one is drawn.
+  await expect.element(page.getByText("Answer 0 for thread-in-sight.")).toBeVisible();
   await act(() => launch.release());
 
   await expect.element(page.getByText("Message not sent", { exact: true })).toBeVisible();
@@ -2229,6 +2287,125 @@ it("stashing a message takes its answer chip along, and restoring brings it back
   expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 
+it("restoring a stashed answer in another thread opens its own and brings it back there", async () => {
+  for (const entry of usePromptStashStore.getState().entries)
+    usePromptStashStore.getState().takeEntry(entry.id);
+  const elsewhere = threadWithHistory("thread-answer-stash-elsewhere", 1);
+  using answering = await answerChipScene("thread-answer-stash-home", "open", "answer", [
+    elsewhere,
+  ]);
+  const { threadRef } = answering.scene;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+
+  await answering.router.navigate({ to: `/${ENVIRONMENT_ID}/${elsewhere.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-answer-stash-elsewhere.")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
+
+  await expect
+    .poll(() => answering.router.state.location.pathname)
+    .toBe(`/${ENVIRONMENT_ID}/${threadRef.threadId}`);
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
+  ).toHaveLength(1);
+});
+
+it.each([
+  { fate: "deleted", title: "The thread of these answers was deleted" },
+  { fate: "archived", title: "The thread of these answers is archived" },
+])("offers the text of a stash whose thread is $fate, and keeps the stash", async (expected) => {
+  const thread = threadWithHistory("thread-stash-reader", 1);
+  const lost = { ...threadWithHistory("thread-stash-lost", 1), archived: true as const };
+  using _environment = installFakeEnvironment(
+    expected.fate === "archived" ? [thread, lost] : [thread],
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const answer: ArtifactAnswerContextRecord = {
+    version: 1,
+    kind: "artifact-answer",
+    contextId: ComposerContextId.make("answer_gone_Q1"),
+    label: "Q1: Merge checks",
+    artifactId: "thread-questions",
+    questionId: "Q1",
+    answerRevision: 1,
+    title: "Q1: Merge checks",
+    artifactVersion: 1,
+    question: "Which checks should block a merge?",
+    choice: "Lint, Unit tests",
+    note: "Not the slow ones.",
+  };
+  const chip = formatInlineContextReference({ ...answer, kind: "artifact-answer" });
+  const entry = { createdAt: "2026-01-01T00:00:00.000Z", attachments: [], droppedImageNames: [] };
+  const inThread = (id: string) => scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(id));
+  usePromptStashStore.setState({
+    entries: [
+      {
+        ...entry,
+        id: "gone",
+        prompt: `Go with ${chip} please`,
+        records: [answer],
+        thread: inThread(lost.id),
+      },
+      { ...entry, id: "here", prompt: "Still at home", thread: inThread(thread.id) },
+      { ...entry, id: "plain", prompt: "No answers" },
+    ],
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  const copyText = page.getByRole("button", { name: "Copy text" });
+  await expect.element(copyText).toBeVisible();
+  expect(copyText.elements()).toHaveLength(1);
+  expect(copyText.element().closest("[data-stash-entry]")).toHaveAttribute(
+    "data-stash-entry",
+    "gone",
+  );
+
+  await userEvent.click(copyText);
+  const text = [
+    "Go with Q1: Merge checks please",
+    "",
+    "Question: Which checks should block a merge?",
+    "Answer: Lint, Unit tests",
+    "Note: Not the slow ones.",
+  ].join("\n");
+  expect(copy).toHaveBeenCalledExactlyOnceWith(text);
+
+  // Restoring says why it cannot, instead of leaving the thread that is open.
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt: Go with/ }));
+  const notice = page.getByRole("dialog", { name: expected.title });
+  await expect.element(notice).toBeVisible();
+  // By keyboard: without the app's styles the notice sits at the end of a long page, which scrolls
+  // away between a mouse press and its release.
+  await act(async () =>
+    (notice.getByRole("button", { name: "Copy text" }).element() as HTMLElement).focus(),
+  );
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(copy.mock.calls).toEqual([[text], [text]]));
+  await expect.element(notice).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  expect(usePromptStashStore.getState().entries).toHaveLength(3);
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
@@ -2433,9 +2610,18 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   );
 });
 
-it("each reply says why it cannot be rewound to, as turns start and end and the connection drops", async () => {
-  const thread = threadWithHistory("rewind-reasons", 2);
-  using _environment = installFakeEnvironment([thread], { rewindToReply: true, httpShell: true });
+const REWIND_REASONS = {
+  busy: "Finish the current turn and queued work before rewinding.",
+  last: "There is no later conversation to move.",
+  earlier: "Rewind to here needs the provider's saved conversation.",
+  offline: "Reconnect to this environment to rewind.",
+};
+
+/** A chat of two turns, and a check of what each reply's rewind button gives as its reason. */
+async function openRewindReasons(name: string) {
+  const thread = threadWithHistory(name, 2);
+  const cleanup = new AsyncDisposableStack();
+  cleanup.use(installFakeEnvironment([thread], { rewindToReply: true, httpShell: true }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -2444,49 +2630,69 @@ it("each reply says why it cannot be rewound to, as turns start and end and the 
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  const expectReasons = async (...reasons: ReadonlyArray<string>) => {
-    const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
-    await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
-    for (const [reply, reason] of reasons.entries()) {
-      await userEvent.hover(buttons.nth(reply));
-      await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
-      await userEvent.unhover(buttons.nth(reply));
-      await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
-    }
-  };
-  const BUSY = "Finish the current turn and queued work before rewinding.";
-  const LAST = "There is no later conversation to move.";
-  const EARLIER = "Rewind to here needs the provider's saved conversation.";
-  const OFFLINE = "Reconnect to this environment to rewind.";
-
-  await expectReasons(EARLIER, LAST);
-
+  cleanup.use(await render(<AppRoot router={router} />, { router: false }));
   const live = runningRun(thread.id, "live-run", 3, "live-user");
-  await act(async () => {
-    await emitThreadEvent(thread.id, { type: "run.created", payload: live });
-    await emitThreadEvent(thread.id, {
-      type: "turn-item.updated",
-      payload: userItem(thread.id, live.id, "live-user", 4, "Continue"),
-    });
-  });
-  await expectReasons(BUSY, BUSY);
+  return {
+    startTurn: () =>
+      act(async () => {
+        await emitThreadEvent(thread.id, { type: "run.created", payload: live });
+        await emitThreadEvent(thread.id, {
+          type: "turn-item.updated",
+          payload: userItem(thread.id, live.id, "live-user", 4, "Continue"),
+        });
+      }),
+    endTurn: () =>
+      act(async () => {
+        await emitThreadEvent(thread.id, {
+          type: "turn-item.updated",
+          payload: assistantItem(thread.id, live.id, "live-assistant", 5, "All done."),
+        });
+        await emitThreadEvent(thread.id, {
+          type: "run.updated",
+          payload: { ...live, status: "completed", completedAt: live.startedAt },
+        });
+      }),
+    expectReasons: async (...reasons: ReadonlyArray<string>) => {
+      const buttons = page.getByRole("button", { name: "Rewind to here", exact: true });
+      await expect.element(buttons.nth(reasons.length - 1)).toBeInTheDocument();
+      for (const [reply, reason] of reasons.entries()) {
+        // A banner that comes or goes can move the button from under the pointer, so try again then.
+        await vi.waitFor(
+          async () => {
+            await userEvent.unhover(buttons.nth(reply));
+            await userEvent.hover(buttons.nth(reply));
+            const shown = page.getByText(reason, { exact: true });
+            await expect.element(shown, { timeout: 1_500 }).toBeVisible();
+          },
+          { timeout: 10_000 },
+        );
+        await userEvent.unhover(buttons.nth(reply));
+        await expect.element(page.getByText(reason, { exact: true })).not.toBeInTheDocument();
+      }
+    },
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  };
+}
 
-  await act(async () => {
-    await emitThreadEvent(thread.id, {
-      type: "turn-item.updated",
-      payload: assistantItem(thread.id, live.id, "live-assistant", 5, "All done."),
-    });
-    await emitThreadEvent(thread.id, {
-      type: "run.updated",
-      payload: { ...live, status: "completed", completedAt: live.startedAt },
-    });
-  });
-  // The reply that was the last one now has a later turn behind it.
-  await expectReasons(EARLIER, EARLIER, LAST);
+it("each reply says why it cannot be rewound to, also while a turn runs", async () => {
+  await using chat = await openRewindReasons("rewind-reasons-running");
+  await chat.expectReasons(REWIND_REASONS.earlier, REWIND_REASONS.last);
+  await chat.startTurn();
+  await chat.expectReasons(REWIND_REASONS.busy, REWIND_REASONS.busy);
+});
 
+it("the reply that was the last one gives another reason once a later turn has ended", async () => {
+  await using chat = await openRewindReasons("rewind-reasons-ended");
+  await chat.startTurn();
+  await chat.endTurn();
+  await chat.expectReasons(REWIND_REASONS.earlier, REWIND_REASONS.earlier, REWIND_REASONS.last);
+});
+
+it("each reply says that rewinding needs the connection once it drops", async () => {
+  await using chat = await openRewindReasons("rewind-reasons-offline");
+  await chat.expectReasons(REWIND_REASONS.earlier);
   using _offline = await act(() => goOffline());
-  await expectReasons(OFFLINE, OFFLINE, OFFLINE);
+  await chat.expectReasons(REWIND_REASONS.offline, REWIND_REASONS.offline);
 });
 
 /** A thread whose last question is long enough to fold, with a short answer below it. */
@@ -2715,6 +2921,66 @@ it("keeps a sent message in every frame until its answer starts", async () => {
   await expect
     .poll(() => page.getByText("Next question", { exact: true }).elements().length)
     .toBe(1);
+});
+
+it("keeps every letter typed into an edit while its waiting message goes out", async () => {
+  using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
+  const thread = threadWithHistory("typed-through", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await startAnswer(thread.id);
+  const messageId = MessageId.make(`${thread.id}-waiting`);
+  const waiting = runningRun(thread.id, `${thread.id}-waiting`, 8, messageId);
+  const queued = { ...waiting, status: "queued" as const, queuePosition: 1 };
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: queued }));
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "message.updated",
+      payload: {
+        id: messageId,
+        threadId: thread.id,
+        runId: waiting.id,
+        nodeId: null,
+        role: "user",
+        text: "Check the refunds",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: waiting.requestedAt,
+        updatedAt: waiting.requestedAt,
+      },
+    }),
+  );
+  const editor = page.getByTestId("composer-editor");
+  const shown = () =>
+    editor
+      .element()
+      .textContent?.replace(/[\s\u200b\ufeff]+/g, " ")
+      .trim();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Other draft");
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  await expect.poll(shown).toBe("Check the refunds");
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.keyboard(" for orders");
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: waiting }));
+  await userEvent.keyboard(" over 100{Enter} today");
+
+  const edited = "Check the refunds for orders over 100 today";
+  await expect.poll(shown).toBe(edited);
+  await expect
+    .poll(() => usePromptStashStore.getState().entries.map(({ prompt }) => prompt), {
+      timeout: 5_000,
+    })
+    .toEqual([edited]);
+  await expect.poll(shown).toBe("Other draft");
+  // Nothing here proves that the agent has the message, so the notice does not say so.
+  await expect
+    .element(page.getByText("Your message left the queue before you saved your edit").first())
+    .toBeVisible();
+  expect(dispatchedCommands().filter(({ type }) => !type.startsWith("thread.visit"))).toEqual([]);
 });
 
 it("keeps the working line while late news of the previous turn arrives", async () => {
@@ -3033,15 +3299,25 @@ const CODE_BLOCK = `Start.\n\n\`\`\`ts\n${"const value = compute();\n".repeat(14
 
 it("keeps a waiting message in place while a block of the answer glides in behind it", async () => {
   await using answer = await answerWithWaitingMessages("waiting-in-place", 1);
-  using scrollTo = vi.spyOn(timelineScroller(), "scrollTo");
+  const scroller = timelineScroller();
+  const scrollTo = scroller.scrollTo.bind(scroller) as (to: ScrollToOptions) => void;
+  const moves: Array<{ behavior: ScrollBehavior | undefined; distance: number }> = [];
+  using _scrollTo = vi.spyOn(scroller, "scrollTo").mockImplementation(((to: ScrollToOptions) => {
+    moves.push({
+      behavior: to.behavior,
+      distance: Math.abs((to.top ?? scroller.scrollTop) - scroller.scrollTop),
+    });
+    scrollTo(to);
+  }) as typeof scroller.scrollTo);
   await answer.say(CODE_BLOCK);
   // Drawn below the view first, so the answer has a way to go.
   await vi.waitFor(() => expect(answer.frames.some(({ fromEnd }) => fromEnd > 200)).toBe(true));
   await expectSettledAtEnd();
   expect(new Set(answer.frames.map(({ bottom }) => bottom))).toEqual(new Set([answer.rest]));
   // Asked of the browser, because a busy computer can draw the whole glide in a few frames.
-  const behaviors = scrollTo.mock.calls.map(([to]) => (to as ScrollToOptions).behavior);
-  expect(new Set(behaviors)).toEqual(new Set(["smooth"]));
+  // The list jumps up to 50 pixels when a glide ends beside its target.
+  const long = moves.filter(({ distance }) => distance > 50);
+  expect(new Set(long.map(({ behavior }) => behavior))).toEqual(new Set(["smooth"]));
 });
 
 it("takes a waiting message along when the reader scrolls up from the end", async () => {

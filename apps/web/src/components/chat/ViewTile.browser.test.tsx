@@ -16,7 +16,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
-import { resetLibrarySearchForTests } from "../library/librarySearchStore";
+import { librarySearchOf, resetLibrarySearchForTests } from "../library/librarySearchStore";
 import { ThreadDetailsSlot } from "../ThreadToolViews";
 import { ThreadDetailsConversations, ThreadDetailsDestination } from "./ThreadDetailsDestination";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -576,6 +576,46 @@ it("opens a second Library tile for the documents beside one for everything", as
         .getByRole("button", { name: "Kinds: Documents" }),
     )
     .toBeVisible();
+});
+
+it.each([
+  ["everything", "ticket", "Tickets"],
+  ["documents", "document", "Documents"],
+] as const)("takes the Library's search of %s along to a tile and back", async (_, kind, label) => {
+  const { stack, screen } = await mountApp(THREADS);
+  await using _app = stack;
+  resetLibrarySearchForTests();
+  stack.defer(resetLibrarySearchForTests);
+  const range = { choice: "7d" as const, bounds: { since: "2026-12-01T00:00:00.000Z" } };
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:everything" }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: "All threads", exact: true }));
+  await panel.getByRole("searchbox", { name: "Search the Library" }).fill("late orders");
+  await act(() => librarySearchOf(null).store.setState({ kinds: [kind], range }));
+
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(panel).not.toBeInTheDocument();
+  const search = (within: typeof panel) =>
+    within.getByRole("searchbox", { name: "Search the Library" });
+  const tile = screen.getByRole("region", { name: "Library", exact: true });
+  await expect.element(search(tile)).toHaveValue("late orders");
+  await expect.element(tile.getByRole("button", { name: `Kinds: ${label}` })).toBeVisible();
+  await expect
+    .element(tile.getByRole("button", { name: "All threads", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(tile.getByText("Last 7 days")).toBeVisible();
+
+  await search(tile).fill("refunds");
+  await userEvent.click(screen.getByRole("toolbar", { name: /^Move tile: Library/ }), {
+    button: "right",
+  });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
+  await expect.element(search(panel)).toHaveValue("refunds");
+  await expect.element(panel.getByRole("button", { name: `Kinds: ${label}` })).toBeVisible();
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {

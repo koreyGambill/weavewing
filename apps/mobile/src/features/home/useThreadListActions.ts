@@ -1,7 +1,8 @@
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
-import { showThreadUndoNotice } from "./thread-undo-notice";
+import { showThreadUndoNotice, snoozedNoticeMessage } from "./thread-undo-notice";
+import { forgetThreadDrafts } from "../../state/queued-run-edit";
 import { canSnooze } from "@weave/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import * as Cause from "effect/Cause";
@@ -17,7 +18,6 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope } from "../../state/session";
-import { clearComposerDraft } from "../../state/use-composer-drafts";
 import {
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
@@ -186,7 +186,7 @@ function useThreadActionExecutor(
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      if (action === "delete") forgetThreadDrafts(key);
       onCompleted?.(action, thread);
       return true;
     })();
@@ -266,9 +266,10 @@ export function useThreadListActions(): {
     action: "Settled" | "Snoozed" | "Unpinned",
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
+    message?: string,
   ) =>
     showThreadUndoNotice({
-      action,
+      message: message ?? `${action} thread`,
       claim,
       undo: async () => {
         try {
@@ -386,7 +387,13 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(
+        thread,
+        "Snoozed",
+        claim,
+        ThreadUndo.planThreadUndo("snooze"),
+        snoozedNoticeMessage(snoozedUntil, new Date()),
+      );
       return true;
     })();
     snoozeInFlightThreadKeys.current.delete(key);

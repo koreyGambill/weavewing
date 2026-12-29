@@ -55,7 +55,13 @@ vi.mock("./threadMessageJump", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { openThreadFind, openThreadFindOnQuery } from "./threadFind";
+import {
+  closeThreadFind,
+  openThreadFind,
+  openThreadFindOnQuery,
+  setThreadFindQuery,
+  useThreadFindOpen,
+} from "./threadFind";
 import { ThreadFindBar } from "./ThreadFindBar";
 
 /** Matches in `entries`, one each, counted from where the request starts, as the server does. */
@@ -160,4 +166,28 @@ it("goes on from the message a list search opened, without opening it twice", as
   expect(harness.jumps).toEqual([]);
   await press("Next match");
   expect(harness.jumps).toEqual(["m4"]);
+});
+
+it("tells the rest of the chat once that its own search is open, not at each letter", async () => {
+  const seen: Array<boolean> = [];
+  function Chat() {
+    seen.push(useThreadFindOpen("env:chat"));
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  unmount = () => act(async () => root.unmount());
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <Chat />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(async () => openThreadFind("env:other"));
+  expect(seen).toEqual([false]);
+  await act(async () => openThreadFind("env:chat"));
+  await act(async () => setThreadFindQuery("env:chat", "re", undefined));
+  await act(async () => setThreadFindQuery("env:chat", "release", undefined));
+  await act(async () => closeThreadFind("env:chat"));
+  expect(seen).toEqual([false, true, false]);
 });

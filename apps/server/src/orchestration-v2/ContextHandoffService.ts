@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { handoffCoverage, historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { withAgentFileNames } from "@weave/shared/composerContextReferences";
-import { quotedText } from "@weave/provider-core/server/quotedText";
+import { fittingEnd, quotedText } from "@weave/provider-core/server/quotedText";
 import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -515,7 +515,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: "User", body: withAgentFileNames(item) }];
+        return [{ label: senderLabel(item) ?? "User", body: withAgentFileNames(item) }];
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       default:
@@ -529,43 +529,21 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   let remaining = maxChars - header.length - 2;
   for (const section of sections.toReversed()) {
     if (remaining <= 0) break;
-    const fullSection = `${section.label}:\n${section.body}`;
+    const fullSection = `${section.label}:\n${quotedText(section.body)}`;
     if (fullSection.length <= remaining) {
       selected.unshift(fullSection);
       remaining -= fullSection.length + 2;
       continue;
     }
 
-    const prefix = `${section.label}:\n... `;
-    const bodyBudget = remaining - prefix.length;
-    if (bodyBudget <= 0) continue;
+    const prefix = `${section.label} (only the end):\n`;
+    const end = fittingEnd(section.body, remaining - prefix.length, quotedText);
+    // Starts at a word, unless what is left is one long word.
+    const inWord = /\S$/.test(section.body.slice(0, section.body.length - end.length));
+    const words = (inWord ? end.replace(/^\S+(?=\s)/, "") : end).trimStart();
+    if (words.length === 0) continue;
 
-    const initialStart = section.body.length - bodyBudget;
-    let bodyStart = Math.max(0, initialStart);
-    if (
-      bodyStart > 0 &&
-      !/\s/.test(section.body[bodyStart - 1] ?? "") &&
-      !/\s/.test(section.body[bodyStart] ?? "")
-    ) {
-      const nextWhitespace = section.body.slice(bodyStart).search(/\s/);
-      if (nextWhitespace !== -1) {
-        bodyStart += nextWhitespace;
-      }
-    }
-    const codeUnitAtStart = section.body.charCodeAt(bodyStart);
-    const codeUnitBeforeStart = section.body.charCodeAt(bodyStart - 1);
-    if (
-      codeUnitAtStart >= 0xdc00 &&
-      codeUnitAtStart <= 0xdfff &&
-      codeUnitBeforeStart >= 0xd800 &&
-      codeUnitBeforeStart <= 0xdbff
-    ) {
-      bodyStart += 1;
-    }
-    const bodySuffix = section.body.slice(bodyStart).trimStart();
-    if (bodySuffix.length === 0) continue;
-
-    const suffix = `${prefix}${bodySuffix}`;
+    const suffix = `${prefix}${quotedText(words)}`;
     selected.unshift(suffix);
     remaining -= suffix.length + 2;
   }

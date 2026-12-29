@@ -111,7 +111,8 @@ const startedBy = (from: Extract<Step, { kind: "send" }>["from"]) => {
 };
 
 const runSequence = (
-  chatReplayTokens: ChatReplayTokens | null,
+  /** `default` leaves both settings to what a new installation has. */
+  chatReplayTokens: ChatReplayTokens | null | "default",
   sequence: ReadonlyArray<Step> = SEQUENCE,
   name = `${chatReplayTokens ?? "off"}`,
   options: {
@@ -404,14 +405,18 @@ const runSequence = (
             },
             layerRegistry,
             {
-              serverSettings: {
-                chatReplayTokens,
-                ...(options.maxPromptChars === undefined &&
-                options.nativeRetry === undefined &&
-                options.userFirst !== true
+              serverSettings:
+                chatReplayTokens === "default"
                   ? {}
-                  : { chatReplayPriority: "user_first" }),
-              },
+                  : {
+                      chatReplayTokens,
+                      chatReplayPriority:
+                        options.maxPromptChars === undefined &&
+                        options.nativeRetry === undefined &&
+                        options.userFirst !== true
+                          ? "chronological"
+                          : "user_first",
+                    },
             },
           ),
         ),
@@ -438,7 +443,7 @@ it.effect("replays the chat before a compaction once, on the next turn", () =>
     const off = yield* runSequence(null);
     const on = yield* runSequence(5_000);
     const userTexts = SEQUENCE.flatMap((step) => (step.kind === "send" ? [step.text] : []));
-    // Off by default: every turn carries only the user's words.
+    // Off: every turn carries only the user's words.
     assert.deepEqual(off, userTexts);
     assert.lengthOf(on, userTexts.length);
     for (const turn of [0, 1, 3]) assert.equal(on[turn], userTexts[turn]);
@@ -630,6 +635,17 @@ it.effect("keeps inline retry history and the new prompt when replay would overf
     assert.notInclude(turns[1]!, old);
     assert.isAtMost(turns[1]!.length, 4_600);
     assert.isTrue(turns[1]!.endsWith(prompt));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("replays 5k tokens with the user's messages first unless a setting says otherwise", () =>
+  Effect.gen(function* () {
+    const byDefault = yield* runSequence("default");
+    assert.include(byDefault[2], "Replay favors user messages.");
+    assert.deepEqual(
+      byDefault,
+      yield* runSequence(5_000, SEQUENCE, "user-first", { userFirst: true }),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

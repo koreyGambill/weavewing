@@ -34,7 +34,9 @@ export function Button(props: ButtonProps) {
           ? colors["--color-danger"]
           : tone === "text"
             ? "#00000000"
-            : colors["--color-secondary"];
+            : tone === "outline"
+              ? colors["--color-subtle-strong"]
+              : colors["--color-secondary"];
   const contentColor =
     tone === "contrast"
       ? colors["--color-screen"]
