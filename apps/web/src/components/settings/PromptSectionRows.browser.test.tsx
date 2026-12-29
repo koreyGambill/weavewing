@@ -20,7 +20,10 @@ vi.mock("../../hooks/useSettings", () => ({
     select({ ...DEFAULT_SERVER_SETTINGS, promptSectionEdits: state.edits }),
   useUpdateEnvironmentSettings: () => state.update,
 }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 
 import { PromptSectionRows } from "./PromptSectionRows";
 

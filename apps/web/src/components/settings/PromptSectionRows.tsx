@@ -85,12 +85,6 @@ function PromptSectionRow({
   const state = promptSectionState(edit, section);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-  const backToSuggestion = (
-    <Button size="xs" variant="outline" disabled={!canWrite} onClick={() => onChange(null)}>
-      Back to the suggestion
-    </Button>
-  );
-
   return (
     <li className="grid gap-2 px-4 py-2" aria-label={copy.title}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -128,10 +122,7 @@ function PromptSectionRow({
         </p>
       )}
       {draft === null && state.sends === "nothing" && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 basis-64">Agents get no rules here. {copy.lost}</span>
-          {backToSuggestion}
-        </div>
+        <p className="text-xs text-muted-foreground">Agents get no rules here. {copy.lost}</p>
       )}
       {draft !== null && (
         <PromptSectionEditor
@@ -151,9 +142,11 @@ function PromptSectionRow({
         ) : (
           <PromptSectionComparison edit={edit} section={section} moved={state.moved} />
         ))}
-      {edit !== undefined && draft === null && (open || state.notice) && (
+      {edit !== undefined && draft === null && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {state.sends !== "nothing" && backToSuggestion}
+          <Button size="xs" variant="outline" disabled={!canWrite} onClick={() => onChange(null)}>
+            Back to the suggestion
+          </Button>
           {state.notice && (
             <>
               <Button
