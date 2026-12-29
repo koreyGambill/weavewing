@@ -26,7 +26,7 @@ it("compares snoozes by instant across offsets and expires them on the boundary"
   expect(isChannelPostSnoozed(post, Date.parse("2026-01-01T18:00:00Z"))).toBe(false);
 });
 
-it("never advances the read cursor over an unloaded, snoozed or dismissed alert", () => {
+it("never advances the read cursor over an unloaded or snoozed alert, but over a dismissed one", () => {
   const oldest = { id: 1 } as ChannelPost;
   const hidden = {
     ...oldest,
@@ -60,7 +60,9 @@ it("never advances the read cursor over an unloaded, snoozed or dismissed alert"
     ...hidden,
     alert: { ...hidden.alert!, snoozedUntil: null, dismissedAt: "2026-01-01T15:00:00Z" },
   };
-  expect(alertReadThrough({ posts: [latest, dismissed, oldest], nextCursor: null }, 0, now)).toBe(
-    1,
-  );
+  const page = { posts: [latest, dismissed, oldest], nextCursor: null };
+  expect(alertReadThrough(page, 0, now)).toBe(3);
+  // No list shows it, so it is never seen.
+  expect(alertReadThrough(page, 0, now, (post) => post !== dismissed)).toBe(3);
+  expect(alertReadThrough(page, 0, now, (post) => post === oldest)).toBe(2);
 });
