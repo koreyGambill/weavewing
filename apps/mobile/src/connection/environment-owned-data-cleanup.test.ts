@@ -49,6 +49,7 @@ vi.mock("../state/thread-composer-error", () => ({
   clearThreadComposerErrorsForEnvironment: harness.clearComposerErrors,
 }));
 
+import { cleanPage, feedPageKey, keepCleanPage } from "../features/feed/feedPageCache";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -77,6 +78,24 @@ describe("EnvironmentOwnedDataCleanup", () => {
             environmentDefaultsApplied: {},
           }),
         ).toEqual({ environmentDefaultsApplied: {} });
+        vi.resetAllMocks();
+      }).pipe(Effect.provide(EnvironmentOwnedDataCleanup.layer)),
+  );
+
+  it.effect.each([undefined, { unsent: true, browserSignIns: true }])(
+    "drops the cleaned pages of a removed computer, or of one whose data is deleted: %s",
+    (kept) =>
+      Effect.gen(function* () {
+        vi.resetAllMocks();
+        harness.clearOutbox.mockResolvedValue({ messagesLeft: false, filesLeft: [] });
+        harness.clearDrafts.mockResolvedValue([]);
+        // Another computer, whose ID starts the same.
+        const other = EnvironmentId.make(`${ENVIRONMENT_ID}0`);
+        const keys = [ENVIRONMENT_ID, other].map((id) => feedPageKey(id, "page"));
+        for (const key of keys) keepCleanPage(key, { html: "<p>x</p>", links: false });
+        const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+        yield* cleanup.clear(ENVIRONMENT_ID, kept);
+        expect(keys.map((key) => cleanPage(key)?.html)).toEqual([undefined, "<p>x</p>"]);
         vi.resetAllMocks();
       }).pipe(Effect.provide(EnvironmentOwnedDataCleanup.layer)),
   );

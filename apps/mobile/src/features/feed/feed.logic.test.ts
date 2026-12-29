@@ -11,6 +11,7 @@ import {
   postMatchesFeedFilter,
   rememberFeedAttention,
   sumFeedAttention,
+  openFeedPages,
 } from "./feed.logic";
 
 const channelId = Schema.decodeSync(Channel.fields.id)("ebfe481b-1075-488b-a572-4b88a8a15c22");
@@ -246,4 +247,19 @@ describe("the channel list", () => {
       listed(alerts("alerts", { ...muted, unacknowledgedCount: 3, pendingOverrideCount: 1 })),
     ).toEqual([["Needs you", "alerts 3"]]);
   });
+});
+
+it("opens the pages on screen and the next one on either side", () => {
+  const page = { attachmentId: "a", height: 100 };
+  // 2, 5 and 9 are posts without a page.
+  const posts = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) =>
+    [2, 5, 9].includes(id) ? { id } : { id, page },
+  );
+  expect(openFeedPages(posts, [4, 5])).toEqual([3, 4, 6]);
+  expect(openFeedPages(posts, [2])).toEqual([1, 3]);
+  expect(openFeedPages(posts, [1])).toEqual([1, 3]);
+  // At its end before the list has spoken, and after a filter took away what it showed.
+  expect(openFeedPages(posts, null)).toEqual([8]);
+  expect(openFeedPages(posts, [77])).toEqual([8]);
+  expect(openFeedPages([], [1])).toEqual([]);
 });
