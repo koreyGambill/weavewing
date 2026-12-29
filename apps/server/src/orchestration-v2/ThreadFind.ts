@@ -81,7 +81,7 @@ interface RenderedSnapshot {
         key: string;
         sequence: number;
         documents: readonly RenderedDocument[];
-        workRows: readonly WorkRow[];
+        workRows: () => readonly WorkRow[];
         sourceThreadIds: readonly ThreadId[];
       }
     | undefined;
@@ -434,14 +434,17 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               row.item.type,
             ),
         );
-      // The timeline shows no row for a step that ended without a result.
-      const workRows = index.flatMap(({ item, ...row }, position): WorkRow[] =>
-        WORK_TYPES.has(item.type) &&
-        ["completed", "failed", "running"].includes(item.status) &&
-        !answerIds.has(JSON.stringify([row.sourceThreadId, row.sourceItemId]))
-          ? [{ ...row, position, runId: item.runId, settled: item.status !== "running" }]
-          : [],
-      );
+      // Built on first use: a long thread's list would hold up its first message match.
+      let steps: readonly WorkRow[] | undefined;
+      const workRows = () =>
+        (steps ??= index.flatMap(({ item, ...row }, position): WorkRow[] =>
+          WORK_TYPES.has(item.type) &&
+          // The timeline shows no row for a step that ended without a result.
+          ["completed", "failed", "running"].includes(item.status) &&
+          !answerIds.has(JSON.stringify([row.sourceThreadId, row.sourceItemId]))
+            ? [{ ...row, position, runId: item.runId, settled: item.status !== "running" }]
+            : [],
+        ));
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
         for (let start = 0; start < rows.length; start += 128) {
@@ -589,19 +592,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           );
         });
         const countWork = Effect.gen(function* () {
-          const missing = workRows.filter(
-            (row) => !row.settled || !workTexts.has(row.sourceItemId),
-          );
+          const steps = workRows();
+          const missing = steps.filter((row) => !row.settled || !workTexts.has(row.sourceItemId));
           for (let start = 0; start < missing.length; start += WORK_BATCH) {
             yield* loadWorkTexts(missing.slice(start, start + WORK_BATCH), workTexts);
           }
-          const matching = workRows.flatMap(({ settled: _settled, ...row }): FindDocument[] =>
+          const matching = steps.flatMap(({ settled: _settled, ...row }): FindDocument[] =>
             countThreadSearchOccurrences(workTexts.get(row.sourceItemId) ?? "", input.query) > 0
               ? [{ ...row, entryId: row.sourceItemId, count: 1 }]
               : [],
           );
           // The text of a running step can still grow.
-          for (const row of workRows) if (!row.settled) workTexts.delete(row.sourceItemId);
+          for (const row of steps) if (!row.settled) workTexts.delete(row.sourceItemId);
           return matching;
         }).pipe(
           Effect.mapError(
@@ -626,8 +628,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const finishAll = Stream.fromEffect(Effect.flatMap(countMessages, (all) => finish(all)));
         // A start inside the work can only be placed once the work is counted.
         const startsInWork =
+          input.work === true &&
           input.start !== undefined &&
-          workRows.some((row) => row.sourceItemId === input.start?.entryId);
+          workRows().some((row) => row.sourceItemId === input.start?.entryId);
         if (input.index !== undefined || (input.offset ?? 0) !== 0 || startsInWork)
           return finishAll;
         const messagesThenWork = Stream.unwrap(
