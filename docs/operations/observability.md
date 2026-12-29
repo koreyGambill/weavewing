@@ -193,18 +193,20 @@ a 95th percentile about 160.
 #### Start Git through a helper process (trial)
 
 On Linux, each start of a program copies the server's memory tables, which stops a server of 800 MB for
-about 50 to 70 ms. With `"gitStarter": "on"` in the server's `settings.json`, a small helper process starts
+about 50 to 70 ms. With Settings, Labs, Faster Git start on (`gitStarter`), a small helper process starts
 Git instead. `"compare"` switches the helper on and off by the hour, so that the action times show what it
 gains. The default is `"off"`.
 
-- The server reads the setting when it starts. On Windows, on macOS and without GNU `env -C` it does
-  nothing, and the server's log says so.
+- A change applies at once. Commands the helper already runs finish with it, then it ends. On Windows, on
+  macOS and without GNU `env -C` the setting is not offered and does nothing.
 - If the helper ends or does not get ready within 5 seconds, the server starts Git itself until the next
-  helper is ready, and after three failures until it restarts.
+  helper is ready, and after three failures until somebody changes the setting or it restarts.
 - A lost command is not repeated by the helper. It finishes by itself, and its caller gets an error that
   its outcome is unknown. The server repeats a failed step of an agent's turn, such as a checkpoint, as a
   whole, so a lost command that writes can still run again as part of it.
-- The action times follow the way the last Git command really went, not the one planned for that hour.
+- The action times follow the way Git really went, not the one planned for that hour. A time that began
+  before Git last changed its way counts for neither side.
+- Comparing does not end by itself.
 - If the server ends, so does the helper. Git commands still running finish by themselves.
 
 ### Metrics
