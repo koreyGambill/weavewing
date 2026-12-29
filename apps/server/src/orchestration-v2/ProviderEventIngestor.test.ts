@@ -1788,7 +1788,13 @@ layer("ProviderEventIngestorV2", (it) => {
               type: "runtime-request.updated",
               threadId,
               occurredAt: now,
-              payload: { ...answered, runtimeMode: asked, decision: "decline", discussed: true },
+              payload: {
+                ...answered,
+                runtimeMode: asked,
+                decision: "decline",
+                discussed: true,
+                repeat: true,
+              },
             },
           ],
         });
@@ -1796,12 +1802,13 @@ layer("ProviderEventIngestorV2", (it) => {
         yield* ingest(answered);
         const { runtimeRequests } = yield* projectionStore.getThreadProjection(threadId);
         assert.deepEqual(
-          runtimeRequests.map(({ runtimeMode, decision, discussed }) => [
+          runtimeRequests.map(({ runtimeMode, decision, discussed, repeat }) => [
             runtimeMode,
             decision,
             discussed,
+            repeat,
           ]),
-          [[asked, "decline", true]],
+          [[asked, "decline", true, true]],
         );
       }),
   );

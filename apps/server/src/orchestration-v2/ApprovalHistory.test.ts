@@ -160,6 +160,22 @@ it.effect("names each way an approval ended, and lists nothing that waits or is 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("tells what an earlier choice allowed from what the user was asked", () =>
+  Effect.gen(function* () {
+    yield* addThread("lead");
+    yield* addRequest("lead", "choice", 5, { decision: "acceptForSession" });
+    yield* addRequest("lead", "covered", 6, { allowedBy: "choice" });
+    const { approvals } = yield* list();
+    assert.deepEqual(
+      approvals.map(({ outcome, allowedEarlier }) => [outcome, allowedEarlier]),
+      [
+        ["approved", true],
+        ["approved-session", undefined],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps to a thread and its helpers at any depth, without its forks", () =>
   Effect.gen(function* () {
     yield* addThread("lead");

@@ -34,6 +34,8 @@ export const AnsweredApproval = Schema.Struct({
   /** Something may follow the secret that ended `action`, such as another command. */
   more: Schema.optional(Schema.Boolean),
   outcome: ApprovalOutcome,
+  /** Nobody was asked: an earlier choice of the user's already allowed it. */
+  allowedEarlier: Schema.optional(Schema.Boolean),
   askedAt: Schema.String,
   endedAt: Schema.String,
   /** Why it was asked, by the provider or else in the agent's words, when either was given. */

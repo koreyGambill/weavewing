@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { sessionDeniesScope } from "@weave/client-runtime/state/session";
+import { APPROVAL_STATUS_COPY } from "@weave/client-runtime/state/thread-requests";
 import {
   type AnsweredApproval,
   APPROVAL_KIND_LABEL,
@@ -244,7 +245,7 @@ function ApprovalRow({
     >
       <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <Badge variant={variant} size="sm">
-          {label}
+          {approval.allowedEarlier ? APPROVAL_STATUS_COPY["allowed-earlier"].label : label}
         </Badge>
         <span className="text-sm text-foreground">{APPROVAL_KIND_LABEL[approval.kind]}</span>
         <span className="ml-auto">

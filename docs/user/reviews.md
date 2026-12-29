@@ -203,7 +203,9 @@ To look back at approvals, open the thread filter in Collaboration and turn on
 first by day. Each row says what was asked, how it ended, when and how long it waited, which
 helper asked for which lead, and why. Without a **Why** line, no reason was given.
 **Cancelled** means the request was withdrawn, for example because you stopped the turn;
-**Expired** means nobody answered before the agent's session ended. Behind the thread's name,
+**Expired** means nobody answered before the agent's session ended.
+**Allowed by your earlier choice** means you were not asked, because you had already allowed it.
+Behind the thread's name,
 newer requests show the permission mode it was set to when it asked. Select a row to see the
 whole request in its chat.
 

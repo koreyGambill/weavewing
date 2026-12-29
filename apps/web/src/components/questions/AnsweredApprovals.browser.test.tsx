@@ -144,6 +144,7 @@ it("lists what was asked, how it ended, for whom and why, by day", async () => {
       more: true,
     }),
     row(thread, { action: "one", outcome: "cancelled" }),
+    row(thread, { action: "three", allowedEarlier: true }),
     row(thread, { action: "two", outcome: "expired", endedAt: "2026-11-01T14:02:00.000Z" }),
   ]);
   await using _app = fixtures;
@@ -161,6 +162,9 @@ it("lists what was asked, how it ended, for whom and why, by day", async () => {
   const cancelled = list.getByRole("button", { name: /Cancelled/ });
   expect(cancelled.element().textContent).not.toContain("Why");
   await expect.element(list.getByRole("button", { name: /Expired/ })).toBeVisible();
+  await expect
+    .element(list.getByRole("button", { name: /^Allowed by your earlier choice.*three/ }))
+    .toBeVisible();
   expect(list.getByRole("heading", { level: 4 }).elements()).toHaveLength(2);
   await expect.element(list.getByText(/not every kind is recognized/)).toBeVisible();
   expect(asked.at(-1)).toEqual({ threadId: thread.id });

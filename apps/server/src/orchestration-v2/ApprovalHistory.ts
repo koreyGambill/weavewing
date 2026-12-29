@@ -36,6 +36,7 @@ type Row = Pick<AnsweredApproval, "requestId" | "threadId" | "threadTitle" | "ki
   readonly status: string;
   readonly decision: string | null;
   readonly discussed: number | null;
+  readonly allowedBy: string | null;
   readonly runtimeMode: AnsweredApproval["runtimeMode"] | null;
   readonly leadId: AnsweredApproval["threadId"] | null;
   readonly leadTitle: string | null;
@@ -99,6 +100,7 @@ const make = Effect.gen(function* () {
           r.node_id AS "nodeId", r.kind, r.status, r.created_at AS "askedAt", ${ended} AS "endedAt",
           json_extract(r.payload_json, '$.decision') AS decision,
           json_extract(r.payload_json, '$.discussed') AS discussed,
+          json_extract(r.payload_json, '$.allowedBy') AS "allowedBy",
           json_extract(r.payload_json, '$.runtimeMode') AS "runtimeMode",
           lead.thread_id AS "leadId", lead.title AS "leadTitle"
         FROM orchestration_v2_projection_runtime_requests r
@@ -164,6 +166,7 @@ const make = Effect.gen(function* () {
             ...(asking === undefined ? {} : { action: asking.action }),
             ...(asking?.more ? { more: true } : {}),
             outcome: outcomeOf(row),
+            ...(row.allowedBy === null ? {} : { allowedEarlier: true }),
             askedAt: row.askedAt,
             endedAt: row.endedAt,
             ...(reason === undefined ? {} : { reason }),

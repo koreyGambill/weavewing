@@ -314,7 +314,11 @@ export const layer: Layer.Layer<
           ...request,
           runtimeMode,
           ...(request.decision === undefined
-            ? { decision: stored?.decision, discussed: stored?.discussed }
+            ? {
+                decision: stored?.decision,
+                discussed: stored?.discussed,
+                repeat: stored?.repeat,
+              }
             : {}),
         });
       },
