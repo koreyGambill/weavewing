@@ -395,6 +395,14 @@ Select a post's sender to open the thread that posted it. **Answer** writes unde
 post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
 none. An answer reaches an agent only through a thread that listens to the feed.
 
+When someone else answers under a post you wrote or answered, the channel's number and the Feed
+button show it as new, also when the channel's posts show only in the list. A muted channel stays
+silent. The line **1 new answer** at the top of the channel, or at its bottom on the phone, opens
+the post. The answer stops being new, on all your devices, once it was on your screen or you chose
+**Mark all read**. In the open conversation it stays marked **New** until you fold it or leave the
+channel. On desktop you also get a notification if the channel notifies for every post and the
+answered post is among its ten newest.
+
 To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
 has at most one, on the same machine. Then choose what it hears:
 
@@ -441,9 +449,36 @@ Android app show. A page in a post runs no script and loads nothing from the int
 they open, and parts that unfold still do. An interactive page belongs in a thread.
 
 Automations alert after two consecutive failed runs. Each failure episode
-raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
-the headline takes you to the alert. Dismissing the headline leaves the alert
-unacknowledged. The headline returns if the number awaiting acknowledgment rises.
+raises one alert.
+
+An urgent alert shows as a large banner across the app until it is over. The banner says what
+happened, for how long, who wrote it, which agent is on it and what you have to do. A repeat from
+the same sender updates the banner instead of adding another. When several incidents are open, the
+one that needs you stands in front, and **1 more** opens the list.
+
+Hiding the banner, or acknowledging the alert, leaves a small siren in the top bar, because the
+problem is still open. The banner comes back when you are newly needed, or when the agent on it
+stops. A pop-up and a desktop notification come only when the alert opens, when somebody says that
+you have to do something, or when the agent on it fails, and only within the feed's hourly limit.
+
+Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
+hours, the next report counts as a new failure: it gets its own post and calls you again. The same
+goes for a failure that comes back after the last one was over. After a week without news such an
+alert ends by itself, without a green banner.
+
+A green banner says that it is over; it goes when you hide it, or an hour after you were first there
+to see it.
+
+Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
+**Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
+from what it says. One sender can have ten incidents open that you have not acknowledged; its
+further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
+keeps the post of an incident for as long as it is open.
+
+Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
+before other feeds. Alerts starts with a large red one and every other feed with none. In another
+feed with a banner, a post with the outcome `fail` opens an incident, and the next `ok` post from the
+same sender about the same link, or with the same title, ends it.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.

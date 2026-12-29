@@ -1,12 +1,19 @@
-import { Link } from "@tanstack/react-router";
-import { GitStarterMode } from "@weave/contracts";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { distinctEnvironmentLabel } from "@weave/client-runtime/environment-labels";
+import { type EnvironmentId, GitStarterMode } from "@weave/contracts";
+import { ChevronDownIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { useEnvironments } from "../../state/environments";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { type MachineCapability, searchableSetting } from "./settingsSearch";
+import { machineOffers } from "./useAvailableSettingsSearchItems";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -148,16 +155,81 @@ function SimlockHostsRow() {
   );
 }
 
-/** Whether the scope is machines, and each of them honors the setting. */
-function useMachinesOffer(capability: "fastWorktreeCheckout" | "gitStarter") {
+/**
+ * Row props for a setting only some machines have: none when no connected machine has it, and a way
+ * to one that has it while the chosen scope can't use it.
+ */
+function useMachineRow(
+  id: "worktree-fast-checkout" | "git-starter",
+  setting: MachineCapability,
+  system: string,
+  control: ReactNode,
+) {
   const { scope, connectedEnvironments } = useSettingsScope();
-  return (
-    scope.kind !== "project" &&
-    scope.kind !== "checkout" &&
+  const { environments } = useEnvironments();
+  const machines = environments.filter((environment) => machineOffers(environment, setting));
+  if (machines.length === 0) return null;
+  const isProject = scope.kind === "project" || scope.kind === "checkout";
+  const allOffer =
     connectedEnvironments.length > 0 &&
-    connectedEnvironments.every(
-      (environment) => environment.serverConfig?.environment.capabilities[capability] === true,
-    )
+    connectedEnvironments.every((environment) => machineOffers(environment, setting));
+  const row = searchableSetting(id);
+  if (allOffer && !isProject) {
+    return { ...row, serverScoped: true, settingKeys: [setting], control };
+  }
+  return {
+    ...row,
+    control: (
+      <ShowForMachine
+        targetId={id}
+        reason={allOffer ? "Not set per project." : `Works on ${system} only.`}
+        machines={machines.map((machine) => ({
+          id: machine.environmentId,
+          label: distinctEnvironmentLabel(machine, environments),
+        }))}
+      />
+    ),
+  };
+}
+
+function ShowForMachine(props: {
+  targetId: string;
+  reason: string;
+  machines: ReadonlyArray<{ readonly id: EnvironmentId; readonly label: string }>;
+}) {
+  const navigate = useNavigate();
+  // The hash brings the focus back to the row, which the new scope draws again.
+  const show = (machine: EnvironmentId) =>
+    void navigate({
+      to: "/settings/labs",
+      search: { project: undefined, machine, checkout: undefined },
+      hash: props.targetId,
+      hashScrollIntoView: false,
+    });
+  const [first, ...others] = props.machines;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <span>{props.reason}</span>
+      {others.length === 0 && first ? (
+        <Button size="sm" variant="outline" onClick={() => show(first.id)}>
+          <span className="max-w-48 truncate">Show for {first.label}</span>
+        </Button>
+      ) : (
+        <Menu>
+          <MenuTrigger render={<Button size="sm" variant="outline" />}>
+            Show for
+            <ChevronDownIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {props.machines.map(({ id, label }) => (
+              <MenuItem key={id} onClick={() => show(id)}>
+                {label}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      )}
+    </div>
   );
 }
 
@@ -171,57 +243,56 @@ function GitStarterRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["gitStarter"]);
-  if (!useMachinesOffer("gitStarter")) return null;
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("git-starter")}
-      settingKeys={["gitStarter"]}
-      description="Lets a small helper start Git, to spare the app short pauses. Compare switches it on and off every hour and measures the gain."
-      control={
-        <Select
-          value={mixed ? null : settings.gitStarter}
-          onValueChange={(value) => {
-            if (value !== null) updateSettings({ gitStarter: value });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label="Faster Git start">
-            <SelectValue>{mixed ? "Mixed" : GIT_STARTER_MODES[settings.gitStarter]}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {GitStarterMode.literals.map((mode) => (
-              <SelectItem key={mode} value={mode}>
-                {GIT_STARTER_MODES[mode]}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      }
-    />
+  const row = useMachineRow(
+    "git-starter",
+    "gitStarter",
+    "Linux",
+    <Select
+      value={mixed ? null : settings.gitStarter}
+      onValueChange={(value) => {
+        if (value !== null) updateSettings({ gitStarter: value });
+      }}
+    >
+      <SelectTrigger size="sm" aria-label="Faster Git start">
+        <SelectValue>{mixed ? "Mixed" : GIT_STARTER_MODES[settings.gitStarter]}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {GitStarterMode.literals.map((mode) => (
+          <SelectItem key={mode} value={mode}>
+            {GIT_STARTER_MODES[mode]}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>,
   );
+  return row ? (
+    <SettingsRow
+      {...row}
+      description="Lets a small helper start Git, to spare the app short pauses. Compare switches it on and off every hour and measures the gain."
+    />
+  ) : null;
 }
 
-/** Only macOS servers honor it. */
 function FastWorktreeCheckoutRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  if (!useMachinesOffer("fastWorktreeCheckout")) return null;
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("worktree-fast-checkout")}
+  const row = useMachineRow(
+    "worktree-fast-checkout",
+    "fastWorktreeCheckout",
+    "macOS",
+    <ScopedSwitch
       settingKeys={["fastWorktreeCheckout"]}
-      description="On a Mac, clone new worktrees from a checkout cached in the Weave home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
-      control={
-        <ScopedSwitch
-          settingKeys={["fastWorktreeCheckout"]}
-          checked={settings.fastWorktreeCheckout}
-          onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
-          aria-label="Fast worktree checkout"
-        />
-      }
-    />
+      checked={settings.fastWorktreeCheckout}
+      onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
+      aria-label="Fast worktree checkout"
+    />,
   );
+  return row ? (
+    <SettingsRow
+      {...row}
+      description="On a Mac, clone new worktrees from a checkout cached in the Weave home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
+    />
+  ) : null;
 }
 
 function InitiativesRow() {

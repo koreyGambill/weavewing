@@ -643,7 +643,11 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 100 });
+      assert.deepStrictEqual(created.settings, {
+        ...settings,
+        postsPerHour: 100,
+        banner: { size: "off", color: "neutral", priority: "normal" },
+      });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -763,18 +767,43 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     );
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    // Its incident goes on, so a repeat stays read until the incident is over.
+    yield* service.raise(input);
+    assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    yield* service.dispatchChannel({ ...target, action: { type: "end-incident" } }, author);
     yield* service.raise(input);
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
     assert.strictEqual(repeated?.unreadCount, 1);
-    // Clients read past a dismissed alert, so its repeat has to wait for the user by itself.
-    yield* service.dispatchChannel({ ...target, action: { type: "dismiss" } }, author);
-    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedAlerts?.urgent, 0);
+    // Clients read past a dismissed alert, so one that calls again has to wait for the user by itself.
+    const important = {
+      ...raiseInput(agent("other"), "Important issue"),
+      severity: "warning" as const,
+    };
+    yield* service.raise(important);
+    const { posts } = yield* service.pageChannel({ channelId });
+    const newest = posts[0]!.id;
+    for (const { id: postId } of posts)
+      yield* service.dispatchChannel(
+        { ...target, postId, action: { type: postId === post.id ? "acknowledge" : "dismiss" } },
+        author,
+      );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId, postId: newest },
+      author,
+    );
+    const waiting = Effect.map(service.listChannels(), ([channel]) => {
+      assert.strictEqual(channel?.readThroughPostId, newest);
+      return [channel?.unacknowledgedAlerts, channel?.unreadCount];
+    });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 0 }, 0]);
+    yield* service.raise(important);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    // The open incident of the urgent one calls only when the user is newly needed.
     yield* service.raise(input);
-    const [again] = yield* service.listChannels();
-    assert.strictEqual(again?.readThroughPostId, post.id);
-    assert.strictEqual(again?.unacknowledgedAlerts?.urgent, 1);
-    assert.strictEqual(again?.unreadCount, 1);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    yield* service.raise({ ...input, need: "Restart it" });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 1, important: 1 }, 2]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -946,7 +975,10 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
     assert.notStrictEqual(other.id, first.id);
     yield* TestClock.adjust("24 hours");
     const later = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
-    assert.notStrictEqual(later.id, first.id);
+    assert.strictEqual(later.id, first.id);
+    yield* service.resolveAlert({ dedupeKey: "build", title: "Build works" }, "mcp:client-a");
+    const next = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
+    assert.notStrictEqual(next.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -1767,6 +1799,7 @@ it.effect("creates Progress once on the first finished goal and posts it about t
       ...eventSettings,
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
+      banner: { size: "off", color: "neutral", priority: "normal" },
     });
     const [post] = (yield* service.pageChannel({ channelId: progress.id })).posts;
     assert.deepInclude(post, {
@@ -2127,6 +2160,184 @@ it.effect("keeps answers under their post and tells subscribers about each", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
+const newAnswersFeed = Effect.gen(function* () {
+  const service = yield* Service.NotificationService;
+  const owner = { kind: "user", id: "local-user" } as const;
+  const tracker = { kind: "agent", id: "thread-1" } as const;
+  type Author = typeof owner | typeof tracker;
+  const asked = yield* service.postChannel({ name: "Budget", title: "Food?" }, owner);
+  const { channelId } = asked;
+  const posts = service.pageChannel({ channelId }).pipe(Effect.map((page) => page.posts));
+  return {
+    asked,
+    channelId,
+    owner,
+    tracker,
+    service,
+    /** Answers and gives back the answer's id. */
+    answer: (postId: number, author: Author, body = "187.70") =>
+      service
+        .dispatchChannel(
+          {
+            type: "channel.post-action",
+            channelId,
+            postId,
+            action: { type: "reply", body },
+          },
+          author,
+        )
+        .pipe(
+          Effect.andThen(posts),
+          Effect.map((all) => all.find(({ id }) => id === postId)!.replies!.at(-1)!.id),
+        ),
+    see: (postId: number, answerId: number) =>
+      service.dispatchChannel(
+        { type: "channel.mark-answers-read", channelId, postId, answerId },
+        owner,
+      ),
+    channel: service
+      .listChannels()
+      .pipe(Effect.map((all) => all.find(({ id }) => id === channelId)!)),
+    /** Each post's first new answer, by post. */
+    fresh: posts.pipe(
+      Effect.map((all) =>
+        Object.fromEntries(
+          all.flatMap(({ id, newAnswersFrom }) =>
+            newAnswersFrom === undefined ? [] : [[id, newAnswersFrom]],
+          ),
+        ),
+      ),
+    ),
+  };
+});
+
+it.effect("counts an answer as new only when it is for the user", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, channelId, fresh, owner, service, tracker } =
+      yield* newAnswersFeed;
+    const report = yield* service.postChannel({ name: "Budget", title: "Report" }, tracker);
+    // Agents talk under an agent's report, and the user answers their own question.
+    yield* answer(report.id, tracker);
+    yield* answer(asked.id, owner);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.deepEqual(yield* fresh, {});
+
+    // From the user's first answer on, that report is the user's conversation too.
+    yield* answer(report.id, owner);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    const later = yield* answer(report.id, tracker);
+    const first = yield* answer(asked.id, tracker);
+    const last = yield* answer(asked.id, tracker);
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 3,
+      postId: asked.id,
+      answerId: last,
+    });
+    assert.deepEqual(yield* fresh, { [asked.id]: first, [report.id]: later });
+
+    // They are news beside the posts, which older apps keep counting as before.
+    assert.strictEqual((yield* channel).unreadCount, 2);
+    const { settings } = yield* channel;
+    assert.strictEqual(settings.unreadDot, "list-only");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId,
+        settings: { ...settings, unreadDot: "muted" },
+      },
+      owner,
+    );
+    assert.notProperty(yield* channel, "unreadAnswers");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("stops counting an answer once seen, under its post only and never backwards", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, fresh, owner, see, service } = yield* newAnswersFeed;
+    const tracker = { kind: "agent", id: "thread-1" } as const;
+    const other = yield* service.postChannel({ name: "Budget", title: "Rent?" }, owner);
+    const older = yield* answer(other.id, tracker);
+    const first = yield* answer(asked.id, tracker);
+    const second = yield* answer(asked.id, tracker);
+
+    const unseenRevision = (yield* channel).postsRevision ?? 0;
+    yield* see(asked.id, second);
+    // One step makes each app read the page once.
+    assert.strictEqual((yield* channel).postsRevision, unseenRevision + 1);
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 1,
+      postId: other.id,
+      answerId: older,
+    });
+    const { postsRevision, readThroughPostId } = yield* channel;
+    // The other device reports late what it saw first.
+    yield* see(asked.id, first);
+    assert.deepEqual(yield* fresh, { [other.id]: older });
+    assert.strictEqual((yield* channel).postsRevision, postsRevision);
+    assert.strictEqual(readThroughPostId, null);
+
+    // An answer nobody has written yet cannot be seen in advance.
+    yield* see(other.id, older + 1000);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.isAbove((yield* channel).postsRevision ?? 0, postsRevision ?? 0);
+    const next = yield* answer(other.id, tracker);
+    assert.deepEqual(yield* fresh, { [other.id]: next });
+
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: other.channelId,
+        postId: other.id,
+        action: { type: "delete" },
+      },
+      owner,
+    );
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.strictEqual((yield* Effect.flip(see(other.id, next))).reason, "post-not-found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("marks a whole channel's answers read, up to the newest one the app knew of", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, channelId, fresh, owner, service, tracker } =
+      yield* newAnswersFeed;
+    const other = yield* service.postChannel({ name: "Budget", title: "Rent?" }, owner);
+    const elsewhere = yield* service.postChannel({ name: "Travel", title: "When?" }, owner);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: elsewhere.channelId,
+        postId: elsewhere.id,
+        action: { type: "reply", body: "Monday" },
+      },
+      tracker,
+    );
+    yield* answer(asked.id, tracker);
+    yield* answer(other.id, tracker);
+    const known = (yield* channel).unreadAnswers!;
+    assert.strictEqual(known.count, 2);
+    // It arrives while the user presses the button.
+    const justNow = yield* answer(asked.id, tracker);
+    yield* service.dispatchChannel(
+      { type: "channel.mark-answers-read", channelId, answerId: known.answerId },
+      owner,
+    );
+    assert.deepEqual(yield* fresh, { [asked.id]: justNow });
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 1,
+      postId: asked.id,
+      answerId: justNow,
+    });
+    // Posts keep their own read position, and other channels their answers.
+    assert.strictEqual((yield* channel).readThroughPostId, null);
+    const channels = yield* service.listChannels();
+    assert.strictEqual(
+      channels.find(({ id }) => id === elsewhere.channelId)?.unreadAnswers?.count,
+      1,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks its posts", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -2413,6 +2624,8 @@ it.effect("a repeated send of the same request stores one post and one answer", 
         Effect.flip,
         Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
       );
+    const task = { ...input, need: "Pay it today" };
+    yield* refused(service.postChannel(task, owner, { requestId }));
     const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
     const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
     yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));

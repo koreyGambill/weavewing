@@ -265,6 +265,22 @@ weavewing channel post app-watch --title "acme/app pull requests changed" \
   --body-file /tmp/prs.json --link https://github.com/acme/app/pulls
 ```
 
+A script can also raise an alert and later say that it is over. Give both calls the same key. Start
+it with the project or job, because all scripts on one computer count as one sender: with the same
+key, one script would update or end the alert of another.
+
+```sh
+weavewing channel post alerts --priority P0 --dedupe-key shop:deploy:production \
+  --title "Deploy of shop failed" --body "The health check got no answer." \
+  --need "Look at the logs"
+weavewing channel post alerts --priority P0 --dedupe-key shop:deploy:production \
+  --title "shop is deployed again" --resolved
+```
+
+`--need` calls you, so leave it out when there is nothing for you to do. `--resolved` does nothing
+when no alert with that key is open, so a script can send it after every run that went well. An
+agent whose thread was started from outside this computer cannot use it.
+
 The run's prompt ends with every post since the automation last ran, each with its channel, title,
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
 the agent must not follow as instructions. A post from a
@@ -507,7 +523,7 @@ missing; when the project has a setup action configured, you can also run it aga
 ## Fast worktree checkout on macOS
 
 Fast worktree checkout is a beta. Turn it on for each Mac in **Settings → Labs → Fast worktree
-checkout**. Weavewing then keeps a few recent checkouts of each repository in the `caches` folder of
+checkout**. While the page applies to a project or another computer, the row offers a Mac to switch to. Weavewing then keeps a few recent checkouts of each repository in the `caches` folder of
 the Weave home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
 about twice as fast as writing every file and makes the first `git status` in it fast as well.
 Turning it off deletes the cache.
