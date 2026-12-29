@@ -60,6 +60,7 @@ import {
   sameScope,
   scopeOptionsQuery,
 } from "../decisions/scopeOptions.ts";
+import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
 import {
   estimateRecordEntryTokens,
   fingerprintKeys,
@@ -394,12 +395,19 @@ const make = Effect.gen(function* () {
     `;
   }, Effect.mapError(storage));
 
+  /** An agent is told the same of a thread in another profile as of one that does not exist. */
   const requireThread = Effect.fn("ThreadRecord.requireThread")(function* (threadId: ThreadId) {
     const [thread] = yield* sql`
       SELECT thread_id FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND deleted_at IS NULL
     `.pipe(Effect.mapError(storage));
-    if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+    const caller = yield* agentHome(sql).pipe(Effect.mapError(storage));
+    const hidden =
+      caller !== undefined &&
+      (yield* threadsElsewhere(sql, caller.homeProfileId, [threadId]).pipe(
+        Effect.mapError(storage),
+      )).size > 0;
+    if (thread === undefined || hidden) return yield* new ThreadRecordError({ code: "not_found" });
   });
 
   const open = Effect.fn("ThreadRecord.open")(function* (threadId: ThreadId, nowMs: number) {
@@ -1095,6 +1103,7 @@ const make = Effect.gen(function* () {
         actor: ThreadId,
         beyondThread: Effect.Effect<void, E>,
       ) {
+        yield* requireThread(threadId);
         const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
         if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
         const draft = overrideFields(override, { kind: "decision" });

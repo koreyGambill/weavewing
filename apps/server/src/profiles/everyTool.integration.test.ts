@@ -59,6 +59,7 @@ const [arc, goal, hiddenArc, hiddenGoal, fresh] = [1, 2, 3, 4, 5].map((n) =>
 ) as [GroupId, GroupId, GroupId, GroupId, GroupId];
 const caller = ThreadId.make("thread:caller");
 const hidden = ThreadId.make("thread:hidden");
+const hiddenOverride = "00000000-0000-4000-8000-000000000009";
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -86,7 +87,7 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   weave_thread_read: [{ view: "messages" }],
   weave_thread_send: [{ message: "Hello", reply: false }],
   weave_thread_wait: [{ timeoutMs: 1 }],
-  weave_thread_update: [{ title: "Taken over" }],
+  weave_thread_update: [{ action: "rename", title: "Taken over" }],
   weave_thread_organize: [{ action: "archive" }, { action: "pin" }],
   weave_thread_transfer: [{ action: "fork" }, { action: "status" }],
   weave_queue: [{ action: "list" }],
@@ -112,7 +113,28 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
     { action: "move", groupId: arc },
   ],
   weave_goal_plan: [{ phases: [{ name: "Build" }] }],
-  weave_goal_review: [{ action: "offer", kind: "look", question: "Good?" }],
+  weave_goal_review: [{ action: "offer", question: "Good?" }],
+  weave_thread_send_attachments: [
+    {
+      attachments: [{ type: "file", id: "a", name: "a.txt", mimeType: "text/plain", sizeBytes: 1 }],
+    },
+  ],
+  weave_workflow_stop: [{ subagentId: "node:x" }],
+  weave_xwing_environment_select: [{ xwingEnvironmentId: "0123456789abcdef" }],
+  weave_notify: [{ title: "T", importance: "important" }],
+  link_pull_requests: [{ urls: ["https://github.com/example/app/pull/1"] }],
+  unlink_pull_requests: [{ states: ["open"] }],
+  list_update: [{ expectedRevision: 0, changes: [], summaryNotes: "Taken over" }],
+  override_update: [
+    {
+      id: hiddenOverride,
+      expectedRevision: 1,
+      override: { label: "L", appliesTo: "A", text: "T", until: "2999-01-01T00:00:00.000Z" },
+      reason: "R",
+    },
+  ],
+  // The thread it belongs to has changed it once by then.
+  override_end: [{ id: hiddenOverride, expectedRevision: 2, reason: "R" }],
   weave_channel_read: [{}, { name: "alerts" }],
   thread_record_read: [{}],
   thread_record_preview: [{}],
@@ -121,6 +143,10 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
       override: { label: "L", appliesTo: "A", text: "T", until: "2999-01-01T00:00:00.000Z" },
       reason: "R",
     },
+  ],
+  delegate_task: [
+    { task: "Look around", target: { provider: "codex", model: "gpt-5" } },
+    { task: "Look around", context: { threadId: hidden } },
   ],
   thread_brief_write: [{ text: "Taken over", expectedRevision: 0 }],
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
@@ -285,6 +311,18 @@ const seed = Effect.fnUntraced(function* (root: string) {
     },
     { kind: "user" },
   );
+  // It reaches the whole project, which both profiles work in.
+  yield* (yield* ThreadRecord.ThreadRecord).applyOverride(
+    {
+      threadId: hidden,
+      id: hiddenOverride,
+      override: { label: SECRET, appliesTo: "A", text: SECRET, until: "2999-01-01T00:00:00.000Z" },
+      scope: "project",
+      reason: "R",
+    } as never,
+    hidden,
+    Effect.void,
+  );
 });
 
 /** Everything stored about the other profile, whoever would have changed it. */
@@ -336,7 +374,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             Exit.isSuccess(exit) ? JSON.stringify(exit.value) : `died: ${String(exit.cause)}`,
           ),
         );
-      const before = yield* stored;
+      let before = JSON.stringify(yield* stored);
       const problems: Array<string> = [];
       const shown = new Set<string>();
       for (const { tool } of server.tools) {
@@ -348,32 +386,44 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             name in POINTS_ACROSS ? [[name, POINTS_ACROSS[name]]] : [],
           ),
         );
-        for (const extra of CALLS[tool.name] ?? [{}]) {
-          const args = JSON.parse(JSON.stringify({ ...across, ...extra })) as Record<
-            string,
-            unknown
-          >;
-          const result = yield* callAs(caller, tool.name, args);
+        // Every weave_ tool has a second name from before the rename.
+        for (const extra of CALLS[tool.name.replace(/^t3_/, "weave_")] ?? [{}]) {
+          let args = JSON.parse(JSON.stringify({ ...across, ...extra })) as Record<string, unknown>;
+          let result = yield* callAs(caller, tool.name, args);
+          // Some actions refuse ids they have no use for, and name them.
+          const unused = [...result.matchAll(/does not take \\*"(\w+)/g)].map(([, name]) => name!);
+          if (unused.length > 0) {
+            args = Object.fromEntries(
+              Object.entries(args).filter(([name]) => !unused.includes(name)),
+            );
+            result = yield* callAs(caller, tool.name, args);
+          }
           // What the caller typed itself may come back.
           const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
           if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
             problems.push(`${tool.name} ${JSON.stringify(args)} shows ${heard.slice(0, 400)}`);
-          if (JSON.stringify(yield* stored) !== JSON.stringify(before))
+          if (JSON.stringify(yield* stored) !== before)
             problems.push(`${tool.name} ${JSON.stringify(args)} changed the other profile`);
           if (
-            /Invalid param|Expected .* got|Missing key/i.test(result) &&
+            /Invalid param|Expected .* got|Missing key|does not take/i.test(result) &&
             Object.keys(across).length > 0
           )
             problems.push(`${tool.name} needs an entry in CALLS: ${result.slice(0, 300)}`);
           // The same call by an agent of that profile, to know that there was something to see.
           if ((yield* callAs(hidden, tool.name, args)).includes(SECRET)) shown.add(tool.name);
+          before = JSON.stringify(yield* stored);
         }
-        if (problems.length > 0) break;
       }
       assert.deepEqual(problems, []);
       assert.includeMembers(
         [...shown],
-        ["weave_thread_list", "weave_thread_search", "weave_thread_read", "weave_group_list"],
+        [
+          "weave_thread_list",
+          "weave_thread_search",
+          "weave_thread_read",
+          "weave_group_list",
+          "thread_record_read",
+        ],
       );
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
