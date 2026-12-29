@@ -27,6 +27,7 @@ import { frameChannelReports } from "../mcp/toolkits/thread/channelReportFrame.t
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import { channelCommand } from "./channel.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -88,8 +89,10 @@ it.effect(
         { id: ProjectId.make("nested-project"), title: "Nested", workspaceRoot: nestedRoot },
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
+      const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+      yield* holdServerOwnershipLock(statePath);
       yield* persistServerRuntimeState({
-        path: path.join(baseDir, "userdata", "server-runtime.json"),
+        path: statePath,
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3_773,
@@ -170,7 +173,11 @@ it.effect(
     ),
 );
 
-it.effect("does not sign in to whatever took over a dead server's port", () =>
+it.effect.each([
+  // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
+  { name: "a dead server's port", pid: 4_194_305 },
+  { name: "the port of a server whose process id was reused", pid: process.pid },
+])("does not sign in to whatever took over $name", ({ pid }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -181,8 +188,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
     });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
+      state: { ...state, pid, ownerId: "owner" },
     });
     using session = vi
       .spyOn(McpBridge, "mcpToolSession")
@@ -753,8 +759,10 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     );
     const address = server.address();
     if (address === null || typeof address === "string") return yield* Effect.die("No test port");
+    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    yield* holdServerOwnershipLock(statePath);
     yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      path: statePath,
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
         port: address.port,
