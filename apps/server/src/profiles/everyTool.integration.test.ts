@@ -38,8 +38,20 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as CommentService from "../comments/CommentService.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { SecretRequests } from "../secrets/SecretRequests.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
@@ -63,6 +75,7 @@ const caller = ThreadId.make("thread:caller");
 const hidden = ThreadId.make("thread:hidden");
 /** Shares the profile of `hidden` until that one moves away. */
 const peer = ThreadId.make("thread:peer");
+const hiddenTask = "scheduled-task:hidden";
 const hiddenOverride = "00000000-0000-4000-8000-000000000009";
 const adapter = {
   instanceId,
@@ -148,6 +161,11 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
       reason: "R",
     },
   ],
+  list_scheduled_tasks: [{}],
+  schedule_task: [{ scheduledTaskId: hiddenTask, title: "Taken over" }],
+  run_scheduled_task_now: [{ taskId: hiddenTask }],
+  delete_scheduled_task: [{ scheduledTaskId: hiddenTask }],
+  comment_read: [{ ids: ["C1"] }, { open: true }],
   delegate_task: [
     { task: "Look around", target: { provider: "codex", model: "gpt-5" } },
     { task: "Look around", context: { threadId: hidden } },
@@ -156,6 +174,9 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
   artifact_read: [{ id: "A1" }],
 };
+
+/** What this test says nothing about, because a service behind the tool is a stand-in here. */
+const UNPROVEN: ReadonlyArray<string> = [];
 
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -191,6 +212,7 @@ const makeLayer = (root: string) => {
   );
   const base = Layer.mergeAll(
     database,
+    ProjectStore.layer.pipe(Layer.provide(database)),
     config,
     Layer.mock(TicketTracker)({
       isClosed: () => Effect.succeed(null),
@@ -200,9 +222,42 @@ const makeLayer = (root: string) => {
     NodeCrypto.layer,
   );
   const notifications = NotificationService.layer.pipe(Layer.provide(base));
+  const tasks = ScheduledTasks.layer.pipe(
+    Layer.provide(notifications),
+    Layer.provide(threads),
+    Layer.provide(
+      Layer.mergeAll(
+        base,
+        settings,
+        ManagedPolicy.layerTest(),
+        Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        Layer.mock(ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(SecretRequests)({}),
+        Layer.mock(ThreadLaunchService)({ launch: () => Effect.die("No run is started here") }),
+      ),
+    ),
+  );
+  const comments = CommentService.layer.pipe(
+    Layer.provide(threads),
+    Layer.provide(
+      Layer.mergeAll(
+        base,
+        settings,
+        Layer.mock(GitVcsDriver)({}),
+        Layer.mock(PullRequestReviewGuideRepository)({}),
+        Layer.mock(RepositoryIdentityResolver)({}),
+        Layer.mock(ProviderInstanceRegistry)({}),
+      ),
+    ),
+  );
   const records = ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads)));
   const services = Layer.mergeAll(
     threads,
+    tasks,
+    comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
     records,
@@ -328,6 +383,20 @@ const seed = Effect.fnUntraced(function* (root: string) {
     hidden,
     Effect.void,
   );
+  const { upsert } = yield* ScheduledTasks.ScheduledTaskService;
+  const { task } = yield* upsert({
+    title: SECRET,
+    prompt: SECRET,
+    enabled: true,
+    projectId,
+    homeProfileId: personal,
+    schedule: { type: "interval", everyMs: 86_400_000 },
+    workspaceStrategy: { type: "root" },
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+  } as never);
+  yield* sql`UPDATE scheduled_tasks SET task_id = ${hiddenTask} WHERE task_id = ${task.id}`;
 });
 
 /** Everything stored about the other profile, whoever would have changed it. */
@@ -341,6 +410,7 @@ const stored = Effect.gen(function* () {
     members: yield* sql`SELECT * FROM orchestration_group_membership_projection
       WHERE thread_id = ${hidden} OR group_id IN (${hiddenArc}, ${hiddenGoal})`,
     records: yield* sql`SELECT * FROM thread_record_revisions WHERE thread_id = ${hidden}`,
+    tasks: yield* sql`SELECT * FROM scheduled_tasks WHERE task_id = ${hiddenTask}`,
   };
 });
 
@@ -388,6 +458,8 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
       let before = JSON.stringify(yield* stored);
       const problems: Array<string> = [];
       const shown = new Set<string>();
+      /** Tools that only reached a stand-in, which says nothing about what they would have shown. */
+      const unproven = new Set<string>();
       for (const { tool } of server.tools) {
         const properties = Object.keys(
           (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
@@ -409,6 +481,8 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             );
             result = yield* callAs(caller, tool.name, args);
           }
+          // A stand-in dies when it is called, and the server tells the caller no more than this.
+          if (result.includes("Internal error")) unproven.add(tool.name);
           // What the caller typed itself may come back.
           const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
           if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
@@ -426,6 +500,10 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         }
       }
       assert.deepEqual(problems, []);
+      assert.deepEqual(
+        [...unproven].filter((name) => !name.startsWith("t3_")).toSorted(),
+        UNPROVEN,
+      );
       assert.includeMembers(
         [...shown],
         [
@@ -434,6 +512,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           "weave_thread_read",
           "weave_group_list",
           "thread_record_read",
+          "list_scheduled_tasks",
         ],
       );
     }).pipe(Effect.provide(makeLayer(root)));
