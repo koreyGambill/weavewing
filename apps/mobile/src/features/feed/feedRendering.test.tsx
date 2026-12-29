@@ -4,6 +4,7 @@ import {
   ThreadId,
   type ChannelPost,
   type ChannelPostsPage,
+  type ChannelReply,
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Cause, Schema } from "effect";
@@ -1811,4 +1812,53 @@ it("says what was not sent, leads there, and keeps it in reach while the compute
   expect(container.textContent).not.toContain("Gifts");
   expect(button(channel.name)).toBeUndefined();
   await act(async () => root.unmount());
+});
+
+it("shows the newest answer under its post, and all of them one tap away", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const onPage = vi.fn();
+  const answer = (id: number, author: ChannelReply["author"], body: string): ChannelReply => ({
+    id,
+    author,
+    body,
+    createdAt: "2026-12-01T00:05:00Z",
+  });
+  const show = (replies: readonly ChannelReply[]) => {
+    server.set(undefined, { posts: [{ ...post, replies }], nextCursor: null });
+    return act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={onPage}
+            channel={{ ...channel, postsRevision: replies.length }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const preview = () =>
+    [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("187.70"),
+    );
+  await show([]);
+  expect(container.textContent).toContain("Answer");
+  await show([
+    answer(1, { kind: "user", id: "me" }, "How much is left?"),
+    answer(2, { kind: "system", id: "budget" }, "**187.70** is left."),
+  ]);
+  expect(preview()?.textContent).toMatch(/^budget\s+187\.70 is left\.$/);
+  expect(container.textContent).not.toContain("How much is left?");
+  expect(container.textContent).toContain("2 answers");
+  await act(async () => preview()?.click());
+  expect(onPage).toHaveBeenCalledWith(post.id);
+  await act(async () => root.unmount());
+  registry.dispose();
 });

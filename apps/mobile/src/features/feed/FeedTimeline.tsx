@@ -41,6 +41,7 @@ import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
+import { FeedAuthorName } from "./FeedAuthorName";
 import { FeedPageView, FeedWholePage } from "./FeedPageView";
 import { FeedPostBody } from "./FeedPostBody";
 import { useFeedPage } from "./useFeedPage";
@@ -59,7 +60,13 @@ import {
 import { FeedUnsentLine } from "./FeedUnsentText";
 import { useUnsentFeedTexts } from "./feedUnsent";
 import { updateFeed } from "./updateFeed";
-import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
+import {
+  feedAnswerPreview,
+  feedAuthorName,
+  feedAuthorThread,
+  feedDayLabel,
+  feedPostRepeatLabel,
+} from "./feedLabels";
 
 import {
   feedNewDivider,
@@ -835,6 +842,7 @@ function PostCard({
     !post.acknowledgedAt &&
     (channel.kind === "alerts" || channel.settings.mustAcknowledge);
   const answers = post.replies?.length ?? 0;
+  const newestAnswer = post.replies?.at(-1);
   const showsAnswers = onAnswers && !post.alert && (canManage || answers > 0);
   const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
   return (
@@ -876,6 +884,19 @@ function PostCard({
         <FeedPostBody body={post.body} collapsed={long && !full} />
       ) : null}
       <FeedWoke environmentId={environmentId} message={post} />
+      {newestAnswer && showsAnswers ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Shows all answers"
+          onPress={onAnswers}
+          className="rounded-xl bg-subtle px-3 py-2 active:opacity-70"
+        >
+          <Text numberOfLines={2} className="text-sm text-foreground">
+            <FeedAuthorName environmentId={environmentId} message={newestAnswer} />
+            {`  ${feedAnswerPreview(newestAnswer.body)}`}
+          </Text>
+        </Pressable>
+      ) : null}
       {(long && onToggle) || destination || openThread || acknowledges || showsAnswers ? (
         <View className="flex-row flex-wrap items-center gap-2">
           {acknowledges ? (
