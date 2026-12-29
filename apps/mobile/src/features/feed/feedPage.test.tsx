@@ -149,6 +149,10 @@ it("closes the view off, as a private one only on iOS", async () => {
     cacheEnabled: false,
   });
   expect((view.props.source as { html: string }).html).toContain("font-src 'none'");
+  // Else a card with rounded corners hides the right half of a wide table for good.
+  expect((view.props.source as { html: string }).html).toContain(
+    ":has(table,pre){overflow:visible!important}",
+  );
   await act(async () => root.unmount());
   // The build writes the platform into the view, so Android's answer is asked for here.
   expect(feedPageViewIsPrivate("android")).toBe(false);

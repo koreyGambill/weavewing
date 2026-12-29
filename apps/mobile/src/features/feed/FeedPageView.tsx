@@ -13,8 +13,12 @@ import { FeedPostBody } from "./FeedPostBody";
 const COLLAPSED_HEIGHT = 360;
 /** Allowed only so that every address reaches our own refusal; any other is opened by the system. */
 const ALL_ORIGINS = ["*"];
+/**
+ * A box on a page cannot scroll by itself, so one around a table or code must not cut it off either:
+ * the page moves sideways instead, once it is shown in full.
+ */
 const PAGE_CSS =
-  "body{font:inherit;color:inherit;margin:0}.weave-page-link{text-decoration:underline dotted}";
+  "body{font:inherit;color:inherit;margin:0}.weave-page-link{text-decoration:underline dotted}:has(table,pre){overflow:visible!important}";
 
 /**
  * A post's HTML page, already cleaned, in a view that is closed off as well: it runs no script,
