@@ -1821,6 +1821,106 @@ const seedRestartCancelledChild = (input: {
     return { taskId, childThreadId, childRunId };
   });
 
+it.effect.each(["before it ends", "while its report is written"] as const)(
+  "a helper moved to another profile %s tells its parent only that it has ended",
+  (when) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+        ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+      const threadId = ThreadId.make("thread:moved-parent");
+      const projectId = ProjectId.make("project:moved-parent");
+      const [runId, rootNodeId] = [RunId.make("run:moved-parent"), NodeId.make("node:moved-root")];
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("node:moved-settled"),
+        deliveryState: "delivered",
+        now,
+      });
+      const helper = (name: string) =>
+        Effect.gen(function* () {
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId: threadId,
+            projectId,
+            parentRunId: runId,
+            rootNodeId,
+            name,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+            now,
+          });
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`event:${name}:report`),
+                type: "message.updated",
+                threadId: child.childThreadId,
+                runId: child.childRunId,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`message:${name}:report`),
+                  threadId: child.childThreadId,
+                  runId: child.childRunId,
+                  nodeId: null,
+                  role: "assistant",
+                  text: "Zephyrquartz",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+          return child;
+        });
+      const move = (id: ThreadId) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+        WHERE thread_id = ${id}`;
+      const stored = Effect.map(
+        orchestrator.getThreadProjection(threadId),
+        (parent) => [parent, JSON.stringify(parent)] as const,
+      );
+
+      const stays = yield* helper("stays");
+      yield* orchestrator.recoverDelegatedTask(stays.childThreadId);
+      const [before, told] = yield* stored;
+      assert.include(
+        before.subagents.find(({ id }) => id === stays.taskId)?.result,
+        "Zephyrquartz",
+      );
+
+      const leaves = yield* helper("leaves");
+      if (when === "before it ends") {
+        yield* move(leaves.childThreadId);
+        yield* orchestrator.recoverDelegatedTask(leaves.childThreadId);
+      } else {
+        const write = sink.writeWithEffects;
+        using _writes = vi
+          .spyOn(sink, "writeWithEffects")
+          .mockImplementationOnce((input) =>
+            Effect.andThen(Effect.orDie(move(leaves.childThreadId)), write(input)),
+          );
+        yield* orchestrator.recoverDelegatedTask(leaves.childThreadId);
+      }
+      const [after, said] = yield* stored;
+      const task = after.subagents.find(({ id }) => id === leaves.taskId);
+      assert.equal(task?.status, "completed");
+      assert.include(task?.result, "This helper has ended.");
+      const count = (text: string) => text.split("Zephyrquartz").length;
+      assert.equal(count(said), count(told), "nothing of its report stands with the parent");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("delegate thread settlement", (it) => {
   const seedParent = Effect.fn("test.seedDelegateSettlementParent")(function* (
     name: string,

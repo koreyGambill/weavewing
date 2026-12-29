@@ -34,10 +34,6 @@ export default Effect.gen(function* () {
     BEGIN UPDATE profile_moves SET moves = moves + 1; END
   `;
   yield* sql`
-    CREATE TRIGGER IF NOT EXISTS profile_moves_deleted AFTER DELETE ON profiles
-    BEGIN UPDATE profile_moves SET moves = moves + 1; END
-  `;
-  yield* sql`
     CREATE TABLE IF NOT EXISTS channel_profiles (
       channel_id TEXT NOT NULL,
       party_kind TEXT NOT NULL,
@@ -53,7 +49,21 @@ export default Effect.gen(function* () {
     if (!known.some(({ name }) => name === "author_profile_id"))
       yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN author_profile_id TEXT`;
   }
+  // Without an id a home means the first profile, so naming another one the first moves them all.
+  for (const change of ["DELETE", "UPDATE OF is_first"] as const)
+    yield* sql`
+      CREATE TRIGGER IF NOT EXISTS ${sql(change === "DELETE" ? "profile_moves_deleted" : "profile_moves_first")}
+      AFTER ${sql.literal(change)} ON profiles
+      BEGIN UPDATE profile_moves SET moves = moves + 1; END
+    `;
   const columns = yield* sql<{ name: string }>`PRAGMA table_info(scheduled_tasks)`;
   if (!columns.some(({ name }) => name === "home_profile_id"))
     yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN home_profile_id TEXT`;
+  // An automation goes with the thread it is bound to.
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS profile_moves_task
+    AFTER UPDATE OF home_profile_id ON scheduled_tasks
+    WHEN OLD.home_profile_id IS NOT NEW.home_profile_id
+    BEGIN UPDATE profile_moves SET moves = moves + 1; END
+  `;
 });

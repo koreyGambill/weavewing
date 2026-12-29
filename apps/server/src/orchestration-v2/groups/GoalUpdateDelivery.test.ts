@@ -1646,6 +1646,9 @@ it.effect("goal news names no thread and no goal that has moved to another profi
     const told = (yield* messages(lead)).join("\n");
     assert.include(told, "By another thread.");
     assert.include(told, "a review that another thread offered on goal");
+    // What it asked stays with it, and the user's own words arrive.
+    assert.notInclude(told, "Is export");
+    assert.notInclude(told, "It asked");
     assert.include(told, "> Too small.");
     assert.notInclude(told, "worker");
     const [unblocked] = yield* messages(other);

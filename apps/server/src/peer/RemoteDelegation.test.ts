@@ -40,7 +40,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -1571,6 +1571,85 @@ it.effect("refuses worktree isolation for a task there before launching anything
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain("isolation");
       expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("gives a thread that moves to another profile nothing more from a linked computer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      // Links and threads share one database, as in the server.
+      const linking = yield* layerLinkingEnvironment(
+        laptop,
+        undefined,
+        Layer.succeedContext(database),
+      ).pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers, linking);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const { taskId, remoteChild } = yield* delegateToBox(a);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+        ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+      const move = sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+        WHERE thread_id = ${parentThreadId}`.pipe(Effect.orDie);
+      const read = a.call("weave_thread_read", {
+        environmentId: box.environmentId,
+        threadId: remoteChild.threadId,
+        view: "messages",
+      });
+      yield* Ref.set(thread.reply, "Zephyrquartz");
+      expect(JSON.stringify(yield* read)).toContain("Zephyrquartz");
+
+      // It moves once the box has answered and before the answer is handed on.
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      const arrived = Promise.withResolvers<void>();
+      const moved = Promise.withResolvers<void>();
+      const answer = yield* read.pipe(
+        Effect.provideService(FetchHttpClient.Fetch, (async (input, init) => {
+          const response = await nativeFetch(input, init);
+          const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+          if (body.includes("weave_thread_read")) {
+            arrived.resolve();
+            await moved.promise;
+          }
+          return response;
+        }) as typeof globalThis.fetch),
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => arrived.promise);
+      yield* move;
+      moved.resolve();
+      const during = yield* Fiber.join(answer);
+      expect(during.isError).toBe(true);
+      expect(JSON.stringify(during)).not.toContain("Zephyrquartz");
+
+      const later = yield* a.call("delegate_task", {
+        task: "Look there again.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+      });
+      expect(later.isError).toBe(true);
+      expect(JSON.stringify(yield* read)).toContain("can't be reached from this profile");
+
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const settled = yield* taskResult(a, taskId);
+      expect(settled?.status).toBe("failed");
+      expect(
+        JSON.stringify(yield* a.orchestrator.getThreadProjection(parentThreadId)),
+      ).not.toContain("Zephyrquartz");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

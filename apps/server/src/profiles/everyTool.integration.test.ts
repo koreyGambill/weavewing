@@ -16,12 +16,15 @@ import {
   type GroupCommand,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -39,8 +42,20 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as CommentService from "../comments/CommentService.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { SecretRequests } from "../secrets/SecretRequests.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
@@ -65,6 +80,7 @@ const hidden = ThreadId.make("thread:hidden");
 /** Shares the profile of `hidden` until that one moves away. */
 const peer = ThreadId.make("thread:peer");
 const hiddenChannel = "00000000-0000-4000-8000-00000000000a";
+const hiddenTask = "scheduled-task:hidden";
 const hiddenOverride = "00000000-0000-4000-8000-000000000009";
 const adapter = {
   instanceId,
@@ -152,6 +168,15 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
       reason: "R",
     },
   ],
+  list_scheduled_tasks: [{}],
+  schedule_task: [{ scheduledTaskId: hiddenTask, title: "Taken over" }],
+  run_scheduled_task_now: [{ taskId: hiddenTask }],
+  delete_scheduled_task: [{ scheduledTaskId: hiddenTask }],
+  comment_read: [{ ids: ["C1"] }, { open: true }],
+  // The id of a task that no thread of this profile has.
+  task_status: [{ taskId: "node:hidden" }],
+  task_progress: [{ taskId: "node:hidden" }],
+  task_cancel: [{ taskId: "node:hidden" }],
   delegate_task: [
     { task: "Look around", target: { provider: "codex", model: "gpt-5" } },
     { task: "Look around", context: { threadId: hidden } },
@@ -159,6 +184,102 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   thread_brief_write: [{ text: "Taken over", expectedRevision: 0 }],
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
   artifact_read: [{ id: "A1" }],
+};
+
+/** Why a call says nothing about what the tool would have shown. */
+const doubtOf = (result: string) =>
+  /Tool '\w+' not found/.test(result)
+    ? "not offered to this caller"
+    : /InvalidParams/.test(result)
+      ? "called without valid arguments"
+      : /Internal error|internal server error/.test(result)
+        ? "a service behind it is a stand-in"
+        : undefined;
+
+/**
+ * The tools this test does not prove, with the first reason found. All others got every call of
+ * theirs answered by the real services. A new tool lands here or is proven, never neither.
+ */
+const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "a service behind it is a stand-in": [
+    "calendar_agenda",
+    "delegate_task",
+    "device_close",
+    "device_list",
+    "device_open",
+    "device_screenshot",
+    "orchestrator_capabilities",
+    "preview_open",
+    "preview_recording_start",
+    "preview_recording_stop",
+    "preview_snapshot",
+    "preview_status",
+    "read_pull_request_guide",
+    "terminal_list",
+    "weave_environment_link",
+    "weave_environment_links",
+    "weave_environment_preferences_update",
+    "weave_environment_read",
+    "weave_preview_list",
+    "weave_project_list",
+    "weave_theme_read",
+    "weave_worktree_status",
+    "weave_xwing_environment_list",
+  ],
+  "called without valid arguments": [
+    "answer_give",
+    "comment_post",
+    "context_rewind",
+    "context_rewind_turn",
+    "create_threads",
+    "design_ask",
+    "flag_for_user",
+    "html_render",
+    "preview_act",
+    "preview_dialog",
+    "preview_evaluate",
+    "preview_navigate",
+    "preview_resize",
+    "preview_set_appearance",
+    "preview_wait_for",
+    "question_ask",
+    "question_update",
+    "request_secret",
+    "respond_monitoring_advisory",
+    "send_to_user",
+    "set_wake",
+    "terminal_read",
+    "terminal_send",
+    "thread_record_add",
+    "thread_record_retire",
+    "thread_record_revise",
+    "weave_attachment_discard",
+    "weave_attachment_prepare_upload",
+    "weave_background_wait",
+    "weave_environment_unlink",
+    "weave_preview_close",
+    "weave_project_clone",
+    "weave_project_create",
+    "weave_project_delete",
+    "weave_project_read",
+    "weave_project_update",
+    "weave_thread_launch",
+    "weave_worktree_handoff",
+    "weave_xwing_environment_pull",
+    "weave_xwing_environment_threads",
+    "write_pull_request_guides",
+  ],
+  "not offered to this caller": [
+    "comment_answer",
+    "comment_read",
+    "enable_mcp_server",
+    "report_goal_look",
+    "weave_channel_alert",
+    "weave_goal_plan",
+    "weave_thread_handoff_check",
+    "weave_thread_handoff_receive",
+    "weave_xwing_environment_capture",
+  ],
 };
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -195,6 +316,7 @@ const makeLayer = (root: string) => {
   );
   const base = Layer.mergeAll(
     database,
+    ProjectStore.layer.pipe(Layer.provide(database)),
     config,
     Layer.mock(TicketTracker)({
       isClosed: () => Effect.succeed(null),
@@ -204,9 +326,42 @@ const makeLayer = (root: string) => {
     NodeCrypto.layer,
   );
   const notifications = NotificationService.layer.pipe(Layer.provide(base));
+  const tasks = ScheduledTasks.layer.pipe(
+    Layer.provide(notifications),
+    Layer.provide(threads),
+    Layer.provide(
+      Layer.mergeAll(
+        base,
+        settings,
+        ManagedPolicy.layerTest(),
+        Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        Layer.mock(ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(SecretRequests)({}),
+        Layer.mock(ThreadLaunchService)({ launch: () => Effect.die("No run is started here") }),
+      ),
+    ),
+  );
+  const comments = CommentService.layer.pipe(
+    Layer.provide(threads),
+    Layer.provide(
+      Layer.mergeAll(
+        base,
+        settings,
+        Layer.mock(GitVcsDriver)({}),
+        Layer.mock(PullRequestReviewGuideRepository)({}),
+        Layer.mock(RepositoryIdentityResolver)({}),
+        Layer.mock(ProviderInstanceRegistry)({}),
+      ),
+    ),
+  );
   const records = ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads)));
   const services = Layer.mergeAll(
     threads,
+    tasks,
+    comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
     records,
@@ -298,6 +453,20 @@ const seed = Effect.fnUntraced(function* (root: string) {
       },
     });
   }
+  // It waits behind the first message, so the tool that lists a queue has something to show.
+  yield* threads.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("queue:hidden"),
+    threadId: hidden,
+    messageId: MessageId.make("queued:hidden"),
+    origin: { kind: "user" },
+    text: `Next, ${SECRET}`,
+    attachments: [],
+    modelSelection,
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: "web",
+  });
   const create = (groupId: GroupId, name: string, rest: object) =>
     ({ type: "group.create", groupId, name, ...rest }) as GroupCommand;
   yield* groups.dispatch(
@@ -343,6 +512,20 @@ const seed = Effect.fnUntraced(function* (root: string) {
   yield* sql`UPDATE channels SET id = ${hiddenChannel} WHERE slug = 'hidden-channel'`;
   yield* sql`UPDATE channel_profiles SET channel_id = ${hiddenChannel}`;
   yield* sql`UPDATE notifications SET channel_id = ${hiddenChannel} WHERE title = ${SECRET}`;
+  const { upsert } = yield* ScheduledTasks.ScheduledTaskService;
+  const { task } = yield* upsert({
+    title: SECRET,
+    prompt: SECRET,
+    enabled: true,
+    projectId,
+    homeProfileId: personal,
+    schedule: { type: "interval", everyMs: 86_400_000 },
+    workspaceStrategy: { type: "root" },
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+  } as never);
+  yield* sql`UPDATE scheduled_tasks SET task_id = ${hiddenTask} WHERE task_id = ${task.id}`;
 });
 
 /** Everything stored about the other profile, whoever would have changed it. */
@@ -359,6 +542,7 @@ const stored = Effect.gen(function* () {
     channel: yield* sql`SELECT * FROM channels WHERE id = ${hiddenChannel}`,
     posts: yield* sql`SELECT * FROM notifications WHERE channel_id = ${hiddenChannel}`,
     answers: yield* sql`SELECT * FROM channel_replies`,
+    tasks: yield* sql`SELECT * FROM scheduled_tasks WHERE task_id = ${hiddenTask}`,
   };
 });
 
@@ -406,6 +590,8 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
       let before = JSON.stringify(yield* stored);
       const problems: Array<string> = [];
       const shown = new Set<string>();
+      /** Tools that only reached a stand-in, which says nothing about what they would have shown. */
+      const unproven = new Map<string, string>();
       for (const { tool } of server.tools) {
         const properties = Object.keys(
           (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
@@ -427,6 +613,9 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             );
             result = yield* callAs(caller, tool.name, args);
           }
+          const doubt = doubtOf(result);
+          if (doubt !== undefined && !tool.name.startsWith("t3_") && !unproven.has(tool.name))
+            unproven.set(tool.name, doubt);
           // What the caller typed itself may come back.
           const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
           if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
@@ -444,6 +633,16 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         }
       }
       assert.deepEqual(problems, []);
+      const doubts = Object.groupBy([...unproven], ([, doubt]) => doubt);
+      assert.deepEqual(
+        Object.fromEntries(
+          Object.entries(doubts).map(([doubt, tools]) => [
+            doubt,
+            tools!.map(([name]) => name).toSorted(),
+          ]),
+        ),
+        UNPROVEN,
+      );
       assert.includeMembers(
         [...shown],
         [
@@ -453,6 +652,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           "weave_group_list",
           "thread_record_read",
           "weave_channel_read",
+          "list_scheduled_tasks",
         ],
       );
     }).pipe(Effect.provide(makeLayer(root)));
@@ -472,30 +672,49 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.homeProfileId', ${homeProfileId})
         WHERE thread_id = ${hidden}`;
+      // Its own fiber, since a move inside the tool's read would run on a read-only connection.
+      const leaves = yield* Queue.unbounded<Deferred.Deferred<void, SqlError.SqlError>>();
+      yield* Queue.take(leaves).pipe(
+        Effect.flatMap((left) =>
+          home(null).pipe(
+            Effect.asVoid,
+            Effect.exit,
+            Effect.flatMap((exit) => Deferred.done(left, exit)),
+          ),
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
       for (const [name, args] of [
         ["weave_thread_read", { threadId: hidden, view: "messages" }],
         ["weave_thread_search", { query: "lighthouse" }],
         ["weave_thread_list", {}],
         ["thread_record_preview", {}],
+        // It reads in some calls and writes in others.
+        ["weave_queue", { threadId: hidden, action: "list" }],
       ] as const) {
         assert.include(yield* callAs(peer, name, args), SECRET, `${name} shows it before`);
         for (let nth = 1, reached = true; reached; nth += 1) {
           let seen = 0;
+          const left = yield* Deferred.make<void, SqlError.SqlError>();
           const step: Statement.Transformer = (statement) =>
             Effect.gen(function* () {
               const inside = yield* Effect.serviceOption(sql.transactionService);
-              if (Option.isNone(inside) && ++seen === nth)
-                yield* home(null).pipe(
-                  Effect.provideService(Statement.CurrentTransformer, undefined),
-                  Effect.orDie,
-                );
+              if (Option.isNone(inside) && ++seen === nth) {
+                yield* Queue.offer(leaves, left);
+                yield* Deferred.await(left).pipe(Effect.orDie);
+              }
               return statement;
             });
           const answer = yield* callAs(peer, name, args).pipe(
             Effect.provideService(Statement.CurrentTransformer, step),
           );
           reached = seen >= nth;
-          if (reached) assert.notInclude(answer, SECRET, `${name}, statement ${nth}`);
+          if (reached) {
+            yield* Deferred.await(left);
+            assert.notInclude(answer, SECRET, `${name}, statement ${nth}`);
+            assert.notInclude(answer, "internal server error", `${name}, statement ${nth}`);
+          }
           yield* home("personal");
         }
       }

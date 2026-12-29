@@ -165,6 +165,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { canForkFromBusySource } from "./ThreadForkService.ts";
+import { ThreadsMovedError } from "../profiles/moves.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -239,6 +240,9 @@ const refusedBeforePrompt = (error: unknown): boolean =>
     error.driver === CLAUDE_PROVIDER &&
     error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));
+
+/** How often a prompt is made again because threads moved before it left. */
+const MAX_PROMPT_REBUILDS = 2;
 
 /** Missing execution records cannot be repaired by retrying a start. */
 export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<ProviderTurnStartRunStateMissingError>()(
@@ -1647,7 +1651,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
       const { runId } = input;
-      const begunAt = yield* projectionStore.getMoveCount;
+      let begunAt = yield* projectionStore.getMoveCount;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -2068,19 +2072,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const {
-        renderInput,
-        userText,
-        goalCommand,
-        noteContinuation,
-        guidanceDigest,
-        recordDeliveryKey,
-        promptFor,
-        replayCompaction,
-        recoverDocuments,
-        documentCompactionFor,
-        measuredPrompt,
-      } = yield* preparePrompt({
+      const promptInput = {
         policy: {
           ...resolvedRuntimePolicy,
           sandboxPolicy: documentRecoverySandboxPolicy(
@@ -2101,7 +2093,18 @@ export const layer: Layer.Layer<
         sideChatHandoff,
         rewindSummaryFor,
         getHandoffs: () => effectiveHandoffs,
-      });
+      };
+      // Made again when something moves before it leaves, so what follows reads it from here.
+      let prompts = yield* preparePrompt(promptInput);
+      const {
+        renderInput,
+        userText,
+        goalCommand,
+        noteContinuation,
+        recordDeliveryKey,
+        replayCompaction,
+        documentCompactionFor,
+      } = prompts;
       const { readSources, handoffContextForThread, prepareRetryHandoff } = makeHandoffPlanning({
         projection,
         run,
@@ -2468,7 +2471,7 @@ export const layer: Layer.Layer<
           const compact = isCompactionCommandMessage(providerMessage);
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
-            measuredPrompt({ target, compact, resume, refresh: undefined });
+            prompts.measuredPrompt({ target, compact, resume, refresh: undefined });
           const fits = yield* previewContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
@@ -3258,7 +3261,7 @@ export const layer: Layer.Layer<
             refresh: explicitRefresh ?? automaticRefresh,
             retryingHandoff: retryHandoff.length > 0,
           };
-          const measured = measuredPrompt(promptShape);
+          const measured = prompts.measuredPrompt(promptShape);
           // The adapter measures the prompt as it will send it, with whatever it appends.
           const promptCharsLeft =
             session.promptCharsLeft === undefined
@@ -3421,69 +3424,83 @@ export const layer: Layer.Layer<
                 );
               }
             }
-            let deliveredPrompt: Parameters<typeof promptFor>[0] = {
-              ...promptShape,
-              history: delivery.context,
-              historyInjected: delivery.injected || adopted.length > 0,
-              injectedHistoryTokens,
-              handoffs: [
-                ...adopted,
-                ...(!delivery.injected && delivery.context === ""
-                  ? []
-                  : allHandoffs.filter((handoff) => !settledHere(handoff))),
-              ],
-            };
-            const promptCharsLeftFor = session.promptCharsLeft;
-            let prompt = promptFor(
-              promptCharsLeftFor === undefined
-                ? deliveredPrompt
-                : { ...deliveredPrompt, replayCharsLeft: 0 },
-            );
-            if (
-              prompt.transferredIdentityDue &&
-              promptCharsLeftFor !== undefined &&
-              (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
-            ) {
-              deliveredPrompt = { ...deliveredPrompt, omitTransferredGoalIdentity: true };
-              prompt = promptFor({ ...deliveredPrompt, replayCharsLeft: 0 });
-            }
-            if (prompt.canReplay && promptCharsLeftFor !== undefined) {
-              const replayCharsLeft = yield* promptCharsLeftFor({
-                ...turnInput.message,
-                text: prompt.text,
-              });
-              const candidate = promptFor({ ...deliveredPrompt, replayCharsLeft });
-              if (
-                candidate.replayCost > 0 &&
-                (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
-              ) {
-                prompt = candidate;
-              }
-            }
-            const recoveredDocuments = yield* recoverDocuments({
-              ...deliveredPrompt,
-              prompt: prompt.text,
-              inlineRoom:
+            const compose = Effect.gen(function* () {
+              let deliveredPrompt: Parameters<typeof prompts.promptFor>[0] = {
+                ...promptShape,
+                history: delivery.context,
+                historyInjected: delivery.injected || adopted.length > 0,
+                injectedHistoryTokens,
+                handoffs: [
+                  ...adopted,
+                  ...(!delivery.injected && delivery.context === ""
+                    ? []
+                    : allHandoffs.filter((handoff) => !settledHere(handoff))),
+                ],
+              };
+              const promptCharsLeftFor = session.promptCharsLeft;
+              let prompt = prompts.promptFor(
                 promptCharsLeftFor === undefined
-                  ? Effect.succeed(Infinity)
-                  : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
-              sizing: sizingFor(prompt.text),
-            });
-            let acceptDocuments: (() => void) | undefined;
-            if (recoveredDocuments !== undefined) {
-              let included = false;
-              if (recoveredDocuments.context !== "") {
-                const candidate = prompt.withDocuments(recoveredDocuments.context);
+                  ? deliveredPrompt
+                  : { ...deliveredPrompt, replayCharsLeft: 0 },
+              );
+              if (
+                prompt.transferredIdentityDue &&
+                promptCharsLeftFor !== undefined &&
+                (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
+              ) {
+                deliveredPrompt = { ...deliveredPrompt, omitTransferredGoalIdentity: true };
+                prompt = prompts.promptFor({ ...deliveredPrompt, replayCharsLeft: 0 });
+              }
+              if (prompt.canReplay && promptCharsLeftFor !== undefined) {
+                const replayCharsLeft = yield* promptCharsLeftFor({
+                  ...turnInput.message,
+                  text: prompt.text,
+                });
+                const candidate = prompts.promptFor({ ...deliveredPrompt, replayCharsLeft });
                 if (
-                  promptCharsLeftFor === undefined ||
+                  candidate.replayCost > 0 &&
                   (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
                 ) {
-                  prompt = { ...prompt, ...candidate };
-                  included = true;
+                  prompt = candidate;
                 }
               }
-              acceptDocuments = () => recoveredDocuments.accept(included);
+              const recoveredDocuments = yield* prompts.recoverDocuments({
+                ...deliveredPrompt,
+                prompt: prompt.text,
+                inlineRoom:
+                  promptCharsLeftFor === undefined
+                    ? Effect.succeed(Infinity)
+                    : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
+                sizing: sizingFor(prompt.text),
+              });
+              let acceptDocuments: (() => void) | undefined;
+              if (recoveredDocuments !== undefined) {
+                let included = false;
+                if (recoveredDocuments.context !== "") {
+                  const candidate = prompt.withDocuments(recoveredDocuments.context);
+                  if (
+                    promptCharsLeftFor === undefined ||
+                    (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
+                  ) {
+                    prompt = { ...prompt, ...candidate };
+                    included = true;
+                  }
+                }
+                acceptDocuments = () => recoveredDocuments.accept(included);
+              }
+              return { prompt, acceptDocuments };
+            });
+            let composed = yield* compose;
+            // The last moment before the prompt leaves. Sizing it and reading documents take time.
+            for (let rebuilds = 0; ; rebuilds += 1) {
+              const now = yield* projectionStore.getMoveCount;
+              if (now === begunAt) break;
+              if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
+              begunAt = now;
+              prompts = yield* preparePrompt(promptInput);
+              composed = yield* compose;
             }
+            const { prompt, acceptDocuments } = composed;
             const {
               context,
               text: renderedText,
@@ -3616,7 +3633,7 @@ export const layer: Layer.Layer<
                         .noteGuidanceDelivery(
                           recordDeliveryKey(runningProviderThread),
                           deliveredGuidanceOrdinal,
-                          guidanceDigest,
+                          prompts.guidanceDigest,
                         )
                         .pipe(
                           Effect.catch((cause) =>
