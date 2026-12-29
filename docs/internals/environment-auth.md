@@ -15,6 +15,10 @@ every scope being delegated. The
 [auth handlers](../../apps/server/src/auth/http.ts) enforce this at issuance;
 client labels and device metadata have no authorization role.
 
+An approval is answered only by a person's paired client. A token from
+`weavewing auth session issue` belongs to a program, so the server refuses its
+answer whatever its scopes, as it refuses an agent's.
+
 The access read model contains pairing metadata, never recoverable pairing
 secrets. Only the creation response returns the raw credential. Otherwise read
 access to the connections list would become a way to acquire another client's

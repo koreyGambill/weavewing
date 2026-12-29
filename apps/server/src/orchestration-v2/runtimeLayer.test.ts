@@ -2548,11 +2548,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         );
         yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
 
-        yield* orchestrator.dispatch({
-          type: "runtime-request.respond",
-          commandId: CommandId.make(`${threadId}:discuss`),
+        const answer = {
+          type: "runtime-request.respond" as const,
           threadId,
           requestId,
+          byUser: true,
+        };
+        // Only the user's own client answers, and only with a choice this card offered.
+        for (const [index, refused] of [
+          { ...answer, decision: "accept" as const, byUser: false },
+          { ...answer, decision: "decline" as const, byUser: undefined },
+          { ...answer, decision: "acceptAlways" as const },
+          answer,
+        ].entries()) {
+          const result = yield* orchestrator
+            .dispatch({ ...refused, commandId: CommandId.make(`${threadId}:refused-${index}`) })
+            .pipe(Effect.result);
+          assert.equal(result._tag, "Failure", JSON.stringify(refused));
+        }
+        yield* worker.drain();
+        assert.deepEqual(calls, []);
+
+        yield* orchestrator.dispatch({
+          ...answer,
+          commandId: CommandId.make(`${threadId}:discuss`),
           decision: "discuss",
         });
         yield* worker.drain();

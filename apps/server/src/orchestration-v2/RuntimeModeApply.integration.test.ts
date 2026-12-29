@@ -890,6 +890,7 @@ it.live(
             threadId: running.thread.id,
             requestId,
             decision: "accept",
+            byUser: true,
           }),
         );
         return [yield* scenario.projection, respondError] as const;
@@ -976,6 +977,7 @@ it.live(
             threadId: running.thread.id,
             requestId,
             decision: "accept",
+            byUser: true,
           }),
         );
         return [applied.storedEvents, immediatelyAfter, respondError] as const;

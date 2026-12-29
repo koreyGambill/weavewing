@@ -131,6 +131,10 @@ export interface AuthenticatedSession {
   readonly expiresAt?: DateTime.DateTime;
 }
 
+/** False for a token from `weavewing auth session issue`, which a program holds and not a person. */
+export const isPersonalSession = ({ subject }: Pick<AuthenticatedSession, "subject">) =>
+  subject !== DEFAULT_SESSION_SUBJECT;
+
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
 };
