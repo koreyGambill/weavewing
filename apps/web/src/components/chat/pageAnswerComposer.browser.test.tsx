@@ -79,20 +79,21 @@ function pageUrl(html: string) {
  */
 function pageStatuses() {
   const statuses: string[] = [];
-  const loadedPage = Promise.withResolvers<Window>();
+  let pageLoaded: (page: Window) => void = () => {};
+  const loadedPage = new Promise<Window>((resolve) => (pageLoaded = resolve));
   const listening = new AbortController();
   window.addEventListener(
     "message",
     (event) => {
       if (typeof event.data?.pageStatus === "string") statuses.push(event.data.pageStatus);
-      if (event.data?.pageLoaded) loadedPage.resolve(event.source as Window);
+      if (event.data?.pageLoaded) pageLoaded(event.source as Window);
     },
     { signal: listening.signal },
   );
   return {
     statuses,
     press: async (button: "harbor" | "meadow" | "long") =>
-      (await loadedPage.promise).postMessage({ press: button }, "*"),
+      (await loadedPage).postMessage({ press: button }, "*"),
     [Symbol.dispose]: () => listening.abort(),
   };
 }
