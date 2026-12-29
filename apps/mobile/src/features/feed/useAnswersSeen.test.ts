@@ -1,4 +1,6 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+
+vi.mock("../../lib/appState", () => ({}));
 
 import { answersReadThrough, fillsView } from "./useAnswersSeen";
 

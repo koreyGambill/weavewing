@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
+import { isAppActive, useAppActive } from "../../lib/appState";
+
 /** The same rule as for posts: all of it was there, or it filled half of the list, for a moment. */
-const SEEN_AFTER_MS = 300;
+export const SEEN_AFTER_MS = 300;
 
 interface Place {
   readonly y: number;
@@ -36,14 +38,10 @@ export function useAnswersSeen(input: {
   const view = useRef({ offset: 0, height: 0 });
   const [startAt] = useState(input.startAt);
   const started = useRef(startAt === undefined);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stops the timers of answers still being looked at
-  useEffect(() => {
-    const timers = waiting.current;
-    return () => timers.forEach(clearTimeout);
-  }, []);
+  const active = useAppActive();
   const moved = () => {
     const { offset, height } = view.current;
-    if (height === 0) return;
+    if (height === 0 || !active) return;
     const top = offset + input.barOverlap;
     const start = startAt === undefined ? undefined : places.current.get(startAt);
     if (!started.current && start !== undefined) {
@@ -56,7 +54,9 @@ export function useAnswersSeen(input: {
         if (timer === undefined)
           waiting.current.set(
             id,
-            setTimeout(() => setSeen((previous) => new Set([...previous, id])), SEEN_AFTER_MS),
+            setTimeout(() => {
+              if (isAppActive()) setSeen((previous) => new Set([...previous, id]));
+            }, SEEN_AFTER_MS),
           );
       } else if (timer !== undefined) {
         clearTimeout(timer);
@@ -64,6 +64,17 @@ export function useAnswersSeen(input: {
       }
     }
   };
+  const look = useEffectEvent(moved);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stops looking while the app is covered or in the background, and looks anew when it is back
+  useEffect(() => {
+    if (!active) return;
+    look();
+    const timers = waiting.current;
+    return () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, [active]);
   return {
     seen,
     onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {

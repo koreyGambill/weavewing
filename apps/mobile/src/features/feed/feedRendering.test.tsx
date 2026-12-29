@@ -10,7 +10,7 @@ import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notificati
 import { Cause, Schema } from "effect";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
-import { act, useState, type ReactNode } from "react";
+import { act, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -57,6 +57,10 @@ const reports = vi.hoisted(
     },
 );
 const clock = vi.hoisted(() => ({ minute: 0 }));
+const app = vi.hoisted(() => ({ active: true }));
+/** Posts that only a lookup by their id finds. */
+const farPosts = vi.hoisted((): ChannelPost[] => []);
+const scrolled = vi.hoisted(() => vi.fn());
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -64,6 +68,8 @@ beforeEach(() => {
   failedQueries.clear();
   access.rights = "granted";
   clock.minute = 0;
+  app.active = true;
+  farPosts.length = 0;
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -168,20 +174,25 @@ vi.mock("react-native", () => ({
     children,
     onLayout,
     onScroll,
+    ref,
   }: {
+    ref?: Ref<{ scrollTo: () => void; scrollToEnd: () => void }>;
     children?: ReactNode;
     onLayout?: (event: { nativeEvent: never }) => void;
     onScroll?: (event: { nativeEvent: never }) => void;
-  }) => (
-    <section
-      data-answers
-      ref={reports((event) =>
-        ("contentOffset" in (event.nativeEvent as object) ? onScroll : onLayout)?.(event),
-      )}
-    >
-      {children}
-    </section>
-  ),
+  }) => {
+    useImperativeHandle(ref, () => ({ scrollTo: scrolled, scrollToEnd: () => {} }));
+    return (
+      <section
+        data-answers
+        ref={reports((event) =>
+          ("contentOffset" in (event.nativeEvent as object) ? onScroll : onLayout)?.(event),
+        )}
+      >
+        {children}
+      </section>
+    );
+  },
   TextInput: ({
     accessibilityLabel,
     value,
@@ -340,6 +351,11 @@ vi.mock("../../lib/clock", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/clock")>()),
   useNowMinuteMs: () => clock.minute,
 }));
+vi.mock("../../lib/appState", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/appState")>()),
+  isAppActive: () => app.active,
+  useAppActive: () => app.active,
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
 vi.mock("../keyboard/useSoftKeyboardShowing", () => ({ useSoftKeyboardShowing: () => false }));
@@ -441,7 +457,9 @@ vi.mock("../../state/feed", async () => {
       };
       if (postId !== undefined)
         return AsyncResult.success({
-          posts: (server.get(undefined)?.posts ?? []).filter(({ id }) => id === postId),
+          posts: [...(server.get(undefined)?.posts ?? []), ...farPosts].filter(
+            ({ id }) => id === postId,
+          ),
           nextCursor: null,
         });
       if (failedQueries.has(before)) return AsyncResult.fail(new Error("Offline"));
@@ -2074,19 +2092,14 @@ it("says of a waiting text that it may have arrived when its sending broke off",
   await act(async () => root.unmount());
 });
 
-it("leads to new answers, marks them until the channel closes, and counts only those seen", async () => {
+/** A channel with answers, on fake timers. */
+function answersChannel() {
   vi.useFakeTimers();
   const container = document.createElement("div");
   const root = createRoot(container);
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test-environment");
   const onPage = vi.fn();
-  const answer = (id: number, body: string, kind: "agent" | "user" = "agent"): ChannelReply => ({
-    id,
-    author: { kind, id: "sam" },
-    body,
-    createdAt: "2026-12-01T00:00:00Z",
-  });
   let revision = 0;
   const show = async (
     posts: readonly ChannelPost[],
@@ -2118,104 +2131,205 @@ it("leads to new answers, marks them until the channel closes, and counts only t
       ),
     );
   };
-  const button = (label: string) =>
-    [...container.querySelectorAll("button")].find((item) => item.textContent === label);
-  const measure = (element: Element | null | undefined, event: object) =>
-    act(async () => measured.get(element!)?.(event));
-  const wait = () => act(async () => vi.advanceTimersByTime(700));
-  const sent = () => {
-    const calls = vi.mocked(updateFeed).mock.calls.map(([, input]) => input);
-    vi.mocked(updateFeed).mockClear();
-    return calls;
+  const page = () => container.querySelector("[data-answers]");
+  return {
+    container,
+    onPage,
+    show,
+    page,
+    /** One answer in the answers page. */
+    row: (text: string) =>
+      [...measured.keys()].findLast(
+        (item) => item.tagName === "DIV" && page()?.contains(item) && item.innerHTML.includes(text),
+      ),
+    /** The uncut copy of the lines under a post. */
+    under: (text: string) =>
+      [...measured.keys()].findLast(
+        (item) =>
+          item.tagName === "SPAN" && container.contains(item) && item.innerHTML.includes(text),
+      ),
+    /** The buttons over the list; a post's own say the same. */
+    floating: () =>
+      [...container.querySelectorAll("button")]
+        .filter((item) => !item.closest("[data-post]"))
+        .flatMap(({ textContent }) =>
+          /new answer|Mark all read/.test(textContent) ? [textContent] : [],
+        ),
+    press: (label: string) =>
+      act(async () =>
+        [...container.querySelectorAll("button")]
+          .findLast((item) => item.textContent === label)
+          ?.click(),
+      ),
+    measure: (element: Element | null | undefined, event: object) =>
+      act(async () => measured.get(element!)?.(event)),
+    wait: (ms: number) => act(async () => vi.advanceTimersByTime(ms)),
+    sent: () => {
+      const calls = vi.mocked(updateFeed).mock.calls.map(([, input]) => input);
+      vi.mocked(updateFeed).mockClear();
+      return calls;
+    },
+    [Symbol.asyncDispose]: async () => {
+      await act(async () => root.unmount());
+      registry.dispose();
+      vi.useRealTimers();
+    },
   };
-  const read = (answerId: number, postId?: number) => ({
-    type: "channel.mark-answers-read",
-    channelId: channel.id,
-    ...(postId === undefined ? {} : { postId }),
-    answerId,
-  });
-  const replies = [answer(3, "It is 187.70."), answer(4, "Thanks", "user"), answer(5, "Until 5.")];
-  const asked = { ...post, id: 1, replies, newAnswersFrom: 3 };
-  const other = { ...post, id: 2 };
+}
+const answer = (id: number, body: string, kind: "agent" | "user" = "agent"): ChannelReply => ({
+  id,
+  author: { kind, id: "sam" },
+  body,
+  createdAt: "2026-12-01T00:00:00Z",
+});
+const answersRead = (answerId: number, postId?: number) => ({
+  type: "channel.mark-answers-read",
+  channelId: channel.id,
+  ...(postId === undefined ? {} : { postId }),
+  answerId,
+});
+const question: ChannelPost = {
+  ...post,
+  id: 1,
+  replies: [answer(3, "It is 187.70."), answer(4, "Thanks", "user"), answer(5, "Until 5.")],
+  newAnswersFrom: 3,
+};
+const settledQuestion: ChannelPost = (({ newAnswersFrom: _seen, ...rest }) => rest)(question);
+const other: ChannelPost = { ...post, id: 2 };
 
-  await show([other, asked], { count: 2, postId: 1, answerId: 5 });
+it("leads to new answers, and marks them until the channel closes", async () => {
+  await using feed = answersChannel();
+  await feed.show([other, question], { count: 2, postId: 1, answerId: 5 });
   await act(async () => list.shows([2]));
-  expect(button("3 answers")).toBeUndefined();
-  // The post's own button says the same as the one that floats over the list.
-  const lines = [...container.querySelectorAll("button")].filter(
-    (item) => item.textContent === "2 new answers",
-  );
-  expect(lines).toHaveLength(2);
-  await act(async () => lines.at(-1)?.click());
-  expect(onPage).toHaveBeenLastCalledWith(1);
+  expect(feed.container.querySelector('[data-post="1"]')?.textContent).toContain("2 new answers");
+  expect(feed.floating()).toEqual(["2 new answers", "Mark all read"]);
+  await feed.press("2 new answers");
+  expect(feed.onPage).toHaveBeenLastCalledWith(1);
+  await feed.show([other, question], { count: 2, postId: 1, answerId: 5 }, 1);
+  expect(feed.row("187.70")?.textContent).toContain("New");
+  expect(feed.row("Thanks")?.textContent).not.toContain("New");
+  await feed.show([other, settledQuestion], undefined, 1);
+  expect(feed.row("Until 5.")?.textContent).toContain("New");
+  await feed.show([other, settledQuestion]);
+  expect(feed.container.querySelector('[data-post="1"]')?.textContent).toContain("2 new answers");
+  expect(feed.floating()).toEqual([]);
+});
 
-  // In the answers, only what stood on screen for a moment counts.
-  await show([other, asked], { count: 2, postId: 1, answerId: 5 }, 1);
-  const page = container.querySelector("[data-answers]");
-  const row = (text: string) =>
-    [...measured.keys()].findLast(
-      (item) => item.tagName === "DIV" && page?.contains(item) && item.innerHTML.includes(text),
-    );
-  expect(row("187.70")?.textContent).toContain("New");
-  expect(row("Thanks")?.textContent).not.toContain("New");
-  await measure(page, { layout: { height: 400 } });
-  await measure(row("187.70"), { layout: { y: 100, height: 100 } });
-  await measure(row("Until 5."), { layout: { y: 500, height: 100 } });
-  expect(sent()).toEqual([]);
-  await wait();
-  expect(sent()).toEqual([read(3, 1)]);
-  await measure(page, { contentOffset: { y: 250 } });
-  await wait();
-  expect(sent()).toEqual([read(5, 1)]);
-  await show([other, { ...asked, newAnswersFrom: undefined } as ChannelPost], undefined, 1);
-  expect(row("Until 5.")?.textContent).toContain("New");
-  await show([other, { ...asked, newAnswersFrom: undefined } as ChannelPost]);
-  expect(button("2 new answers")).toBeDefined();
-  expect(button("Mark all read")).toBeUndefined();
-  sent();
+it("counts an answer once it stood on screen for a moment in the open app", async () => {
+  await using feed = answersChannel();
+  await feed.show([other, question], { count: 2, postId: 1, answerId: 5 }, 1);
+  await feed.measure(feed.page(), { layout: { height: 400 } });
+  await feed.measure(feed.row("187.70"), { layout: { y: 100, height: 100 } });
+  await feed.measure(feed.row("Until 5."), { layout: { y: 500, height: 100 } });
+  await feed.wait(299);
+  expect(feed.sent()).toEqual([]);
+  await feed.wait(1);
+  expect(feed.sent()).toEqual([answersRead(3, 1)]);
+  // Control Center comes down over the second one before its moment is over.
+  await feed.measure(feed.page(), { contentOffset: { y: 250 } });
+  await feed.wait(200);
+  app.active = false;
+  await feed.show([other, question], { count: 2, postId: 1, answerId: 5 }, 1);
+  await feed.wait(1_000);
+  expect(feed.sent()).toEqual([]);
+  app.active = true;
+  await feed.show([other, question], { count: 2, postId: 1, answerId: 5 }, 1);
+  await feed.wait(299);
+  expect(feed.sent()).toEqual([]);
+  await feed.wait(1);
+  expect(feed.sent()).toEqual([answersRead(5, 1)]);
+});
 
-  // The lines below a post count when they show all of a single new answer.
-  const short = { ...other, replies: [answer(6, "Done.")], newAnswersFrom: 6 };
+it("goes to the first answer that is still new", async () => {
+  await using feed = answersChannel();
+  const news = { count: 1, postId: 1, answerId: 5 };
+  await feed.show([other, question], { ...news, count: 2 });
+  // The first one was read meanwhile.
+  const half = { ...question, newAnswersFrom: 5 };
+  await feed.show([other, half], news);
+  await feed.show([other, half], news, 1);
+  scrolled.mockClear();
+  await feed.measure(feed.page(), { layout: { height: 400 } });
+  await feed.measure(feed.row("187.70"), { layout: { y: 500, height: 100 } });
+  await feed.measure(feed.row("Until 5."), { layout: { y: 900, height: 100 } });
+  expect(scrolled.mock.calls).toEqual([[{ y: 888, animated: false }]]);
+  expect(feed.row("187.70")?.textContent).toContain("New");
+});
+
+it("follows an open post that the loaded pages do not hold", async () => {
+  await using feed = answersChannel();
+  farPosts.push(question);
+  await feed.show([other], { count: 2, postId: 1, answerId: 5 }, 1);
+  expect(feed.row("Until 5.")).toBeDefined();
+  farPosts[0] = { ...question, replies: [...question.replies!, answer(7, "Also on Monday.")] };
+  await feed.show([other], { count: 3, postId: 1, answerId: 7 }, 1);
+  expect(feed.row("Also on Monday.")).toBeDefined();
+  farPosts.length = 0;
+  await feed.show([other], undefined, 1);
+  expect(feed.container.textContent).toContain("This post was deleted.");
+  // It stays to be read, as it was last seen.
+  expect(feed.row("Also on Monday.")).toBeDefined();
+});
+
+it("settles a new answer that the lines under its post hold, and leaves a way to a longer one", async () => {
+  await using feed = answersChannel();
+  const short: ChannelPost = { ...other, replies: [answer(6, "Done.")], newAnswersFrom: 6 };
+  const long: ChannelPost = {
+    ...short,
+    replies: [answer(7, "Done. " + "And more. ".repeat(30))],
+    newAnswersFrom: 7,
+  };
   const news = { count: 1, postId: 2, answerId: 6 };
-  const under = () =>
-    [...measured.keys()].findLast(
-      (item) =>
-        container.contains(item) && item.tagName === "SPAN" && item.textContent?.includes("Done"),
-    );
-  await show([short, asked], news, "new");
-  await measure(under(), { lines: [{}] });
+  // The channel hears of an answer before its posts are read again.
+  await feed.show([other, question], news);
   await act(async () => list.shows([2]));
-  await wait();
-  expect(sent()).toEqual([]);
-  await show([short, asked], news);
-  // Its own post says so already.
-  expect(button("Mark all read")).toBeUndefined();
-  await wait();
-  expect(sent()).toEqual([read(6, 2)]);
-  const cut = { ...short, replies: [answer(6, "Done. " + "And more. ".repeat(30))] };
-  await show([cut, asked], news);
-  await measure(under(), { lines: [{}, {}, {}] });
-  await wait();
-  expect(sent()).toEqual([]);
+  expect(feed.floating()).toEqual([]);
+  await feed.show([short, question], news, "new");
+  // Nobody knows yet what is on screen, so nothing shows that would vanish at once.
+  expect(feed.floating()).toEqual([]);
+  await act(async () => list.shows([2]));
+  await feed.measure(feed.under("Done."), { lines: [{}, {}] });
+  await feed.wait(1_000);
+  expect(feed.sent()).toEqual([]);
+  await feed.show([short, question], news);
+  expect(feed.floating()).toEqual([]);
+  await feed.wait(299);
+  expect(feed.sent()).toEqual([]);
+  app.active = false;
+  await feed.show([short, question], news);
+  await feed.wait(1_000);
+  expect(feed.sent()).toEqual([]);
+  app.active = true;
+  await feed.show([short, question], news);
+  await feed.wait(300);
+  expect(feed.sent()).toEqual([answersRead(6, 2)]);
+
+  const later = { ...news, answerId: 7 };
+  await feed.show([long, question], later);
+  expect(feed.floating()).toEqual([]);
+  await feed.measure(feed.under("Done."), { lines: [{}, {}, {}] });
+  await feed.wait(1_000);
+  expect(feed.sent()).toEqual([]);
+  expect(feed.floating()).toEqual(["1 new answer", "Mark all read"]);
+  // Formatting has to be opened, too.
+  const formatted = { ...long, replies: [answer(7, "- Done")] };
+  await feed.show([formatted, question], later);
+  expect(feed.floating()).toEqual(["1 new answer", "Mark all read"]);
 
   // Only answers are new: they are cleared, and the list stays where it is.
-  await act(async () => list.shows([1]));
   vi.mocked(updateFeed).mockResolvedValue(true);
-  const scroller = container.querySelector("[data-scroll]");
-  await act(async () => button("Mark all read")?.click());
-  expect(sent()).toEqual([read(6)]);
-  expect(container.querySelector("[data-scroll]")).toBe(scroller);
-  await show([cut, asked], news, null, 1);
+  const scroller = feed.container.querySelector("[data-scroll]");
+  await feed.press("Mark all read");
+  expect(feed.sent()).toEqual([answersRead(7)]);
+  expect(feed.container.querySelector("[data-scroll]")).toBe(scroller);
+  await feed.show([long, question], later, null, 1);
   await act(async () => list.shows([1]));
-  sent();
-  await act(async () => button("Mark all read")?.click());
-  expect(sent()).toEqual([
+  feed.sent();
+  await feed.press("Mark all read");
+  expect(feed.sent()).toEqual([
     { type: "channel.mark-read", channelId: channel.id, postId: 2 },
-    read(6),
+    answersRead(7),
   ]);
-  await act(async () => root.unmount());
-  registry.dispose();
-  vi.useRealTimers();
 });
 
 it("shows the newest answer under its post, and all of them one tap away", async () => {

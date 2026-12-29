@@ -70,18 +70,14 @@ export function FeedPostPage({
   const scroll = useRef<ScrollViewInstance>(null);
   const followsEnd = useRef(false);
   const fresh = newAnswers(replies, newFrom);
+  const unseen = newAnswers(replies, post.newAnswersFrom).map(({ id }) => id);
   const answers = useAnswersSeen({
     barOverlap,
-    startAt: fresh[0]?.id,
+    startAt: unseen[0],
     scrollTo: (y) => scroll.current?.scrollTo({ y, animated: false }),
   });
   const readThrough =
-    canManage && connected && !gone
-      ? answersReadThrough(
-          newAnswers(replies, post.newAnswersFrom).map(({ id }) => id),
-          answers.seen,
-        )
-      : undefined;
+    canManage && connected && !gone ? answersReadThrough(unseen, answers.seen) : undefined;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the server which answers were on screen
   useEffect(() => {
     if (readThrough !== undefined)

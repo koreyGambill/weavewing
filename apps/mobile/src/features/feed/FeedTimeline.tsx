@@ -28,6 +28,7 @@ import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { isAppActive, useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
@@ -55,6 +56,7 @@ import {
 import { FeedUnsentLine } from "./FeedUnsentText";
 import { useUnsentFeedTexts } from "./feedUnsent";
 import { updateFeed } from "./updateFeed";
+import { SEEN_AFTER_MS } from "./useAnswersSeen";
 import {
   feedAnswerPreview,
   feedAuthorName,
@@ -102,7 +104,7 @@ const ANY_PART = { viewAreaCoveragePercentThreshold: 0 };
  */
 const SEEN = { viewAreaCoveragePercentThreshold: 50, minimumViewTime: 300 };
 /** All of the post, with the answer at its end. */
-const WHOLE = { itemVisiblePercentThreshold: 100, minimumViewTime: 300 };
+const WHOLE = { itemVisiblePercentThreshold: 100 };
 
 const pagesAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -362,12 +364,21 @@ function TimelineList({
     },
   ]);
   const newest = channel.unreadAnswers;
-  // While its post is on screen, its own line says so and can settle it.
+  // By answer: whether the two lines under its post hold it.
+  const [fits, setFits] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const newestPost = posts.find((post) => post.id === newest?.postId);
+  const newestShort = newestPost && shortNewAnswer(newestPost);
+  // Those lines settle it in a moment, so buttons for it would only flash up.
+  const settlesItself =
+    canManage &&
+    newest?.count === 1 &&
+    whole.includes(newest.postId) &&
+    // The channel hears of an answer before its posts are read again.
+    (newestPost?.replies?.some(({ id }) => id === newest.answerId) !== true ||
+      (newestShort !== undefined && fits.get(newestShort.id) !== false));
+  // Until the list has said what is on screen, that is not known.
   const answersBeyond =
-    newest !== undefined &&
-    connected &&
-    !gone &&
-    !(newest.count === 1 && whole.includes(newest.postId))
+    newest !== undefined && connected && !gone && onScreen !== null && !settlesItself
       ? newest
       : null;
   const markAll =
@@ -406,7 +417,8 @@ function TimelineList({
     AccessibilityInfo.announceForAccessibility("Marked as read");
     if (markAll !== null) latest();
   };
-  const seesAnswers = canManage && connected && !gone && page === null;
+  const active = useAppActive();
+  const seesAnswers = canManage && connected && !gone && page === null && active;
   const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
@@ -443,6 +455,7 @@ function TimelineList({
     channelId: channel.id,
     postId: pagePostId,
     loaded: settledPosts.find((post) => post.id === pagePostId),
+    revision,
   });
   const shownPost = openPost.post;
   // They count as seen at once, so the channel keeps showing which ones were new.
@@ -499,6 +512,7 @@ function TimelineList({
               newFrom,
               seesAnswers,
               whole,
+              fits,
             }}
             viewabilityConfigCallbackPairs={viewability}
             keyExtractor={(post) => String(post.id)}
@@ -586,6 +600,10 @@ function TimelineList({
                     canManage={canManage}
                     now={now}
                     newFrom={newFrom.get(post.id)}
+                    fits={fits}
+                    onFits={(answerId, value) =>
+                      setFits((previous) => new Map([...previous, [answerId, value]]))
+                    }
                     whole={seesAnswers && whole.includes(post.id)}
                     full={expanded.has(post.id)}
                     onToggle={toggle}
@@ -757,18 +775,29 @@ function useOpenPost(input: {
   readonly channelId: Channel["id"];
   readonly postId: number | null;
   readonly loaded: ChannelPost | undefined;
+  /** Changes with every post, answer and deletion in the channel. */
+  readonly revision: number | string | null;
 }) {
-  const { environmentId, channelId, postId, loaded } = input;
-  const [seen, setSeen] = useState(loaded);
-  if (loaded !== undefined && loaded !== seen) setSeen(loaded);
+  const { environmentId, channelId, postId, loaded, revision } = input;
   const lookup = useEnvironmentQuery(
     postId === null || loaded !== undefined
       ? null
       : feedPosts({ environmentId, input: { channelId, postId } }),
   );
+  const lastRevision = useRef(revision);
+  const refresh = useEffectEvent(lookup.refresh);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the post again when the channel changes
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    refresh();
+  }, [revision]);
   const found = lookup.data?.posts.find((post) => post.id === postId);
+  const current = loaded ?? found;
+  const [seen, setSeen] = useState(current);
+  if (current !== undefined && current !== seen) setSeen(current);
   return {
-    post: loaded ?? found ?? (seen?.id === postId ? seen : undefined),
+    post: current ?? (seen?.id === postId ? seen : undefined),
     gone: loaded === undefined && found === undefined && lookup.successResult !== null,
     failed: lookup.error !== null,
   };
@@ -919,6 +948,8 @@ function PostCard({
   canManage,
   now,
   newFrom,
+  fits,
+  onFits,
   whole = false,
   full,
   onToggle,
@@ -934,7 +965,10 @@ function PostCard({
   readonly now: number;
   /** The first answer that was new since the channel was opened, seen by now or not. */
   readonly newFrom?: number | undefined;
-  /** All of the post was on screen, so an answer that fits below it was seen. */
+  /** By answer: whether the two lines under its post hold it. */
+  readonly fits?: ReadonlyMap<number, boolean>;
+  readonly onFits?: (answerId: number, fits: boolean) => void;
+  /** All of the post is on screen, and the user can see it. */
   readonly whole?: boolean;
   readonly full: boolean;
   /** Absent where the post always stands in full. */
@@ -976,29 +1010,20 @@ function PostCard({
   const newestAnswer = post.replies?.at(-1);
   const fresh = newAnswers(post.replies, newFrom).length;
   const preview = newestAnswer && feedAnswerPreview(newestAnswer.body);
-  const [fitting, setFitting] = useState<string | null>(null);
-  const unseen = newAnswers(post.replies, post.newAnswersFrom);
-  // The lines below the post can hold all of a single new answer in plain words.
-  const isShort =
-    preview !== undefined &&
-    unseen.length === 1 &&
-    unseen[0] === newestAnswer &&
-    preview === newestAnswer?.body.trim();
-  const seenAnswer = whole && isShort && fitting === preview ? newestAnswer?.id : undefined;
+  const short = shortNewAnswer(post);
+  const seenAnswer = whole && short && fits?.get(short.id) ? short.id : undefined;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the server that the answer below the post was on screen
   useEffect(() => {
     if (seenAnswer === undefined) return;
-    // One that just came makes the post taller, and the list first has to say whether it still fits.
-    const timer = setTimeout(
-      () =>
+    const timer = setTimeout(() => {
+      if (isAppActive())
         void updateFeed(environmentId, {
           type: "channel.mark-answers-read",
           channelId: channel.id,
           postId: post.id,
           answerId: seenAnswer,
-        }),
-      2 * WHOLE.minimumViewTime,
-    );
+        });
+    }, SEEN_AFTER_MS);
     return () => clearTimeout(timer);
   }, [environmentId, channel.id, post.id, seenAnswer]);
   const answersText =
@@ -1055,7 +1080,7 @@ function PostCard({
             <FeedAuthorName environmentId={environmentId} message={newestAnswer} />
             {`  ${preview}`}
           </Text>
-          {isShort ? (
+          {short && onFits ? (
             // iOS reports the same lines whether or not it cut them off, so an uncut copy tells.
             <View
               pointerEvents="none"
@@ -1065,9 +1090,7 @@ function PostCard({
             >
               <Text
                 className="text-sm"
-                onTextLayout={({ nativeEvent }) =>
-                  setFitting(nativeEvent.lines.length <= 2 ? preview : null)
-                }
+                onTextLayout={({ nativeEvent }) => onFits(short.id, nativeEvent.lines.length <= 2)}
               >
                 <FeedAuthorName environmentId={environmentId} message={newestAnswer} />
                 {`  ${preview}`}
@@ -1165,6 +1188,17 @@ function PostCard({
     </View>
   );
 }
+
+/** A post's only new answer, when it is in plain words and stands in the lines under the post. */
+const shortNewAnswer = (post: ChannelPost) => {
+  const [answer, second] = newAnswers(post.replies, post.newAnswersFrom);
+  return answer !== undefined &&
+    second === undefined &&
+    answer === post.replies?.at(-1) &&
+    feedAnswerPreview(answer.body) === answer.body.trim()
+    ? answer
+    : undefined;
+};
 
 function FloatingButton(props: {
   readonly label: string;
