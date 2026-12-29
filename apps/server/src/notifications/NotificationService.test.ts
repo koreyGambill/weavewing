@@ -2107,6 +2107,132 @@ it.effect("keeps answers under their post and tells subscribers about each", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
+const newAnswersFeed = Effect.gen(function* () {
+  const service = yield* Service.NotificationService;
+  const owner = { kind: "user", id: "local-user" } as const;
+  const tracker = { kind: "agent", id: "thread-1" } as const;
+  type Author = typeof owner | typeof tracker;
+  const asked = yield* service.postChannel({ name: "Budget", title: "Food?" }, owner);
+  const { channelId } = asked;
+  const posts = service.pageChannel({ channelId }).pipe(Effect.map((page) => page.posts));
+  return {
+    asked,
+    channelId,
+    owner,
+    tracker,
+    service,
+    /** Answers and gives back the answer's id. */
+    answer: (postId: number, author: Author, body = "187.70") =>
+      service
+        .dispatchChannel(
+          {
+            type: "channel.post-action",
+            channelId,
+            postId,
+            action: { type: "reply", body },
+          },
+          author,
+        )
+        .pipe(
+          Effect.andThen(posts),
+          Effect.map((all) => all.find(({ id }) => id === postId)!.replies!.at(-1)!.id),
+        ),
+    see: (postId: number, answerId: number) =>
+      service.dispatchChannel(
+        { type: "channel.mark-answers-read", channelId, postId, answerId },
+        owner,
+      ),
+    channel: service
+      .listChannels()
+      .pipe(Effect.map((all) => all.find(({ id }) => id === channelId)!)),
+    /** Each post's first new answer, by post. */
+    fresh: posts.pipe(
+      Effect.map((all) =>
+        Object.fromEntries(
+          all.flatMap(({ id, newAnswersFrom }) =>
+            newAnswersFrom === undefined ? [] : [[id, newAnswersFrom]],
+          ),
+        ),
+      ),
+    ),
+  };
+});
+
+it.effect("counts an answer as new only when it is for the user", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, channelId, fresh, owner, service, tracker } =
+      yield* newAnswersFeed;
+    const report = yield* service.postChannel({ name: "Budget", title: "Report" }, tracker);
+    // Agents talk under an agent's report, and the user answers their own question.
+    yield* answer(report.id, tracker);
+    yield* answer(asked.id, owner);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.deepEqual(yield* fresh, {});
+
+    // From the user's first answer on, that report is the user's conversation too.
+    yield* answer(report.id, owner);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    const later = yield* answer(report.id, tracker);
+    const first = yield* answer(asked.id, tracker);
+    yield* answer(asked.id, tracker);
+    assert.deepEqual((yield* channel).unreadAnswers, { count: 3, postId: asked.id });
+    assert.deepEqual(yield* fresh, { [asked.id]: first, [report.id]: later });
+
+    // They are news beside the posts, which older apps keep counting as before.
+    assert.strictEqual((yield* channel).unreadCount, 2);
+    const { settings } = yield* channel;
+    assert.strictEqual(settings.unreadDot, "list-only");
+    yield* service.dispatchChannel(
+      {
+        type: "channel.set-settings",
+        channelId,
+        settings: { ...settings, unreadDot: "muted" },
+      },
+      owner,
+    );
+    assert.notProperty(yield* channel, "unreadAnswers");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("stops counting an answer once seen, under its post only and never backwards", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, fresh, owner, see, service } = yield* newAnswersFeed;
+    const tracker = { kind: "agent", id: "thread-1" } as const;
+    const other = yield* service.postChannel({ name: "Budget", title: "Rent?" }, owner);
+    const older = yield* answer(other.id, tracker);
+    const first = yield* answer(asked.id, tracker);
+    const second = yield* answer(asked.id, tracker);
+
+    yield* see(asked.id, second);
+    assert.deepEqual((yield* channel).unreadAnswers, { count: 1, postId: other.id });
+    const { postsRevision, readThroughPostId } = yield* channel;
+    // The other device reports late what it saw first.
+    yield* see(asked.id, first);
+    assert.deepEqual(yield* fresh, { [other.id]: older });
+    assert.strictEqual((yield* channel).postsRevision, postsRevision);
+    assert.strictEqual(readThroughPostId, null);
+
+    // An answer nobody has written yet cannot be seen in advance.
+    yield* see(other.id, older + 1000);
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.isAbove((yield* channel).postsRevision ?? 0, postsRevision ?? 0);
+    const next = yield* answer(other.id, tracker);
+    assert.deepEqual(yield* fresh, { [other.id]: next });
+
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: other.channelId,
+        postId: other.id,
+        action: { type: "delete" },
+      },
+      owner,
+    );
+    assert.notProperty(yield* channel, "unreadAnswers");
+    assert.strictEqual((yield* Effect.flip(see(other.id, next))).reason, "post-not-found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks its posts", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;

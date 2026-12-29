@@ -137,6 +137,13 @@ export const Channel = Schema.Struct({
     Schema.Struct({ urgent: NonNegativeInt, important: NonNegativeInt }),
   ),
   unreadCount: NonNegativeInt,
+  /**
+   * Answers to the user that they have not seen, which `unreadCount` leaves out, and the oldest post
+   * with one. Absent without any, in a muted channel and on servers that do not count them.
+   */
+  unreadAnswers: Schema.optionalKey(
+    Schema.Struct({ count: NonNegativeInt, postId: ChannelPostId }),
+  ),
   unacknowledgedCount: NonNegativeInt,
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
   /** The listening thread waits for a person: this many messages reached it without one. */
@@ -283,6 +290,8 @@ export const ChannelPost = Schema.Struct({
    */
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
+  /** The first answer the user has not seen: from here on, all but the user's own are new. */
+  newAnswersFrom: Schema.optionalKey(ChannelReply.fields.id),
   taken: Schema.optionalKey(ChannelPostTaken),
   origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
@@ -347,6 +356,13 @@ export const ChannelDispatchInput = Schema.Union([
     type: Schema.Literal("channel.mark-read"),
     channelId: ChannelId,
     postId: ChannelPostId,
+  }),
+  /** The answers up to this one were on screen. Send it only for a post with `newAnswersFrom`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-answers-read"),
+    channelId: ChannelId,
+    postId: ChannelPostId,
+    answerId: ChannelReply.fields.id,
   }),
   Schema.Struct({
     type: Schema.Literal("channel.set-settings"),
