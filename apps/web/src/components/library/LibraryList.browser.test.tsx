@@ -484,6 +484,22 @@ it("says nothing about other threads that have no more, or without words", async
   await expect.element(results.getByText(/more in all threads/)).not.toBeInTheDocument();
 });
 
+it("offers the search in all threads when their first page holds only what is listed", async () => {
+  const { panel, results, field, fixtures } = await mountSearch((input) =>
+    Effect.succeed(
+      input.threadId === undefined && input.query !== undefined && input.cursor === undefined
+        ? { ...page1([here]), nextCursor: "second", reached: here.at }
+        : page1([here]),
+    ),
+  );
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await field.fill("plan");
+  await expect
+    .element(results.getByRole("button", { name: "Search all threads", exact: true }))
+    .toBeVisible();
+});
+
 it("opens on this thread, and leaves its words behind with the thread", async () => {
   const { panel, field, fixtures, router } = await mountSearch(() => Effect.succeed(page1([here])));
   await using _app = fixtures;

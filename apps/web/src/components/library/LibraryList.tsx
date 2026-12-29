@@ -942,13 +942,14 @@ function MoreElsewhere({
       (entry) => !isListed({ id: entry.key, entry: { ...entry, environmentId }, own: undefined }),
     ),
   );
-  if (others.length === 0) return null;
-  const isAll = pages!.every(({ page }) => page!.nextCursor === null);
+  const isAll = (pages ?? []).every(({ page }) => page!.nextCursor === null);
+  if (others.length === 0 && isAll) return null;
   return (
     <li className="px-2 py-1">
       <Button size="xs" variant="ghost-muted" onClick={onShow}>
-        {others.length}
-        {isAll ? "" : "+"} more in all threads
+        {others.length === 0
+          ? "Search all threads"
+          : `${others.length}${isAll ? "" : "+"} more in all threads`}
       </Button>
     </li>
   );
