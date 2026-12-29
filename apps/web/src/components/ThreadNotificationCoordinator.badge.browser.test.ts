@@ -1217,6 +1217,27 @@ it("presents one toast and one desktop notification for an outside alert", async
     notificationId: notification.id,
     postId: null,
   });
+
+  // As the server sends the same alert on: only a new need moves its time.
+  const send = (more: Partial<InboxNotification>, popUps: number) => {
+    registry.set(
+      channelNotifications.legacyInbox,
+      AsyncResult.success({
+        unreadCount: 1,
+        maxUnreadSeverity: "critical",
+        items: [{ ...notification, ...more }],
+        receivedAt: 2,
+      }),
+    );
+    expect(state.toast).toHaveBeenCalledTimes(popUps);
+    expect(TestNotification.sent).toHaveLength(popUps);
+  };
+  send({ repeatCount: 1, body: "Backup failed again" }, 1);
+  const updatedAt = "2026-01-01T00:05:00.000Z";
+  send({ updatedAt, need: "Store the new password" }, 2);
+  expect(TestNotification.sent[1]?.options.body).toBe("Your turn: Store the new password");
+  send({ updatedAt }, 2);
+  send({ updatedAt, readAt: "2026-01-01T00:06:00.000Z" }, 2);
 });
 
 it("shows one fight for live cache usage and stays quiet across load and reconnect", async () => {

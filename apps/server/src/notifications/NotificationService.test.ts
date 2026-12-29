@@ -643,7 +643,11 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 100 });
+      assert.deepStrictEqual(created.settings, {
+        ...settings,
+        postsPerHour: 100,
+        banner: { size: "off", color: "neutral", priority: "normal" },
+      });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -763,18 +767,43 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     );
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    // Its incident goes on, so a repeat stays read until the incident is over.
+    yield* service.raise(input);
+    assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    yield* service.dispatchChannel({ ...target, action: { type: "end-incident" } }, author);
     yield* service.raise(input);
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
     assert.strictEqual(repeated?.unreadCount, 1);
-    // Clients read past a dismissed alert, so its repeat has to wait for the user by itself.
-    yield* service.dispatchChannel({ ...target, action: { type: "dismiss" } }, author);
-    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedAlerts?.urgent, 0);
+    // Clients read past a dismissed alert, so one that calls again has to wait for the user by itself.
+    const important = {
+      ...raiseInput(agent("other"), "Important issue"),
+      severity: "warning" as const,
+    };
+    yield* service.raise(important);
+    const { posts } = yield* service.pageChannel({ channelId });
+    const newest = posts[0]!.id;
+    for (const { id: postId } of posts)
+      yield* service.dispatchChannel(
+        { ...target, postId, action: { type: postId === post.id ? "acknowledge" : "dismiss" } },
+        author,
+      );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId, postId: newest },
+      author,
+    );
+    const waiting = Effect.map(service.listChannels(), ([channel]) => {
+      assert.strictEqual(channel?.readThroughPostId, newest);
+      return [channel?.unacknowledgedAlerts, channel?.unreadCount];
+    });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 0 }, 0]);
+    yield* service.raise(important);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    // The open incident of the urgent one calls only when the user is newly needed.
     yield* service.raise(input);
-    const [again] = yield* service.listChannels();
-    assert.strictEqual(again?.readThroughPostId, post.id);
-    assert.strictEqual(again?.unacknowledgedAlerts?.urgent, 1);
-    assert.strictEqual(again?.unreadCount, 1);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    yield* service.raise({ ...input, need: "Restart it" });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 1, important: 1 }, 2]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -946,7 +975,10 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
     assert.notStrictEqual(other.id, first.id);
     yield* TestClock.adjust("24 hours");
     const later = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
-    assert.notStrictEqual(later.id, first.id);
+    assert.strictEqual(later.id, first.id);
+    yield* service.resolveAlert({ dedupeKey: "build", title: "Build works" }, "mcp:client-a");
+    const next = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
+    assert.notStrictEqual(next.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -1767,6 +1799,7 @@ it.effect("creates Progress once on the first finished goal and posts it about t
       ...eventSettings,
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
+      banner: { size: "off", color: "neutral", priority: "normal" },
     });
     const [post] = (yield* service.pageChannel({ channelId: progress.id })).posts;
     assert.deepInclude(post, {
@@ -2591,6 +2624,8 @@ it.effect("a repeated send of the same request stores one post and one answer", 
         Effect.flip,
         Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
       );
+    const task = { ...input, need: "Pay it today" };
+    yield* refused(service.postChannel(task, owner, { requestId }));
     const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
     const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
     yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));

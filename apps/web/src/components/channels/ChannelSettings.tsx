@@ -6,7 +6,7 @@ import {
   type AtomCommandResult,
 } from "@weave/client-runtime/state/runtime";
 import { Textarea } from "../ui/textarea";
-import type { Channel, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
+import type { Channel, ChannelBanner, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
 import { ChannelSubscriptions } from "./ChannelSubscriptions";
 import { useChannelListener } from "./useChannelListener";
 import { useId, useState } from "react";
@@ -93,6 +93,61 @@ function invalidGuidance(value: string): string | null {
   if (guidanceControlCharacter.test(value)) return "Remove control characters from the guidance.";
   if (value.length > MAX_GUIDANCE_LENGTH) return "Use at most 280 characters.";
   return null;
+}
+
+const BANNER_CHOICES = {
+  size: [
+    { value: "off", label: "Off" },
+    { value: "compact", label: "Compact" },
+    { value: "large", label: "Large" },
+  ],
+  color: [
+    { value: "red", label: "Red" },
+    { value: "neutral", label: "Neutral, amber when you're needed" },
+  ],
+  priority: [
+    { value: "high", label: "Before other feeds" },
+    { value: "normal", label: "Normal" },
+  ],
+} as const;
+const BANNER_LABELS = { size: "Banner", color: "Banner color", priority: "Banner priority" };
+
+/** How this feed's open incidents show across the app; color and priority need a banner. */
+function BannerSettings({
+  banner,
+  disabled,
+  onChange,
+}: {
+  banner: ChannelBanner;
+  disabled: boolean;
+  onChange: (banner: ChannelBanner) => void;
+}) {
+  const fields =
+    banner.size === "off" ? (["size"] as const) : (["size", "color", "priority"] as const);
+  return fields.map((field) => (
+    <div key={field} className="flex items-center justify-between gap-2">
+      <span className="shrink-0">{BANNER_LABELS[field]}</span>
+      <Select
+        items={BANNER_CHOICES[field]}
+        value={banner[field]}
+        disabled={disabled}
+        onValueChange={(value) => {
+          if (value) onChange({ ...banner, [field]: value });
+        }}
+      >
+        <SelectTrigger aria-label={BANNER_LABELS[field]}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup>
+          {BANNER_CHOICES[field].map(({ value, label }) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </div>
+  ));
 }
 
 /** Edits the metadata and attention settings of a channel. */
@@ -296,6 +351,13 @@ export function ChannelSettings({
                 </SelectPopup>
               </Select>
             </div>
+            {settings.banner ? (
+              <BannerSettings
+                banner={settings.banner}
+                disabled={saving}
+                onChange={(banner) => setSettings({ ...settings, banner })}
+              />
+            ) : null}
             <div className="flex items-center justify-between gap-2">
               <span className="shrink-0">Notify</span>
               <Select

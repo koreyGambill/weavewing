@@ -6,6 +6,7 @@ import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  ChannelIncident,
   type ChannelPost,
   type ChannelPostInput,
   type ChannelPostPage,
@@ -15,6 +16,7 @@ import {
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
@@ -199,10 +201,22 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
     ).pipe(Effect.andThen(handle(params))),
   );
 
+/** Whether a thread's agent is at work now, by its own runs and never by what it says. */
+const isWorkingShell = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "deletedAt" | "activeRunId" | "pendingBackgroundTasks"
+  >,
+) =>
+  shell.archivedAt === null &&
+  shell.deletedAt === null &&
+  (shell.activeRunId !== null || (shell.pendingBackgroundTasks?.length ?? 0) > 0);
+
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
   `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
 const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
+const encodeIncident = Schema.encodeEffect(Schema.fromJsonString(ChannelIncident));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 
 const channelFailure = (error: ChannelError) =>
@@ -262,6 +276,12 @@ const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function
   const { runtimeMode, interactionMode } = context.limits;
   return { runtimeMode, interactionMode, ...(limited ? { limited: true as const } : {}) };
 });
+
+const outsideCannotAct = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: "Work that was started from outside this machine cannot act on its alerts.",
+  });
 
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
   html,
@@ -441,7 +461,37 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
     }),
   ),
-  weave_channel_alert: McpToolAccess.writes((post) =>
+  // Only this environment's own agents: not an outside sign-in, a linked machine or its work here.
+  weave_alert_update: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      const { thread } = yield* McpInvocationContext.requireThreadScope(context.scope, "This tool");
+      yield* assertNotLinked(context, "act on this environment's alerts");
+      if ((yield* feedMessageOrigin()) === "outside") return yield* outsideCannotAct();
+      const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+      if (Option.isSome(limits) && !(yield* limits.value.allowsNotify(thread.threadId)))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "This automation's limits turn notifications off.",
+        });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const notifications = yield* NotificationService.NotificationService;
+      const random = yield* SecureRandom.SecureRandom;
+      const incident = yield* notifications
+        .updateIncident(input, thread.threadId, (worker) =>
+          threads.getThreadShell(worker).pipe(
+            Effect.map((shell) => shell !== null && isWorkingShell(shell)),
+            // Unreadable is no proof that the other agent stopped, so it keeps the alert.
+            Effect.orElseSucceed(() => true),
+          ),
+        )
+        .pipe(Effect.mapError(channelFailure));
+      // Its title, summary and need can be another author's words.
+      const json = yield* encodeIncident(incident).pipe(Effect.mapError(unavailable));
+      return { alert: frameChannelReports(json, yield* random.uuidV4()) };
+    }),
+  ),
+  weave_channel_alert: McpToolAccess.writes(({ resolved, ...post }) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;
       if (caller.thread !== undefined || caller.client === undefined) {
@@ -451,6 +501,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         });
       }
       const notifications = yield* NotificationService.NotificationService;
+      if (resolved === true) {
+        if (post.dedupeKey === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass the dedupeKey of the alert that is over.",
+          });
+        // A program ends its own alerts from outside. A command of an agent here speaks for this
+        // machine, so work that came from outside may not end this machine's alerts with it.
+        if (
+          McpInvocationContext.isLocalCli(caller.client) &&
+          (yield* feedMessageOrigin()) === "outside"
+        )
+          return yield* outsideCannotAct();
+        const ended = yield* notifications
+          .resolveAlert(
+            { dedupeKey: post.dedupeKey, title: post.title, body: post.body },
+            clientPostingIdentity(caller.client),
+          )
+          .pipe(Effect.mapError(channelFailure));
+        return ended ?? { ignored: true as const };
+      }
       return yield* notifications
         .postChannel(
           { ...post, name: "alerts" },

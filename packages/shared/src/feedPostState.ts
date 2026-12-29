@@ -17,7 +17,7 @@ export function alertReadThrough(
   let next: number | undefined;
   for (const post of [...page.posts].reverse()) {
     if (post.id <= readThrough) continue;
-    // A dismissed one is dealt with, and no list shows it. If it repeats, it waits for the user anew.
+    // A dismissed one is dealt with, and no list shows it. If it calls the user again, it waits anew.
     if (isChannelPostSnoozed(post, nowMs) || !(post.alert?.dismissedAt || seen(post))) break;
     next = post.id;
   }

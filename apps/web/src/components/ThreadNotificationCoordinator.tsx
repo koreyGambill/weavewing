@@ -640,7 +640,12 @@ export function startThreadNotifications(
               )) {
                 presentChannelNotification({
                   title: item.title,
-                  ...(item.body ? { body: item.body } : {}),
+                  // What the user has to do matters more than what happened.
+                  ...(item.need
+                    ? { body: `Your turn: ${item.need}` }
+                    : item.body
+                      ? { body: item.body }
+                      : {}),
                   severity: item.severity,
                   source: "alert",
                   tag: `inbox:${environmentId}:${item.id}`,

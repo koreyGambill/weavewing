@@ -96,6 +96,7 @@ import { useThreadShell, useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
 import { channelSender, channelSenderThread } from "./channelSender";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
+import { PostIncident } from "./PostIncident";
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
@@ -1479,6 +1480,11 @@ const PostMessage = memo(function PostMessage({
             ) : null}
           </div>
         ) : null}
+        <PostIncident
+          environmentId={environmentId}
+          post={post}
+          onEnd={canWrite ? () => void action({ type: "end-incident" }) : undefined}
+        />
         {post.reminder && thread && reminderThreadTitle !== null ? (
           <SavedMessageLink
             environmentId={environmentId}
