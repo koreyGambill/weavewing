@@ -1,17 +1,22 @@
 import { expect, it } from "vite-plus/test";
 import {
   FEED_PAGE_ATTRIBUTES,
+  FEED_PAGE_MAX_ATTRIBUTES,
   FEED_PAGE_MAX_DEPTH,
+  FEED_PAGE_MAX_ELEMENTS,
+  FEED_PAGE_MAX_LENGTH,
   FEED_PAGE_MAX_MARKUP,
   FEED_PAGE_SVG_ATTRIBUTES,
   FEED_PAGE_SVG_TAGS,
   FEED_PAGE_TAGS,
-  cleanFeedPage,
+  cleanFeedPage as cleanWithKey,
   cssWithoutAddresses,
 } from "./feedPageHtml.ts";
 
 const PIXEL = `data:image/png;base64,${"iVBORw0KGgo".repeat(9)}=`;
 const OUT = "http://out.test/x";
+const KEY = "k3y0f1rand0mletters9";
+const cleanFeedPage = (html: string) => cleanWithKey(html, KEY);
 const clean = (html: string) => cleanFeedPage(html)?.html;
 
 // Written out on purpose: whoever widens a list decides that this name cannot load, link, submit,
@@ -24,10 +29,10 @@ it("keeps exactly these tags and attributes", () => {
     "svg g path rect circle ellipse line polyline polygon text tspan defs linearGradient radialGradient stop clipPath",
   );
   expect(FEED_PAGE_ATTRIBUTES.join(" ")).toBe(
-    "align alt ariaHidden ariaLabel className colSpan dateTime dir height id lang open reversed role rowSpan scope span start style vAlign value width",
+    "align alt aria-hidden aria-label class colspan datetime dir height id lang open reversed role rowspan scope span start style valign value width",
   );
   expect(FEED_PAGE_SVG_ATTRIBUTES.join(" ")).toBe(
-    "clipPath clipRule cx cy d dominantBaseline dx dy fill fillOpacity fillRule fontFamily fontSize fontStyle fontWeight fx fy gradientTransform gradientUnits letterSpacing offset opacity points preserveAspectRatio r rx ry stopColor stopOpacity stroke strokeDashArray strokeDashOffset strokeLineCap strokeLineJoin strokeMiterLimit strokeOpacity strokeWidth textAnchor transform viewBox x x1 x2 y y1 y2",
+    "clip-path clip-rule cx cy d dominant-baseline dx dy fill fill-opacity fill-rule font-family font-size font-style font-weight fx fy gradientTransform gradientUnits letter-spacing offset opacity points preserveAspectRatio r rx ry stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity stroke-width text-anchor transform viewBox x x1 x2 y y1 y2",
   );
 });
 
@@ -122,13 +127,13 @@ it("reads escapes in CSS before it looks for addresses", () => {
     expect(cssWithoutAddresses(`background:${css};color:red`), css).toMatch(
       /^background:(?:none|x-none\([^)]*\));color:red$/,
     );
-  expect(cssWithoutAddresses(`@im\\port "${OUT}";b{color:red}`)).toBe("b{color:red}");
+  expect(cssWithoutAddresses(`@im\\port "${OUT}";b{color:red}`)).toBe("@x-none;b{color:red}");
   expect(cssWithoutAddresses('a::before{content:"\\2022"}')).toBe('a::before{content:"•"}');
   for (const name of ["image-set", "-webkit-image-set", "cross-fade", "src"])
     expect(cssWithoutAddresses(`background:${name}("${OUT}" 1x)`)).toMatch(/^background:x-none\(/);
 });
 
-it("gives up on a page that is empty, too large or too deep, before parsing it", () => {
+it("gives up on a page that is empty, too large or too deep", () => {
   expect(cleanFeedPage("")).toBeNull();
   expect(cleanFeedPage("<script>x()</script>")).toBeNull();
   expect(cleanFeedPage(`<p>${"x".repeat(FEED_PAGE_MAX_MARKUP)}</p>`)).toBeNull();
@@ -144,4 +149,87 @@ it("does not count an embedded file as markup, and repairs broken markup", () =>
   expect(clean("</div></body><table><tr><td>Half<!-- never closed <b>")).toBe(
     "<table><tbody><tr><td>Half</td></tr></tbody></table>",
   );
+});
+
+it("escapes text that a dropped tag would have let stand as it is", () => {
+  for (const tag of ["plaintext", "xmp", "noscript"])
+    expect(
+      clean(`<${tag}><img src="${PIXEL}" onerror=x()><a href="${OUT}">t</a>`),
+      tag,
+    ).not.toMatch(/<a|<[^>]*onerror/);
+});
+
+it("lets no style into a drawing, where its text would be read as markup", () => {
+  expect(clean("<svg><desc><style>u&amp;#114;l(x)</style>d</desc><g></g></svg>")).toBe(
+    "<svg>d<g></g></svg>",
+  );
+});
+
+// Each of these took from seconds to minutes, or grew without end, before there were limits.
+// Without them this runs far past any test's time.
+it("reads hostile pages in little time", () => {
+  const fill = (piece: string) => piece.repeat(Math.floor(49_000 / piece.length));
+  const pages = [
+    `<p style="background:url(${" ".repeat(49_000)}">x</p>`,
+    ...["url(", "url('", 'url("a', "/*", "@import", "\"'", "src  ", "\\75 "].map(
+      (piece) => `<style>${fill(piece)}</style>x`,
+    ),
+    `<p ${Array.from({ length: 9_000 }, (_, index) => `${index.toString(36)}a`).join(" ")}>x</p>`,
+    ...["<b>x", "<rt>", "<nobr>x", "<a href=x>", "</p>", "<option>"].map(fill),
+  ];
+  for (const page of pages) expect(cleanFeedPage(page)?.html ?? "").not.toMatch(/<a/);
+});
+
+it("counts the elements that the parser makes, not those that the page names", () => {
+  // Unclosed formatting is copied into every paragraph after it.
+  const open = `<p>${Array.from({ length: 100 }, (_, index) => `<b id="${index}">`).join("")}x`;
+  expect(cleanFeedPage(`${open}${"<p>x".repeat(20)}`)).not.toBeNull();
+  expect(cleanFeedPage(`${open}${"<p>x".repeat(200)}`)).toBeNull();
+  expect(cleanFeedPage(`<p>x</p>${"<br>".repeat(FEED_PAGE_MAX_ELEMENTS)}`)).toBeNull();
+  // An end tag that closes nothing does not make the page any flatter.
+  expect(cleanFeedPage(`${"<div></b>".repeat(FEED_PAGE_MAX_DEPTH + 1)}x`)).toBeNull();
+  // One long attribute is copied with its tag.
+  expect(cleanFeedPage(`<p><b class="${"a".repeat(20_000)}">${"<p>x".repeat(50)}`)).toBeNull();
+  const attributes = (count: number) =>
+    cleanFeedPage(`<p ${Array.from({ length: count }, (_, index) => `a${index}`).join(" ")}>x</p>`);
+  expect(attributes(FEED_PAGE_MAX_ATTRIBUTES)).not.toBeNull();
+  expect(attributes(2_000)).toBeNull();
+});
+
+it("adds up copies of an embedded file before it writes them", () => {
+  const image = `data:image/png;base64,${"A".repeat(300_000)}`;
+  const copied = (times: number) =>
+    cleanFeedPage(`<p><b style="background:url(${image})">x${"<p>x".repeat(times)}`);
+  expect(copied(3)?.html.length).toBeGreaterThan(1_000_000);
+  expect(copied(40)).toBeNull();
+  const large = `<img src="data:image/png;base64,${"A".repeat(FEED_PAGE_MAX_LENGTH - 100)}">`;
+  expect(clean(large)).toBe(large);
+});
+
+it("never takes a page's own text for a file", () => {
+  const page = `<img src="${PIXEL}"><p>weave-file-0 weave-file-0*</p>`;
+  expect(clean(page)).toBe(page);
+  // A key that a page could guess is refused.
+  for (const key of ["", "short", "weave-file-", "k3y0f1rand0mletters9*"])
+    expect(cleanWithKey(page, key), key).toBeNull();
+});
+
+it("never joins the two sides of what it takes out", () => {
+  for (const css of [
+    `@imp@import;ort "${OUT}";b{color:red}`,
+    `@imp@import x;ort "${OUT}";b{color:red}`,
+    `@imp/**/ort "${OUT}";b{color:red}`,
+    `b{background:ur@import;l(${OUT})}`,
+    `b{background:u/**/rl(${OUT})}`,
+    `b{background:image/**/-set("${OUT}" 1x)}`,
+    `b{background:urlurl(${OUT})(${OUT})}`,
+  ])
+    expect(cssWithoutAddresses(css), css).not.toMatch(/@import|\burl\(|image-set\(/i);
+});
+
+it("keeps no embedded SVG file, but the page's own drawings", () => {
+  const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+  expect(clean(`<img src="${svg}" alt="Chart">`)).toBe("<span>Chart</span>");
+  expect(cssWithoutAddresses(`background:url("${svg}")`)).toBe("background:none");
+  expect(clean('<svg><path d="M0 0"></path></svg>')).toBe('<svg><path d="M0 0"></path></svg>');
 });

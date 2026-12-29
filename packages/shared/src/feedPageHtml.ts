@@ -1,6 +1,11 @@
-import { sanitize, type Schema } from "hast-util-sanitize";
-import { toHtml } from "hast-util-to-html";
-import rehypeRaw from "rehype-raw";
+import {
+  Parser,
+  type Token,
+  type TreeAdapter,
+  type TreeAdapterTypeMap,
+  html as spec,
+  serialize,
+} from "parse5";
 
 /**
  * Every tag that a feed page keeps where a client cleans it itself. Any other goes, and what it
@@ -97,15 +102,15 @@ export const FEED_PAGE_SVG_TAGS = [
   "clipPath",
 ] as const;
 
-/** Every attribute that they keep, by its property name. `img` also keeps an embedded `src`. */
+/** Every attribute that they keep. `img` also keeps an embedded `src`. */
 export const FEED_PAGE_ATTRIBUTES = [
   "align",
   "alt",
-  "ariaHidden",
-  "ariaLabel",
-  "className",
-  "colSpan",
-  "dateTime",
+  "aria-hidden",
+  "aria-label",
+  "class",
+  "colspan",
+  "datetime",
   "dir",
   "height",
   "id",
@@ -113,38 +118,38 @@ export const FEED_PAGE_ATTRIBUTES = [
   "open",
   "reversed",
   "role",
-  "rowSpan",
+  "rowspan",
   "scope",
   "span",
   "start",
   "style",
-  "vAlign",
+  "valign",
   "value",
   "width",
 ] as const;
 
-/** The attributes of drawings. */
+/** The attributes that only drawings keep, beside those above. */
 export const FEED_PAGE_SVG_ATTRIBUTES = [
-  "clipPath",
-  "clipRule",
+  "clip-path",
+  "clip-rule",
   "cx",
   "cy",
   "d",
-  "dominantBaseline",
+  "dominant-baseline",
   "dx",
   "dy",
   "fill",
-  "fillOpacity",
-  "fillRule",
-  "fontFamily",
-  "fontSize",
-  "fontStyle",
-  "fontWeight",
+  "fill-opacity",
+  "fill-rule",
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
   "fx",
   "fy",
   "gradientTransform",
   "gradientUnits",
-  "letterSpacing",
+  "letter-spacing",
   "offset",
   "opacity",
   "points",
@@ -152,17 +157,17 @@ export const FEED_PAGE_SVG_ATTRIBUTES = [
   "r",
   "rx",
   "ry",
-  "stopColor",
-  "stopOpacity",
+  "stop-color",
+  "stop-opacity",
   "stroke",
-  "strokeDashArray",
-  "strokeDashOffset",
-  "strokeLineCap",
-  "strokeLineJoin",
-  "strokeMiterLimit",
-  "strokeOpacity",
-  "strokeWidth",
-  "textAnchor",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-opacity",
+  "stroke-width",
+  "text-anchor",
   "transform",
   "viewBox",
   "x",
@@ -174,7 +179,7 @@ export const FEED_PAGE_SVG_ATTRIBUTES = [
 ] as const;
 
 /** Tags that go with everything in them, because their content is no text for a reader. */
-const DROPPED_WHOLE = [
+const DROPPED_WHOLE = new Set([
   "script",
   "template",
   "iframe",
@@ -186,80 +191,227 @@ const DROPPED_WHOLE = [
   "foreignObject",
   "textarea",
   "select",
-];
+]);
 
-const EMBEDDED_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/i;
+const HTML_TAGS = new Set<string>(FEED_PAGE_TAGS);
+const SVG_TAGS = new Set<string>(FEED_PAGE_SVG_TAGS);
+const HTML_ATTRIBUTES = new Set<string>(FEED_PAGE_ATTRIBUTES);
+const SVG_ATTRIBUTES = new Set<string>([...FEED_PAGE_ATTRIBUTES, ...FEED_PAGE_SVG_ATTRIBUTES]);
+/** The attributes that are read as CSS, where an address can stand. */
+const CSS_ATTRIBUTES = new Set(["style", "clip-path", "fill", "stroke"]);
 
-const SCHEMA: Schema = {
-  tagNames: [...FEED_PAGE_TAGS, ...FEED_PAGE_SVG_TAGS],
-  attributes: {
-    "*": [...FEED_PAGE_ATTRIBUTES, ...FEED_PAGE_SVG_ATTRIBUTES],
-    img: [["src", EMBEDDED_IMAGE]],
-  },
-  strip: DROPPED_WHOLE,
-  // Ids stay as they are: a drawing names its own gradients by them, and no script reads them.
-  clobber: [],
-  protocols: {},
-  required: {},
-  ancestors: {},
-  allowComments: false,
-  allowDoctypes: false,
-};
+/** No SVG: a small one can keep the view busy for minutes. Drawings in the page itself stay. */
+const EMBEDDED_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif)[;,]/i;
 
-/** Characters of markup, embedded files not counted, up to which cleaning does not hold up a phone. */
+/** Characters of markup, embedded files not counted. */
 export const FEED_PAGE_MAX_MARKUP = 50_000;
-/** The same with embedded files, which never reach the parser. */
-const FEED_PAGE_MAX_LENGTH = 8_000_000;
-/** Open tags inside each other. The parser's helpers call themselves once per level. */
+/** Characters of a page with its embedded files, both as it comes and as it leaves. */
+export const FEED_PAGE_MAX_LENGTH = 8_000_000;
+/** Elements the parser may make. It copies unclosed tags, so a page can hold more than it names. */
+export const FEED_PAGE_MAX_ELEMENTS = 5_000;
+/** Elements, texts and comments together. */
+const MAX_NODES = 12_000;
+/** Attributes of one tag. The parser compares each with all before it. */
+export const FEED_PAGE_MAX_ATTRIBUTES = 200;
+/** Characters that the parser reads between two looks at the tag it is in. */
+const PARSED_AT_ONCE = 2_000;
+/** Characters in all attributes, copies included. */
+const MAX_ATTRIBUTE_LENGTH = 200_000;
+/** Elements inside each other. */
 export const FEED_PAGE_MAX_DEPTH = 200;
 
 interface PageNode {
-  type?: string;
-  tagName?: string;
-  value?: string;
-  properties?: Record<string, unknown>;
-  children?: PageNode[];
-  content?: PageNode;
+  readonly kind: "root" | "element" | "text" | "comment" | "doctype";
+  tag: string;
+  namespace: spec.NS;
+  attributes: Token.Attribute[];
+  value: string;
+  children: PageNode[];
+  parent: PageNode | null;
+  depth: number;
+  /** What a template tag holds; it is never shown. */
+  content: PageNode | null;
 }
 
-/** Tags the parser closes by itself, so they never add a level, and those that hold nothing. */
-const NO_LEVEL = new Set(
-  "p li dt dd tr td th tbody thead tfoot colgroup option optgroup rt rp br hr img input col wbr meta link base area source track embed param".split(
-    " ",
-  ),
-);
+type PageTree = TreeAdapterTypeMap<
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode,
+  PageNode
+>;
 
-/** How deep the tags stand in each other at most, read in one pass before any parsing. */
-function markupDepth(html: string): number {
-  const open = new Map<string, number>();
-  let depth = 0;
-  let deepest = 0;
-  for (const [, slash, name = ""] of html.matchAll(/<(\/?)([a-z][^\s/>]*)/gi)) {
-    const tag = name.toLowerCase();
-    if (NO_LEVEL.has(tag)) continue;
-    const count = open.get(tag) ?? 0;
-    if (slash === "") {
-      open.set(tag, count + 1);
-      depth += 1;
-      if (depth > deepest) deepest = depth;
-    } else if (count > 0) {
-      open.set(tag, count - 1);
-      depth -= 1;
-    }
+const node = (kind: PageNode["kind"], value = "", tag = ""): PageNode => ({
+  kind,
+  tag,
+  namespace: spec.NS.HTML,
+  attributes: [],
+  value,
+  children: [],
+  parent: null,
+  depth: 0,
+  content: null,
+});
+
+/** Builds the page's tree for the parser, and stops it at the limits instead of after them. */
+function pageTreeAdapter(): TreeAdapter<PageTree> {
+  let nodes = 0;
+  let elements = 0;
+  let attributeLength = 0;
+  const made = (made: PageNode) => {
+    nodes += 1;
+    if (nodes > MAX_NODES) throw new RangeError("Feed page: too many nodes");
+    return made;
+  };
+  const place = (parent: PageNode, child: PageNode, index: number) => {
+    child.parent = parent;
+    child.depth = parent.depth + (child.kind === "element" ? 1 : 0);
+    // The parser's own root element stands above the page while it reads.
+    if (child.depth > FEED_PAGE_MAX_DEPTH + 1) throw new RangeError("Feed page: too deep");
+    if (index === parent.children.length) parent.children.push(child);
+    else parent.children.splice(index, 0, child);
+  };
+  const adapter: TreeAdapter<PageTree> = {
+    createDocument: () => node("root"),
+    createDocumentFragment: () => node("root"),
+    createElement(tag, namespace, attributes) {
+      elements += 1;
+      for (const { name, value } of attributes) attributeLength += name.length + value.length;
+      if (elements > FEED_PAGE_MAX_ELEMENTS) throw new RangeError("Feed page: too many elements");
+      if (attributeLength > MAX_ATTRIBUTE_LENGTH)
+        throw new RangeError("Feed page: too many attributes");
+      return made({ ...node("element", "", tag), namespace, attributes });
+    },
+    createCommentNode: (value) => made(node("comment", value)),
+    createTextNode: (value) => made(node("text", value)),
+    appendChild: (parent, child) => place(parent, child, parent.children.length),
+    insertBefore: (parent, child, reference) =>
+      place(parent, child, parent.children.indexOf(reference)),
+    setTemplateContent(template, content) {
+      template.content = content;
+    },
+    getTemplateContent: (template) => template.content ?? template,
+    setDocumentType: () => {},
+    setDocumentMode: () => {},
+    getDocumentMode: () => spec.DOCUMENT_MODE.NO_QUIRKS,
+    detachNode(child) {
+      const siblings = child.parent?.children;
+      if (siblings) siblings.splice(siblings.indexOf(child), 1);
+      child.parent = null;
+    },
+    insertText(parent, text) {
+      const last = parent.children.at(-1);
+      if (last?.kind === "text") last.value += text;
+      else adapter.appendChild(parent, adapter.createTextNode(text));
+    },
+    insertTextBefore(parent, text, reference) {
+      const before = parent.children[parent.children.indexOf(reference) - 1];
+      if (before?.kind === "text") before.value += text;
+      else adapter.insertBefore(parent, adapter.createTextNode(text), reference);
+    },
+    // Only `html` and `body` get attributes late, and a fragment has neither.
+    adoptAttributes: () => {},
+    getFirstChild: (parent) => parent.children[0] ?? null,
+    getChildNodes: (parent) => parent.children,
+    getParentNode: (child) => child.parent,
+    getAttrList: (element) => element.attributes,
+    getTagName: (element) => element.tag,
+    getNamespaceURI: (element) => element.namespace,
+    getTextNodeContent: (text) => text.value,
+    getCommentNodeContent: (comment) => comment.value,
+    getDocumentTypeNodeName: () => "",
+    getDocumentTypeNodePublicId: () => "",
+    getDocumentTypeNodeSystemId: () => "",
+    isTextNode: (item): item is PageNode => item.kind === "text",
+    isCommentNode: (item): item is PageNode => item.kind === "comment",
+    isDocumentTypeNode: (item): item is PageNode => item.kind === "doctype",
+    isElementNode: (item): item is PageNode => item.kind === "element",
+    setNodeSourceCodeLocation: () => {},
+    getNodeSourceCodeLocation: () => null,
+    updateNodeSourceCodeLocation: () => {},
+  };
+  return adapter;
+}
+
+/** Reads the markup in pieces, because a tag reaches the tree only once all of it is read. */
+function parsePage(markup: string, treeAdapter: TreeAdapter<PageTree>): PageNode {
+  const parser = Parser.getFragmentParser<PageTree>(null, { treeAdapter, scriptingEnabled: false });
+  const { tokenizer } = parser;
+  for (let from = 0, last = false; !last; from += PARSED_AT_ONCE) {
+    last = from + PARSED_AT_ONCE >= markup.length;
+    tokenizer.write(markup.slice(from, from + PARSED_AT_ONCE), last);
+    const token = tokenizer["currentToken"];
+    if (token && "attrs" in token && token.attrs.length > FEED_PAGE_MAX_ATTRIBUTES)
+      throw new RangeError("Feed page: too many attributes on a tag");
   }
-  return deepest;
+  return parser.getFragment();
 }
 
-const EMBEDDED_FILE = /(data:[a-z]+\/[a-z0-9.+-]+;base64,)([a-z0-9+/=]{64,})/gi;
-const KEPT_FILE = /weave-file-(\d+)/g;
+/** The parser moves whole branches, so the depth is counted again once it is done. */
+function checkDepth(root: PageNode) {
+  let level = [root];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > FEED_PAGE_MAX_DEPTH) throw new RangeError("Feed page: too deep");
+    level = level.flatMap(({ children }) => children.filter(({ kind }) => kind === "element"));
+  }
+}
+
+const PAGE_OWN_URL =
+  /^(?:#[\w-]+|data:(?:image\/(?:png|jpeg|gif|webp|avif)|font\/[\w.+-]+|application\/(?:x-)?font[\w.+-]*)[;,][^\s"'()\\]*)$/i;
+
+/** Takes every address out of `url(…)`. It walks through the text once, whatever stands in it. */
+function withoutUrls(css: string): string {
+  const start = /url\(/gi;
+  const blank = /\s*/y;
+  // A quote or bracket that is not found once will not be found further on either.
+  const ends = new Map<string, number>();
+  const next = (sign: string, from: number) => {
+    const known = ends.get(sign);
+    if (known !== undefined && (known === -1 || known >= from)) return known;
+    const found = css.indexOf(sign, from);
+    ends.set(sign, found);
+    return found;
+  };
+  const after = (from: number) => {
+    blank.lastIndex = from;
+    blank.exec(css);
+    return blank.lastIndex;
+  };
+  let clean = "";
+  let done = 0;
+  for (let match = start.exec(css); match !== null; match = start.exec(css)) {
+    const inside = after(match.index + match[0].length);
+    const quote = css[inside] === '"' || css[inside] === "'" ? css[inside]! : "";
+    const end = next(quote || ")", inside + quote.length);
+    const close = end === -1 ? -1 : quote ? after(end + 1) : end;
+    clean += css.slice(done, match.index);
+    const address = end === -1 ? "" : css.slice(inside + quote.length, end);
+    if (close !== -1 && css[close] === ")" && !address.includes("(")) {
+      clean += PAGE_OWN_URL.test(address.trimEnd()) ? css.slice(match.index, close + 1) : "none";
+      done = close + 1;
+    } else {
+      // Broken, such as an address that never ends. The name goes, and the rest is read on.
+      clean += "x-none(";
+      done = match.index + match[0].length;
+    }
+    start.lastIndex = done;
+  }
+  return clean + css.slice(done);
+}
 
 /**
  * CSS without any address. Escapes are read first, so a name such as `url` cannot hide behind one;
- * after that a function or rule exists only where its name is spelled out. Embedded images and
- * fonts stay, and so does a drawing's `url(#name)`, which points into the page.
+ * after that a function or rule exists only where its name is spelled out. Whatever goes leaves
+ * something in its place, so that no two halves can join. Embedded images and fonts stay, and so
+ * does a drawing's `url(#name)`, which points into the page.
  */
 export function cssWithoutAddresses(css: string): string {
-  return (
+  return withoutUrls(
     css
       .replace(
         /\\(?:([0-9a-f]{1,6})\s?|([\s\S]|$))/gi,
@@ -272,86 +424,131 @@ export function cssWithoutAddresses(css: string): string {
                 ? String.fromCodePoint(code)
                 : "";
           // Letters spell names, and signs beyond ASCII are text. Others could end a string.
-          return /^[\w-]$|^[^\0-\u009f]$/u.test(read) ? read : "";
+          return /^[\w-]$|^[^\0-\u009f]$/u.test(read) ? read : " ";
         },
       )
       // Nothing in here may end the style tag it is written into; a comparison may stay.
-      .replace(/<(?![\s=\d])/g, "")
+      .replace(/<(?![\s=\d])/g, " ")
       .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ")
-      .replace(/@(?:import|namespace)[^;{}]*;?/gi, "")
-      .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none(")
-      .replace(
-        /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/gi,
-        (all, double?: string, single?: string, bare?: string) =>
-          PAGE_OWN_URL.test((double ?? single ?? bare ?? "").trim()) ? all : "none",
-      )
-      // What is left is broken, such as an address that never ends.
-      .replace(/url\((?!\s*["']?\s*(?:#|data:))/gi, "x-none(")
+      .replace(/@(?:import|namespace)[^;{}]*;?/gi, "@x-none;")
+      .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none("),
   );
 }
 
-const PAGE_OWN_URL = /^(?:#|data:(?:image|font|application\/(?:x-)?font)[/a-z0-9+.-]*[;,])/i;
+const textOf = (item: PageNode): string =>
+  item.kind === "text" ? item.value : item.children.map(textOf).join("");
 
-const ADDRESS_FREE = new Set<string>(["style", "clipPath", "fill", "stroke"]);
-
-const textOf = (node: PageNode): string =>
-  node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
-
-/** Turns links into marked text and cleans styles. Says whether there was a link to switch off. */
-function disarm(node: PageNode, parent: PageNode | null, inDrawing: boolean): boolean {
+/** Keeps what the lists allow, turns links into marked text and cleans styles. */
+function keepAllowed(root: PageNode): boolean {
   let links = false;
-  const { tagName, properties = {} } = node;
-  if (node.type === "element") {
-    for (const name of Object.keys(properties)) {
-      const value = properties[name];
-      if (ADDRESS_FREE.has(name) && typeof value === "string")
-        properties[name] = cssWithoutAddresses(value);
+  const element = (tag: string, namespace: spec.NS, children: PageNode[]): PageNode => {
+    const made: PageNode = { ...node("element", "", tag), namespace, children };
+    // The writer asks for a text's parent: under a tag such as `xmp` it would not escape it.
+    for (const child of children) child.parent = made;
+    return made;
+  };
+  const keep = (item: PageNode, parentTag: string, inDrawing: boolean): PageNode[] => {
+    if (item.kind === "text") return [item];
+    if (item.kind !== "element" || DROPPED_WHOLE.has(item.tag)) return [];
+    const drawing = item.namespace === spec.NS.SVG;
+    // Without the tag that allowed it there, a page's tag inside a drawing would be read anew as
+    // part of the drawing, and a style's text then as markup.
+    if (inDrawing && !drawing)
+      return item.tag === "style"
+        ? []
+        : item.children.flatMap((child) => keep(child, parentTag, true));
+    const attribute = (name: string) =>
+      item.attributes.find((candidate) => candidate.name === name)?.value;
+    if (item.tag === "a" || item.tag === "area") {
+      const linked = item.attributes.some(({ name }) => /href$/i.test(name));
+      if (linked) links = true;
+      const inText = parentTag === "text" || parentTag === "tspan";
+      const text = element(
+        !drawing ? "span" : inText ? "tspan" : "g",
+        item.namespace,
+        item.children.flatMap((child) => keep(child, inText ? "tspan" : "a", drawing)),
+      );
+      if (linked) text.attributes = [{ name: "class", value: "weave-page-link" }];
+      return [text];
     }
-    if (tagName === "a" || tagName === "area") {
-      links = Object.keys(properties).some((name) => /href$/i.test(name));
-      const inText = parent?.tagName === "text" || parent?.tagName === "tspan";
-      node.tagName = !inDrawing ? "span" : inText ? "tspan" : "g";
-      node.properties = links ? { className: ["weave-page-link"] } : {};
-    } else if (tagName === "img" && !EMBEDDED_IMAGE.test(String(properties.src ?? ""))) {
-      // An image from outside never loads, so its description stands in for it.
-      node.tagName = "span";
-      node.children = [{ type: "text", value: String(properties.alt ?? "") }];
-    } else if (tagName === "style") {
-      // A drawing's style tag is read as markup, not as raw text, so it could smuggle tags.
-      node.children = [{ type: "text", value: inDrawing ? "" : cssWithoutAddresses(textOf(node)) }];
+    const known = drawing ? SVG_TAGS : HTML_TAGS;
+    if (!known.has(item.tag) || (!drawing && item.namespace !== spec.NS.HTML))
+      return item.children.flatMap((child) => keep(child, parentTag, inDrawing));
+    if (item.tag === "style")
+      return [element("style", item.namespace, [node("text", cssWithoutAddresses(textOf(item)))])];
+    const source = item.tag === "img" ? attribute("src") : undefined;
+    // An image from outside never loads, so its description stands in for it.
+    if (item.tag === "img" && !EMBEDDED_IMAGE.test(source ?? ""))
+      return [element("span", item.namespace, [node("text", attribute("alt") ?? "")])];
+    const allowed = drawing ? SVG_ATTRIBUTES : HTML_ATTRIBUTES;
+    const kept = element(
+      item.tag,
+      item.namespace,
+      item.children.flatMap((child) => keep(child, item.tag, drawing)),
+    );
+    for (const { name, value, prefix } of item.attributes) {
+      if (prefix || !(allowed.has(name) || (name === "src" && source !== undefined))) continue;
+      kept.attributes.push({
+        name,
+        value: CSS_ATTRIBUTES.has(name) ? cssWithoutAddresses(value) : value,
+      });
     }
-  }
-  const drawing = inDrawing || tagName === "svg";
-  for (const child of node.children ?? []) if (disarm(child, node, drawing)) links = true;
+    return [kept];
+  };
+  root.children = root.children.flatMap((child) => keep(child, "", false));
+  for (const child of root.children) child.parent = root;
   return links;
 }
 
 /**
+ * Takes embedded files out, so that they pass around the parser: they are letters and digits only
+ * and come back unchanged. The end is searched for, because one pattern over a file of millions of
+ * characters runs out of memory.
+ */
+function withoutFiles(html: string, key: string, files: string[]): string {
+  const head = /data:[a-z]+\/[a-z0-9.+-]+;base64,/gi;
+  const other = /[^a-z0-9+/=]/gi;
+  let markup = "";
+  let done = 0;
+  for (let match = head.exec(html); match !== null; match = head.exec(html)) {
+    const start = match.index + match[0].length;
+    other.lastIndex = start;
+    const end = other.exec(html)?.index ?? html.length;
+    if (end - start < 64) continue;
+    markup += `${html.slice(done, start)}${key}x${files.push(html.slice(start, end)) - 1}x`;
+    done = end;
+    head.lastIndex = end;
+  }
+  return markup + html.slice(done);
+}
+
+/**
  * A feed page's markup for a view that must not reach anything: read by a real HTML parser and
- * written again from the allowed tags and attributes only. Null when it is too large, too deep or
- * cannot be read; the post then shows its text.
+ * written again from the allowed tags and attributes only. Null when it goes over a limit or
+ * cannot be read; the post then shows its text. It never throws. `key` is random letters and
+ * digits: it names the page's files while they are out, so nothing the page says can name one.
  */
 export function cleanFeedPage(
   html: string,
+  key: string,
 ): { readonly html: string; readonly links: boolean } | null {
-  if (html.length > FEED_PAGE_MAX_LENGTH) return null;
-  // Files are letters and digits only, so they pass around the parser and come back unchanged.
-  const files: string[] = [];
-  const markup = html.replace(
-    EMBEDDED_FILE,
-    (_all, head: string, file: string) => `${head}weave-file-${files.push(file) - 1}`,
-  );
-  if (markup.length > FEED_PAGE_MAX_MARKUP || markupDepth(markup) > FEED_PAGE_MAX_DEPTH) {
-    return null;
-  }
   try {
-    const parse = rehypeRaw() as unknown as (tree: PageNode, file: object) => PageNode;
-    const tree = parse({ type: "root", children: [{ type: "raw", value: markup }] }, {});
-    const links = disarm(tree, null, false);
-    const cleaned = toHtml(sanitize(tree as never, SCHEMA));
+    if (html.length > FEED_PAGE_MAX_LENGTH || !/^[a-z0-9]{16,}$/.test(key)) return null;
+    const files: string[] = [];
+    const markup = withoutFiles(html, key, files);
+    if (markup.length > FEED_PAGE_MAX_MARKUP) return null;
+    const treeAdapter = pageTreeAdapter();
+    const root = parsePage(markup, treeAdapter);
+    checkDepth(root);
+    const links = keepAllowed(root);
+    const cleaned = serialize<PageTree>(root, { treeAdapter, scriptingEnabled: false });
     if (cleaned.trim() === "") return null;
+    const kept = new RegExp(`${key}x(\\d+)x`, "g");
+    let length = cleaned.length;
+    for (const [, index] of cleaned.matchAll(kept)) length += files[Number(index)]?.length ?? 0;
+    if (length > FEED_PAGE_MAX_LENGTH) return null;
     return {
-      html: cleaned.replace(KEPT_FILE, (all, index: string) => files[Number(index)] ?? all),
+      html: cleaned.replace(kept, (_all, index: string) => files[Number(index)] ?? ""),
       links,
     };
   } catch {
