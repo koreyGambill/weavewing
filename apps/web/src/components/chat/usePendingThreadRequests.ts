@@ -359,6 +359,7 @@ export function usePendingThreadRequests(input: {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
     feedback?: string,
+    repeat?: boolean,
   ) => {
     if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
@@ -378,6 +379,7 @@ export function usePendingThreadRequests(input: {
         requestId,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(repeat ? { repeat } : {}),
       },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

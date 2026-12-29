@@ -22,6 +22,7 @@ import {
   ThreadId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
   type ProviderOptionSelection,
 } from "@weave/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -4969,6 +4970,116 @@ describe("OpenCodeAdapterV2", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { name: "this command", answer: { decision: "accept", repeat: true } },
+    { name: "all commands", answer: { decision: "acceptForSession" } },
+  ] as const)("answers a repeat itself after $name, but never a helper's", ({ name, answer }) =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const root = "ses_standing";
+      const replies = yield* Queue.unbounded<unknown>();
+      const answered = yield* Queue.unbounded<string>();
+      const harness = yield* makeOpenCodeRuntimeHarness("standing", root, {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        permission: {
+          reply: async (input: unknown) => {
+            Queue.offerUnsafe(replies, input);
+            // OpenCode reports each answer it takes.
+            void nativeEvents.push({
+              type: "permission.replied",
+              properties: { sessionID: root, ...(input as { requestID: string }), reply: "once" },
+            });
+            return { data: true };
+          },
+        },
+        provider: { list: async () => ({ data: { all: [] } }) },
+        session: {
+          create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
+          get: async (input: { sessionID: string }) => ({
+            data: {
+              id: input.sessionID,
+              ...(input.sessionID === root ? {} : { parentID: root }),
+              time: { created: 1, updated: 1 },
+            },
+          }),
+          promptAsync: async () => ({ data: true }),
+          messages: async () => ({ data: [] }),
+          children: async () => ({ data: [] }),
+          update: async () => ({ data: { id: root } }),
+          abort: async () => ({ data: true }),
+        },
+      });
+      const requests: Array<OrchestrationV2RuntimeRequest> = [];
+      const asked: Array<string | null | undefined> = [];
+      const helperAsked = yield* Deferred.make<void>();
+      yield* harness.runtime.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "runtime_request.updated") return;
+            const request = event.runtimeRequest;
+            requests.push(request);
+            if (request.status !== "pending") return;
+            asked.push(request.nativeRequestRef?.nativeId);
+            if (request.nativeRequestRef?.nativeId === "helper")
+              return yield* Deferred.succeed(helperAsked, undefined);
+            yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, ...answer });
+            yield* Queue.offer(answered, request.id);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* harness.startTurn("go", undefined, runtimePolicy("approval-required", {}));
+      const ask = Effect.fnUntraced(function* (id: string, command: string, sessionID = root) {
+        const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+        yield* push({
+          type: "message.part.updated",
+          properties: {
+            sessionID,
+            part: {
+              id: `part-${id}`,
+              sessionID,
+              messageID: "assistant",
+              type: "tool",
+              callID: `call-${id}`,
+              tool: "bash",
+              state: { status: "running", input: { command }, time: { start: 1 } },
+            },
+          },
+        });
+        yield* push({
+          type: "permission.asked",
+          properties: {
+            id,
+            sessionID,
+            permission: "bash",
+            patterns: [command],
+            always: ["echo *"],
+            metadata: {},
+            tool: { messageID: "assistant", callID: `call-${id}` },
+          },
+        });
+      });
+      yield* ask("one", "echo ONE");
+      yield* Queue.take(answered);
+      yield* ask("again", "echo ONE");
+      yield* ask("two", "echo TWO");
+      yield* ask("helper", "echo ONE", "ses_helper");
+      yield* Deferred.await(helperAsked);
+      const sent = yield* Queue.takeN(replies, 3);
+      assert.deepEqual(asked, ["one", ...(name === "this command" ? ["two"] : []), "helper"]);
+      assert.deepEqual(
+        sent,
+        ["one", "again", "two"].map((requestID) => ({ requestID, reply: "once" })),
+      );
+      // Weavewing recorded the user's own answer with what they allowed; nothing overwrites it.
+      assert.isTrue(
+        requests.every(({ status, allowedBy }) => status === "pending" || allowedBy !== undefined),
+      );
+      const again = requests.find(({ nativeRequestRef }) => nativeRequestRef?.nativeId === "again");
+      assert.deepInclude(again, { status: "resolved", allowedBy: requests[0]?.id });
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   it("maps runtime modes to safe OpenCode permission rules", () => {

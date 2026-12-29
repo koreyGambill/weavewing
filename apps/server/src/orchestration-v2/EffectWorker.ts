@@ -603,6 +603,7 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.decision === undefined
                   ? {}
                   : { decision: effect.request.decision }),
+                ...(effect.request.repeat === true ? { repeat: true } : {}),
                 ...(effect.request.feedback === undefined
                   ? {}
                   : { feedback: effect.request.feedback }),

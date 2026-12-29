@@ -10,6 +10,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  type RuntimeRequestId,
   RunId,
   ThreadId,
   type ChatAttachment,
@@ -620,6 +621,7 @@ const startTurn = Effect.fnUntraced(function* (
   runOrdinal = 1,
   threadId = THREAD_ID,
   continuation = false,
+  policy = runtimePolicy,
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -640,7 +642,7 @@ const startTurn = Effect.fnUntraced(function* (
       creationSource: continuation ? "provider" : "web",
     },
     modelSelection: selection ?? modelSelection(model),
-    runtimePolicy,
+    runtimePolicy: policy,
   });
 });
 
@@ -1552,14 +1554,6 @@ describe("PiAdapterV2", () => {
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(prompt["message"], "Continue the review");
       assert.equal(prompt["streamingBehavior"], "steer");
-      const resolved = yield* takeEvent(
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.id === dialog!.id,
-      );
-      assert.isTrue(
-        resolved.type === "runtime_request.updated" &&
-          resolved.runtimeRequest.status === "resolved",
-      );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -4766,6 +4760,77 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("ends what the user allowed with Plan mode, also for an answer that comes late", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const ask = Effect.fnUntraced(function* (id: string, message: string) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id,
+          method: "confirm",
+          title: "Allow bash?",
+          message,
+        });
+        const seen: Array<string> = [];
+        const event = yield* takeEvent((event) => {
+          if (event.type === "turn_item.updated" && event.turnItem.type === "approval_request")
+            seen.push("card");
+          return event.type === "runtime_request.updated";
+        });
+        assert.deepEqual(seen, ["card"], "the card is there before the request it answers for");
+        if (event.type !== "runtime_request.updated") return yield* Effect.die("not asked");
+        // Weavewing recorded the last answer with what the user allowed; Pi sends nothing over it.
+        assert.equal(event.runtimeRequest.nativeRequestRef?.nativeId, id);
+        return event.runtimeRequest;
+      });
+      const allow = Effect.fnUntraced(function* (requestId: RuntimeRequestId) {
+        yield* runtime.respondToRuntimeRequest({ requestId, decision: "accept", repeat: true });
+        yield* fake.takeRequest("extension_ui_response");
+      });
+      yield* allow((yield* ask("first", "npm test")).id);
+      const late = yield* ask("late", "npm run build");
+
+      yield* startTurn(
+        runtime,
+        providerThread,
+        "default",
+        [],
+        "Plan it",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        {
+          ...runtimePolicy,
+          interactionMode: "plan",
+        },
+      );
+      yield* fake.takeRequest("prompt");
+      yield* allow(late.id);
+      for (const [id, command] of [
+        ["again", "npm test"],
+        ["late-again", "npm run build"],
+      ] as const) {
+        const request = yield* ask(id, command);
+        assert.equal(request.status, "pending", id);
+        yield* runtime.respondToRuntimeRequest({ requestId: request.id, decision: "decline" });
+        yield* fake.takeRequest("extension_ui_response");
+      }
+
+      // Back in the first mode, what was allowed there stays ended.
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      yield* startTurn(runtime, providerThread, "default", [], "Do it", undefined, 2);
+      assert.equal((yield* ask("back", "npm test")).status, "pending");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("remembers session approvals only for identical confirmation content", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -4790,7 +4855,8 @@ describe("PiAdapterV2", () => {
         pending.type === "runtime_request.updated" ? pending.runtimeRequest.id : undefined;
       yield* runtime.respondToRuntimeRequest({
         requestId: requestId!,
-        decision: "acceptForSession",
+        decision: "accept",
+        repeat: true,
       });
       const uiResponse = yield* fake.takeRequest("extension_ui_response");
       assert.equal(uiResponse["id"], "ui-trust");
@@ -4803,6 +4869,43 @@ describe("PiAdapterV2", () => {
         message: "This project has .pi/extensions.",
       });
       assert.equal((yield* fake.takeRequest("extension_ui_response"))["id"], "ui-trust-again");
+      const again = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.nativeRequestRef?.nativeId === "ui-trust-again",
+      );
+      assert.deepInclude(again.type === "runtime_request.updated" ? again.runtimeRequest : {}, {
+        status: "resolved",
+        allowedBy: requestId,
+      });
+      // The same words in a dialog only the user answers: the remembered approval stays out of it.
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-select",
+        method: "select",
+        title: "Run project extensions?",
+        message: "This project has .pi/extensions.",
+        options: ["Yes", "No"],
+      });
+      const question = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+      );
+      assert.notProperty(question.type === "turn_item.updated" ? question.turnItem : {}, "repeat");
+      const select = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.nativeRequestRef?.nativeId === "ui-select",
+      );
+      const marked = select.type === "runtime_request.updated" ? select.runtimeRequest : undefined;
+      assert.deepInclude(marked, { status: "pending", onlyUser: true });
+      assert.isUndefined(marked?.allowedBy);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: marked!.id,
+        answers: { "ui-select": "No" },
+        repeat: true,
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], "No");
       yield* fake.emit({
         type: "extension_ui_request",
         id: "ui-other",

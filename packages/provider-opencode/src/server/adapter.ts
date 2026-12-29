@@ -56,6 +56,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ProviderHost from "@weave/provider-core/server/ProviderHost";
+import {
+  type AgentAllowance,
+  allowedEarlier,
+  makeStandingApprovals,
+} from "@weave/provider-core/server/standingApprovals";
+import { openCodeStandingApproval } from "./standingApproval.ts";
 import { mcpToolPresentation } from "@weave/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
@@ -301,7 +307,10 @@ interface ActiveOpenCodeTurn {
   readonly itemOrdinals: Map<string, number>;
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
-  readonly toolsByCallId: Map<string, { readonly name: string; readonly partId: string }>;
+  readonly toolsByCallId: Map<
+    string,
+    { readonly name: string; readonly partId: string; readonly input: Record<string, unknown> }
+  >;
   mcpServerNames?: ReadonlyArray<string>;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   nextItemOrdinal: number;
@@ -463,9 +472,14 @@ interface PendingOpenCodeRequest {
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
+  readonly standing?: ReturnType<typeof openCodeStandingApproval> & {
+    readonly allowance: AgentAllowance;
+  };
   /** The part of the call it asks for, when OpenCode names one. */
   readonly toolPartId?: string | undefined;
   readonly question?: QuestionRequest;
+  /** Weavewing recorded the user's answer itself, with what they allowed. */
+  answered?: boolean;
 }
 
 export interface OpenCodeAdapterV2Options {
@@ -1161,6 +1175,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const commandControllers = new Map<string, Set<AbortController>>();
         const pendingRequests = new Map<string, PendingOpenCodeRequest>();
         const pendingRequestsByNativeId = new Map<string, PendingOpenCodeRequest>();
+        const standingApprovals = makeStandingApprovals();
         const subagentsByNativeItemId = new Map<string, OpenCodeSubagentContext>();
         const subagentsByChildSessionId = new Map<string, OpenCodeSubagentContext>();
         const relatedSessionOwners = new Map<string, OpenCodeThreadState>();
@@ -2071,11 +2086,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             requestId: pending.requestId,
             requestKind: pending.requestKind === "user_input" ? "command" : pending.requestKind,
             prompt:
-              permission.patterns.length === 0
+              pending.standing?.prompt ??
+              (permission.patterns.length === 0
                 ? permission.permission
-                : permission.patterns.join("\n"),
+                : permission.patterns.join("\n")),
+            ...(pending.standing === undefined
+              ? {}
+              : { options: pending.standing.options, repeat: pending.standing.repeat }),
           };
         };
+
+        const replyOnce = (requestID: string) =>
+          sdkCall("permission.reply", { requestID, reply: "once" }, (signal) =>
+            client.permission.reply({ requestID, reply: "once" }, { signal }),
+          ).pipe(Effect.timeout("10 seconds"), Effect.exit, Effect.map(Exit.isSuccess));
 
         const emitRuntimeRequest = Effect.fnUntraced(function* (
           owner: OpenCodeRequestOwner,
@@ -2118,11 +2142,21 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             requestKind,
             createdAt: now,
             ...(request.type === "permission"
-              ? { permission: request.value, toolPartId: permissionTool?.partId }
+              ? {
+                  permission: request.value,
+                  toolPartId: permissionTool?.partId,
+                  standing: {
+                    ...openCodeStandingApproval({
+                      permission: request.value.permission,
+                      toolInput: permissionTool?.input,
+                      threadFolder: cwd,
+                    }),
+                    // OpenCode names the asking session, so a helper keeps its own allowance.
+                    allowance: standingApprovals.of(request.value.sessionID, turn.runtimePolicy),
+                  },
+                }
               : { question: request.value }),
           };
-          pendingRequests.set(String(requestId), pending);
-          pendingRequestsByNativeId.set(nativeRequestId, pending);
           const runtimeRequest: OrchestrationV2RuntimeRequest = {
             id: requestId,
             nodeId,
@@ -2137,41 +2171,72 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             createdAt: now,
             resolvedAt: null,
           };
-          state.runtimeRequests.set(String(requestId), runtimeRequest);
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver: OPENCODE_PROVIDER,
-            node: {
-              id: nodeId,
-              threadId: turn.threadId,
-              runId: turn.runId,
-              parentNodeId: pending.parentNodeId,
-              rootNodeId: turn.rootNodeId,
-              kind: request.type === "question" ? "user_input_request" : "approval_request",
-              status: "waiting",
-              countsForRun: false,
-              providerThreadId: state.providerThread.id,
-              providerTurnId: turn.providerTurnId,
-              nativeItemRef: providerRef(nativeRequestId),
-              runtimeRequestId: requestId,
-              checkpointScopeId: null,
-              startedAt: now,
-              completedAt: null,
-            },
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: OPENCODE_PROVIDER,
-            turnItem: runtimeRequestTurnItem(pending, "waiting", null, now),
-          });
-          // A response can commit as soon as the actionable request is published.
-          yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver: OPENCODE_PROVIDER,
+          const node: OrchestrationV2ExecutionNode = {
+            id: nodeId,
             threadId: turn.threadId,
-            runtimeRequest,
+            runId: turn.runId,
+            parentNodeId: pending.parentNodeId,
+            rootNodeId: turn.rootNodeId,
+            kind: request.type === "question" ? "user_input_request" : "approval_request",
+            status: "waiting",
+            countsForRun: false,
+            providerThreadId: state.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+            nativeItemRef: providerRef(nativeRequestId),
+            runtimeRequestId: requestId,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          };
+          const emitRequest = Effect.fnUntraced(function* (shown: {
+            readonly node: OrchestrationV2ExecutionNode;
+            readonly request: OrchestrationV2RuntimeRequest;
+            readonly turnItem: OrchestrationV2TurnItem;
+          }) {
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: OPENCODE_PROVIDER,
+              node: shown.node,
+            });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: OPENCODE_PROVIDER,
+              turnItem: shown.turnItem,
+            });
+            // A response can commit as soon as the actionable request is published.
+            yield* emitProviderEvent({
+              type: "runtime_request.updated",
+              driver: OPENCODE_PROVIDER,
+              threadId: turn.threadId,
+              runtimeRequest: shown.request,
+            });
           });
+          const artifacts = {
+            node,
+            request: runtimeRequest,
+            turnItem: runtimeRequestTurnItem(pending, "waiting", null, now),
+          };
+          const allowedBy = pending.standing?.allowance.allowedBy(pending.standing.action);
+          // An answer that does not arrive leaves the request to the user.
+          if (allowedBy !== undefined && (yield* replyOnce(nativeRequestId))) {
+            const earlier = allowedEarlier(artifacts, allowedBy, yield* DateTime.now);
+            state.runtimeRequests.set(String(requestId), earlier.request);
+            return yield* emitRequest(earlier);
+          }
+          pendingRequests.set(String(requestId), pending);
+          pendingRequestsByNativeId.set(nativeRequestId, pending);
+          state.runtimeRequests.set(String(requestId), runtimeRequest);
+          yield* emitRequest(artifacts);
           yield* updateProviderSession("waiting", null);
+        });
+
+        const forgetRuntimeRequest = Effect.fnUntraced(function* (pending: PendingOpenCodeRequest) {
+          pendingRequests.delete(String(pending.requestId));
+          pendingRequestsByNativeId.delete(pending.nativeRequestId);
+          const hasOtherPending = Array.from(pendingRequests.values()).some(
+            (candidate) => candidate.turn.isRoot,
+          );
+          if (!hasOtherPending) yield* updateProviderSession("running", null);
         });
 
         const resolveRuntimeRequest = Effect.fnUntraced(function* (
@@ -2189,6 +2254,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               resolvedAt: now,
             };
             pending.state.runtimeRequests.set(String(pending.requestId), resolved);
+            // Weavewing recorded the answer already, with what the user allowed.
+            if (pending.answered) return yield* forgetRuntimeRequest(pending);
             yield* emitProviderEvent({
               type: "runtime_request.updated",
               driver: OPENCODE_PROVIDER,
@@ -2227,12 +2294,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               now,
             ),
           });
-          pendingRequests.delete(String(pending.requestId));
-          pendingRequestsByNativeId.delete(nativeRequestId);
-          const hasOtherPending = Array.from(pendingRequests.values()).some(
-            (candidate) => candidate.turn.isRoot,
-          );
-          if (!hasOtherPending) yield* updateProviderSession("running", null);
+          yield* forgetRuntimeRequest(pending);
         });
 
         const resolveSessionOwner = Effect.fnUntraced(function* (sessionId: string) {
@@ -2782,7 +2844,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             return;
           }
           if (part.type === "tool") {
-            turn.toolsByCallId.set(part.callID, { name: part.tool, partId: part.id });
+            turn.toolsByCallId.set(part.callID, {
+              name: part.tool,
+              partId: part.id,
+              input: part.state.input,
+            });
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
@@ -3796,6 +3862,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
               }
               yield* applyPermissionRules(state, turnInput.runtimePolicy, turnInput.threadId);
+              standingApprovals.startTurnForAll(turnInput.runtimePolicy);
               // A continuation admits a wake OpenCode is already running, so it sends no prompt.
               const isCompaction =
                 !continuation &&
@@ -4277,6 +4344,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `No pending OpenCode request ${requestInput.requestId}`,
                 );
               }
+              pending.answered = true;
               if (pending.question !== undefined) {
                 if (requestInput.answers === undefined) {
                   return yield* protocolError(
@@ -4319,9 +4387,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     { signal },
                   ),
               ).pipe(Effect.timeout("10 seconds"));
+              const { standing } = pending;
+              if (requestInput.decision === "acceptForSession")
+                standing?.allowance.remember(standing.action, "kind", pending.requestId);
+              if (requestInput.decision === "accept" && requestInput.repeat === true)
+                standing?.allowance.remember(standing.action, "exact", pending.requestId);
             },
             (effect, requestInput) =>
               effect.pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    const pending = pendingRequests.get(String(requestInput.requestId));
+                    if (pending !== undefined) pending.answered = false;
+                  }),
+                ),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({

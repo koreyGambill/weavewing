@@ -68,7 +68,7 @@ function runtimeMode(): RuntimeMode {
     : "full-access";
 }
 
-// Weave keys "Always allow this session" on this text, so a cut summary ends with the
+// Weave keys "Always allow this request" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
 function toolInputSummary(input: unknown): string {
   let text: string;

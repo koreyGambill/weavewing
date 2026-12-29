@@ -31,14 +31,41 @@ message, so the agent explains the action and asks again if it still needs it. T
 **Discussing** until the agent asks again or finishes its reply. Claude, Codex, Antigravity and other
 ACP agents that can decline once offer **Discuss**.
 
-**Always allow this session** covers more than the one request. For Claude, Codex and Pi, the card says
-what it allows and when that ends. For Claude, it is the rule Claude suggests, or every use of the tool when it
-suggests none. For Codex, it is every command, or every file change, in that thread. The permission
-ends with the agent's process, for example after a restart or a longer pause. Changing the thread's
-permissions ends Codex's sooner, but Codex may still repeat exactly what you allowed. Other ACP agents
-offer **Always allow** only when they support it, and decide themselves what it covers and for how long.
-Afterwards the request reads **Always allowed** in the conversation; hover or open it to see what it
-covers.
+A request can also offer to allow more than itself, and the card says what each choice covers:
+
+- **Always allow this command** allows the same text in the same folder, compared exactly. An extra
+  space or a variable in front makes it a different command. The command can still do something else
+  next time, for example when it runs a script that has changed since.
+- **Allow all commands** allows every command of the agent that asked. File changes, network requests and each
+  other tool have a choice of their own.
+
+Both end with a restart, when the next turn starts with other permissions or in or out of Plan mode, or
+after about 30 minutes without activity. A change you take back before the next turn ends nothing.
+They belong to the agent that asked: a subagent's never covers its parent or another subagent. What
+runs because of one reads **Allowed by your earlier choice** in the conversation. Codex repeats a
+single command itself, so those runs carry no such note.
+
+| Agent                                                   | This command                         | Everything of a kind                             |
+| ------------------------------------------------------- | ------------------------------------ | ------------------------------------------------ |
+| Claude                                                  | Yes                                  | Commands, file changes, each other tool          |
+| Codex                                                   | Yes, remembered by Codex itself      | Commands, file changes, network requests         |
+| OpenCode                                                | Yes                                  | Commands, file changes, each other tool          |
+| Pi                                                      | The same request, whatever it is for | No                                               |
+| Grok, Kiro, Antigravity, fx, Muse, and other ACP agents | No                                   | Only the agent's own choice, where it offers one |
+| Cursor                                                  | Does not ask                         | Does not ask                                     |
+
+Claude's own suggestions, such as a folder, a command pattern or a website, can no longer be taken
+over from the card; add them to your Claude settings instead.
+
+Codex may remember a single command past a permission change. For the agents that offer only their own
+choice, the agent decides what it covers and for how long.
+
+Some requests always ask, also after **Allow all commands**: for Claude, a command it could not check
+or marks as needing care, a path outside the thread's folder, requests from connected apps, and
+anything your own Claude settings say to ask about; for Codex, input to a program that is already
+running; for
+OpenCode, a path outside the folder and a call it keeps repeating. **Always allow this command** is
+missing when the command changes the folder itself or runs outside the thread's folder.
 
 Sending a message to steer or restart the agent declines the request it is waiting on, so Weavewing
 asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when

@@ -51,12 +51,12 @@ export interface CodexAppServerPatchedProtocolOptions {
     notification: CodexAppServerIncomingNotification,
   ) => Effect.Effect<void, never>;
   /**
-   * `replySettled` completes once this request's reply is queued for writing, or once the handler
-   * ends without one. Replies are written in queue order, so a request sent after it follows it.
+   * `replySettled` completes with true once this request's reply is queued for writing, or with
+   * false once the handler ends without one. Replies are written in queue order, so a request sent after it follows it.
    */
   readonly onRequest?: (
     request: CodexAppServerIncomingRequest,
-    replySettled: Effect.Effect<void>,
+    replySettled: Effect.Effect<boolean>,
   ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
   readonly onTermination?: (error: CodexError.CodexAppServerError) => Effect.Effect<void, never>;
 }
@@ -352,7 +352,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
                 );
               }
 
-              const replySettled = Deferred.makeUnsafe<void>();
+              const replySettled = Deferred.makeUnsafe<boolean>();
               return Effect.suspend(() => handler(request, Deferred.await(replySettled))).pipe(
                 // Adapter handlers end in Effect.orDie; Codex waits for an answer regardless.
                 Effect.catchDefect(() =>
@@ -377,9 +377,13 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
                         request.method,
                       ),
                     ),
-                  onSuccess: (result) => respond(request.id, result),
+                  onSuccess: (result) =>
+                    respond(request.id, result).pipe(
+                      Effect.andThen(Deferred.succeed(replySettled, true)),
+                      Effect.asVoid,
+                    ),
                 }),
-                Effect.ensuring(Deferred.succeed(replySettled, undefined)),
+                Effect.ensuring(Deferred.succeed(replySettled, false)),
                 Effect.ensuring(
                   Ref.update(activeRequestHandlers, (count) => Math.max(0, count - 1)),
                 ),

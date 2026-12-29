@@ -7,7 +7,7 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 describe("toOpenCodePermissionReply", () => {
   it.each([
     ["accept", "once"],
-    ["acceptForSession", "always"],
+    ["acceptForSession", "once"],
     ["decline", "reject"],
   ] as const)("maps %s to %s", (decision, reply) => {
     NodeAssert.equal(OpenCodeRuntime.toOpenCodePermissionReply(decision), reply);

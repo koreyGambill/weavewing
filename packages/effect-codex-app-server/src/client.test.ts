@@ -168,7 +168,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const client = yield* CodexClient.make(stdio);
       const decision = yield* Deferred.make<"decline">();
-      const handed = yield* Deferred.make<Effect.Effect<void>>();
+      const handed = yield* Deferred.make<Effect.Effect<boolean>>();
       yield* client.handleServerRequest(
         "item/commandExecution/requestApproval",
         (_payload, { replySettled }) =>
@@ -189,7 +189,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       );
       const replySettled = yield* Deferred.await(handed);
       yield* Deferred.succeed(decision, "decline");
-      yield* replySettled;
+      assert.isTrue(yield* replySettled);
       yield* client.raw.request("turn/steer", { threadId: "t" }).pipe(Effect.forkScoped);
       let written = "";
       while (written.split("\n").filter(Boolean).length < 2) written += yield* Queue.take(output);
@@ -199,6 +199,30 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
         .map((line) => JSON.parse(line));
       assert.deepEqual(reply, { id: 7, result: { decision: "decline" } });
       assert.equal(steer.method, "turn/steer");
+    }),
+  );
+
+  it.effect("tells a handler that its reply never went out", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const client = yield* CodexClient.make(stdio);
+      const handed = yield* Deferred.make<Effect.Effect<boolean>>();
+      yield* client.handleServerRequest(
+        "item/commandExecution/requestApproval",
+        (_payload, { replySettled }) =>
+          Deferred.succeed(handed, replySettled).pipe(Effect.andThen(Effect.die("lost"))),
+      );
+      yield* Queue.offer(
+        input,
+        new TextEncoder().encode(
+          `${JSON.stringify({
+            id: 7,
+            method: "item/commandExecution/requestApproval",
+            params: { threadId: "t", turnId: "u", itemId: "i", startedAtMs: 1, command: "ls" },
+          })}\n`,
+        ),
+      );
+      assert.isFalse(yield* yield* Deferred.await(handed));
     }),
   );
 

@@ -54,10 +54,10 @@ export function assertOpenCode2PermissionOutput(
     ],
   );
   const options = approvals[0]?.type === "approval_request" ? (approvals[0].options ?? []) : [];
-  assert.deepInclude(options, {
-    decision: "acceptForSession",
-    label: "Allow echo * this session",
-  });
+  assert.equal(
+    options.find((option) => option.decision === "acceptForSession")?.label,
+    "Allow all commands",
+  );
 
   const shells = projection.turnItems.filter((item) => item.type === "command_execution");
   assert.deepEqual(

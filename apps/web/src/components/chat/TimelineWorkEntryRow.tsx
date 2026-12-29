@@ -314,7 +314,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : undefined;
   const granted =
     failureItem?.type === "approval_request"
-      ? approvalGrantedText(approvalStatus, failureItem.options)
+      ? approvalGrantedText(approvalStatus, failureItem)
       : undefined;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -614,7 +614,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       trailing={
         <>
           {approvalStatus && failureItem?.type === "approval_request" ? (
-            <ApprovalStatusBadge status={approvalStatus} options={failureItem.options} />
+            <ApprovalStatusBadge status={approvalStatus} offers={failureItem} />
           ) : null}
           {createdThread ? (
             <button

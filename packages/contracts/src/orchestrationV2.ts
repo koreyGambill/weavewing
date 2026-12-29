@@ -109,6 +109,7 @@ import {
   ProviderApprovalOptionDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
+  ProviderApprovalRepeat,
   ProviderInteractionMode,
   ProviderRequestKind,
   ProviderUserInputAnswers,
@@ -1954,6 +1955,10 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
   decision: Schema.optional(ProviderApprovalOptionDecision),
+  /** The user also allowed exactly this action again. */
+  repeat: Schema.optional(Schema.Boolean),
+  /** Nobody was asked: the user had already allowed it in this earlier approval. */
+  allowedBy: Schema.optional(RuntimeRequestId),
   /**
    * A question only the user may answer, because its answer can allow something. The adapter sets it
    * from where the question came from, never from what it says.
@@ -2576,6 +2581,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    repeat: Schema.optional(ProviderApprovalRepeat),
     /**
      * Equal for two requests only when they run the same command, argument for argument, in the same
      * folder. Absent when the provider does not say both; `prompt` alone can look the same for two.
@@ -3664,6 +3670,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    repeat: Schema.optional(ProviderApprovalRepeat),
     exactAction: Schema.optional(Schema.String),
     declinedByUser: Schema.optional(Schema.Boolean),
     declineNote: Schema.optional(Schema.String),
@@ -4601,6 +4608,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
+    /** With `accept`: take the request's `repeat` offer too. */
+    repeat: Schema.optional(Schema.Boolean),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),

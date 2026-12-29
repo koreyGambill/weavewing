@@ -105,7 +105,7 @@ import { claudeMcpServerRule } from "@weave/shared/mcpApp";
 import { hasUnattachedComposerFileReference } from "@weave/shared/composerContextReferences";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { modelSelectionsEqual } from "@weave/shared/model";
-import { approvalAnswerRefusal, ONLY_USER_ANSWERS } from "./approvalAnswer.ts";
+import { approvalAnswerRefusal, questionAnswerRefusal } from "./approvalAnswer.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -14097,11 +14097,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : undefined;
       if (!byServer) {
         const refusal =
-          runtimeRequest.kind !== "user_input"
-            ? approvalAnswerRefusal(command, context.item)
-            : runtimeRequest.onlyUser === true && command.byUser !== true
-              ? ONLY_USER_ANSWERS
-              : undefined;
+          runtimeRequest.kind === "user_input"
+            ? questionAnswerRefusal(command, runtimeRequest)
+            : approvalAnswerRefusal(command, context.item);
         if (refusal !== undefined) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -14244,6 +14242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : command.decision === "discuss"
             ? { decision: "decline" as const, discussed: true }
             : { decision: command.decision }),
+        ...(command.repeat === true ? { repeat: true } : {}),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
       };
@@ -14468,6 +14467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { decision: "discuss" as const }
               : {
                   ...(command.decision === undefined ? {} : { decision: command.decision }),
+                  ...(command.repeat === true ? { repeat: true } : {}),
                   ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
                 }),
             ...(answers === undefined ? {} : { answers }),

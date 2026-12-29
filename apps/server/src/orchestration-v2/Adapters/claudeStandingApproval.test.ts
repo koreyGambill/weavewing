@@ -1,0 +1,137 @@
+import { expect, it } from "vite-plus/test";
+
+import { CLAUDE_FOLDER_RECORDING } from "./claudeStandingApproval.fixture.ts";
+import { claudeStandingApproval } from "./claudeStandingApproval.ts";
+
+const threadFolder = "/home/you/shop";
+const bash = (
+  command: string,
+  ask: Parameters<typeof claudeStandingApproval>[0]["ask"] = {},
+  folder: string | undefined = threadFolder,
+  extra: Record<string, unknown> = {},
+) =>
+  claudeStandingApproval({
+    toolName: "Bash",
+    toolInput: { command, description: "Runs it", ...extra },
+    ask,
+    threadFolder,
+    folder,
+  });
+const labels = (result: ReturnType<typeof bash>) => [
+  ...(result.repeat ? [result.repeat.label] : []),
+  ...result.options.map(({ label }) => label),
+];
+
+it("knows the folder a recorded command runs in, also after a cd", () => {
+  const folders = new Map(
+    CLAUDE_FOLDER_RECORDING.flatMap(({ hook, id, cwd }) => (hook && cwd ? [[id, cwd]] : [])),
+  );
+  const asked = CLAUDE_FOLDER_RECORDING.filter(({ canUseTool }) => canUseTool === "Bash");
+  const offers = asked.map(({ id, input, reason, blockedPath }) => {
+    const { action } = claudeStandingApproval({
+      toolName: "Bash",
+      toolInput: input,
+      ask: {
+        ...(reason === undefined ? {} : { decisionReason: reason }),
+        ...(blockedPath === undefined ? {} : { blockedPath }),
+      },
+      threadFolder,
+      folder: folders.get(id),
+    });
+    const [folder] = action.exact === undefined ? [] : JSON.parse(action.exact);
+    return [input.command, folder, action.kind];
+  });
+  expect(offers).toEqual([
+    ["mkdir -p sub", threadFolder, "command"],
+    ["touch a.txt", `${threadFolder}/sub`, "command"],
+    ["cd sub2 2>/dev/null; touch b.txt", undefined, undefined],
+    ["FOO=1 touch c.txt", `${threadFolder}/sub`, "command"],
+    ["(cd .. && touch d.txt)", undefined, undefined],
+    ["touch e.txt", `${threadFolder}/sub`, "command"],
+    ["touch from-helper.txt", threadFolder, "command"],
+    ["touch from-lead.txt", threadFolder, "command"],
+  ]);
+});
+
+it("names the helper that asks, in the hook and in the request alike", () => {
+  const helper = CLAUDE_FOLDER_RECORDING.filter(({ input }) =>
+    String(input.command).includes("from-helper"),
+  );
+  expect(helper.map(({ agent_id, agentID }) => agent_id ?? agentID)).toEqual([
+    helper[0]?.agent_id,
+    helper[0]?.agent_id,
+  ]);
+  expect(helper[0]?.agent_id).toBeDefined();
+});
+
+it("offers both choices for an ordinary command, and says what each allows", () => {
+  const result = bash("npm test");
+  expect(labels(result)).toEqual([
+    "Always allow this command",
+    "Approve once",
+    "Decline",
+    "Allow all commands",
+    "Cancel",
+  ]);
+  expect(result.repeat?.allows).toBe("Only `npm test` in this folder.");
+  expect(bash("npm test\u202e").repeat?.allows).toBe("Only this exact text in this folder.");
+});
+
+it("tells commands apart by every flag but the agent's own description", () => {
+  const plain = bash("npm test").action.exact;
+  expect(bash("npm test", {}, threadFolder, { description: "Other words" }).action.exact).toBe(
+    plain,
+  );
+  for (const extra of [
+    { dangerouslyDisableSandbox: true },
+    { run_in_background: true },
+    { timeout: 1 },
+  ])
+    expect(bash("npm test", {}, threadFolder, extra).action.exact).not.toBe(plain);
+});
+
+it("keeps Claude's checks and paths outside the thread out of all commands", () => {
+  const reason = { decisionReason: "This command can't be checked before it runs" };
+  expect(bash("make deploy", reason).action).toEqual({ exact: expect.any(String) });
+  expect(labels(bash("make deploy", reason))).not.toContain("Allow all commands");
+  for (const blockedPath of ["/etc/hosts", "/home/you/shop2/a", "/home/you"])
+    expect(bash("touch it", { blockedPath }).action).toEqual({});
+  expect(bash("touch it", { blockedPath: "/home/you/shop/a" }).action.kind).toBe("command");
+});
+
+it("offers nothing standing against the user's own ask rule, a wider rule or an ask needing care", () => {
+  const rule = { source: "userSettings", rule: { toolName: "Bash" } } as never;
+  for (const ask of [
+    { matchedAskRule: rule },
+    { suppressAlwaysAllowRule: true },
+    { defaultToNo: true },
+  ]) {
+    const result = bash("npm test", ask);
+    expect(result.action).toEqual({});
+    expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
+  }
+});
+
+it("leaves this command out where the folder is unknown, changes or lies elsewhere", () => {
+  expect(bash("npm test", {}, "/tmp").repeat).toBeUndefined();
+  expect(
+    claudeStandingApproval({
+      toolName: "Bash",
+      toolInput: { command: "npm test" },
+      ask: {},
+      threadFolder,
+      folder: undefined,
+    }).repeat,
+  ).toBeUndefined();
+  for (const command of ["cd api && npm test", "pushd api; npm test", "(chdir x)"])
+    expect(bash(command).repeat).toBeUndefined();
+});
+
+it("offers files and other tools only as a kind", () => {
+  const tool = (toolName: string) =>
+    claudeStandingApproval({ toolName, toolInput: {}, ask: {}, threadFolder, folder: undefined });
+  expect(tool("Edit").action).toEqual({ kind: "file-change" });
+  expect(tool("Write").action).toEqual({ kind: "file-change" });
+  expect(tool("mcp__shop__buy").action).toEqual({ kind: "tool:mcp__shop__buy" });
+  expect(tool("mcp__shop__buy").repeat).toBeUndefined();
+});

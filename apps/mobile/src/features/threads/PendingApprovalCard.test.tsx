@@ -5,6 +5,7 @@ import type {
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import type { RuntimeRequestId } from "@weave/contracts";
+import { approvalChoices, repeatCommand } from "@weave/shared/waitingApprovals";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -59,6 +60,7 @@ function setup(
   status: ThreadApprovalStatus = "waiting",
   answer: Awaited<ReturnType<ApprovalResponder>> = undefined,
   options?: PendingApproval["options"],
+  repeat?: PendingApproval["repeat"],
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onRespond = vi.fn<ApprovalResponder>(async () => answer);
@@ -70,6 +72,7 @@ function setup(
     responseCapability: "live",
     ...(supportsDiscuss ? { supportsDiscuss: true } : {}),
     ...(options ? { options } : {}),
+    ...(repeat ? { repeat } : {}),
   };
   const onInputFocusChange = vi.fn<(focused: boolean) => void>();
   const container = document.createElement("div");
@@ -189,6 +192,26 @@ it("shows what always allowing covers between the command and the buttons", asyn
 
   await card.press("Discuss");
   expect(card.text()).toContain(commandAndNote);
+});
+
+it("offers this command and all commands apart, and sends which one was chosen", async () => {
+  const lasts = "Ends with a restart.";
+  using card = setup(
+    false,
+    "waiting",
+    undefined,
+    approvalChoices({ kind: "command", lasts }),
+    repeatCommand("rm -rf build", lasts),
+  );
+  expect(card.text()).toContain("Both end with a restart.");
+  await card.press("Always allow this command");
+  await card.press("Allow all commands");
+  await card.press("Approve once");
+  expect(card.onRespond.mock.calls).toEqual([
+    ["request-1", "accept", undefined, true],
+    ["request-1", "acceptForSession", undefined],
+    ["request-1", "accept", undefined],
+  ]);
 });
 
 it("says why an answer was refused, and clears it for the next try", async () => {

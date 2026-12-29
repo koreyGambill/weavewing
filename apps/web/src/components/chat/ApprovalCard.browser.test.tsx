@@ -1,6 +1,7 @@
 import "~/index.css";
 
 import { RuntimeRequestId } from "@weave/contracts";
+import { approvalChoices, repeatCommand } from "@weave/shared/waitingApprovals";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -86,10 +87,48 @@ it("says what always allowing covers before the choice, and in the record after 
   }
 
   await using record = await render(
-    <ApprovalStatusBadge status="always-allowed" options={options} />,
+    <ApprovalStatusBadge status="always-allowed" offers={{ options }} />,
   );
   await userEvent.hover(record.getByText("Always allowed"));
   await expect.element(page.getByText(grant, { exact: true }).last()).toBeVisible();
+});
+
+it("offers this command and all commands apart, and sends which one was chosen", async () => {
+  const onRespond = vi.fn(async () => undefined);
+  const lasts = "Ends with a restart.";
+  await using screen = await render(
+    <ApprovalCard
+      approval={{
+        ...approval,
+        options: approvalChoices({ kind: "command", lasts }),
+        repeat: repeatCommand("rm -rf build", lasts),
+      }}
+      status="waiting"
+      onRespond={onRespond}
+    />,
+  );
+  expect(
+    screen
+      .getByRole("button")
+      .elements()
+      .map((button) => button.textContent),
+  ).toEqual([
+    "Approve once",
+    "Discuss",
+    "Decline",
+    "Always allow this command",
+    "Allow all commands",
+    "Cancel",
+  ]);
+  await expect.element(screen.getByText("Both end with a restart.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Always allow this command" }));
+  await userEvent.click(screen.getByRole("button", { name: "Allow all commands" }));
+  await userEvent.click(screen.getByRole("button", { name: "Approve once" }));
+  expect(onRespond.mock.calls).toEqual([
+    ["accept", undefined, true],
+    ["acceptForSession"],
+    ["accept"],
+  ]);
 });
 
 it("claims nothing about always allowing where the provider does not say", async () => {

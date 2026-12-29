@@ -10,7 +10,6 @@ import { beforeEach, vi } from "vite-plus/test";
 
 import type {
   ElicitationRequest,
-  ElicitationResult,
   Query as ClaudeQuery,
   SDKMessage,
   SDKResultMessage,
@@ -52,6 +51,7 @@ import {
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
+  type RuntimeRequestId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -1597,17 +1597,11 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       prompt: 'Claude wants to run rm -r -- "$rr/$h"',
       callbackOptions: {
         decisionReason: "\u001b[33mDangerous rm on a path built from a variable\u001b[39m",
-        suppressAlwaysAllowRule: true,
       },
-      sessionUpdates: [],
     });
     assert.deepEqual(presentation, {
       reason: "Dangerous rm on a path built from a variable",
       fullAccessOverride: "provider_check",
-      options: [
-        { decision: "decline", label: "Decline" },
-        { decision: "accept", label: "Approve" },
-      ],
     });
   });
 
@@ -1618,55 +1612,8 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       callbackOptions: {
         matchedAskRule: { source: "userSettings", toolName: "Bash", ruleContent: "git push:*" },
       },
-      sessionUpdates: ClaudeAdapterV2.claudeSessionUpdates({ toolName: "Bash" }),
     });
     assert.equal(presentation.fullAccessOverride, "ask_rule");
-  });
-
-  it("says on the card exactly what the session-wide answer then sends back", () => {
-    const grant = {
-      toolName: "Bash",
-      managedCeiling: true,
-      suggestions: [
-        {
-          type: "addRules" as const,
-          rules: [{ toolName: "Bash", ruleContent: "make:*" }],
-          behavior: "allow" as const,
-          destination: "localSettings" as const,
-        },
-        // The ceiling drops this one, so the card must not mention it.
-        { type: "setMode" as const, mode: "acceptEdits" as const, destination: "session" as const },
-      ],
-    };
-    const sessionUpdates = ClaudeAdapterV2.claudeSessionUpdates(grant);
-    const presentation = ClaudeAdapterV2.claudeApprovalPresentation({
-      permissionMode: "default",
-      prompt: "Run make?",
-      callbackOptions: { decisionReason: "Run make?" },
-      sessionUpdates,
-    });
-    assert.deepEqual(presentation, {
-      options: [
-        { decision: "accept", label: "Approve" },
-        { decision: "decline", label: "Decline" },
-        {
-          decision: "acceptForSession",
-          label: "Always allow this session",
-          allows: "Allows commands that start with “make”.",
-          lasts:
-            "Lasts until the agent's process ends, for example after a restart or at least about 30 minutes without activity.",
-        },
-        { decision: "cancel", label: "Cancel" },
-      ],
-    });
-    const result = ClaudeAdapterV2.permissionResultFromDecision({
-      ...grant,
-      decision: "acceptForSession",
-      toolInput: { command: "make" },
-      toolUseID: "tool-make",
-    });
-    assert.deepEqual(result.behavior === "allow" && result.updatedPermissions, sessionUpdates);
-    assert.lengthOf(sessionUpdates, 1);
   });
 });
 
@@ -1674,7 +1621,6 @@ describe("ClaudeAdapterV2 session permissions", () => {
   // regression: #15892 an explicit user refusal must stay user_reject, not a tool failure
   it("keeps explicit user refusals classified as user_reject", () => {
     const result = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "Bash",
       decision: "decline",
       toolInput: { command: "make" },
       toolUseID: "denied-build",
@@ -1687,7 +1633,6 @@ describe("ClaudeAdapterV2 session permissions", () => {
 
     // regression: #27854 bare feedback read to Claude as a tool error, not the user's words
     const withFeedback = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "Bash",
       decision: "decline",
       toolInput: { command: "make" },
       toolUseID: "denied-build",
@@ -1703,7 +1648,6 @@ describe("ClaudeAdapterV2 session permissions", () => {
 
     // The discussion follows as the user's next message, so the denial only ends the turn.
     const discussed = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "Bash",
       decision: "discuss",
       toolInput: { command: "make" },
       toolUseID: "discussed-build",
@@ -1717,82 +1661,15 @@ describe("ClaudeAdapterV2 session permissions", () => {
     assert.notInclude(discussed.message, "Which targets");
   });
 
-  it("forces suggested permission updates to session scope", () => {
+  // Claude's own rules would reach its helpers, and Weavewing could not end them.
+  it("never sends Claude a standing rule", () => {
     const result = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "Bash",
       decision: "acceptForSession",
       toolInput: { command: "git status" },
       toolUseID: "tool-1",
-      suggestions: [
-        {
-          type: "addRules",
-          rules: [{ toolName: "Bash", ruleContent: "git status" }],
-          behavior: "allow",
-          destination: "localSettings",
-        },
-      ],
     });
-
     assert.equal(result.behavior, "allow");
-    if (result.behavior !== "allow") {
-      return;
-    }
-    assert.deepEqual(result.updatedPermissions, [
-      {
-        type: "addRules",
-        rules: [{ toolName: "Bash", ruleContent: "git status" }],
-        behavior: "allow",
-        destination: "session",
-      },
-    ]);
-
-    // Under an administrator's ceiling a suggested mode switch is dropped; the rule stays.
-    const managed = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "Edit",
-      decision: "acceptForSession",
-      toolInput: {},
-      toolUseID: "tool-2",
-      managedCeiling: true,
-      suggestions: [
-        { type: "setMode", mode: "acceptEdits", destination: "session" },
-        {
-          type: "addRules",
-          rules: [{ toolName: "Edit" }],
-          behavior: "allow",
-          destination: "session",
-        },
-      ],
-    });
-    assert.deepEqual(managed.behavior === "allow" ? managed.updatedPermissions : undefined, [
-      {
-        type: "addRules",
-        rules: [{ toolName: "Edit" }],
-        behavior: "allow",
-        destination: "session",
-      },
-    ]);
-  });
-
-  it("adds a whole-tool session rule when Claude offers no suggestion", () => {
-    const result = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "mcp__weave__custom_tool",
-      decision: "acceptForSession",
-      toolInput: {},
-      toolUseID: "tool-2",
-    });
-
-    assert.equal(result.behavior, "allow");
-    if (result.behavior !== "allow") {
-      return;
-    }
-    assert.deepEqual(result.updatedPermissions, [
-      {
-        type: "addRules",
-        rules: [{ toolName: "mcp__weave__custom_tool" }],
-        behavior: "allow",
-        destination: "session",
-      },
-    ]);
+    assert.notProperty(result, "updatedPermissions");
   });
 });
 
@@ -1876,10 +1753,8 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
       assert.isFunction(canUseTool);
 
       const requestEvent = yield* runtime.events.pipe(
-        Stream.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-        ),
+        // The request comes last, once the card it answers for is there.
+        Stream.takeUntil((event) => event.type === "runtime_request.updated"),
         Stream.runCollect,
         Effect.forkScoped,
       );
@@ -7615,6 +7490,182 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
     );
 
+    it.effect("allows again only what the user allowed, and only to the agent they allowed", () =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn("auto");
+        const hook = turn.getOpenedOptions()?.hooks?.PreToolUse?.[0]?.hooks[0];
+        assert.isDefined(hook);
+        /** Claude reports the folder of a command, then asks. */
+        const ask = Effect.fn("askForCommand")(function* (
+          toolUseID: string,
+          command: string,
+          { folder = "/workspace", agentID }: { folder?: string; agentID?: string } = {},
+        ) {
+          yield* Effect.promise(() =>
+            hook!(
+              {
+                hook_event_name: "PreToolUse",
+                session_id: "session",
+                transcript_path: "",
+                cwd: folder,
+                tool_name: "Bash",
+                tool_input: { command },
+                tool_use_id: toolUseID,
+              },
+              toolUseID,
+              { signal: new AbortController().signal },
+            ),
+          );
+          const permission = yield* requestWrite(
+            turn,
+            "Bash",
+            { command },
+            { toolUseID, ...(agentID === undefined ? {} : { agentID }) },
+          );
+          // A request the user had already allowed is answered before its record arrives.
+          const recorded =
+            permission.first.type === "request"
+              ? permission.first.event
+              : yield* Queue.take(turn.runtimeRequestReceipts);
+          return { request: recorded.runtimeRequest, decision: permission.decision };
+        });
+        const answer = (
+          asked: Effect.Success<ReturnType<typeof ask>>,
+          response: { decision: "accept" | "acceptForSession" | "decline"; repeat?: boolean },
+        ) =>
+          turn.runtime
+            .respondToRuntimeRequest({ requestId: asked.request.id, ...response })
+            .pipe(Effect.andThen(Fiber.join(asked.decision)));
+
+        const first = yield* ask("first", "npm test");
+        assert.equal(first.request.status, "pending");
+        yield* answer(first, { decision: "accept", repeat: true });
+
+        const again = yield* ask("again", "npm test");
+        assert.deepInclude(again.request, {
+          status: "resolved",
+          decision: "accept",
+          allowedBy: first.request.id,
+        });
+        assert.equal((yield* Fiber.join(again.decision))?.behavior, "allow");
+
+        // Another folder, another text and a helper each ask anew.
+        for (const [id, command, where] of [
+          ["folder", "npm test", { folder: "/workspace/api" }],
+          ["text", "npm test ", {}],
+          ["helper", "npm test", { agentID: "helper" }],
+        ] as const) {
+          const other = yield* ask(id, command, where);
+          assert.equal(other.request.status, "pending", id);
+          yield* answer(other, { decision: "decline" });
+        }
+
+        const helper = yield* ask("helper-all", "ls", { agentID: "helper" });
+        yield* answer(helper, { decision: "acceptForSession" });
+        const helpers = yield* ask("helper-other", "make", { agentID: "helper" });
+        assert.equal(helpers.request.allowedBy, helper.request.id);
+        for (const agentID of [undefined, "sibling"]) {
+          const other = yield* ask(`other-${agentID}`, "make", agentID ? { agentID } : {});
+          assert.equal(other.request.status, "pending");
+          yield* answer(other, { decision: "decline" });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("forgets what the user allowed when a new Claude process replaces the old", () =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn("auto");
+        const before = yield* requestWrite(turn, "Bash", { command: "ls" }, { toolUseID: "first" });
+        const late = yield* requestWrite(turn, "Edit", {}, { toolUseID: "late" });
+        if (before.first.type !== "request" || late.first.type !== "request")
+          return assert.fail("not asked");
+        const first = before.first.event.runtimeRequest;
+        // The card is there before the request it answers for.
+        const order = turn.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [`item ${event.turnItem.requestId}`]
+            : event.type === "runtime_request.updated"
+              ? [`request ${event.runtimeRequest.id}`]
+              : [],
+        );
+        assert.deepEqual(order.slice(0, 2), [`item ${first.id}`, `request ${first.id}`]);
+        const allow = (requestId: RuntimeRequestId) =>
+          turn.runtime.respondToRuntimeRequest({ requestId, decision: "acceptForSession" });
+        yield* allow(first.id);
+        yield* allow(late.first.event.runtimeRequest.id);
+        yield* Fiber.join(before.decision);
+        yield* Fiber.join(late.decision);
+        yield* turn.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: turn.promptUuid(0),
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000009801",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* turn.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000009802", result: "Done." }),
+        );
+        yield* Queue.take(turn.terminalReceipts);
+
+        const old = turn.getOpenedOptions();
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "auto",
+          interactionMode: "plan",
+          cwd: "/workspace",
+        });
+        yield* turn.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: turn.threadId,
+            providerThread: turn.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-new-process"),
+            providerTurnOrdinal: 2,
+            text: "Go on.",
+            attachments: [],
+            runtimePolicy,
+          }),
+          resume: true,
+        });
+        assert.notStrictEqual(turn.getOpenedOptions(), old);
+        const next = { ...turn, canUseTool: turn.getOpenedOptions()!.canUseTool! };
+        for (const [tool, input] of [
+          ["Bash", { command: "ls" }],
+          ["Edit", {}],
+        ] as const) {
+          const asked = yield* requestWrite(next, tool, input, { toolUseID: `next-${tool}` });
+          assert.equal(asked.first.type, "request", tool);
+          if (asked.first.type !== "request") return;
+          assert.equal(asked.first.event.runtimeRequest.status, "pending", tool);
+          yield* turn.runtime.respondToRuntimeRequest({
+            requestId: asked.first.event.runtimeRequest.id,
+            decision: "decline",
+          });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("denies Plan writes without asking when approvals are never allowed", () =>
       Effect.gen(function* () {
         const turn = yield* openPlanTurn("full-access", "never");
@@ -9408,24 +9459,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (request.responseCapability.type === "live") {
           assert.isUndefined(request.responseCapability.supportsFeedback);
         }
-        const card = harness.events.findLast(
-          (event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        const isCard = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request";
+        const card = harness.events.findLast(isCard);
+        assert.isBelow(
+          harness.events.findIndex(isCard),
+          harness.events.findIndex((event) => event.type === "runtime_request.updated"),
+          "the card is there before the request it answers for",
         );
         assert.deepInclude(card?.type === "turn_item.updated" ? card.turnItem : undefined, {
           prompt: "Deploy web to production?",
           appName: "Deploy",
           options: [
-            { decision: "cancel", label: "Cancel" },
+            { decision: "accept", label: "Approve once" },
             { decision: "decline", label: "Decline" },
-            {
-              decision: "acceptForSession",
-              label: "Always allow this session",
-              allows: "Approves the same message from this app again without asking you.",
-              lasts:
-                "Lasts until this session closes, for example after a restart or at least about 30 minutes without activity.",
-            },
-            { decision: "accept", label: "Approve" },
+            { decision: "cancel", label: "Cancel" },
           ],
         });
         assert.isUndefined(answer.pollUnsafe());
@@ -9467,27 +9515,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("answers a repeated prompt from a session grant without a card", () =>
+    it.effect("asks again for the same prompt, even after an old client allowed the session", () =>
       Effect.gen(function* () {
-        const { harness, elicit, awaitCard, runtimeRequests } = yield* startElicitationTurn();
-        const first = yield* elicit(approvalOnly);
-        const request = yield* awaitCard(1);
-        yield* harness.runtime.respondToRuntimeRequest({
-          requestId: request.id,
-          decision: "acceptForSession",
-        });
-        const granted = { action: "accept", content: {} } satisfies ElicitationResult;
-        assert.deepEqual(yield* Fiber.join(first), granted);
-
-        assert.deepEqual(yield* Fiber.join(yield* elicit(approvalOnly)), granted);
-        assert.equal(runtimeRequests().length, 1);
-
-        const otherMessage = yield* elicit({ ...approvalOnly, message: "Deploy api?" });
-        yield* awaitCard(2);
-        const otherServer = yield* elicit({ ...approvalOnly, serverName: "builds" });
-        yield* awaitCard(3);
-        assert.isUndefined(otherMessage.pollUnsafe());
-        assert.isUndefined(otherServer.pollUnsafe());
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        for (const [index, decision] of (["accept", "acceptForSession"] as const).entries()) {
+          const answer = yield* elicit(approvalOnly);
+          const request = yield* awaitCard(index + 1);
+          yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+          yield* Fiber.join(answer);
+        }
+        const again = yield* elicit(approvalOnly);
+        assert.equal((yield* awaitCard(3)).status, "pending");
+        assert.isUndefined(again.pollUnsafe());
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 

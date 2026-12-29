@@ -66,6 +66,7 @@ export interface TimelineRowSharedState {
         requestId: RuntimeRequestId,
         decision: ProviderApprovalDecision,
         feedback?: string,
+        repeat?: boolean,
       ) => Promise<AtomCommandResult<unknown, unknown> | undefined>)
     | undefined;
   citationRequest: AssistantCitationTarget | null;

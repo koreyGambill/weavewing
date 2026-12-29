@@ -26,7 +26,7 @@ function ChildApproval({ entry, title }: { entry: ChildThreadApproval; title: st
         source={title}
         disabled={!canRespond}
         isResponding={responding}
-        onRespond={async (decision, feedback) => {
+        onRespond={async (decision, feedback, repeat) => {
           if (!canRespond || responding) return;
           setResponding(true);
           setError(null);
@@ -37,6 +37,7 @@ function ChildApproval({ entry, title }: { entry: ChildThreadApproval; title: st
               requestId: approval.requestId,
               decision,
               ...(feedback === undefined ? {} : { feedback }),
+              ...(repeat ? { repeat } : {}),
             },
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

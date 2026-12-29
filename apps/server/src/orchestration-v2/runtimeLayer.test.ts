@@ -3526,13 +3526,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         ],
       });
-      const respond = (name: string, byUser?: boolean) =>
+      const respond = (name: string, byUser?: boolean, standing: { repeat?: true } = {}) =>
         orchestrator.dispatch({
           type: "runtime-request.respond",
           commandId: CommandId.make(`only-user-${name}`),
           threadId,
           requestId,
           answers: { gate: "Run" },
+          ...standing,
           ...(byUser === undefined ? {} : { byUser }),
         });
       const status = orchestrator
@@ -3540,6 +3541,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         .pipe(Effect.map(({ runtimeRequests }) => runtimeRequests[0]?.status));
       yield* Effect.flip(respond("agent"));
       yield* Effect.flip(respond("program", false));
+      yield* Effect.flip(respond("standing", true, { repeat: true }));
       assert.equal(yield* status, "pending");
       yield* respond("user", true);
       assert.equal(yield* status, "resolved");

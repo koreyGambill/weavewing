@@ -1098,11 +1098,14 @@ const runFormElicitation = (input: {
       }),
     );
     let onlyUser: boolean | undefined;
+    let requested = false;
     const first = Option.getOrThrow(
       yield* runtime.events.pipe(
         Stream.tap((event) =>
           Effect.sync(() => {
-            if (event.type === "runtime_request.updated") onlyUser = event.runtimeRequest.onlyUser;
+            if (event.type !== "runtime_request.updated") return;
+            requested = true;
+            onlyUser = event.runtimeRequest.onlyUser;
           }),
         ),
         Stream.filter(
@@ -1118,6 +1121,7 @@ const runFormElicitation = (input: {
     let approval: Extract<OrchestrationV2TurnItem, { type: "approval_request" }> | undefined;
     if (first.type === "turn_item.updated" && first.turnItem.type === "approval_request") {
       approval = first.turnItem;
+      assert.isFalse(requested, "the card is there before the request it answers for");
       yield* runtime.respondToRuntimeRequest({
         requestId: approval.requestId,
         decision: input.decision ?? "accept",
@@ -6263,6 +6267,15 @@ describe("AcpAdapterV2", () => {
         },
         { requestId: "always-allow-request", method: "session/request_permission" },
       ).pipe(Effect.forkScoped);
+      const card = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+          Stream.runHead,
+        ),
+      );
       const pending = Option.getOrThrow(
         yield* runtime.events.pipe(
           Stream.filter(
@@ -6278,15 +6291,6 @@ describe("AcpAdapterV2", () => {
       ) {
         return yield* Effect.die("Expected an ACP approval request");
       }
-      const card = Option.getOrThrow(
-        yield* runtime.events.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-          ),
-          Stream.runHead,
-        ),
-      );
       assert.equal(
         card.type === "turn_item.updated" && card.turnItem.type === "approval_request"
           ? card.turnItem.purpose

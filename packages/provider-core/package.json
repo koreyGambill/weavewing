@@ -7,6 +7,10 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
+    "./server/standingApprovals": {
+      "types": "./src/server/standingApprovals.ts",
+      "import": "./src/server/standingApprovals.ts"
+    },
     "./modelShortName": {
       "types": "./src/modelShortName.ts",
       "import": "./src/modelShortName.ts"

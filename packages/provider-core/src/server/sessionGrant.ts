@@ -1,11 +1,11 @@
 /** How long an idle provider session keeps its process, and with it what the user allowed for it. */
 export const PROVIDER_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
-/**
- * When a grant kept in the agent's process ends, for the approval card. `end` follows "until".
- * Background work keeps an idle process longer, so the pause is a minimum.
- */
-export function sessionGrantLasts(end = "the agent's process ends"): string {
-  const minutes = Math.round(PROVIDER_SESSION_IDLE_TIMEOUT_MS / 60_000);
-  return `Lasts until ${end}, for example after a restart or at least about ${minutes} minutes without activity.`;
-}
+const pause = `about ${Math.round(PROVIDER_SESSION_IDLE_TIMEOUT_MS / 60_000)} minutes without activity`;
+
+/** When what Weavewing itself remembers for an agent ends. */
+export const STANDING_APPROVAL_LASTS = `Ends with a restart, when the next turn starts with other permissions, or after ${pause}.`;
+
+/** The same for a command the agent's own process remembers, which no permission change reaches. */
+export const nativeApprovalLasts = (agent: string) =>
+  `${STANDING_APPROVAL_LASTS} ${agent} repeats this command itself, without a note in the chat, and may remember it past a permission change.`;

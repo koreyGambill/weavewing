@@ -460,15 +460,12 @@ export function toOpenCodeFileParts(input: {
   return parts;
 }
 
-export function toOpenCodePermissionReply(
-  decision: ProviderApprovalDecision,
-): "once" | "always" | "reject" {
+export function toOpenCodePermissionReply(decision: ProviderApprovalDecision): "once" | "reject" {
   switch (decision) {
     case "accept":
-      return "once";
     case "acceptForSession":
     case "acceptAlways":
-      return "always";
+      return "once";
     case "decline":
     case "cancel":
     default:

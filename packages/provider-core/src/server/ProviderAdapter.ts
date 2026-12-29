@@ -692,6 +692,8 @@ export interface ProviderAdapterV2InterruptInput {
 export interface ProviderAdapterV2RuntimeRequestResponseInput {
   readonly requestId: RuntimeRequestId;
   readonly decision?: ProviderApprovalDecision;
+  /** With `accept`: exactly this action is allowed again, as the request offered. */
+  readonly repeat?: boolean;
   readonly feedback?: string;
   readonly answers?: ProviderUserInputAnswers;
 }

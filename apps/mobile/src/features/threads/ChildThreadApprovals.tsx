@@ -21,7 +21,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         status={entry.status}
         source={entry.title}
         respondingApprovalId={responding ? entry.approval.requestId : null}
-        onRespond={async (requestId, decision, feedback) => {
+        onRespond={async (requestId, decision, feedback, repeat) => {
           if (!canRespond || responding) return;
           setResponding(true);
           const result = await respond({
@@ -31,6 +31,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
               requestId,
               decision,
               ...(feedback === undefined ? {} : { feedback }),
+              ...(repeat ? { repeat } : {}),
             },
           });
           setResponding(false);
