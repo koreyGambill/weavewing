@@ -243,6 +243,9 @@ const refusedBeforePrompt = (error: unknown): boolean =>
 
 /** How often a prompt is made again because threads moved before it left. */
 const MAX_PROMPT_REBUILDS = 2;
+const decodeExcerptSource = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
+);
 
 /** Missing execution records cannot be repaired by retrying a start. */
 export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<ProviderTurnStartRunStateMissingError>()(
@@ -1226,6 +1229,24 @@ export const layer: Layer.Layer<
       };
     };
 
+    /** The excerpts a queued message brought whose chats still share the thread's profile. */
+    const excerptsWithin = Effect.fn("ProviderTurnStartService.excerptsWithin")(function* (
+      threadId: ThreadId,
+      excerpts: string,
+    ) {
+      if (!(yield* projectionStore.hasProfiles)) return excerpts;
+      const home = (yield* projectionStore.getThreadHome(threadId))?.homeProfileId;
+      const kept = yield* Effect.filter(excerpts.split("\n"), (line) => {
+        const source = decodeExcerptSource(line);
+        return Option.isNone(source)
+          ? Effect.succeed(false)
+          : projectionStore
+              .getThreadHome(source.value.threadId)
+              .pipe(Effect.map((thread) => thread !== null && thread.homeProfileId === home));
+      });
+      return kept.length === 0 ? undefined : kept.join("\n");
+    });
+
     /** Related-chat excerpts a prompted turn carries, read the same way for planning and delivery. */
     const relatedChatRefresh = Effect.fn("ProviderTurnStartService.relatedChatRefresh")(function* ({
       projection,
@@ -1274,9 +1295,12 @@ export const layer: Layer.Layer<
           }
         }
       }
+      const asked = explicitRefresh !== undefined;
+      if (explicitRefresh !== undefined)
+        explicitRefresh = yield* excerptsWithin(projection.thread.id, explicitRefresh);
       let automaticRefresh: string | undefined;
       if (
-        explicitRefresh === undefined &&
+        !asked &&
         projection.thread.lineage.sideChat !== true &&
         projection.thread.lineage.relationshipToParent !== "subagent" &&
         projection.contextTransfers.some(
@@ -2677,7 +2701,7 @@ export const layer: Layer.Layer<
         return;
       }
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      const { refreshBefore, explicitRefresh, automaticRefresh } = yield* relatedChatRefresh({
+      const readRefresh = relatedChatRefresh({
         projection,
         run,
         attempt,
@@ -2685,6 +2709,7 @@ export const layer: Layer.Layer<
         providerMessage,
         now,
       });
+      const { refreshBefore, explicitRefresh, automaticRefresh } = yield* readRefresh;
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -3254,11 +3279,30 @@ export const layer: Layer.Layer<
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const allHandoffs = [...effectiveHandoffs, ...retryHandoff];
+          let refresh = explicitRefresh ?? automaticRefresh;
+          let rebuilds = 0;
+          /**
+           * Reads again all that other threads hold, once one has moved. What is left is the
+           * thread's own: its conversation, and what it inherited from the one it continues.
+           */
+          const rereadAfterMove = Effect.gen(function* () {
+            for (let reread = false; ; reread = true) {
+              const now = yield* projectionStore.getMoveCount;
+              if (now === begunAt) return reread;
+              if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
+              rebuilds += 1;
+              begunAt = now;
+              const current = yield* readRefresh;
+              refresh = current.explicitRefresh ?? current.automaticRefresh;
+              prompts = yield* preparePrompt(promptInput);
+            }
+          });
+          yield* rereadAfterMove;
           const promptShape = {
             target: runningProviderThread,
             compact,
             resume: turnInput.resume === true,
-            refresh: explicitRefresh ?? automaticRefresh,
+            refresh,
             retryingHandoff: retryHandoff.length > 0,
           };
           const measured = prompts.measuredPrompt(promptShape);
@@ -3320,10 +3364,13 @@ export const layer: Layer.Layer<
                 ? {}
                 : {
                     inject: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                      session.injectHistory!({
-                        providerThread: runningProviderThread,
-                        ...history,
-                      }).pipe(
+                      Effect.andThen(
+                        rereadAfterMove,
+                        session.injectHistory!({
+                          providerThread: runningProviderThread,
+                          ...history,
+                        }),
+                      ).pipe(
                         Effect.map((accepted) => {
                           if (accepted) {
                             injectedHistoryTokens = historyCost(history.messages, history.context);
@@ -3427,6 +3474,7 @@ export const layer: Layer.Layer<
             const compose = Effect.gen(function* () {
               let deliveredPrompt: Parameters<typeof prompts.promptFor>[0] = {
                 ...promptShape,
+                refresh,
                 history: delivery.context,
                 historyInjected: delivery.injected || adopted.length > 0,
                 injectedHistoryTokens,
@@ -3492,14 +3540,7 @@ export const layer: Layer.Layer<
             });
             let composed = yield* compose;
             // The last moment before the prompt leaves. Sizing it and reading documents take time.
-            for (let rebuilds = 0; ; rebuilds += 1) {
-              const now = yield* projectionStore.getMoveCount;
-              if (now === begunAt) break;
-              if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
-              begunAt = now;
-              prompts = yield* preparePrompt(promptInput);
-              composed = yield* compose;
-            }
+            while (yield* rereadAfterMove) composed = yield* compose;
             const { prompt, acceptDocuments } = composed;
             const {
               context,

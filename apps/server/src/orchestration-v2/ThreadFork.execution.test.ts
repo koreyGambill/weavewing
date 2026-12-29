@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -62,10 +63,14 @@ const forkCases = (
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
-  const layer = ProviderReplayHarness.layerWithRegistry(
-    { name: `fork-boundary-${driver}` },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { runEffectWorker: false },
+  const databaseLayer = SqlitePersistence.layerMemory;
+  const layer = Layer.merge(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: `fork-boundary-${driver}` },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      { databaseLayer, runEffectWorker: false },
+    ),
+    databaseLayer,
   );
 
   return { driver, status, instanceId, modelSelection, layer };
@@ -1438,6 +1443,30 @@ it.effect(
         "";
       assert.include(rootSnapshot, "Later sibling update");
       assert.notInclude(rootSnapshot, "Parent update at submit");
+
+      // The sibling moves alone, and neither its parent nor the other side chat quotes it since.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+        ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const readAll = Effect.map(
+        Effect.all([
+          store.getSideChatRefresh(child),
+          store.getSideChatRefresh(parent, {
+            kind: "explicit",
+            before: DateTime.formatIso(yield* DateTime.now),
+            freshRunIds: [],
+          }),
+        ]),
+        (excerpts) => excerpts.join("\n"),
+      );
+      assert.include(yield* readAll, "Later sibling update");
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+        WHERE thread_id = ${sibling}`;
+      const since = yield* readAll;
+      assert.notInclude(since, "Later sibling update");
+      assert.include(since, "Parent update at submit");
     }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 

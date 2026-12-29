@@ -77,6 +77,7 @@ const fork = {
     relationshipToParent: "fork",
     rootThreadId: ownerId,
     sideChat: true,
+    comment: { commentId: CommentId.make("C1") },
   },
 } as unknown as OrchestrationV2AppThread;
 
@@ -125,6 +126,8 @@ const withService = <A, E>(
   input: {
     readonly runs: ReadonlyArray<Run>;
     readonly recoverFork?: boolean;
+    /** The check belongs to another profile than the commented thread. */
+    readonly forkMoved?: boolean;
     readonly base?: CommentBase;
     readonly git?: object;
     readonly checkpointContext?: ProjectionCheckpointContext;
@@ -202,6 +205,11 @@ const withService = <A, E>(
       Layer.succeed(ProjectionStoreV2, {
         getCommentByForkThread: () => Effect.sync(() => state.comments[0] ?? null),
         getThreadComments: () => Effect.sync(() => state),
+        getThreadHome: (id: ThreadId) =>
+          Effect.succeed({
+            id,
+            ...(id === forkId && input.forkMoved === true ? { homeProfileId: "personal" } : {}),
+          }),
         getCheckpointContext: () => Effect.succeed(input.checkpointContext),
         getRunningTurnContext: () =>
           Effect.succeed({
@@ -291,6 +299,23 @@ it.effect("records a check's verdict for the turn its fork is running", () =>
       assert.equal(check().messageId, claimedTurn);
     }),
   ),
+);
+
+it.effect.each([false, true])(
+  "a check reads and answers its comment only within one profile (moved: %s)",
+  (forkMoved) =>
+    withService(
+      { runs: [{ userMessageId: claimedTurn, status: "running" }], forkMoved },
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          const read = yield* Effect.exit(service.read({ callerThreadId: forkId }));
+          const answered = yield* Effect.exit(service.recordVerdict(verdict));
+          const expected = forkMoved ? "Failure" : "Success";
+          assert.deepEqual([read._tag, answered._tag], [expected, expected]);
+          assert.equal(JSON.stringify(read).includes("Claimed comment"), !forkMoved);
+          assert.lengthOf(dispatched, forkMoved ? 0 : 1);
+        }),
+    ),
 );
 
 it.effect("refuses a verdict when the fork is running a turn other than the claimed one", () =>
