@@ -111,6 +111,7 @@ import {
   ThreadId,
   TurnItemId,
   NodeId,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
 } from "@weave/contracts";
@@ -598,6 +599,7 @@ export type ActiveThreadListEntry = Pick<
   | "settledAt"
   | "snoozedUntil"
   | "updatedAt"
+  | "homeProfileId"
 >;
 
 export interface OlderSettledThreadsQuery {
@@ -11550,6 +11552,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
+        readonly home_profile_id: string | null;
       }>`
         SELECT
           t.thread_id,
@@ -11565,7 +11568,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
           json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+          json_extract(t.payload_json, '$.homeProfileId') AS home_profile_id
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
@@ -11591,6 +11595,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
+        ...(row.home_profile_id === null
+          ? {}
+          : { homeProfileId: ProfileId.make(row.home_profile_id) }),
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

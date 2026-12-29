@@ -19,5 +19,5 @@ export const callerHome = Effect.fnUntraced(function* <E, R>(
   const threadId =
     scope.thread?.threadId ?? (isLocalCli(scope.client) ? localCliThread(scope.client) : undefined);
   const thread = threadId === undefined ? null : yield* getThread(threadId);
-  return { homeProfileId: thread?.homeProfileId };
+  return { threadId, homeProfileId: thread?.homeProfileId };
 });
