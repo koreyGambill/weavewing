@@ -230,6 +230,16 @@ it.effect("starts no thread for an agent in an arc or goal of another profile", 
     );
     const mine = yield* start("mine", { homeProfileId: personal });
     const other = yield* start("other");
+    // A look that began before its goal moved puts nothing on it any more.
+    const answer = groups.answerLook(goal, {
+      lookId: "00000000-0000-4000-8000-000000000077",
+      verdict: "wrong",
+      sentence: "The harbour is closed",
+      evidence: [],
+    } as never);
+    assert.deepEqual(yield* answer.pipe(as({ thread: mine })), { kind: "late" });
+    const across = yield* Effect.flip(answer.pipe(as({ thread: other })));
+    assert.equal(across.reason, "group-not-found");
     const inGoal = { groupSource: { groupId: goal } as never };
     const refused = yield* start("across", inGoal).pipe(as({ thread: other }), Effect.exit);
     assert.equal(refused._tag, "Failure");
