@@ -246,6 +246,27 @@ it("names the author in a compact banner and aloud, and counts what was left out
   ]);
   await expect.element(banner().getByText("Your turn: Look at it")).toBeVisible();
   await expect.element(banner().getByText("by the program “deploy-bot”")).toBeVisible();
+  const over = { saidBy: bot, endedAt: later, endedBy: { kind: "program", name: null } };
+  await setEntries([alertsOn("first", [incident("shop", over)], { banner: compact })]);
+  await expect
+    .element(page.getByRole("status").getByText(/Reported by a script on this computer/))
+    .toBeInTheDocument();
+});
+
+it("shows the whole task and its author in a compact banner on a phone's width", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(390, 844);
+  const task = incident("shop", { need: "Free 20 GB on the disk" });
+  const banners = { size: "compact", color: "neutral", priority: "normal" } as const;
+  stack.use(await mount([alertsOn("first", [task], { banner: banners })]));
+  const box = banner().element().getBoundingClientRect();
+  for (const text of ["Your turn: Free 20 GB on the disk", "by a script on this computer"]) {
+    const line = banner().getByText(text).element();
+    expect(line.scrollHeight).toBeLessThanOrEqual(line.clientHeight);
+    expect(line.getBoundingClientRect().bottom).toBeLessThanOrEqual(box.bottom);
+  }
 });
 
 it("lets a new failure pass a pointer that only rests on the banner", async () => {

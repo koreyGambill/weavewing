@@ -103,7 +103,11 @@ function incidentAnnouncement(
   const facts = (view: IncidentView, count: number) => [
     view.title,
     view.summary,
-    view.author === "" ? "" : `Written by ${view.author}`,
+    view.endedBy !== null
+      ? `Reported by ${view.endedBy}`
+      : view.author === ""
+        ? ""
+        : `Written by ${view.author}`,
     view.worker === null ? whoIsOnIt(view) : `${view.worker.name} ${whoIsOnIt(view)}`,
     whatIsNeeded(view),
     count === 0
@@ -190,7 +194,7 @@ export function IncidentBanner({
         "pointer-events-auto grid w-full max-w-4xl grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
         large
           ? "h-48 grid-rows-[auto_minmax(0,1fr)_auto] gap-y-1 py-2.5 sm:h-32"
-          : "h-12 items-center",
+          : "h-16 items-center sm:h-12",
         SURFACE[tone],
       )}
     >
@@ -217,13 +221,13 @@ export function IncidentBanner({
               ? "line-clamp-2 text-base leading-5 sm:line-clamp-1"
               : cn(
                   "text-sm leading-4 sm:line-clamp-1",
-                  incident.author === "" ? "line-clamp-2" : "line-clamp-1",
+                  need === null ? "line-clamp-2" : "line-clamp-1",
                 ),
             HEADING[tone],
           )}
         />
         {large || incident.author === "" ? null : (
-          <div className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
+          <div className="flex min-w-0 flex-col text-xs text-muted-foreground sm:flex-row sm:gap-1.5">
             {need === null ? null : (
               <Clamped
                 text={todo}
@@ -234,7 +238,7 @@ export function IncidentBanner({
               text={need === null ? incident.updated : `by ${incident.author}`}
               className={cn(
                 "line-clamp-1 break-all",
-                need === null ? "min-w-0" : "max-w-1/2 shrink-0",
+                need === null ? "min-w-0" : "sm:max-w-1/2 sm:shrink-0",
               )}
             />
           </div>

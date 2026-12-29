@@ -21,6 +21,8 @@ export interface IncidentView {
   readonly updated: string;
   /** Who wrote the title and summary, such as "a script on this computer". */
   readonly author: string;
+  /** Who said that it is over; null while it is open. */
+  readonly endedBy: string | null;
   readonly worker: {
     readonly thread: ScopedThreadRef;
     readonly name: string;
@@ -127,6 +129,11 @@ export function standing(
           ? "Look at it or ask an agent"
           : null));
   const author = nameOf(incident.saidBy, threadOf);
+  const endedBy = !over
+    ? null
+    : incident.endedBy === null
+      ? author
+      : nameOf(incident.endedBy, threadOf);
   const needBy = incident.needBy === null || over ? null : nameOf(incident.needBy, threadOf);
   const loudMark = stopped ? later(incident.loudAt, worker?.stoppedAt ?? null) : incident.loudAt;
   return {
@@ -139,9 +146,10 @@ export function standing(
         ? `Failed for ${span(Date.parse(incident.endedAt) - Date.parse(incident.openedAt))}`
         : `Failing for ${span(now - Date.parse(incident.openedAt))}`,
       updated: over
-        ? `recovered ${since(incident.endedAt, now)}, reported by ${incident.endedBy === null ? author : nameOf(incident.endedBy, threadOf)}`
+        ? `recovered ${since(incident.endedAt, now)}, reported by ${endedBy}`
         : `updated ${since(incident.updatedAt, now)} by ${author}`,
       author,
+      endedBy,
       worker:
         thread === null
           ? null
@@ -189,6 +197,7 @@ function fromOlderServer({ channel, key }: ChannelOfMachine): StandingIncident |
       duration: "",
       updated: "",
       author: "",
+      endedBy: null,
       worker: null,
       need: null,
       needBy: null,
