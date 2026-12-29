@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { Parser } from "parse5";
+import { expect, it, vi } from "vite-plus/test";
 import {
   FEED_PAGE_ATTRIBUTES,
   FEED_PAGE_MAX_ATTRIBUTES,
@@ -14,12 +15,32 @@ import {
   cssWithoutAddresses,
 } from "./feedPageHtml.ts";
 
+/** The start of a real one, whose data block then goes on for as long as the file does. */
 const png = (width: number, height: number, more = 0) => {
   const size = [width, height].flatMap((side) =>
     [24, 16, 8, 0].map((bits) => (side >> bits) & 255),
   );
-  const head = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, ...size, 8, 2, 0];
-  return `data:image/png;base64,${btoa(String.fromCharCode(...head))}${"A".repeat(more)}`;
+  const header = String.fromCharCode(
+    0,
+    0,
+    0,
+    13,
+    73,
+    72,
+    68,
+    82,
+    ...size,
+    8,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+  );
+  return `data:image/png;base64,${btoa(`\x89PNG\r\n\x1a\n${header}\x7f\0\0\0IDAT\0`)}${"A".repeat(more)}`;
 };
 const PIXEL = png(30, 20, 40);
 const OUT = "http://out.test/x";
@@ -179,9 +200,19 @@ it("reads hostile pages in little time", () => {
   const fill = (piece: string) => piece.repeat(Math.floor(49_000 / piece.length));
   const pages = [
     `<p style="background:url(${" ".repeat(49_000)}">x</p>`,
-    ...["url(", "url('", 'url("a', "/*", "@import", "\"'", "src  ", "\\75 "].map(
-      (piece) => `<style>${fill(piece)}</style>x`,
-    ),
+    ...[
+      "url(",
+      "animation-",
+      "filter ",
+      "rotate",
+      "url('",
+      'url("a',
+      "/*",
+      "@import",
+      "\"'",
+      "src  ",
+      "\\75 ",
+    ].map((piece) => `<style>${fill(piece)}</style>x`),
     `<p ${Array.from({ length: 9_000 }, (_, index) => `${index.toString(36)}a`).join(" ")}>x</p>`,
     ...["<b>x", "<rt>", "<nobr>x", "<a href=x>", "</p>", "<option>"].map(fill),
   ];
@@ -212,7 +243,7 @@ it("adds up copies of an embedded file before it writes them", () => {
     cleanFeedPage(`<p><b style="background:url(${image})">x${"<p>x".repeat(times)}`);
   expect(copied(3)?.html.length).toBeGreaterThan(1_000_000);
   expect(copied(40)).toBeNull();
-  const large = `<img src="${png(30, 20, FEED_PAGE_MAX_LENGTH - 100)}">`;
+  const large = `<img src="${png(30, 20, FEED_PAGE_MAX_LENGTH - 200)}">`;
   expect(clean(large)).toBe(large);
 });
 
@@ -277,15 +308,16 @@ it("shows no picture whose size it cannot read", () => {
       '<p style="background:none">x</p>',
     );
   }
-  // A picture that calls itself a font.
-  expect(clean(`<p style="background:url(data:font/woff2;base64,${pixel})">x</p>`)).toBe(
-    '<p style="background:none">x</p>',
-  );
-  const font = `<style>@font-face{font-family:a;src:url(data:font/woff2;base64,d09GMgABAAAA)}</style>x`;
-  expect(clean(font)).toBe(font);
   // What the base64 command writes has line breaks.
   const wrapped = `<img src="${PIXEL}\nAAAA\nAAAA">`;
   expect(clean(wrapped)).toBe(wrapped);
+  // An animation can stand behind the first line.
+  const still = atob(PIXEL.slice("data:image/png;base64,".length));
+  const animated = btoa(`${still.slice(0, 33)}\0\0\0\x08acTL${"\0".repeat(12)}`);
+  const lines = animated.replace(/.{40}/g, "$&\n");
+  expect(clean(`<img src="data:image/png;base64,${lines}" alt="Chart">`)).toBe(
+    "<span>Chart</span>",
+  );
 });
 
 it("lets no file outside an address into CSS, where its letters could spell one", () => {
@@ -298,4 +330,71 @@ it("lets no file outside an address into CSS, where its letters could spell one"
     expect(cleaned, css).toContain("x-none");
     expect(cleaned, css).not.toMatch(/[+/]url\(|A\/\*/);
   }
+});
+
+it("embeds no font: it can hold pictures, and its reader is one more thing to attack", () => {
+  for (const type of ["font/woff2", "application/font-woff"])
+    expect(
+      clean(`<style>@font-face{font-family:a;src:url(data:${type};base64,d09GMgABAAAA)}</style>x`),
+    ).toBe("<style>@font-face{font-family:a;src:none}</style>x");
+});
+
+it("takes heavy effects out of CSS and leaves simple ones", () => {
+  const heavy = [
+    "backdrop-filter:blur(40px)",
+    "-webkit-backdrop-filter:blur(40px)",
+    "filter:blur(9px)",
+    "-WebKit-Filter : blur(9px)",
+    "f\\69lter:blur(9px)",
+    "filter/**/:blur(9px)",
+    "mix-blend-mode:difference",
+    "will-change:transform",
+    "animation:a 1ms infinite",
+    "-webkit-animation-name:a",
+    "animation-iteration-count:infinite",
+    "perspective:9px",
+    "-webkit-perspective-origin:0 0",
+    "backface-visibility:hidden",
+    "transform-style:preserve-3d",
+    "translate:0 0 1px",
+    "rotate:x 45deg",
+    "scale:1 1 2",
+    ...["translate3d(0,0,0)", "translateZ(0)", "matrix3d(1)", "rotate3d(1,1,0,9deg)"].map(
+      (value) => `transform:${value}`,
+    ),
+    ...["rotateX(9deg)", "rotatey (9deg)", "rotateZ(9deg)", "scaleZ(2)", "perspective(9px)"].map(
+      (value) => `--a:${value};transform:var(--a)`,
+    ),
+  ];
+  // The name of a property or a function that still does something.
+  const works =
+    /(?<![\w-])(?:-webkit-)?(?:backdrop-filter|filter|mix-blend-mode|will-change|animation[a-z-]*|perspective(?:-origin)?|backface-visibility|transform-style|translate|rotate|scale)\s*:|(?:3d|[xyz]|perspective)\s*\(/i;
+  for (const css of heavy) {
+    const [inSheet, inAttribute] = [`<style>i{${css}}</style>x`, `<i style="${css}">x</i>`].map(
+      clean,
+    );
+    expect(inSheet, css).toContain("x-none");
+    expect(inSheet, css).not.toMatch(works);
+    expect(inAttribute, css).toContain("x-none");
+    expect(inAttribute, css).not.toMatch(works);
+  }
+  for (const rule of ["@keyframes a", "@-webkit-keyframes a", "@KeyFrames a"])
+    expect(clean(`<style>${rule}{to{opacity:0}}</style>x`)).toBe(
+      "<style>@x-none a{to{opacity:0}}</style>x",
+    );
+  const simple =
+    "<style>i{transform:rotate(9deg) scale(2) translate(1px,2px) skewX(3deg);opacity:.5;box-shadow:0 1px 2px red}</style>x";
+  expect(clean(simple)).toBe(simple);
+});
+
+it("refuses every page when the parser no longer shows the tag it is in", () => {
+  const make = Parser.getFragmentParser.bind(Parser);
+  const parser = vi.spyOn(Parser, "getFragmentParser").mockImplementation((...given) => {
+    const made = make(...given);
+    Reflect.deleteProperty(made.tokenizer, "currentToken");
+    return made;
+  });
+  expect(clean("<p>x</p>")).toBeUndefined();
+  parser.mockRestore();
+  expect(clean("<p>x</p>")).toBe("<p>x</p>");
 });

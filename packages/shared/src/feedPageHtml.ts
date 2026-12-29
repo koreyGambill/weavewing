@@ -347,6 +347,8 @@ function pageTreeAdapter(): TreeAdapter<PageTree> {
 function parsePage(markup: string, treeAdapter: TreeAdapter<PageTree>): PageNode {
   const parser = Parser.getFragmentParser<PageTree>(null, { treeAdapter, scriptingEnabled: false });
   const { tokenizer } = parser;
+  // A private field: without it, the check below would let everything through.
+  if (!("currentToken" in tokenizer)) throw new TypeError("Feed page: the parser has changed");
   for (let from = 0, last = false; !last; from += PARSED_AT_ONCE) {
     last = from + PARSED_AT_ONCE >= markup.length;
     tokenizer.write(markup.slice(from, from + PARSED_AT_ONCE), last);
@@ -367,14 +369,12 @@ function checkDepth(root: PageNode) {
 }
 
 const PAGE_OWN_NAME = /^#[\w-]+$/;
-/** What a font file starts with, in base64: WOFF2, WOFF, OpenType, a collection or TrueType. */
-const FONT_START = /^(?:d09GM|d09GR|T1RUT|dHRjZ|AAEAA|dHJ1Z)/;
 
 /** The embedded files of one page, while a placeholder stands for each. */
 interface PageFiles {
   /** Whether an embedded picture may show. It takes its pixels from what the page has left. */
   readonly picture: (address: string) => boolean;
-  /** Whether CSS may use this embedded file: a picture as above, or a font. */
+  /** The same in CSS. No other file may stand there, and no font: a font can hold pictures too. */
   readonly inStyle: (address: string) => boolean;
   /** CSS outside an address that was accepted: a file there could spell out `url` itself. */
   readonly outside: (css: string) => string;
@@ -384,32 +384,28 @@ function pageFiles(key: string, files: readonly string[]): PageFiles {
   // The base64 command breaks lines, and an image's address may keep them. No SVG: a small one can
   // keep the view busy for minutes. Drawings in the page itself stay.
   const image = new RegExp(
-    `^\\s*data:image/(?:png|jpeg|gif|webp);base64,${key}x(\\d+)x[a-z0-9+/=\\s]*$`,
+    `^\\s*data:image/(?:png|jpeg|gif|webp);base64,${key}x(\\d+)x([a-z0-9+/=\\s]*)$`,
     "i",
   );
-  const styled = new RegExp(`^data:(image|font|application)/[\\w.+-]+;base64,${key}x(\\d+)x$`, "i");
   const placeholder = new RegExp(`${key}x\\d+x`, "g");
   const sizes = new Map<string, number | null>();
   const steps = { left: MAX_PICTURE_STEPS };
   let left = FEED_PAGE_MAX_PIXELS;
   const picture = (address: string) => {
-    const index = image.exec(address)?.[1];
+    const [, index, rest = ""] = image.exec(address) ?? [];
     if (index === undefined) return false;
-    const known = sizes.get(index);
-    const pixels = known === undefined ? picturePixels(files[Number(index)] ?? "", steps) : known;
-    sizes.set(index, pixels);
+    const known = rest === "" ? sizes.get(index) : undefined;
+    const file = (files[Number(index)] ?? "") + rest.replace(/\s+/g, "");
+    const pixels = known === undefined ? picturePixels(file, steps) : known;
+    if (rest === "") sizes.set(index, pixels);
     if (pixels === null || pixels > left) return false;
     left -= pixels;
     return true;
   };
   return {
     picture,
-    inStyle: (address) => {
-      const [, kind, index] = styled.exec(address) ?? [];
-      if (kind === undefined) return false;
-      if (kind.toLowerCase() === "image") return picture(address);
-      return FONT_START.test(files[Number(index)] ?? "");
-    },
+    // A line break would end the address there and leave its rest to be read as CSS.
+    inStyle: (address) => !/\s/.test(address) && picture(address),
     outside: (css) => css.replace(placeholder, "x-none"),
   };
 }
@@ -458,6 +454,17 @@ function withoutUrls(css: string, files: PageFiles): string {
   return clean + files.outside(css.slice(done));
 }
 
+/**
+ * Effects that cost far more to draw than to write. The phone's system draws them, so not even the
+ * web view's own process keeps them away from the app. Properties lose their name, also behind a
+ * prefix such as `-webkit-`; 3D functions make their declaration invalid. `translate`, `rotate` and
+ * `scale` as properties go whole, since a variable can hold their third side.
+ */
+const HEAVY_PROPERTY =
+  /(?:filter|mix-blend-mode|will-change|perspective(?:-origin)?|animation[a-z-]{0,24}|backface-visibility|transform-style|translate|rotate|scale)(?=\s*:)/gi;
+const HEAVY_FUNCTION =
+  /(?:matrix3d|perspective|(?:translate|scale)(?:3d|z)|rotate(?:3d|[xyz]))(?=\s*\()/gi;
+
 /** A comment that never ends takes the rest. The phone's engine is slow at this as a pattern. */
 function withoutComments(css: string): string {
   const parts: string[] = [];
@@ -474,8 +481,8 @@ function withoutComments(css: string): string {
 /**
  * CSS without any address. Escapes are read first, so a name such as `url` cannot hide behind one;
  * after that a function or rule exists only where its name is spelled out. Whatever goes leaves
- * something in its place, so that no two halves can join. Embedded images and fonts stay, and so
- * does a drawing's `url(#name)`, which points into the page.
+ * something in its place, so that no two halves can join. Heavy effects go the same way. Embedded
+ * images stay, and so does a drawing's `url(#name)`, which points into the page.
  */
 export function cssWithoutAddresses(css: string, files = NO_FILES): string {
   const read = css
@@ -498,6 +505,9 @@ export function cssWithoutAddresses(css: string, files = NO_FILES): string {
   return withoutUrls(
     withoutComments(read)
       .replace(/@(?:import|namespace)[^;{}]*;?/gi, "@x-none;")
+      .replace(/@(?:-[a-z]{1,9}-)?keyframes/gi, "@x-none")
+      .replace(HEAVY_PROPERTY, "x-none")
+      .replace(HEAVY_FUNCTION, "x-none")
       .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none("),
     files,
   );

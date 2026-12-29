@@ -41,10 +41,27 @@ it("reads the size of each kind of picture from its headers", () => {
   };
   for (const [kind, picture] of Object.entries(sizes))
     expect(picturePixels(picture), kind).toBe(60_000);
-  // A later frame can be larger than the screen that the file names.
+  // Every frame is drawn on the whole screen, and a later one can be larger than that.
+  expect(picturePixels(gif(frame(0, LOW), frame(0, [1, 0, 1, 0]), [0x3b]))).toBe(120_000);
   expect(picturePixels(gif(frame(0, LOW), frame(100, [255, 255, 255, 255]), [0x3b]))).toBe(
-    65_635 * 65_535,
+    60_000 + 65_635 * 65_535,
   );
+});
+
+it("refuses an animated PNG or WebP, whose frames are a stream", () => {
+  const size = [0, 0, 1, 44, 0, 0, 0, 200];
+  const start = [PNG, [0, 0, 0, 13], "IHDR", size, zeros(9)] as const;
+  const data = [[0, 0, 0, 2], "IDAT", zeros(6)] as const;
+  expect(picturePixels(file(...start, ...data, zeros(4), "IEND", zeros(4)))).toBe(60_000);
+  for (const kind of ["acTL", "fcTL", "fdAT"]) {
+    const animation = [[0, 0, 0, 8], kind, zeros(12)] as const;
+    expect(picturePixels(file(...start, ...animation, ...data)), kind).toBeNull();
+    expect(picturePixels(file(...start, ...data, ...animation)), kind).toBeNull();
+  }
+  const extended = (flags: number) =>
+    file("RIFF", zeros(4), "WEBPVP8X", zeros(4), [flags], zeros(3), [43, 1, 0, 199, 0, 0]);
+  expect(picturePixels(extended(0x10))).toBe(60_000);
+  expect(picturePixels(extended(0x12))).toBeNull();
 });
 
 it("reads no size from a picture that is cut off, broken or something else", () => {
@@ -74,7 +91,8 @@ it("reads no size from a picture that is cut off, broken or something else", () 
 });
 
 it("shares its steps between the pictures of a page", () => {
-  const gif = file("GIF89a", LOW, [0, 0, 0, 0x21, 0xfe], "\x01a".repeat(20), [0, 0x3b]);
+  const frame = [0x2c, 0, 0, 0, 0, ...LOW, 0, 2, 0];
+  const gif = file("GIF89a", LOW, [0, 0, 0, 0x21, 0xfe], "\x01a".repeat(18), [0], frame, [0x3b]);
   const steps = { left: 50 };
   expect(readPixels(gif, steps)).toBe(60_000);
   expect(readPixels(gif, steps)).toBe(60_000);
