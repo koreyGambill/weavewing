@@ -59,7 +59,6 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import { isDeliveryToolName } from "@weave/shared/toolOutput";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { Quotes } from "../profiles/homes.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
@@ -662,7 +661,11 @@ const make = Effect.gen(function* () {
         ...(executedModel === undefined ? {} : { executedModel }),
       })
       .pipe(
-        Effect.provideService(Quotes, status === "failed" ? undefined : { fromLink: true }),
+        // A linked computer's words count as the first profile's; a failure is told in our own.
+        Effect.provideService(
+          ActsFor,
+          status === "failed" ? { threadId: parentThreadId } : { homeProfileId: undefined },
+        ),
         Effect.catch((error) =>
           readTask(parentThreadId, taskId).pipe(
             Effect.flatMap(({ task }) => (task?.result != null ? Effect.void : Effect.fail(error))),

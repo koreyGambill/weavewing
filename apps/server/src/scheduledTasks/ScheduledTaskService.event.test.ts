@@ -45,7 +45,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { Quotes } from "../profiles/homes.ts";
+import { BegunAt } from "../profiles/moves.ts";
 import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -204,7 +204,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
   });
 const noteActor = (actors: Ref.Ref<ReadonlyArray<unknown>>) =>
   Effect.gen(function* () {
-    const noted = { for: yield* ActsFor, quotes: (yield* Quotes)?.threadIds };
+    const noted = { for: yield* ActsFor, begunAt: yield* BegunAt };
     yield* Ref.update(actors, (all) => [...all, noted]);
   });
 const fixture = makeFixture();
@@ -3213,11 +3213,11 @@ it.effect("a task hears of threads in its own profile only, and its runs act for
         expect(actors).toHaveLength(2);
         expect(actors).toContainEqual({
           for: { homeProfileId: "personal" },
-          quotes: ["thread:private"],
+          begunAt: expect.any(Number),
         });
         expect(actors).toContainEqual({
           for: { homeProfileId: undefined },
-          quotes: ["thread:work"],
+          begunAt: expect.any(Number),
         });
       }),
     );

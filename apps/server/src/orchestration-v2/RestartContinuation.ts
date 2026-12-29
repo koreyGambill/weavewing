@@ -23,6 +23,7 @@ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as EventSink from "./EventSink.ts";
 import { restartContinuationMessageId } from "./restartContinuationMessage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
@@ -350,6 +351,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         restartContinuationOfRunId: input.sourceRunId,
       })
       .pipe(
+        Effect.provideService(ActsFor, { threadId: input.threadId }),
         // Disabled instances, and threads above a policy ceiling, cannot resume; still run success
         // cleanup so delegated children recover without futile retries.
         Effect.catchTags({

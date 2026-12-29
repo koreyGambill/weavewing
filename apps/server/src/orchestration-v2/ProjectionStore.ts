@@ -153,6 +153,7 @@ import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readThreadHome } from "../profiles/homes.ts";
+import { moveCount } from "../profiles/moves.ts";
 import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { REPLY_LINE_SOURCE_CHARS, replyLine } from "./replyLine.ts";
@@ -885,6 +886,10 @@ export interface ProjectionStoreV2Shape {
     Pick<OrchestrationV2AppThread, "id" | "homeProfileId"> | null,
     ProjectionStoreV2Error
   >;
+  /** See `moveCount`. */
+  readonly getMoveCount: Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Whether there is a second profile, so that anything can be out of reach. */
+  readonly hasProfiles: Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -6768,6 +6773,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
+    const getMoveCount: ProjectionStoreV2Shape["getMoveCount"] = moveCount(sql).pipe(
+      Effect.mapError(
+        (cause) => new ProjectionStoreReadError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    );
+    const hasProfiles: ProjectionStoreV2Shape["hasProfiles"] = sql`
+      SELECT 1 FROM profiles LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(
+        (cause) => new ProjectionStoreReadError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    );
+
     const requireThread = Effect.fn("ProjectionStore.requireThread")(function* (
       threadId: ThreadId,
     ) {
@@ -11832,6 +11851,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadShell: readOnReader(getThreadShell),
       getThread: readOnReader(getThread),
       getThreadHome: readOnReader(getThreadHome),
+      getMoveCount: getMoveCount.pipe(NodeSqliteClient.readOnly),
+      hasProfiles: hasProfiles.pipe(NodeSqliteClient.readOnly),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),

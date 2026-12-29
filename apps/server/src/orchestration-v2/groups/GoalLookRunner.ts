@@ -37,6 +37,8 @@ import { goalLookCommandId, goalLookMessageId, goalLookThreadId } from "./goalLo
 import { groupHome } from "../../profiles/homes.ts";
 import { GroupService } from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
+import { ActsFor } from "../../profiles/callerHome.ts";
+import { whileUnmoved } from "../../profiles/moves.ts";
 import { checkingClock, plainLine, planLook, type CheckingNews } from "./keepChecking.ts";
 
 const CODEX = ProviderDriverKind.make("codex");
@@ -251,55 +253,60 @@ const make = Effect.gen(function* () {
   });
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
-  const startLook = Effect.fn("GoalLookRunner.startLook")(function* (
-    { goalId, projectId, watch }: Watched,
-    look: GoalPendingLook,
-  ) {
-    const projectPath = yield* projectFolder(projectId, watch);
-    const modelSelection = yield* lookModel;
-    const results = yield* resultsPath(watch);
-    const logs = yield* logPaths;
-    const threadId = goalLookThreadId(look.id);
-    const homeProfileId = yield* groupHome(sql, goalId);
-    yield* threads.dispatch({
-      type: "thread.create",
-      commandId: goalLookCommandId(look.id, "create"),
-      threadId,
-      projectId,
-      ...(homeProfileId === undefined ? {} : { homeProfileId }),
-      title: `A look at “${watch.goalName ?? watch.promise}”`.slice(0, 200),
-      modelSelection,
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      looksOnly: { readablePaths: [...logs, ...(results === null ? [] : [results])] },
-      goalLook: { goalId, lookId: look.id },
-      createdBy: "system",
-      creationSource: "server",
-    });
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: goalLookCommandId(look.id, "start"),
-      threadId,
-      messageId: goalLookMessageId(look.id),
-      text: goalLookPrompt({
-        watch,
-        look,
-        today: look.day,
-        version: packageJson.version,
-        projectPath,
-        logPaths: logs,
-        resultsPath: results,
-      }),
-      attachments: [],
-      modelSelection,
-      origin: { kind: "system", event: "look at a finished goal" },
-      createdBy: "system",
-      creationSource: "server",
-      dispatchMode: { type: "start_immediately" },
-    });
-  });
+  const startLook = Effect.fn("GoalLookRunner.startLook")(
+    function* ({ goalId, projectId, watch }: Watched, look: GoalPendingLook) {
+      const projectPath = yield* projectFolder(projectId, watch);
+      const modelSelection = yield* lookModel;
+      const results = yield* resultsPath(watch);
+      const logs = yield* logPaths;
+      const threadId = goalLookThreadId(look.id);
+      const homeProfileId = yield* groupHome(sql, goalId);
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: goalLookCommandId(look.id, "create"),
+        threadId,
+        projectId,
+        ...(homeProfileId === undefined ? {} : { homeProfileId }),
+        title: `A look at “${watch.goalName ?? watch.promise}”`.slice(0, 200),
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        looksOnly: { readablePaths: [...logs, ...(results === null ? [] : [results])] },
+        goalLook: { goalId, lookId: look.id },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: goalLookCommandId(look.id, "start"),
+          threadId,
+          messageId: goalLookMessageId(look.id),
+          text: goalLookPrompt({
+            watch,
+            look,
+            today: look.day,
+            version: packageJson.version,
+            projectPath,
+            logPaths: logs,
+            resultsPath: results,
+          }),
+          attachments: [],
+          modelSelection,
+          origin: { kind: "system", event: "look at a finished goal" },
+          createdBy: "system",
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        })
+        .pipe(
+          // The goal can have moved since its look got a thread, which then may not read it.
+          Effect.provideService(ActsFor, { homeProfileId }),
+        );
+    },
+    (effect) => whileUnmoved(sql)(effect),
+  );
 
   const checkGoal = Effect.fn("GoalLookRunner.checkGoal")(function* (
     goal: Watched,

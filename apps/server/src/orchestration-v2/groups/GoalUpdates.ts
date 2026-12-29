@@ -22,7 +22,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { WaitOutcome } from "./GroupDecision.ts";
 import { quote } from "./goalCurationContext.ts";
 import type { SeenFile } from "./goalReviews.ts";
-import { initiativeLeadPredicate } from "./GroupStore.ts";
+import { homeOf, initiativeLeadPredicate, lineage } from "./GroupStore.ts";
 import { threadsElsewhere } from "../../profiles/homes.ts";
 
 const MAX_LINES = 20;
@@ -103,20 +103,6 @@ interface CommittedChange {
   readonly outcomes: ReadonlyArray<WaitOutcome>;
   readonly evidence?: GoalEvidence;
 }
-
-/** A group with everything it sits in, nearest first. */
-function lineage(groups: ReadonlyArray<Group>, id: GroupId) {
-  const byId = new Map(groups.map((group) => [group.id, group]));
-  const path: Group[] = [];
-  for (let group = byId.get(id); group !== undefined;) {
-    path.push(group);
-    group = group.parentId === null ? undefined : byId.get(group.parentId);
-  }
-  return path;
-}
-
-const homeOf = (groups: ReadonlyArray<Group>, id: GroupId) =>
-  lineage(groups, id).at(-1)?.homeProfileId;
 
 /**
  * The live threads working on a goal: its member threads, or the arc's lead when it has none.

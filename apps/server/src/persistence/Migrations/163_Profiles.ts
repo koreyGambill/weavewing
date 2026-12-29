@@ -22,6 +22,21 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE UNIQUE INDEX IF NOT EXISTS profiles_first_idx ON profiles(is_first) WHERE is_first = 1
   `;
+  // Counts every change of a home, so work that read homes earlier can tell. See profiles/moves.ts.
+  yield* sql`CREATE TABLE IF NOT EXISTS profile_moves (moves INTEGER NOT NULL)`;
+  yield* sql`INSERT INTO profile_moves SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM profile_moves)`;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS profile_moves_thread
+    AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
+    WHEN CASE WHEN EXISTS (SELECT 1 FROM profiles)
+      THEN json_extract(OLD.payload_json, '$.homeProfileId')
+        IS NOT json_extract(NEW.payload_json, '$.homeProfileId') END
+    BEGIN UPDATE profile_moves SET moves = moves + 1; END
+  `;
+  yield* sql`
+    CREATE TRIGGER IF NOT EXISTS profile_moves_deleted AFTER DELETE ON profiles
+    BEGIN UPDATE profile_moves SET moves = moves + 1; END
+  `;
   const columns = yield* sql<{ name: string }>`PRAGMA table_info(scheduled_tasks)`;
   if (!columns.some(({ name }) => name === "home_profile_id"))
     yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN home_profile_id TEXT`;

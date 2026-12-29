@@ -96,7 +96,8 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import { ActsFor, callerHome } from "../profiles/callerHome.ts";
-import { agentHome, Quotes, storedHome, threadHome } from "../profiles/homes.ts";
+import { agentHome, storedHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { whileUnmoved } from "../profiles/moves.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -2146,9 +2147,20 @@ export const layer = Layer.effect(
         const asTask = <A, E, R>(run: Effect.Effect<A, E, R>) =>
           run.pipe(
             Effect.provideService(ActsFor, { homeProfileId: origin?.home ?? undefined }),
-            // The prompt names the thread whose event fired the task or whose end was awaited.
-            Effect.provideService(Quotes, { threadIds: quoted }),
             Effect.exit,
+          );
+        // The prompt names the thread whose event fired the task or whose end was awaited.
+        const asPrompt = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+          asTask(
+            whileUnmoved(sql)(
+              Effect.gen(function* () {
+                if ((yield* threadsElsewhere(sql, origin?.home ?? undefined, quoted)).size > 0)
+                  return yield* taskError("The thread this run is about is in another profile.", {
+                    taskId: active.id,
+                  });
+                return yield* run;
+              }),
+            ),
           );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =
@@ -2178,7 +2190,7 @@ export const layer = Layer.effect(
                 ).pipe(Effect.as(null)),
               )
             : threadMode === "triggering_thread"
-              ? yield* asTask(
+              ? yield* asPrompt(
                   Effect.gen(function* () {
                     if (eventThreadId === null) {
                       return yield* taskError(
@@ -2191,7 +2203,7 @@ export const layer = Layer.effect(
                   }),
                 )
               : active.threadId === null
-                ? yield* asTask(
+                ? yield* asPrompt(
                     threadLaunch
                       .launch({
                         commandId,
@@ -2243,7 +2255,7 @@ export const layer = Layer.effect(
                         ),
                       ),
                   )
-                : yield* asTask(
+                : yield* asPrompt(
                     // The stored selection only seeds fresh threads. A bound run
                     // follows the thread's current provider, so it passes none.
                     (listensTo === undefined || eventFire === null

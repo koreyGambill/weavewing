@@ -19,8 +19,6 @@ import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { readGoalInventory } from "../orchestration-v2/groups/GroupStore.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import { ActsFor } from "./callerHome.ts";
-import { Quotes, type Quoted } from "./homes.ts";
 import {
   as,
   environmentId,
@@ -408,36 +406,6 @@ it.effect("orders the folders of one profile without touching another's", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("refuses to write words of a thread or goal that no longer shares the profile", () =>
-  Effect.gen(function* () {
-    yield* setUp;
-    const engine = yield* OrchestratorV2;
-    const { goal, otherGoal } = yield* twoArcs;
-    const mine = yield* start("mine", { homeProfileId: personal });
-    const beside = yield* start("beside", { homeProfileId: personal });
-    const other = yield* start("other");
-    const write = (id: string, quoted: Quoted) =>
-      engine.dispatch(message(mine, id)).pipe(
-        Effect.provideService(Quotes, quoted),
-        Effect.exit,
-        Effect.map(({ _tag }) => _tag),
-      );
-    assert.equal(yield* write("own", { threadIds: [beside], groupIds: [goal] }), "Success");
-    assert.equal(yield* write("thread", { threadIds: [beside, other] }), "Failure");
-    assert.equal(yield* write("goal", { groupIds: [goal, otherGoal] }), "Failure");
-    // A thread that is only now started goes where the work is for.
-    const startQuoting = (id: string, quoted: Quoted) =>
-      start(id).pipe(
-        Effect.provideService(Quotes, quoted),
-        Effect.provideService(ActsFor, { homeProfileId: personal }),
-        Effect.exit,
-        Effect.map(({ _tag }) => _tag),
-      );
-    assert.equal(yield* startQuoting("quotes-own", { threadIds: [beside] }), "Success");
-    assert.equal(yield* startQuoting("quotes-other", { threadIds: [other] }), "Failure");
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect("finds no thread of another profile for an agent, by its name or its words", () =>
   Effect.gen(function* () {
     yield* setUp;
@@ -446,7 +414,12 @@ it.effect("finds no thread of another profile for an agent, by its name or its w
     const mine = yield* start("harbour mine", { homeProfileId: personal });
     const other = yield* start("harbour other");
     for (const threadId of [mine, other])
-      yield* engine.dispatch({ ...message(threadId, `said-${threadId}`), text: "The lighthouse" });
+      // An agent's messages are not searched.
+      yield* engine.dispatch({
+        ...message(threadId, `said-${threadId}`),
+        text: "The lighthouse",
+        createdBy: "user",
+      });
     const found = (query: string) =>
       Effect.map(search.searchThreads({ query }), ({ matches }) =>
         matches.map(({ threadId }) => threadId).toSorted(),

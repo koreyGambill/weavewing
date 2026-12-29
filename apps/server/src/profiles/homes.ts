@@ -6,7 +6,6 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
 } from "@weave/contracts";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -136,55 +135,6 @@ export const readThreadHome = Effect.fnUntraced(function* (
   if (homes === undefined) return null;
   const { homeProfileId } = homes;
   return { id: threadId, ...(homeProfileId === undefined ? {} : { homeProfileId }) };
-});
-
-/** What a message about to be written quotes or reports, beside the thread it goes to. */
-export interface Quoted {
-  /** A linked computer's words, which count as the first profile's. */
-  readonly fromLink?: true;
-  readonly threadIds?: ReadonlyArray<ThreadId>;
-  readonly groupIds?: ReadonlyArray<GroupId>;
-}
-
-/**
- * Set around the write of a message the server makes for an agent, with whose words or news it
- * holds. The write is refused unless all of that shares a profile with the thread it goes to.
- */
-export const Quotes = Context.Reference<Quoted | undefined>("weave/profiles/Quotes", {
-  defaultValue: () => undefined,
-});
-
-/** What a write names lies in another profile, now that it is written. */
-export class BehindWallError extends Schema.TaggedError<BehindWallError>()("BehindWallError", {
-  threadId: ThreadId,
-}) {}
-
-/**
- * The check that counts, made in the transaction that writes: whoever acts reaches every thread
- * the write names, and what it quotes belongs to the profile it goes to. A move commits before or
- * after it, never in between. `threadIds` begins with the thread written to.
- */
-export const requireSameProfile = Effect.fn("profiles.requireSameProfile")(function* (
-  sql: SqlClient.SqlClient,
-  threadIds: ReadonlyArray<ThreadId>,
-) {
-  const [target] = threadIds;
-  if (target === undefined) return;
-  const caller = yield* agentHome(sql);
-  const [beyond] =
-    caller === undefined ? [] : yield* threadsElsewhere(sql, caller.homeProfileId, threadIds);
-  if (beyond !== undefined) return yield* new BehindWallError({ threadId: beyond });
-  const quoted = yield* Quotes;
-  if (quoted === undefined) return;
-  // A thread that is only now created goes where its creator belongs.
-  const home = ((yield* readThreadHome(sql, target)) ?? caller)?.homeProfileId;
-  const groups = yield* groupsElsewhere(sql, home);
-  if (
-    (quoted.fromLink === true && home !== undefined) ||
-    (yield* threadsElsewhere(sql, home, quoted.threadIds ?? [])).size > 0 ||
-    (quoted.groupIds ?? []).some((id) => groups.has(id))
-  )
-    return yield* new BehindWallError({ threadId: target });
 });
 
 /**

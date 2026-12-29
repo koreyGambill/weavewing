@@ -110,6 +110,7 @@ import {
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -2211,6 +2212,7 @@ const make = Effect.gen(function* () {
               summary: input.summary,
             }),
           ).pipe(
+            Effect.provideService(ActsFor, { threadId: input.threadId }),
             Effect.asVoid,
             Effect.mapError((cause) => new ProviderAdapterContextRewindDeliveryError({ cause })),
           ),
@@ -2305,6 +2307,7 @@ const make = Effect.gen(function* () {
         createdBy: input.createdBy,
         creationSource: "server",
       }).pipe(
+        Effect.provideService(ActsFor, { threadId: input.threadId }),
         Effect.mapError((cause) =>
           fail("refused", "The agent could not start writing the summary.", cause),
         ),

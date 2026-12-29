@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import { OVERRIDE_STEER_ORIGIN } from "../orchestration-v2/overrideSteer.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { renderOverrideSteer } from "./renderThreadRecord.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
 
 interface OverrideSteerOptions {
@@ -82,6 +83,8 @@ export const steerOverride = Effect.fn("steerOverride")(function* (
         creationSource: "server",
       })
       .pipe(
+        // It was just read as in force there, so these are that thread's own instructions.
+        Effect.provideService(ActsFor, { threadId: target.threadId }),
         Effect.as<ThreadRecordSteerOutcome>("steered"),
         Effect.catchTags({
           OrchestratorAdvisorySkippedError: (error) =>

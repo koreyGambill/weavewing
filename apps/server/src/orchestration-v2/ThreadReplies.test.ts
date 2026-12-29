@@ -30,7 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { Quotes } from "../profiles/homes.ts";
+import { BegunAt } from "../profiles/moves.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -292,7 +292,7 @@ describe("ThreadReplies", () => {
       yield* storeHome(sender, null);
       yield* storeHome(target, null);
       yield* admit;
-      const quoted: Array<unknown> = [];
+      const begunAt: Array<unknown> = [];
       const world: World = {
         waits: [{ ends: run("run:replies:steered", "completed") }],
         messageRunId: RunId.make("run:replies:steered"),
@@ -300,7 +300,7 @@ describe("ThreadReplies", () => {
         answerText: "The private answer",
         // The write itself refuses, as the store does once the asked thread has moved.
         refuseFirst: Effect.gen(function* () {
-          quoted.push(yield* Quotes);
+          begunAt.push(yield* BegunAt);
           yield* sql`UPDATE orchestration_v2_projection_threads
             SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = ${target}`;
         }).pipe(Effect.orDie),
@@ -308,7 +308,7 @@ describe("ThreadReplies", () => {
       const sent = yield* serve(world, (replies, delivered) =>
         replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
       );
-      expect(quoted).toEqual([{ threadIds: [target] }]);
+      expect(begunAt).toEqual([0]);
       expect(sent.text).toContain("No reply will come");
       expect(JSON.stringify(sent)).not.toContain("The private answer");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

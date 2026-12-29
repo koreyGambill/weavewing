@@ -17,6 +17,14 @@ export const ActsFor = Context.Reference<Actor | undefined>("weave/profiles/Acts
   defaultValue: () => undefined,
 });
 
+/** Whether the current work is an agent's, and so kept to a profile. */
+export const isKeptToProfile = Effect.gen(function* () {
+  return (
+    Option.isSome(yield* Effect.serviceOption(McpInvocationContext)) ||
+    (yield* ActsFor) !== undefined
+  );
+});
+
 /**
  * The profile the current work is kept to. Undefined for the user's own work, which no profile
  * limits. An outside program, a linked computer and a command line that names no thread have no

@@ -47,7 +47,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { Quotes, threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { whileUnmoved } from "../profiles/moves.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
 import { readContinuedRuns } from "./continuedRuns.ts";
@@ -355,56 +356,55 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const deliver = Effect.fn("ThreadReplies.deliver")(function* (
-    request: ThreadReplyRequest,
-    ended: Ended,
-  ) {
-    // Nobody is left to tell.
-    if (!(yield* awaitDeleted(request.senderThreadId, "deleted or opened")))
-      return yield* markDelivered(request);
-    if (yield* answered(request, request.messageId, environmentId))
-      return yield* markDelivered(request);
-    const refuse = sayNoReplyComes(request).pipe(Effect.andThen(markDelivered(request)));
-    if (yield* crossesWall(request)) return yield* refuse;
-    const target = yield* threads.getThreadRecords(request.targetThreadId, []);
-    const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
-    let answer = "";
-    if ("run" in ended && outcome === "completed") {
-      const { text, reactions } = yield* replyText(request.targetThreadId, ended.run);
-      const number =
-        reactions.size === 0
-          ? undefined
-          : (yield* numberedInputs(request.targetThreadId, ended.run))?.find(
-              ({ message }) => message.id === request.messageId,
-            )?.index;
-      // An acknowledged request closes, so recovery never wakes the sender.
-      if (number === undefined ? isReactionOnlyAssistantText(text) : reactions.has(number))
+  const deliver = Effect.fn("ThreadReplies.deliver")(
+    function* (request: ThreadReplyRequest, ended: Ended) {
+      // Nobody is left to tell.
+      if (!(yield* awaitDeleted(request.senderThreadId, "deleted or opened")))
         return yield* markDelivered(request);
-      answer = parseAssistantReactions(text).body;
-    }
-    const status =
-      "gone" in ended
-        ? ended.gone
-        : outcome === "completed"
-          ? "finished"
-          : outcome === "failed"
-            ? "failed"
-            : "was stopped";
-    const parent = yield* senderParent({
-      sender: target.thread,
-      environmentId,
-      receiver: { environmentId, threadId: request.senderThreadId },
-      titleOf: (threadId) =>
-        threads
-          .getThreadShell(threadId)
-          .pipe(
-            Effect.map((shell) =>
-              shell === null || shell.deletedAt !== null ? null : shell.title,
+      if (yield* answered(request, request.messageId, environmentId))
+        return yield* markDelivered(request);
+      if (yield* crossesWall(request)) {
+        yield* sayNoReplyComes(request);
+        return yield* markDelivered(request);
+      }
+      const target = yield* threads.getThreadRecords(request.targetThreadId, []);
+      const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
+      let answer = "";
+      if ("run" in ended && outcome === "completed") {
+        const { text, reactions } = yield* replyText(request.targetThreadId, ended.run);
+        const number =
+          reactions.size === 0
+            ? undefined
+            : (yield* numberedInputs(request.targetThreadId, ended.run))?.find(
+                ({ message }) => message.id === request.messageId,
+              )?.index;
+        // An acknowledged request closes, so recovery never wakes the sender.
+        if (number === undefined ? isReactionOnlyAssistantText(text) : reactions.has(number))
+          return yield* markDelivered(request);
+        answer = parseAssistantReactions(text).body;
+      }
+      const status =
+        "gone" in ended
+          ? ended.gone
+          : outcome === "completed"
+            ? "finished"
+            : outcome === "failed"
+              ? "failed"
+              : "was stopped";
+      const parent = yield* senderParent({
+        sender: target.thread,
+        environmentId,
+        receiver: { environmentId, threadId: request.senderThreadId },
+        titleOf: (threadId) =>
+          threads
+            .getThreadShell(threadId)
+            .pipe(
+              Effect.map((shell) =>
+                shell === null || shell.deletedAt !== null ? null : shell.title,
+              ),
             ),
-          ),
-    });
-    const sent = yield* threads
-      .dispatch({
+      });
+      yield* threads.dispatch({
         type: "message.dispatch",
         commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
         onlyIfOpen: true,
@@ -435,20 +435,15 @@ const make = Effect.gen(function* () {
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
-      })
-      .pipe(
-        // The asked thread can move until this is written, and the write then refuses its words.
-        Effect.provideService(Quotes, { threadIds: [request.targetThreadId] }),
-        Effect.as(true),
-        Effect.catch((cause) =>
-          Effect.flatMap(crossesWall(request), (crossed) =>
-            crossed ? Effect.succeed(false) : Effect.fail(cause),
-          ),
-        ),
-      );
-    if (!sent) return yield* refuse;
-    yield* markDelivered(request);
-  });
+      });
+      yield* markDelivered(request);
+      // For the thread that asked, so the name of a parent in another profile is not found.
+    },
+    (effect, request) =>
+      whileUnmoved(sql)(effect).pipe(
+        Effect.provideService(ActsFor, { threadId: request.senderThreadId }),
+      ),
+  );
 
   /** A run can fail or stop before its steer settles, which may still move the message on. */
   const awaitSteers = Effect.fn("ThreadReplies.awaitSteers")(function* (
@@ -768,73 +763,61 @@ const make = Effect.gen(function* () {
    * no other is due. The stored requests say which belong together, so it makes no difference
    * whether they were sent at once, by a later try, or before a restart.
    */
-  const passOn = Effect.fn("ThreadReplies.passOn")(function* (
-    request: ThreadReplyRequest,
-    whole: boolean,
-  ) {
-    const collection = collectionOf(request.messageId)!;
-    const collector = request.senderThreadId;
-    const { thread } = yield* threads.getThreadRecords(collector, []);
-    const requests = yield* collectedRequests(collection, collector);
-    // A stop between sending the replies and recording it leaves only the message.
-    const reported = new Set(
-      (yield* sql<{ readonly thread_id: string }>`
+  const passOn = Effect.fn("ThreadReplies.passOn")(
+    function* (request: ThreadReplyRequest, whole: boolean) {
+      const collection = collectionOf(request.messageId)!;
+      const collector = request.senderThreadId;
+      const { thread } = yield* threads.getThreadRecords(collector, []);
+      const requests = yield* collectedRequests(collection, collector);
+      // A stop between sending the replies and recording it leaves only the message.
+      const reported = new Set(
+        (yield* sql<{ readonly thread_id: string }>`
         SELECT json_extract(reply.value, '$.threadId') AS thread_id
         FROM orchestration_v2_projection_messages AS message,
           json_each(message.payload_json, '$.notification.source.replies') AS reply
         WHERE message.thread_id = ${collector}
           AND json_extract(message.payload_json, '$.notification.source.ask') = ${collection}
       `).map((row) => row.thread_id),
-    );
-    // Before the requests are marked, so a stop in between repeats it.
-    const showReplied = (replied: ReadonlySet<string>) =>
-      askedByUser(collection) ? showAsked(collection, collector, { replied }) : Effect.void;
-    if (requests.some((stored) => !stored.delivered && reported.has(stored.targetThreadId)))
-      yield* showReplied(reported);
-    const due: Array<ThreadReplyRequest> = [];
-    for (const { delivered, ...stored } of requests) {
-      if (delivered) continue;
-      if (thread.deletedAt !== null || reported.has(stored.targetThreadId))
-        yield* markDelivered(stored);
-      else due.push(stored);
-    }
-    if (!due.some(({ messageId }) => messageId === request.messageId)) return "done" as const;
-    if (thread.archivedAt !== null) return "archived" as const;
-    const batch = due.flatMap((stored) => {
-      const end = ended.get(stored.messageId);
-      return end === undefined ? [] : [{ stored, end }];
-    });
-    if (whole && batch.length < due.length) return "incomplete" as const;
+      );
+      // Before the requests are marked, so a stop in between repeats it.
+      const showReplied = (replied: ReadonlySet<string>) =>
+        askedByUser(collection) ? showAsked(collection, collector, { replied }) : Effect.void;
+      if (requests.some((stored) => !stored.delivered && reported.has(stored.targetThreadId)))
+        yield* showReplied(reported);
+      const due: Array<ThreadReplyRequest> = [];
+      for (const { delivered, ...stored } of requests) {
+        if (delivered) continue;
+        if (thread.deletedAt !== null || reported.has(stored.targetThreadId))
+          yield* markDelivered(stored);
+        else due.push(stored);
+      }
+      if (!due.some(({ messageId }) => messageId === request.messageId)) return "done" as const;
+      if (thread.archivedAt !== null) return "archived" as const;
+      const batch = due.flatMap((stored) => {
+        const end = ended.get(stored.messageId);
+        return end === undefined ? [] : [{ stored, end }];
+      });
+      if (whole && batch.length < due.length) return "incomplete" as const;
 
-    const replies = yield* Effect.forEach(batch, ({ stored, end }) =>
-      collectedReply(
-        stored,
-        end,
-        Math.min(REPLY_TEXT_LIMIT, Math.floor(COLLECTED_TEXT_LIMIT / batch.length)),
-      ),
-    );
-    const waitingFor = yield* Effect.forEach(
-      due.filter(({ messageId }) => !ended.has(messageId)),
-      Effect.fnUntraced(function* (stored) {
-        const threadId = stored.targetThreadId;
-        if (yield* crossesWall(stored)) return { threadId, title: "A thread" };
-        const shell = yield* threads.getThreadShell(threadId);
-        return { threadId, title: shownTitle(shell?.title) };
-      }),
-    );
-    // Read again on a retry, so one that moves meanwhile is told of without its words.
-    const quoted = yield* Effect.filter(
-      due.map(({ targetThreadId }) => targetThreadId),
-      (targetThreadId) =>
-        Effect.map(
-          crossesWall({ senderThreadId: collector, targetThreadId }),
-          (crossed) => !crossed,
+      const replies = yield* Effect.forEach(batch, ({ stored, end }) =>
+        collectedReply(
+          stored,
+          end,
+          Math.min(REPLY_TEXT_LIMIT, Math.floor(COLLECTED_TEXT_LIMIT / batch.length)),
         ),
-    );
-    const summary = `Replies from ${batch.length} of ${requests.length} threads`;
-    const first = batch[0]!.stored.messageId;
-    yield* threads
-      .dispatch({
+      );
+      const waitingFor = yield* Effect.forEach(
+        due.filter(({ messageId }) => !ended.has(messageId)),
+        Effect.fnUntraced(function* (stored) {
+          const threadId = stored.targetThreadId;
+          if (yield* crossesWall(stored)) return { threadId, title: "A thread" };
+          const shell = yield* threads.getThreadShell(threadId);
+          return { threadId, title: shownTitle(shell?.title) };
+        }),
+      );
+      const summary = `Replies from ${batch.length} of ${requests.length} threads`;
+      const first = batch[0]!.stored.messageId;
+      yield* threads.dispatch({
         type: "message.dispatch",
         commandId: yield* untriedCommandId(`server:thread-reply:${first}`),
         // Archived since the check above, it is refused here and waits like any other.
@@ -861,12 +844,15 @@ const make = Effect.gen(function* () {
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
-      })
-      .pipe(Effect.provideService(Quotes, { threadIds: quoted }));
-    yield* showReplied(new Set([...reported, ...batch.map(({ stored }) => stored.targetThreadId)]));
-    yield* Effect.forEach(batch, ({ stored }) => markDelivered(stored), { discard: true });
-    return "done" as const;
-  }, collecting.withPermits(1));
+      });
+      yield* showReplied(
+        new Set([...reported, ...batch.map(({ stored }) => stored.targetThreadId)]),
+      );
+      yield* Effect.forEach(batch, ({ stored }) => markDelivered(stored), { discard: true });
+      return "done" as const;
+    },
+    (effect) => collecting.withPermits(1)(whileUnmoved(sql)(effect)),
+  );
 
   /** Returns once a Stop holds the message back, so nothing reads it unless someone resumes it. */
   const awaitStopped = Effect.fn("ThreadReplies.awaitStopped")(function* (
@@ -1010,8 +996,11 @@ const make = Effect.gen(function* () {
       creationSource: "server",
     } as const;
     yield* threads.dispatch(message).pipe(
-      // A failure is told in our own words, also to a thread that has moved.
-      Effect.provideService(Quotes, outcome === "failed" ? undefined : { fromLink: true }),
+      // A linked computer's words count as the first profile's; a failure is told in our own.
+      Effect.provideService(
+        ActsFor,
+        outcome === "failed" ? { threadId: request.senderThreadId } : { homeProfileId: undefined },
+      ),
     );
     yield* markDelivered(request);
   });

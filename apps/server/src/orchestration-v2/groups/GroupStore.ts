@@ -55,6 +55,7 @@ import {
   type CheckingStep,
 } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
+import { countMove } from "../../profiles/moves.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
@@ -1100,6 +1101,32 @@ function groupChange(
 }
 
 /** Apply exactly the records named by the event in the same transaction as its append. */
+/** A group with everything it sits in, nearest first. */
+export function lineage(groups: ReadonlyArray<Group>, id: GroupId) {
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  const path: Group[] = [];
+  for (let group = byId.get(id); group !== undefined;) {
+    path.push(group);
+    group = group.parentId === null ? undefined : byId.get(group.parentId);
+  }
+  return path;
+}
+
+/** The profile of a group, which is the one its outermost container belongs to. */
+export const homeOf = (groups: ReadonlyArray<Group>, id: GroupId) =>
+  lineage(groups, id).at(-1)?.homeProfileId;
+
+/** Whether a group that stays now belongs to another profile. */
+const movesGroups = (before: ReadonlyArray<Group>, after: ReadonlyArray<Group>) => {
+  if (
+    !before.some(({ homeProfileId }) => homeProfileId !== undefined) &&
+    !after.some(({ homeProfileId }) => homeProfileId !== undefined)
+  )
+    return false;
+  const known = new Set(after.map(({ id }) => id));
+  return before.some(({ id }) => known.has(id) && homeOf(before, id) !== homeOf(after, id));
+};
+
 const applyChange = Effect.fn("GroupStore.applyChange")(function* (
   sql: SqlClient.SqlClient,
   change: GroupChange,
@@ -1237,8 +1264,10 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
           : sql`json_set(payload_json, '$.keepChecking', json(${yield* encodeKeepChecking(after)}))`
       }
       WHERE group_id = ${goalId}`;
-  } else if (input.evidence === undefined) yield* applyChange(sql, change);
-  else
+  } else if (input.evidence === undefined) {
+    yield* applyChange(sql, change);
+    if (movesGroups(input.before.groups, input.after.groups)) yield* countMove(sql);
+  } else
     yield* sql`UPDATE orchestration_group_projection
       SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence},
         '$.reportedAt', ${input.now})

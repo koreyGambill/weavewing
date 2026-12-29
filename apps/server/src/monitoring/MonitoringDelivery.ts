@@ -5,6 +5,7 @@ import { clip } from "./reviewNotification.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 
 const header = (kind: string, profile: Pick<ReviewProfile, "title" | "modelSelection">) =>
@@ -189,6 +190,8 @@ export const layer = Layer.effect(
           creationSource: "server",
         })
         .pipe(
+          // The review saw this thread alone.
+          Effect.provideService(ActsFor, { threadId: finding.threadId }),
           Effect.as(true),
           Effect.catchTags({
             OrchestratorAdvisorySkippedError: () => Effect.succeed(false),

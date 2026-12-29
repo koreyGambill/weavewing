@@ -39,7 +39,8 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
-import { BehindWallError, requireSameProfile, settleThreadHomes } from "../profiles/homes.ts";
+import { settleThreadHomes } from "../profiles/homes.ts";
+import { requireUnmoved, ThreadsMovedError } from "../profiles/moves.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -137,7 +138,7 @@ export class EventSinkThreadIdConflictError extends Schema.TaggedError<EventSink
 }
 
 const isGroupError = Schema.is(GroupError);
-const isBehindWallError = Schema.is(BehindWallError);
+const isThreadsMovedError = Schema.is(ThreadsMovedError);
 const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
@@ -307,8 +308,8 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
-    /** Threads that must be within the caller's profile when this commits, the one written to first. */
-    readonly reaches?: ReadonlyArray<ThreadId>;
+    /** The count of moves the command was planned with. Another one now writes nothing. */
+    readonly begunAt?: number | undefined;
     /** Compare and write guides in the same transaction as absorption and the digest. */
     readonly commentGuideRevisions?: ReadonlyArray<Parameters<typeof replaceCurrentReviewGuide>[0]>;
     readonly pendingProviderSwitchPlanId?: string;
@@ -339,7 +340,7 @@ export interface EventSinkV2Shape {
     | EventSinkThreadChangedError
     | EventSinkGoalLookOverError
     | EventSinkProviderSwitchStaleError
-    | BehindWallError
+    | ThreadsMovedError
     | GroupError
   >;
   readonly commitRejectedCommand: (input: {
@@ -1095,6 +1096,8 @@ const layerBase: Layer.Layer<
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
+          // Before the receipt, because a repeated command is told what became of the thread.
+          yield* requireUnmoved(sql, input.begunAt);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1108,7 +1111,6 @@ const layerBase: Layer.Layer<
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
-          yield* requireSameProfile(sql, input.reaches ?? []);
           yield* checkNewThreadIds(createdThreadIds(input.events));
 
           if (
@@ -1637,7 +1639,7 @@ const layerBase: Layer.Layer<
             isEventSinkRunNotRunningError(cause) ||
             isEventSinkThreadChangedError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
-            isBehindWallError(cause) ||
+            isThreadsMovedError(cause) ||
             isGroupError(cause)
               ? cause
               : new EventSinkWriteError({

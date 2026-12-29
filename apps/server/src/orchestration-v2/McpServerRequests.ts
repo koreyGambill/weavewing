@@ -23,6 +23,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as ThreadMcpServers from "./ThreadMcpServers.ts";
 
 /** The origin of the message that resumes the agent after `enable_mcp_server`. */
@@ -232,7 +233,7 @@ const make = Effect.gen(function* () {
       createdBy: "agent",
       creationSource: "server",
     };
-    yield* threads.dispatch(command);
+    yield* threads.dispatch(command).pipe(Effect.provideService(ActsFor, { threadId: threadId }));
   });
 
   /** Applies the batch once the asking turn is idle; lapses if a new turn or user message arrived. */

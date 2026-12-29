@@ -86,6 +86,7 @@ import {
   unabsorbedEntries,
   type RebuildGuide,
 } from "./commentPrompts.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import { makeCommentAnswerPool, makeWarmGate, type PoolSlot } from "./commentAnswerPool.ts";
 
 /** Checks one thread runs at once; the rest wait in comment order. */
@@ -283,19 +284,21 @@ const make = Effect.gen(function* () {
     const messageId = MessageId.make(
       yield* newId(`message:comment-answer:${input.session.threadId}`),
     );
-    const sent = yield* threads.sendToThread({
-      origin: { kind: "user" },
-      projectId: input.owner.projectId,
-      commandId: CommandId.make(yield* newId(`server:comment-answer:${input.session.threadId}`)),
-      threadId: input.session.threadId,
-      messageId,
-      text: input.text,
-      attachments: [],
-      modelSelection: answererSelection(input.instanceId),
-      mode: "queue",
-      createdBy: "system",
-      creationSource: "server",
-    });
+    const sent = yield* threads
+      .sendToThread({
+        origin: { kind: "user" },
+        projectId: input.owner.projectId,
+        commandId: CommandId.make(yield* newId(`server:comment-answer:${input.session.threadId}`)),
+        threadId: input.session.threadId,
+        messageId,
+        text: input.text,
+        attachments: [],
+        modelSelection: answererSelection(input.instanceId),
+        mode: "queue",
+        createdBy: "system",
+        creationSource: "server",
+      })
+      .pipe(Effect.provideService(ActsFor, { threadId: input.owner.id }));
     const runId = sent.run.id;
     let text = "";
     let status = "running";
@@ -758,7 +761,10 @@ const make = Effect.gen(function* () {
         createdBy: "system",
         creationSource: "server",
       })
-      .pipe(Effect.tapCause(() => settle(comment, messageId, "failed")));
+      .pipe(
+        Effect.provideService(ActsFor, { threadId: owner.id }),
+        Effect.tapCause(() => settle(comment, messageId, "failed")),
+      );
   });
 
   const startChecks: CommentService["Service"]["startChecks"] = Effect.fn(

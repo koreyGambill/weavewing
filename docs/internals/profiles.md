@@ -4,11 +4,17 @@ A profile, such as Work or Personal, holds threads, arcs, folders and automation
 
 ## The check that counts is made in the transaction that writes
 
-A thread can move to another profile at any moment. A check made earlier, when a tool starts or a text is put together, saves work and gives a better answer, but it protects nothing: the move can come right after it. So whatever carries words, news or changes to a thread is checked again in the transaction that stores it. A move is a transaction too, so it commits before or after, never in between.
+A thread can move to another profile at any moment. A check made earlier, when a tool starts or a text is put together, protects nothing by itself: the move can come right after it. So there is one number, in `profile_moves`, that goes up in the transaction of every change of a home. Work reads the number first, then the homes and the words, and the transaction that writes compares it. If anything has moved, nothing is written and the work starts again from the beginning. The code is in `moves.ts`.
 
-- **An agent's command** names every thread it reads from or writes to (`reachedThreadIds`), and `commitCommand` checks them with `requireSameProfile`. A repeated command passes the same check before it gets its stored receipt.
-- **A message the server writes for an agent** sets `Quotes` to the threads and goals whose words or news it holds. The write is refused unless they share a profile with the thread it goes to. The sender then decides what to say instead, without those words.
-- **A text for a new turn** is no write, so it is filtered by the home of the thread that receives it, when it is made. Never filter by whoever triggered the turn.
+- **An agent's command** needs nothing: `dispatch` reads the number, checks every thread the command names (`reachedThreadIds`), plans and commits. It plans again up to twice. A repeated command compares the number before it gets its stored receipt.
+- **A message the server words itself** says for whom it is, or it is refused once there is a second profile. If it holds the words of one thread, set `ActsFor` to that thread. If it holds the words of several, or names goals, put everything from the first read to the dispatch inside `whileUnmoved`, and leave out what is in another profile while you build it.
+- **A transaction that reads homes and writes** needs no number, because no move can come in between.
+
+The number only says that something moved. What may be seen is still decided by the filters by home, so a text that names threads or goals needs them where it is made. A stored text can name somebody who moves later: store ids beside names, and take the names out when the text goes out (`withoutNamesElsewhere`).
+
+A text for a new turn is filtered by the home of the thread that receives it, never by whoever triggered the turn.
+
+Only the user can move anything, so an agent cannot make others start again. While there is one profile the number never changes.
 
 ## Whose work it is
 

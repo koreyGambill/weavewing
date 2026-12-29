@@ -219,6 +219,8 @@ it.effect(
           getRunOutlines: () => Effect.die("unused getRunOutlines"),
           getThreadComments: () => Effect.die("unused getThreadComments"),
           getThreadHome: () => Effect.die("unused getThreadHome"),
+          getMoveCount: Effect.die("unused getMoveCount"),
+          hasProfiles: Effect.die("unused hasProfiles"),
           getCommentByForkThread: () => Effect.die("unused getCommentByForkThread"),
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
           getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

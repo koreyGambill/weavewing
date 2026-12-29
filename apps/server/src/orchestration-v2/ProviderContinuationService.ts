@@ -16,6 +16,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 type DelegatedCompletion = NonNullable<
@@ -250,6 +251,8 @@ export const layer = Layer.effectDiscard(
               },
             })
             .pipe(
+              // It names the thread's own tasks.
+              Effect.provideService(ActsFor, { threadId: request.threadId }),
               Effect.catchTags({
                 ThreadManagementProviderInstanceDisabledError: (error) =>
                   Effect.logInfo(

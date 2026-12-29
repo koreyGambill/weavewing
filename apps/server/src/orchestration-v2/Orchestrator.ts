@@ -204,6 +204,8 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { isKeptToProfile } from "../profiles/callerHome.ts";
+import { BegunAt, ThreadsMovedError } from "../profiles/moves.ts";
 import { makeProfileWall } from "../profiles/ProfileWall.ts";
 import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -1085,6 +1087,10 @@ const MIRROR_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new S
   "thread.pull-request-watch.checks-reopen",
   "thread.pull-request.sync",
 ]);
+
+/** A message the server words itself, for an agent to read. */
+const isServerMessage = (command: OrchestrationV2ServerCommand) =>
+  command.type === "message.dispatch" && command.creationSource === "server";
 
 /** The threads whose profile decides whether the command may run, the one it writes to first. */
 const reachedThreadIds = (command: OrchestrationV2ServerCommand) =>
@@ -19964,12 +19970,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /**
+   * The count of moves a command counts from. A message made of several threads' words brings the
+   * one it was begun with; an agent's other commands begin here. The user's own need none.
+   */
+  const begunAt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    const brought = command.type === "message.dispatch" ? yield* BegunAt : undefined;
+    if (brought !== undefined) return { at: brought, brought: true };
+    if (yield* isKeptToProfile)
+      return { at: yield* mapDispatchError(command)(projectionStore.getMoveCount), brought: false };
+    return { at: undefined, brought: false };
+  });
+  const threadsMoved = (command: OrchestrationV2ServerCommand) =>
+    new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: new ThreadsMovedError(),
+    });
+
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
   ) {
+    const { at } = yield* begunAt(command);
     // A receipt tells what became of the thread, and two kinds of command start work again.
     for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
+    const storedEvents =
+      receipt.status === "rejected"
+        ? []
+        : yield* eventSink.readByCommandId({ commandId: command.commandId }).pipe(
+            Stream.runCollect,
+            Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
+            mapDispatchError(command),
+          );
+    // Nothing was written, so the sender can simply repeat it.
+    if (at !== undefined && (yield* mapDispatchError(command)(projectionStore.getMoveCount)) !== at)
+      return yield* threadsMoved(command);
     if (receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -19987,18 +20023,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: dispatchThreadId,
       });
     }
-    const storedEvents = yield* eventSink.readByCommandId({ commandId: command.commandId }).pipe(
-      Stream.runCollect,
-      Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause,
-          }),
-      ),
-    );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
@@ -20053,6 +20077,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
       });
 
+    const begun = yield* begunAt(command);
+    if (begun.at === undefined && isServerMessage(command)) {
+      // Its text would reach the thread unchecked. `ActsFor` or `whileUnmoved` says whose words it has.
+      if (yield* mapDispatchError(command)(projectionStore.hasProfiles))
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The server wrote this message without saying for which thread.",
+        });
+    }
     for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
@@ -20411,7 +20445,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
-        reaches: reachedThreadIds(command),
+        begunAt: begun.at,
         ...(command.type === "thread.create" && command.groupSource !== undefined
           ? {
               groupSource: {
@@ -20485,28 +20519,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.catchTags({
           EventSinkRunNotRunningError: (cause) =>
             replans < 2 ? Effect.succeed(null) : Effect.fail(cause),
+          // Whoever brought the count has to write the text again, which cannot be done here.
+          ThreadsMovedError: (cause) =>
+            replans < 2 && !begun.brought ? Effect.succeed(null) : Effect.fail(cause),
         }),
         Effect.mapError((cause) =>
-          cause._tag === "BehindWallError"
-            ? outOfReach(cause.threadId)
-            : cause._tag === "EventSinkThreadIdConflictError"
+          cause._tag === "EventSinkThreadIdConflictError"
+            ? new OrchestratorCommandRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                detail: cause.message,
+                cause,
+              })
+            : cause._tag === "GroupError"
               ? new OrchestratorCommandRejectedError({
                   commandId: command.commandId,
                   commandType: command.type,
-                  detail: cause.message,
                   cause,
                 })
-              : cause._tag === "GroupError"
-                ? new OrchestratorCommandRejectedError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause,
-                  })
-                : new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause,
-                  }),
+              : new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
         ),
       );
     if (committed === null) {
