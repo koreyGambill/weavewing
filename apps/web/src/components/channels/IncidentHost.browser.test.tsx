@@ -151,6 +151,11 @@ it("keeps what is open in sight while its channel is muted, and rings no bell fo
     pendingPosts: 0,
     unreadPosts: 0,
   });
+  // It shrinks to its label and comes back, as in a channel that is not muted.
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(banner()).not.toBeInTheDocument();
+  await label().click();
+  await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
   // The channel's own setting turns the banner off.
   await setEntries([
     alertsOn("first", [incident("shop")], {
@@ -467,7 +472,7 @@ it.each([
   const panel = (action: { type: "show"; view: "links" } | { type: "maximize" }) =>
     act(() => useToolSidebarStore.getState().dispatch(action));
   await panel({ type: "show", view: "links" });
-  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
+  await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
   await vi.waitFor(() => expect(covered()).toEqual([]));
   // Within the panel, which may still slide in.
   const close = () => {
