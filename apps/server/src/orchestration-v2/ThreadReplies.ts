@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import { Quotes, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -977,7 +978,7 @@ const make = Effect.gen(function* () {
     if (!(yield* awaitDeleted(request.senderThreadId, "deleted or opened")))
       return yield* markDelivered(request);
     const parsed = parseAssistantReactions(answer);
-    yield* threads.dispatch({
+    const message = {
       type: "message.dispatch",
       commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
       onlyIfOpen: true,
@@ -1007,7 +1008,11 @@ const make = Effect.gen(function* () {
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
-    });
+    } as const;
+    yield* threads.dispatch(message).pipe(
+      // A failure is told in our own words, also to a thread that has moved.
+      Effect.provideService(Quotes, outcome === "failed" ? undefined : { fromLink: true }),
+    );
     yield* markDelivered(request);
   });
 
@@ -1144,6 +1149,7 @@ const make = Effect.gen(function* () {
         else {
           const remote = request.remote;
           yield* followRemote(request, remote, accepted).pipe(
+            Effect.provideService(ActsFor, { threadId: request.senderThreadId }),
             Effect.catchTags({
               OrchestratorMcpFailure: Effect.fn("ThreadReplies.remoteFailure")(function* (
                 error: OrchestratorMcpFailure,

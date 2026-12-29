@@ -30,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { makeProfileWall } from "../profiles/ProfileWall.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 
@@ -586,6 +587,11 @@ const make = Effect.gen(function* () {
 
   const listUsage: DevelopmentEnvironments["Service"]["listUsage"] = (filter) =>
     projections.listDevelopmentEnvironmentUsage(filter).pipe(
+      Effect.flatMap((usage) =>
+        Effect.filter(usage, ({ threadId }) =>
+          makeProfileWall(projections.getThreadHome).admits(threadId),
+        ),
+      ),
       Effect.tapError((cause) =>
         Effect.logWarning("Development environment usage read failed", cause),
       ),

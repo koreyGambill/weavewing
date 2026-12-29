@@ -29,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import { Quotes } from "../profiles/homes.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -546,6 +547,48 @@ describe("ThreadReplies", () => {
       );
       expect(accepted.size).toBe(1);
       expect(yield* sql`SELECT message_id FROM test_reply_deliveries`).toHaveLength(1);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("brings no answer of a linked computer to a thread that moved to another profile", () =>
+    Effect.gen(function* () {
+      yield* twoProfiles;
+      yield* storeHome(sender, "personal");
+      const acting: Array<unknown> = [];
+      const world: World = {
+        waits: [],
+        messageRunId: RunId.make("run:remote"),
+        targetDeleted: false,
+        // The link refuses whoever does not belong to the first profile.
+        peerCall: ((call) =>
+          Effect.gen(function* () {
+            acting.push(yield* ActsFor);
+            if (call.tool === "weave_thread_send")
+              return {
+                threadId: target,
+                messageId: request.messageId,
+                runId: RunId.make("run:remote"),
+                status: "running",
+                delivery: "started",
+              };
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Linked computers can't be reached from this profile.",
+            });
+          })) as PeerMcpClient.PeerMcpClient["Service"]["call"],
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies
+          .sendRemote({
+            senderThreadId: sender,
+            environmentId: EnvironmentId.make("environment:remote"),
+            limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+            input: { threadId: target, message: "do it", clientRequestId: "fwd:moved" },
+          })
+          .pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(acting.at(-1)).toEqual({ threadId: sender });
+      expect(sent.text).toContain("Unable to receive its reply");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

@@ -96,7 +96,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import { ActsFor, callerHome } from "../profiles/callerHome.ts";
-import { Quotes, storedHome, threadHome } from "../profiles/homes.ts";
+import { agentHome, Quotes, storedHome, threadHome } from "../profiles/homes.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -1076,10 +1076,17 @@ export const layer = Layer.effect(
       ORDER BY created_at DESC, task_id ASC
     `.pipe(NodeSqliteClient.readOnly);
 
+    /** Whether the calling agent may know of the task. The user reaches every one. */
+    const reaches = (
+      caller: Effect.Success<ReturnType<typeof agentHome>>,
+      row: Pick<ScheduledTaskRow, "home_profile_id">,
+    ) => caller === undefined || (row.home_profile_id ?? undefined) === caller.homeProfileId;
+
     const listRows = Effect.fn("ScheduledTaskService.listRows")(function* () {
+      const caller = yield* agentHome(sql);
       const rows = yield* selectAllRows();
       return yield* Effect.forEach(
-        rows,
+        rows.filter((row) => reaches(caller, row)),
         (row) => decodeRow(row).pipe(Effect.map(withPolicy), Effect.flatMap(withCostLimitCheck)),
         {
           concurrency: 1,
@@ -1091,6 +1098,7 @@ export const layer = Layer.effect(
       sql<ScheduledTaskRow>`
       SELECT
         task_id,
+        home_profile_id,
         title,
         prompt,
         enabled,
@@ -1132,6 +1140,14 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
+      const caller = yield* agentHome(sql).pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not read who asks for the task.", { taskId: id, cause }),
+        ),
+      );
+      // Another profile's task is missing for an agent, and so is any change to it.
+      if (!reaches(caller, row))
+        return yield* taskError("Schedule task not found.", { taskId: id });
       return yield* withCostLimitCheck(withPolicy(yield* decodeRow(row)));
     });
 

@@ -9,6 +9,7 @@ import {
   type GroupCommand,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -16,6 +17,7 @@ import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { ActsFor } from "./callerHome.ts";
 import { Quotes, type Quoted } from "./homes.ts";
 import {
@@ -417,4 +419,30 @@ it.effect("refuses to write words of a thread or goal that no longer shares the 
     assert.equal(yield* startQuoting("quotes-own", { threadIds: [beside] }), "Success");
     assert.equal(yield* startQuoting("quotes-other", { threadIds: [other] }), "Failure");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("finds no thread of another profile for an agent, by its name or its words", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const mine = yield* start("harbour mine", { homeProfileId: personal });
+    const other = yield* start("harbour other");
+    for (const threadId of [mine, other])
+      yield* engine.dispatch({ ...message(threadId, `said-${threadId}`), text: "The lighthouse" });
+    const found = (query: string) =>
+      Effect.map(search.searchThreads({ query }), ({ matches }) =>
+        matches.map(({ threadId }) => threadId).toSorted(),
+      );
+    const heard = Effect.map(search.search({ query: "lighthouse" }), ({ matches }) =>
+      matches.map(({ threadId }) => threadId).toSorted(),
+    );
+    for (const query of ["harbour", "lighthouse"]) {
+      assert.deepEqual(yield* found(query), [mine, other]);
+      assert.deepEqual(yield* found(query).pipe(as({ thread: mine })), [mine]);
+      assert.deepEqual(yield* found(query).pipe(as({ thread: other })), [other]);
+    }
+    assert.deepEqual(yield* heard, [mine, other]);
+    assert.deepEqual(yield* heard.pipe(as({ thread: mine })), [mine]);
+  }).pipe(Effect.provide(ThreadSearch.layer.pipe(Layer.provideMerge(layer)))),
 );

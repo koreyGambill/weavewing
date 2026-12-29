@@ -1,3 +1,4 @@
+import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import {
   MonitoringError,
@@ -235,9 +236,17 @@ const make = Effect.gen(function* () {
         NodeSqliteClient.readOnly,
         Effect.mapError((cause) => new MonitoringError({ operation: "select targets", cause })),
       );
-      const threads = yield* decodeThreads(rows.map((row) => row.payload_json)).pipe(
-        Effect.mapError((cause) => new MonitoringError({ operation: "decode targets", cause })),
+      const hidden = yield* agentHome(sql).pipe(
+        Effect.flatMap((reviewer) =>
+          reviewer === undefined
+            ? Effect.succeed(new Set<ThreadId>())
+            : threadsElsewhere(sql, reviewer.homeProfileId),
+        ),
+        Effect.mapError((cause) => new MonitoringError({ operation: "select targets", cause })),
       );
+      const threads = (yield* decodeThreads(rows.map((row) => row.payload_json)).pipe(
+        Effect.mapError((cause) => new MonitoringError({ operation: "decode targets", cause })),
+      )).filter(({ id }) => !hidden.has(id));
       const selected = threads
         .filter((thread) => monitoringTargetMatches(profile, thread, now))
         .slice(0, 20);

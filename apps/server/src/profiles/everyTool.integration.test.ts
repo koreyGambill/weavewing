@@ -1,0 +1,370 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  GroupId,
+  MessageId,
+  ProfileId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type GroupCommand,
+} from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { McpSchema, McpServer } from "effect/ai";
+
+import * as ServerConfig from "../config.ts";
+import * as Decisions from "../decisions/Decisions.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { toolHandlerServices } from "../mcp/toolHandlerServices.testkit.ts";
+import * as NotificationService from "../notifications/NotificationService.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
+
+// Every tool an agent can call, over real services and a database that holds two profiles. A new
+// tool is called too, with ids of the other profile wherever its input names a thread or goal.
+
+/** Stands in everything the other profile holds, and nowhere else. */
+const SECRET = "Zephyrquartz";
+
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "gpt-5" };
+const projectId = ProjectId.make("project:every-tool");
+const environmentId = EnvironmentId.make("environment:every-tool");
+const [arc, goal, hiddenArc, hiddenGoal, fresh] = [1, 2, 3, 4, 5].map((n) =>
+  GroupId.make(`00000000-0000-4000-8000-00000000000${n}`),
+) as [GroupId, GroupId, GroupId, GroupId, GroupId];
+const caller = ThreadId.make("thread:caller");
+const hidden = ThreadId.make("thread:hidden");
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for these commands"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+
+/** What a parameter of this name is given, so that it points into the other profile. */
+const POINTS_ACROSS: Readonly<Record<string, unknown>> = {
+  threadId: hidden,
+  leadThreadId: hidden,
+  targetThreadId: hidden,
+  threadIds: [hidden],
+  goalId: hiddenGoal,
+  groupId: hiddenGoal,
+  initiativeId: hiddenArc,
+  parentId: hiddenArc,
+};
+
+/** What a tool needs besides, one call per entry. A tool without an entry gets only the above. */
+const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = {
+  weave_thread_list: [{}, { titleContains: SECRET }],
+  weave_thread_search: [{ query: SECRET }, { query: "lighthouse" }],
+  weave_thread_read: [{ view: "messages" }],
+  weave_thread_send: [{ message: "Hello", reply: false }],
+  weave_thread_wait: [{ timeoutMs: 1 }],
+  weave_thread_update: [{ title: "Taken over" }],
+  weave_thread_organize: [{ action: "archive" }, { action: "pin" }],
+  weave_thread_transfer: [{ action: "fork" }, { action: "status" }],
+  weave_queue: [{ action: "list" }],
+  weave_pending_request: [{ action: "list" }],
+  weave_group_list: [
+    { groupId: undefined, goalId: undefined, leadThreadId: undefined },
+    { groupId: undefined, leadThreadId: undefined },
+    { groupId: undefined, goalId: undefined },
+    { goalId: undefined, leadThreadId: undefined, groupId: hiddenArc },
+    {
+      groupId: undefined,
+      goalId: undefined,
+      leadThreadId: undefined,
+      history: { initiativeId: hiddenArc },
+    },
+  ],
+  weave_thread_group_update: [
+    { action: "add" },
+    { action: "add", groupId: arc },
+    { action: "rename", name: "Taken over" },
+    { action: "set_notes", notes: "Taken over" },
+    { action: "create_goal", groupId: fresh, name: "Inside", purpose: "Taken over" },
+    { action: "move", groupId: arc },
+  ],
+  weave_goal_plan: [{ phases: [{ name: "Build" }] }],
+  weave_goal_review: [{ action: "offer", kind: "look", question: "Good?" }],
+  weave_channel_read: [{}, { name: "alerts" }],
+  thread_record_read: [{}],
+  thread_record_preview: [{}],
+  override_apply: [
+    {
+      override: { label: "L", appliesTo: "A", text: "T", until: "2999-01-01T00:00:00.000Z" },
+      reason: "R",
+    },
+  ],
+  thread_brief_write: [{ text: "Taken over", expectedRevision: 0 }],
+  artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
+  artifact_read: [{ id: "A1" }],
+};
+
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "every-tool", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "every-tool", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const makeLayer = (root: string) => {
+  const database = SqlitePersistence.layerFromPath(`${root}/state.sqlite`).pipe(
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const config = ServerConfig.layerTest(root, root).pipe(Layer.provide(NodeServices.layer));
+  const settings = ServerSettings.layerTest();
+  const threads = ThreadManagement.layer.pipe(
+    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "every-tool" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer: database, runEffectWorker: false },
+        ),
+        settings,
+      ),
+    ),
+  );
+  const base = Layer.mergeAll(
+    database,
+    config,
+    Layer.mock(TicketTracker)({
+      isClosed: () => Effect.succeed(null),
+      get: () => Effect.succeed(null),
+    }),
+    NodeServices.layer,
+    NodeCrypto.layer,
+  );
+  const notifications = NotificationService.layer.pipe(Layer.provide(base));
+  const records = ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads)));
+  const services = Layer.mergeAll(
+    threads,
+    notifications,
+    ThreadSearch.layer.pipe(Layer.provide(base)),
+    records,
+    Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
+    ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
+    Groups.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          base,
+          settings,
+          notifications,
+          threads,
+          Layer.succeed(ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      ),
+    ),
+  );
+  return McpHttpServer.layerTools.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(services),
+    Layer.provide(toolHandlerServices),
+    Layer.provideMerge(base),
+  );
+};
+
+/** The two profiles, each with a thread that said something, an arc and a goal. */
+const seed = Effect.fnUntraced(function* (root: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const groups = yield* Groups.GroupService;
+  const now = yield* DateTime.now;
+  const at = DateTime.formatIso(now);
+  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, ${at}, ${at}),
+    ('personal', 'Personal', 's', 'c', 1, 0, ${at}, ${at})`;
+  yield* (yield* EventSink.EventSinkV2).commitProjectCommand({
+    commandId: CommandId.make("create-project"),
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make("create-project"),
+      type: "project.created",
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: at,
+      commandId: CommandId.make("create-project"),
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      payload: {
+        projectId,
+        workspaceRoot: root,
+        title: "Every tool",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: at,
+        updatedAt: at,
+      },
+    },
+  });
+  const personal = ProfileId.make("personal");
+  for (const [threadId, name, home] of [
+    [caller, "Office", undefined],
+    [hidden, SECRET, personal],
+  ] as const) {
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      threadId,
+      projectId,
+      ...(home === undefined ? {} : { homeProfileId: home }),
+      title: `${name} thread`,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      initialMessage: {
+        messageId: MessageId.make(`said:${threadId}`),
+        origin: { kind: "user" },
+        text: `The lighthouse of ${name}`,
+        attachments: [],
+        workspaceStrategy: { type: "root" },
+      },
+    });
+  }
+  const create = (groupId: GroupId, name: string, rest: object) =>
+    ({ type: "group.create", groupId, name, ...rest }) as GroupCommand;
+  yield* groups.dispatch(
+    {
+      commandId: CommandId.make("arcs"),
+      commands: [
+        create(arc, "Office arc", { kind: "initiative", homeProjectId: projectId }),
+        create(goal, "Office goal", { kind: "goal", parentId: arc }),
+        create(hiddenArc, `${SECRET} arc`, {
+          kind: "initiative",
+          homeProjectId: projectId,
+          homeProfileId: personal,
+        }),
+        create(hiddenGoal, `${SECRET} goal`, { kind: "goal", parentId: hiddenArc }),
+        { type: "membership.add", groupId: arc, threadId: caller },
+        { type: "group.set-lead", groupId: arc, threadId: caller },
+        { type: "membership.add", groupId: hiddenArc, threadId: hidden },
+        { type: "group.set-lead", groupId: hiddenArc, threadId: hidden },
+      ],
+    },
+    { kind: "user" },
+  );
+});
+
+/** Everything stored about the other profile, whoever would have changed it. */
+const stored = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    events: yield* sql`SELECT * FROM orchestration_v2_events WHERE thread_id = ${hidden}`,
+    groups: yield* sql`SELECT * FROM orchestration_group_projection
+      WHERE group_id IN (${hiddenArc}, ${hiddenGoal})
+        OR json_extract(payload_json, '$.parentId') IN (${hiddenArc}, ${hiddenGoal})`,
+    members: yield* sql`SELECT * FROM orchestration_group_membership_projection
+      WHERE thread_id = ${hidden} OR group_id IN (${hiddenArc}, ${hiddenGoal})`,
+    records: yield* sql`SELECT * FROM thread_record_revisions WHERE thread_id = ${hidden}`,
+  };
+});
+
+it.live("no tool shows an agent, or lets it change, anything of another profile", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-every-tool-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const server = yield* McpServer.McpServer;
+      const callAs = (threadId: ThreadId, name: string, args: Record<string, unknown>) =>
+        server.callTool({ name, arguments: args }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId,
+            requestNamespace: "every-tool",
+            thread: { threadId, providerSessionId: "s", providerInstanceId: instanceId },
+            client: undefined,
+            capabilities: McpInvocationContext.allMcpCapabilities,
+            issuedAt: 1,
+          }),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          // A tool whose service is a stand-in here dies, and has shown nothing.
+          Effect.exit,
+          Effect.map((exit) =>
+            Exit.isSuccess(exit) ? JSON.stringify(exit.value) : `died: ${String(exit.cause)}`,
+          ),
+        );
+      const before = yield* stored;
+      const problems: Array<string> = [];
+      const shown = new Set<string>();
+      for (const { tool } of server.tools) {
+        const properties = Object.keys(
+          (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
+        );
+        const across = Object.fromEntries(
+          properties.flatMap((name) =>
+            name in POINTS_ACROSS ? [[name, POINTS_ACROSS[name]]] : [],
+          ),
+        );
+        for (const extra of CALLS[tool.name] ?? [{}]) {
+          const args = JSON.parse(JSON.stringify({ ...across, ...extra })) as Record<
+            string,
+            unknown
+          >;
+          const result = yield* callAs(caller, tool.name, args);
+          // What the caller typed itself may come back.
+          const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
+          if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
+            problems.push(`${tool.name} ${JSON.stringify(args)} shows ${heard.slice(0, 400)}`);
+          if (JSON.stringify(yield* stored) !== JSON.stringify(before))
+            problems.push(`${tool.name} ${JSON.stringify(args)} changed the other profile`);
+          if (
+            /Invalid param|Expected .* got|Missing key/i.test(result) &&
+            Object.keys(across).length > 0
+          )
+            problems.push(`${tool.name} needs an entry in CALLS: ${result.slice(0, 300)}`);
+          // The same call by an agent of that profile, to know that there was something to see.
+          if ((yield* callAs(hidden, tool.name, args)).includes(SECRET)) shown.add(tool.name);
+        }
+        if (problems.length > 0) break;
+      }
+      assert.deepEqual(problems, []);
+      assert.includeMembers(
+        [...shown],
+        ["weave_thread_list", "weave_thread_search", "weave_thread_read", "weave_group_list"],
+      );
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

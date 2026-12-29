@@ -3156,6 +3156,24 @@ it.effect("a task's threads start in the profile it was made in", () =>
           .pipe(by("thread:alex"));
         yield* service.runNow({ id: others.task.id });
         expect(yield* Ref.get(f.launchHomes)).toEqual(["personal", "personal", "personal", null]);
+
+        // An agent lists, changes, runs and deletes only what belongs to its profile.
+        const listed = Effect.map(service.list(), ({ tasks }) =>
+          tasks.map(({ id }) => id).toSorted(),
+        );
+        const [mine, alexs] = [[task.id, agents.task.id].toSorted(), [others.task.id]];
+        expect(yield* listed).toEqual([...mine!, ...alexs!].toSorted());
+        expect(yield* listed.pipe(by("thread:personal"))).toEqual(mine);
+        expect(yield* listed.pipe(by("thread:alex"))).toEqual(alexs);
+        for (const change of [
+          service.upsert({ ...base, id: task.id, title: "Taken over" }),
+          service.runNow({ id: task.id }),
+          service.delete({ id: task.id }),
+        ])
+          expect((yield* Effect.exit(change.pipe(by("thread:alex"))))._tag).toBe("Failure");
+        expect((yield* service.list()).tasks.find(({ id }) => id === task.id)?.title).toBe(
+          base.title,
+        );
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

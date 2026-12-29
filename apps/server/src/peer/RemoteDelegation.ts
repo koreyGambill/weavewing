@@ -58,6 +58,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { isDeliveryToolName } from "@weave/shared/toolOutput";
+import { ActsFor } from "../profiles/callerHome.ts";
+import { Quotes } from "../profiles/homes.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
@@ -660,6 +662,7 @@ const make = Effect.gen(function* () {
         ...(executedModel === undefined ? {} : { executedModel }),
       })
       .pipe(
+        Effect.provideService(Quotes, status === "failed" ? undefined : { fromLink: true }),
         Effect.catch((error) =>
           readTask(parentThreadId, taskId).pipe(
             Effect.flatMap(({ task }) => (task?.result != null ? Effect.void : Effect.fail(error))),
@@ -1218,6 +1221,7 @@ const make = Effect.gen(function* () {
       const state = { again: false };
       following.set(taskId, state);
       return follow(parentThreadId, taskId).pipe(
+        Effect.provideService(ActsFor, { threadId: parentThreadId }),
         // Checked and released in one step, so a request between them is never lost.
         Effect.repeat({
           while: () => {

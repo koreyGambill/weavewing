@@ -34,6 +34,7 @@ import {
   type ThreadSearchSubject,
 } from "@weave/shared/paletteSearch";
 import { threadSearchPullRequests } from "@weave/shared/threadPullRequests";
+import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
@@ -480,6 +481,14 @@ export const make = Effect.gen(function* () {
     `,
   });
 
+  /** What the calling agent may not find: every thread of another profile. None for the user. */
+  const hiddenThreads = Effect.gen(function* () {
+    const caller = yield* agentHome(sql);
+    return caller === undefined
+      ? new Set<ThreadId>()
+      : yield* threadsElsewhere(sql, caller.homeProfileId);
+  }).pipe(Effect.mapError((cause) => new ThreadSearchError({ operation: "query", cause })));
+
   const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     sql.withTransaction(effect).pipe(
       NodeSqliteClient.readOnly,
@@ -520,6 +529,7 @@ export const make = Effect.gen(function* () {
       right.quality - left.quality ||
       Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
       newer(left, right);
+    const hidden = yield* hiddenThreads;
     const rows = yield* read(
       Effect.gen(function* () {
         const index = yield* sql`
@@ -531,7 +541,7 @@ export const make = Effect.gen(function* () {
           : yield* searchRows({
               ...messageSearch,
               projectId: input.projectId,
-              excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+              excludedThreadIds: [...(input.excludedThreadIds ?? []), ...hidden],
             });
       }),
     );
@@ -607,7 +617,10 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const hidden = yield* hiddenThreads;
+    const candidates = (yield* read(
+      titleCandidates({ projectId: input.projectId ?? null }),
+    )).filter(({ thread }) => !hidden.has(thread.id));
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,

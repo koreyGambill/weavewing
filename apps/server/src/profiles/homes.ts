@@ -85,16 +85,21 @@ export const groupsElsewhere = Effect.fn("profiles.groupsElsewhere")(function* (
   return new Set(rows.map(({ group_id }) => group_id));
 });
 
-/** The threads among these that belong to another profile than `home`. Unknown ones do not. */
+/** The threads, among these or among all, that belong to another profile than `home`. */
 export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function* (
   sql: SqlClient.SqlClient,
   home: ProfileId | undefined,
-  threadIds: ReadonlyArray<ThreadId>,
+  threadIds?: ReadonlyArray<ThreadId>,
 ) {
-  if (threadIds.length === 0) return new Set<ThreadId>();
+  if (threadIds?.length === 0) return new Set<ThreadId>();
   const rows = yield* sql<{ readonly thread_id: ThreadId }>`
     SELECT thread_id FROM orchestration_v2_projection_threads
-    WHERE EXISTS (SELECT 1 FROM profiles) AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
+    WHERE EXISTS (SELECT 1 FROM profiles)
+      AND ${
+        threadIds === undefined
+          ? sql`1 = 1`
+          : sql`thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))`
+      }
       AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
   `;
   return new Set(rows.map(({ thread_id }) => thread_id));
@@ -135,6 +140,8 @@ export const readThreadHome = Effect.fnUntraced(function* (
 
 /** What a message about to be written quotes or reports, beside the thread it goes to. */
 export interface Quoted {
+  /** A linked computer's words, which count as the first profile's. */
+  readonly fromLink?: true;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupIds?: ReadonlyArray<GroupId>;
 }
@@ -173,6 +180,7 @@ export const requireSameProfile = Effect.fn("profiles.requireSameProfile")(funct
   const home = ((yield* readThreadHome(sql, target)) ?? caller)?.homeProfileId;
   const groups = yield* groupsElsewhere(sql, home);
   if (
+    (quoted.fromLink === true && home !== undefined) ||
     (yield* threadsElsewhere(sql, home, quoted.threadIds ?? [])).size > 0 ||
     (quoted.groupIds ?? []).some((id) => groups.has(id))
   )
