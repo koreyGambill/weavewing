@@ -66,7 +66,8 @@ describe("approvalAction", () => {
     assert.notInclude(shown.action, REST);
     assert.isTrue(shown.action.endsWith("••••"));
     const after = command.slice(command.lastIndexOf(REST) + REST.length);
-    if (/\w/.test(after)) assert.isTrue(shown.more);
+    // What follows the secret's own word, as its last letters are still the secret.
+    if (/[\s;&|@].*\w/s.test(after)) assert.isTrue(shown.more);
   });
 
   it.each([
@@ -91,6 +92,7 @@ describe("approvalAction", () => {
     ["TOKEN=$(reboot)", "TOKEN=••••"],
     ["TOKEN=`reboot`", "TOKEN=••••"],
     ["TOKEN=x>file", "TOKEN=••••"],
+    ["git clone https://sam:x@example.com/acme.git", "git clone https://••••"],
     ['TOKEN="x; rm -rf ~/work', "TOKEN=••••"],
     ["echo -----BEGIN PRIVATE KEY-----\nreboot", "echo -----BEGIN PRIVATE KEY-----••••"],
   ])("lets nothing after the secret of %s hide unsaid", (command, action) =>

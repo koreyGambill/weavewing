@@ -44,7 +44,7 @@ function cutAtSecret(text: string): { readonly shown: string; readonly more: boo
   });
   if (starts.length === 0) return { shown: text, more: false };
   const at = Math.min(...starts);
-  return { shown: text.slice(0, at) + HIDDEN, more: /[\s;&|<>`(]/.test(text.slice(at)) };
+  return { shown: text.slice(0, at) + HIDDEN, more: /[\s;&|<>`(@]/.test(text.slice(at)) };
 }
 
 // Newlines and characters that hide or reorder text would make a row show something else.
