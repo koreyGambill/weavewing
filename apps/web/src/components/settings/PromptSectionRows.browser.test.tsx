@@ -84,7 +84,7 @@ it("compares both ways and keeps mine over today's suggestion only", async () =>
 
   await userEvent.click(questions.getByRole("button", { name: "Compare" }));
   await expect.element(questions.getByText("- Ask me twice.")).toBeVisible();
-  await userEvent.click(questions.getByRole("button", { name: "What changed since you edited" }));
+  await userEvent.click(questions.getByRole("button", { name: "Since your edit" }));
   await expect.element(questions.getByText("- Ask every decision once.")).toBeVisible();
   await expect.element(questions.getByText("- Ask me twice.")).not.toBeInTheDocument();
 

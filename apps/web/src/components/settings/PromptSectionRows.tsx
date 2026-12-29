@@ -108,7 +108,7 @@ function PromptSectionRow({
   const setDraft = (text: string | undefined) =>
     usePromptSectionDrafts.setState({ [draftKey]: text });
   return (
-    <li className="grid gap-2 px-4 py-2" aria-label={copy.title}>
+    <li className="flex flex-col gap-2 px-4 py-2" aria-label={copy.title}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="font-medium">{copy.title}</span>
         {edit === undefined ? (
@@ -212,7 +212,7 @@ function PromptSectionEditor({
   const bytes = promptSectionBytes(draft.trim());
   const tooLong = bytes > PROMPT_SECTION_MAX_BYTES;
   return (
-    <div className="grid gap-2">
+    <div className="flex flex-col gap-2">
       <Textarea
         aria-label={`Your text for ${title}`}
         className="max-h-96"
@@ -261,7 +261,7 @@ function PromptSectionComparison({
     ? [edit.basedOn ?? "", section.suggestion]
     : [section.suggestion, edit.text];
   return (
-    <div className="grid gap-2">
+    <div className="flex flex-col gap-2">
       {moved && (
         <ToggleGroup
           size="xs"
@@ -271,8 +271,8 @@ function PromptSectionComparison({
             if (next === "yours" || next === "since") setView(next);
           }}
         >
-          <ToggleGroupItem value="yours">Yours and the suggestion</ToggleGroupItem>
-          <ToggleGroupItem value="since">What changed since you edited</ToggleGroupItem>
+          <ToggleGroupItem value="yours">Your version</ToggleGroupItem>
+          <ToggleGroupItem value="since">Since your edit</ToggleGroupItem>
         </ToggleGroup>
       )}
       <p className="text-xs text-muted-foreground">
