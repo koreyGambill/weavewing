@@ -104,6 +104,7 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerSignInHttp from "./mcp/mcpServerSignInHttp.ts";
+import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as XwingEnvironments from "./xwing/XwingEnvironments.ts";
@@ -1232,9 +1233,14 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(
-        McpServerSignIn.layer.pipe(
-          Layer.provide(ServerSecretStore.layer),
+        McpServerTest.layer.pipe(
           Layer.provide(layerServerSettings),
+          Layer.provideMerge(
+            McpServerSignIn.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(layerServerSettings),
+            ),
+          ),
         ),
       ),
       Layer.provide(layerActivation),

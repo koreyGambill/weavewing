@@ -147,6 +147,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   calendarSubscriptions: Schema.optionalKey(Schema.Boolean),
   /** Serves the `mcpSignIn.*` methods; hide Sign in on URL servers where absent. */
   mcpServerSignIn: Schema.optionalKey(Schema.Boolean),
+  /** Serves `mcpServers.test`; hide Test connection where absent. */
+  mcpServerTest: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),

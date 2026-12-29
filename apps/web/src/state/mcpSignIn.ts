@@ -22,3 +22,9 @@ export const mcpSignInSignOut = createEnvironmentRpcCommand(connectionAtomRuntim
   label: "mcpSignIn:signOut",
   tag: WS_METHODS.mcpSignInSignOut,
 });
+
+/** Connects to one server the way an agent would and counts its tools. */
+export const mcpServerTest = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "mcpServers:test",
+  tag: WS_METHODS.mcpServerTest,
+});
