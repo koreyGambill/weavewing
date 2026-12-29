@@ -30,6 +30,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentConnected, useEnvironments } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
+import { environmentThreadShells } from "../../state/threads";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { PictureViewer } from "../initiative/GoalPictureGallery";
 import { ArtifactsPanel } from "../reviews/ThreadWorkspacePanel";
@@ -60,6 +61,7 @@ import {
   type RangeChoice,
 } from "./indexedLinks.logic";
 import {
+  copyLine,
   countedToo,
   countOf,
   libraryItems,
@@ -71,7 +73,7 @@ import { PinButton, PinnedThings, usePins } from "./LibraryPins";
 import { pinnable, pinnedName, type ShownPin, shownPins } from "./libraryPins.logic";
 import { LibraryRow } from "./LibraryRow";
 import {
-  copyValueOf,
+  copyLineOf,
   type LibraryThing,
   type LibraryViewed,
   pictureOf,
@@ -146,7 +148,15 @@ const RANGES: ReadonlyArray<{ readonly value: RangeChoice; readonly label: strin
   { value: "custom", label: "Custom range" },
 ];
 
+/** What the thread itself lists, beside what the search finds. */
+interface OwnRows {
+  readonly rows: ReadonlyArray<LinkRow>;
+  readonly failed: boolean;
+  readonly refresh: () => void;
+}
+
 const NO_ROWS: ReadonlyArray<LinkRow> = [];
+const NOTHING_OWN: OwnRows = { rows: NO_ROWS, failed: false, refresh: () => {} };
 /** What a pin and the row of the same thing have in common. */
 const nameOfPin = ({ environmentId, pin }: ShownPin) => pinnedName(environmentId, pin.key);
 
@@ -160,9 +170,18 @@ function ThreadRows({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly copy: (value: string, key?: string) => void;
-  readonly children: (rows: ReadonlyArray<LinkRow>) => ReactNode;
+  readonly children: (own: OwnRows) => ReactNode;
 }) {
-  return children(useThreadLinkRows(threadRef, false, copy).rows);
+  const { rows, marks, workspace, threadWorkMap } = useThreadLinkRows(threadRef, false, copy);
+  return children({
+    rows,
+    failed: marks.error !== null || workspace.error !== null,
+    refresh: () => {
+      marks.refresh();
+      workspace.refresh();
+      threadWorkMap.refresh();
+    },
+  });
 }
 
 /**
@@ -183,30 +202,31 @@ export function LibraryList({
   const here = scopedThreadKey(threadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the search outlives this view, so it learns here that another thread is shown
   useEffect(() => search.visit(here), [search, here]);
-  const body = (own: ReadonlyArray<LinkRow>) => (
-    <LibraryBody search={search} threadRef={threadRef} own={own} copy={copy} />
+  const body = (own: OwnRows) => (
+    <LibraryBody search={search} threadRef={threadRef} ownRows={own} copy={copy} />
   );
   return scope === "thread" ? (
     <ThreadRows threadRef={threadRef} copy={copy}>
       {body}
     </ThreadRows>
   ) : (
-    body(NO_ROWS)
+    body(NOTHING_OWN)
   );
 }
 
 function LibraryBody({
   search,
   threadRef,
-  own,
+  ownRows,
   copy,
 }: {
   readonly search: ReturnType<typeof librarySearchOf>;
   readonly threadRef: ScopedThreadRef;
-  readonly own: ReadonlyArray<LinkRow>;
+  readonly ownRows: OwnRows;
   readonly copy: (value: string) => void;
 }) {
   const { store } = search;
+  const { rows: own } = ownRows;
   const {
     scope,
     text,
@@ -269,8 +289,36 @@ function LibraryBody({
     window.addEventListener("focus", search.refresh);
     return () => window.removeEventListener("focus", search.refresh);
   }, [search]);
+  const searchedNow = splitIds(searchedIds);
+  const lastRunEnd = useAtomValue(environmentThreadShells.threadShellsAtom, (shells) =>
+    shells.reduce((last, { environmentId, id, latestRun }) => {
+      const isListed = inThread
+        ? environmentId === threadRef.environmentId && id === threadRef.threadId
+        : searchedNow.includes(environmentId);
+      const end = latestRun?.completedAt ?? "";
+      return isListed && end > last ? end : last;
+    }, ""),
+  );
+  const place = placeKey(question.thread);
+  const seenRunEnd = useRef({ place, lastRunEnd });
+  const refreshOwn = useStableCallback(ownRows.refresh);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a run that ends may have made things, and no server says so
+  useEffect(() => {
+    const seen = seenRunEnd.current;
+    seenRunEnd.current = { place, lastRunEnd };
+    if (seen.place !== place || seen.lastRunEnd === lastRunEnd) return;
+    search.refresh();
+    refreshOwn();
+  }, [search, place, lastRunEnd, refreshOwn]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the servers stop searching once this view is gone
   useEffect(() => search.stop, [search]);
+  const questions = [...sources.values()].reduce(
+    (total, source) => total + (source.unanswered?.questions ?? 0),
+    0,
+  );
+  // Waits with the rows that came late, as it would push the others down.
+  const [showsQuestions, setShowsQuestions] = useState(questions > 0);
+  if (late === 0 && showsQuestions !== questions > 0) setShowsQuestions(questions > 0);
   const [viewed, setViewed] = useState<LibraryViewed | null>(null);
   const pins = usePins(question.thread, computers.all);
 
@@ -367,10 +415,6 @@ function LibraryBody({
   // and still find the thing, by a document's text or its thread's name.
   const items = listedItems.filter((item) => !pinnedNames.has(nameOfItem(item)));
   const shown = pinned.length + items.length;
-  const questions = [...sources.values()].reduce(
-    (total, source) => total + (source.unanswered?.questions ?? 0),
-    0,
-  );
   const isFiltered = query !== "" || kinds.length > 0 || unanswered || range.choice !== "all";
   const setScope = (next: "thread" | "all") =>
     store.setState({
@@ -460,15 +504,29 @@ function LibraryBody({
                 onClick={() =>
                   copy(
                     [
-                      ...pinned.map(({ pin }) => pin.target ?? pin.title),
-                      ...items.map(copyValueOf),
+                      ...pinned.map(({ pin }) =>
+                        copyLine(
+                          pin.title,
+                          pin.target,
+                          own.find((row) => row.kind === "ticket" && row.label === pin.target)
+                            ?.about,
+                        ),
+                      ),
+                      ...items.map(copyLineOf),
                     ].join("\n"),
                   )
                 }
               >
                 Copy the {shown} shown
               </MenuItem>
-              <MenuItem onClick={search.askAgain}>Look for new things</MenuItem>
+              <MenuItem
+                onClick={() => {
+                  search.askAgain();
+                  ownRows.refresh();
+                }}
+              >
+                Look for new things
+              </MenuItem>
               <MenuCheckboxItem checked={preferences.utc} onCheckedChange={preferences.setUtc}>
                 Show times in UTC
               </MenuCheckboxItem>
@@ -530,22 +588,15 @@ function LibraryBody({
           </Button>
         </div>
       ) : null}
-      {looking ? (
-        <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
-          Still going through your messages and documents, so some things may be missing.
-        </p>
-      ) : null}
-      {settled && late > 0 ? (
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs">
-          <span role="status" className="min-w-0 flex-1">
-            {late === 1 ? "1 more result has arrived." : `${late} more results have arrived.`}
-          </span>
-          <Button size="xs" variant="outline" onClick={search.showLate}>
-            Show
+      {ownRows.failed && computers.offline.length === 0 ? (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs">
+          <span className="min-w-0 flex-1">Could not load this thread's own links.</span>
+          <Button size="xs" variant="outline" onClick={ownRows.refresh}>
+            Retry
           </Button>
         </div>
       ) : null}
-      {questions > 0 || unanswered ? (
+      {showsQuestions || unanswered ? (
         <button
           type="button"
           aria-pressed={unanswered}
@@ -676,6 +727,22 @@ function LibraryBody({
                   : "What agents make in any thread appears here."}
         </SideToolEmpty>
       )}
+      {/* Below the list, so that they move no row when a run ends. */}
+      {looking ? (
+        <p role="status" className="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground">
+          Still going through your messages and documents, so some things may be missing.
+        </p>
+      ) : null}
+      {settled && late > 0 ? (
+        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs">
+          <span role="status" className="min-w-0 flex-1">
+            {late === 1 ? "1 more result has arrived." : `${late} more results have arrived.`}
+          </span>
+          <Button size="xs" variant="outline" onClick={search.showLate}>
+            Show
+          </Button>
+        </div>
+      ) : null}
       {viewed?.kind === "picture" ? (
         <PictureViewer
           files={[pictureOf(viewed.entry)]}

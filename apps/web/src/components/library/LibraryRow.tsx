@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { formatSideToolTime } from "../SideToolFrame";
+import { StartTruncatedPath } from "../StartTruncatedPath";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -19,6 +20,7 @@ import {
   SHOWN_KIND,
   ThingIcon,
   ThingTitle,
+  thingPlaceOf,
   threadOf,
   titleOf,
   useShowEntry,
@@ -94,6 +96,19 @@ export function LibraryRow({
         <TooltipPopup className="max-w-80 wrap-anywhere">{own.about}</TooltipPopup>
       </Tooltip>,
     );
+  const place = thingPlaceOf(item);
+  if (place)
+    facts.push(
+      <span
+        key="place"
+        data-shrinks
+        // Beside a thread's name, a narrow row has room for neither.
+        data-wants-room={showsThread || undefined}
+        className="relative z-1 flex min-w-0"
+      >
+        <StartTruncatedPath path={place.short} full={place.full} />
+      </span>,
+    );
   if (kind === "ticket") facts.push("Ticket");
   const standing = own?.standing ?? entry?.pullRequest?.state;
   if (standing) facts.push(standing.charAt(0).toUpperCase() + standing.slice(1));
@@ -160,7 +175,7 @@ export function LibraryRow({
               <span
                 // oxlint-disable-next-line react/no-array-index-key -- the facts of a row have a fixed order
                 key={index}
-                className="flex min-w-0 shrink-0 gap-1 has-data-shrinks:shrink"
+                className="flex min-w-0 shrink-0 gap-1 has-data-shrinks:shrink @max-[340px]/side-tool:has-data-wants-room:hidden"
               >
                 {index > 0 && <span aria-hidden>·</span>}
                 {typeof fact === "string" ? <span>{fact}</span> : fact}

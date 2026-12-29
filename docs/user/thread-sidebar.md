@@ -891,10 +891,12 @@ The menu beside the switch picks kinds and counts them. To see only Slack, Notio
 type the name. Documents are also found by their text and their thread's name; the rest by name, path or
 address. A line at the top says how many questions in documents wait for you. Choose it to see only those
 documents. **Library options** changes the order, limits the list to a time range,
-copies all results shown, looks for new things and switches times to UTC. A line above the list says when a
+copies the title and address of all results shown, looks for new things and switches times to UTC. A line above the list says when a
 time range hides something.
 
-A row says how a pull request or ticket stands, which lines of a file are meant, and what the agent wrote
+A row says where a thing is by its site, repository or folder, and its tooltip has the whole address or path.
+With **All threads**, a narrow panel shows the thread instead; widen it to see both.
+It also says how a pull request or ticket stands, which lines of a file are meant, and what the agent wrote
 about a link. Choose **2 mentions** to see who mentioned it, where and when, and choose a line number there
 to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
 and lines, and opens a file on its Git host.
@@ -912,8 +914,8 @@ links that only a subagent or side chat mentioned are left out.
 
 A computer that is offline or needs an update is named above the results. With **All threads**, a computer
 that needs an update is still searched for documents, pictures, files and links. What an offline computer had
-already sent stays listed. Results that arrive after you start using the list do not move it: a line above
-it counts them, and **Show** puts them in their places. The phone app does not have this list yet.
+already sent stays listed. The list looks again when an agent finishes a turn. Results that arrive after you
+start using the list do not move it: a line below it counts them, and **Show** puts them in their places. The phone app does not have this list yet.
 
 ### Marks
 

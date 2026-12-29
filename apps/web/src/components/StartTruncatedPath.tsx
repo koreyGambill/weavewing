@@ -1,7 +1,16 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
-export function StartTruncatedPath({ path, className }: { path: string; className?: string }) {
+export function StartTruncatedPath({
+  path,
+  full = path,
+  className,
+}: {
+  path: string;
+  /** What its tooltip says, where `path` is only a part. */
+  full?: string;
+  className?: string;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -18,7 +27,7 @@ export function StartTruncatedPath({ path, className }: { path: string; classNam
         <bdi>{path}</bdi>
       </TooltipTrigger>
       <TooltipPopup side="top" variant="code">
-        {path}
+        {full}
       </TooltipPopup>
     </Tooltip>
   );
