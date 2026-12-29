@@ -2207,7 +2207,10 @@ it.effect("stops counting an answer once seen, under its post only and never bac
     const first = yield* answer(asked.id, tracker);
     const second = yield* answer(asked.id, tracker);
 
+    const unseenRevision = (yield* channel).postsRevision ?? 0;
     yield* see(asked.id, second);
+    // One step makes each app read the page once.
+    assert.strictEqual((yield* channel).postsRevision, unseenRevision + 1);
     assert.deepEqual((yield* channel).unreadAnswers, {
       count: 1,
       postId: other.id,
