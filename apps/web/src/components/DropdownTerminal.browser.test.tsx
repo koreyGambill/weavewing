@@ -943,6 +943,74 @@ it("opens a terminal at once for a split, and an area with Leader+A and one more
   await expect.element(dropdownTerminal()).toBeVisible();
 });
 
+it("opens the chooser as a tab where the tile is too narrow to split, and holds no letter back", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1100, 800);
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  stack.use(await renderOpenTerminal());
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await pressLeader();
+  await userEvent.keyboard("%");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-2"));
+  await act(() => {
+    const store = useRightPanelStore.getState();
+    const { root } = selectThreadTileLayout(store.byThreadKey, ref);
+    if (root.kind === "split")
+      store.applyTileAction(ref, { type: "resize", splitId: root.id, ratio: 0.99 });
+  });
+  await vi.waitFor(() =>
+    expect(areaTile("terminal:term-2")!.getBoundingClientRect().width).toBeLessThan(40),
+  );
+  await chooseArea();
+  expect(keyboardIn()).toBe("chooser");
+  await userEvent.keyboard("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
+});
+
+it("picks no area with a key that is still held down", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await pressLeader();
+  await userEvent.keyboard("{a>4}{/a}");
+  expect(keyboardIn()).toBe("chooser");
+  expect(tabsIn(dropdownTerminalRef(local)).join(" ")).not.toContain("view:automations");
+  await userEvent.keyboard("a");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:automations"));
+});
+
+it("gives the focus back to the area or chooser in use, after the session list and reopening", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  await act(() => {
+    const store = useDropdownTerminalStore.getState();
+    const [first] = store.tabs;
+    store.addTab(first!.target!);
+    store.renameTab(first!.id, "areas");
+  });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await sessionPicker().click();
+  await page.getByRole("menuitemradio", { name: "This PC | areas" }).click();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+
+  await chooseArea();
+  expect(keyboardIn()).toBe("chooser");
+  await pressMod("j");
+  await expect.element(dropdownTerminal()).not.toBeInTheDocument();
+  await pressMod("j");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("chooser"));
+});
+
 it("asks which thread Links shows, and Escape leads back to the areas", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();
@@ -1048,6 +1116,12 @@ it("keeps every tile readable once areas share the row, and scrolls to the one i
   const right = () => areaTile("view:automations")!.getBoundingClientRect().right;
   await vi.waitFor(() => expect(right()).toBeLessThanOrEqual(window.innerWidth));
   expect(areaTile("terminal:term-1")!.getBoundingClientRect().left).toBeLessThan(0);
+  await pressLeader();
+  await userEvent.keyboard("1");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await vi.waitFor(() =>
+    expect(areaTile("terminal:term-1")!.getBoundingClientRect().left).toBeGreaterThanOrEqual(0),
+  );
 });
 
 it("opens an area from the Areas menu beside the tile in use, or where it is dropped", async () => {

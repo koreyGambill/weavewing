@@ -1181,20 +1181,23 @@ export function ThreadTileWorkspace(props: {
     });
     if (added) fillNewTab(groupId, group.activeTabId);
   };
-  /** Opens the chooser in a new tile, or goes to the one that has focus. */
+  /** Opens the chooser in a new tile, in a tab where that is too narrow, or goes to the open one. */
   const chooseAreaBeside = (group: TileGroup) => {
-    const chooser = isNewTab(group.activeTabId) ? group.id : randomUUID();
+    let chooser = group.id;
     // Rendered at once, so the next letter picks an area and never reaches the shell.
     flushSync(() => {
-      if (chooser !== group.id)
-        apply({
-          type: "new-group",
-          targetGroupId: group.id,
-          axis: "horizontal",
-          side: "after",
-          groupId: chooser,
-          splitId: randomUUID(),
-        });
+      if (isNewTab(group.activeTabId)) return;
+      const groupId = randomUUID();
+      const added = apply({
+        type: "new-group",
+        targetGroupId: group.id,
+        axis: "horizontal",
+        side: "after",
+        groupId,
+        splitId: randomUUID(),
+      });
+      if (added) chooser = groupId;
+      else apply({ type: "new-tab", groupId: group.id, tabId: newTabId(randomUUID()) });
     });
     rootRef.current
       ?.querySelector<HTMLElement>(`[data-tile-chooser="${CSS.escape(chooser)}"]`)
@@ -1349,6 +1352,12 @@ export function ThreadTileWorkspace(props: {
   const focus = (groupId: string) => {
     const group = getTileGroups(currentLayout()).find((entry) => entry.id === groupId);
     if (!group) return;
+    if (threadless)
+      requestAnimationFrame(() =>
+        rootRef.current
+          ?.querySelector(`[data-tile-group="${CSS.escape(groupId)}"]`)
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+      );
     if (isNewTab(group.activeTabId)) {
       apply({ type: "focus", groupId });
       focusChooser(groupId);
@@ -1791,6 +1800,8 @@ export function ThreadTileWorkspace(props: {
               : 0;
         if (byKey || event.key === "Escape" || (onChooser && (step || event.key === "Enter"))) {
           event.preventDefault();
+          // The key that opened the list may still be held down.
+          if (event.repeat && !step) return;
           if (step) {
             // Arrows pass over areas already open elsewhere; their letter still finds them.
             let next = index;
@@ -2275,6 +2286,7 @@ export function ThreadTileWorkspace(props: {
       >
         <div
           ref={rootRef}
+          data-tile-workspace={scopedThreadKey(props.threadRef)}
           style={
             {
               minWidth: minimumWidth,

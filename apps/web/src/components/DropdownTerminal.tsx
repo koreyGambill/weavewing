@@ -45,7 +45,6 @@ import {
   dropdownTerminalNewSessionEnvironment,
   dropdownTerminalTabAt,
   dropdownTerminalTarget,
-  dropdownTerminalToFocus,
   type DropdownTerminalEnvironmentChoice,
   orderDropdownTerminalEnvironments,
 } from "../dropdownTerminal.logic";
@@ -106,7 +105,7 @@ import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayou
 import { ChosenViewEnvironment } from "../views/globalViewEnvironment";
 import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
 import { DropdownViewTile } from "./DropdownViewTile";
-import { focusTileContent } from "./chat/viewTileActions";
+import { focusActiveTile } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
@@ -502,16 +501,9 @@ function DropdownTerminalSessionPicker(props: {
           !target
         )
           return;
-        const ref = dropdownTerminalRef(
-          target.environmentId,
-          activeDropdownWorkspace(activeTab).id,
+        focusActiveTile(
+          dropdownTerminalRef(target.environmentId, activeDropdownWorkspace(activeTab).id),
         );
-        const { byThreadKey } = useRightPanelStore.getState();
-        const terminalId = dropdownTerminalToFocus(
-          selectThreadTileLayout(byThreadKey, ref),
-          selectThreadRightPanelState(byThreadKey, ref).surfaces,
-        );
-        if (terminalId !== null) focusTerminal(ref, terminalId);
       }}
     >
       <Tooltip>
@@ -1644,26 +1636,17 @@ function DropdownTerminalWorkspace({
 
   const { areas, question } = useDropdownAreas(ref);
   const focusOnOpen = useEffectEvent((canOperate: boolean) => {
-    const store = useRightPanelStore.getState();
-    const layout = selectThreadTileLayout(store.byThreadKey, ref);
-    const { surfaces } = selectThreadRightPanelState(store.byThreadKey, ref);
-    const terminalId = dropdownTerminalToFocus(layout, surfaces);
-    if (surfaces.length === 0) {
+    const { byThreadKey } = useRightPanelStore.getState();
+    if (selectThreadRightPanelState(byThreadKey, ref).surfaces.length === 0) {
       if (canOperate) addTerminal();
       return;
     }
     if (
-      document.activeElement?.closest(
+      !document.activeElement?.closest(
         "[data-dropdown-session-menu][data-open], [data-dropdown-theme-menu][data-open], [data-dropdown-tab-menu][data-open], [data-dropdown-session-rename]",
       )
     )
-      return;
-    const focused = getTileGroups(layout).find((group) => group.id === layout.focusedGroupId);
-    const area = surfaces.find(
-      (surface) => surface.kind === "view" && surface.id === focused?.activeTabId,
-    );
-    if (area) focusTileContent(area.id);
-    else if (terminalId !== null && canOperate) focusTerminal(ref, terminalId);
+      focusActiveTile(ref);
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opening or restoring the operate grant focuses the tile that had it or starts the machine's shell
   useEffect(() => focusOnOpen(canOperate), [canOperate]);

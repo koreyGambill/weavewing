@@ -10,7 +10,7 @@ import { VIEW_ICONS } from "../views/viewIcons";
 import { useUnavailableViews } from "../views/viewRegistry";
 import { viewSurface } from "../views/viewTiles.logic";
 import type { TileWorkspaceArea } from "./chat/ThreadTileWorkspace";
-import { focusTileContent } from "./chat/viewTileActions";
+import { focusActiveTile, focusTileContent } from "./chat/viewTileActions";
 import { ThreadPicker } from "./ThreadPicker";
 import type { ViewId, ViewTab } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
@@ -80,7 +80,7 @@ function openAreaBeside(
       splitId: randomUUID(),
     });
   openArea(owner, area, thread);
-  focusTileContent(tab);
+  focusTileContent(owner, tab);
 }
 
 const focusFirstField = (node: HTMLElement | null) => node?.querySelector("input")?.focus();
@@ -150,20 +150,14 @@ export function useDropdownAreas(owner: ScopedThreadRef): {
           area={asking.area}
           onBack={() => {
             setAsking(null);
-            const group = getTileGroups(layoutOf(owner)).find((entry) =>
-              entry.tabs.includes(tabId),
-            );
-            if (group)
-              document
-                .querySelector<HTMLElement>(`[data-tile-chooser="${CSS.escape(group.id)}"]`)
-                ?.focus({ preventScroll: true });
+            focusActiveTile(owner);
           }}
           onPick={(thread) => {
             setAsking(null);
             openArea(owner, asking.area, thread);
             // It was open in another tile, so the chooser has nothing left to do.
             useRightPanelStore.getState().applyTileAction(owner, { type: "close-tab", tabId });
-            focusTileContent(tabOf(owner, asking.area, thread));
+            focusTileContent(owner, tabOf(owner, asking.area, thread));
           }}
         />
       ) : null,

@@ -92,6 +92,23 @@ it("goes by when the keys were pressed, not by when a busy app gets to them", ()
   expect(handler.handle(event("h", false, false, 20_500))).toBeNull();
 });
 
+it("leaves a key pressed too late to the page, also before its own timer has run", () => {
+  vi.useFakeTimers();
+  using stack = new DisposableStack();
+  stack.defer(() => vi.useRealTimers());
+  const changed = vi.fn();
+  const handler = createLeaderHandler({
+    keybindings: () => DEFAULT_RESOLVED_KEYBINDINGS,
+    platform: () => "Linux",
+    changed,
+  });
+  handler.handle(event("Control", true, false, 0));
+  // The app got to the prefix late, so the timer started late too.
+  expect(handler.handle(event("a", true, false, 100))).toBe("prefix");
+  expect(handler.handle(event("h", false, false, 1_700))).toBeNull();
+  expect(changed).toHaveBeenLastCalledWith(false);
+});
+
 it("abandons a pending prefix when the configured Leader is disabled or rebound", () => {
   vi.useFakeTimers();
   using stack = new DisposableStack();

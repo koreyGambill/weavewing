@@ -56,8 +56,10 @@ export function createLeaderHandler(input: {
       event: ShortcutEventLike & Pick<KeyboardEvent, "timeStamp">,
     ): "prefix" | "sequence" | "cancel" | "passthrough" | null {
       const shortcut = readShortcut();
-      if (expired && !["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
-        if (event.timeStamp - pendingSince < LEADER_TIMEOUT_MS && !event.repeat) pending = expired;
+      if (!["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
+        const inTime = event.timeStamp - pendingSince < LEADER_TIMEOUT_MS;
+        if (!inTime) cancel();
+        else if (expired && !event.repeat) pending = expired;
         expired = undefined;
       }
       if (pending && !sameShortcut(pending, shortcut)) cancel();

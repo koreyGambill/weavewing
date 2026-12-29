@@ -1,7 +1,14 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
-import { useRightPanelStore } from "../../rightPanelStore";
+import { dropdownTerminalToFocus } from "../../dropdownTerminal.logic";
+import { focusTerminal } from "../../lib/terminalFocus";
+import {
+  selectThreadRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import { getTileGroups, isNewTab } from "../../threadTileLayout";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import {
@@ -15,9 +22,17 @@ import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.l
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
-export function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
+/** The same view can be open in a chat and in the drop-down, so both ends name the workspace. */
+const tileWorkspace = (owner: ScopedThreadRef) =>
+  document.querySelector(`[data-tile-workspace="${CSS.escape(scopedThreadKey(owner))}"]`);
+
+export function focusTileContent(
+  owner: ScopedThreadRef,
+  surfaceId: string,
+  motion?: PromotionMotion,
+) {
   requestAnimationFrame(() => {
-    const content = document.querySelector<HTMLElement>(
+    const content = tileWorkspace(owner)?.querySelector<HTMLElement>(
       `[data-tile-content="${CSS.escape(surfaceId)}"]:not([hidden])`,
     );
     if (!content) return;
@@ -52,6 +67,24 @@ export function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
       );
     }
   });
+}
+
+/** Focuses what the tile in use shows: its terminal, its area, or its list of areas. */
+export function focusActiveTile(owner: ScopedThreadRef) {
+  const { byThreadKey } = useRightPanelStore.getState();
+  const layout = selectThreadTileLayout(byThreadKey, owner);
+  const { surfaces } = selectThreadRightPanelState(byThreadKey, owner);
+  const group = getTileGroups(layout).find((entry) => entry.id === layout.focusedGroupId);
+  if (group && isNewTab(group.activeTabId)) {
+    tileWorkspace(owner)
+      ?.querySelector<HTMLElement>(`[data-tile-chooser="${CSS.escape(group.id)}"]`)
+      ?.focus({ preventScroll: true });
+    return;
+  }
+  const active = surfaces.find((surface) => surface.id === group?.activeTabId);
+  if (active?.kind === "view") return focusTileContent(owner, active.id);
+  const terminalId = dropdownTerminalToFocus(layout, surfaces);
+  if (terminalId !== null) focusTerminal(owner, terminalId);
 }
 
 /**
@@ -89,10 +122,10 @@ function carryLibrary(owner: ScopedThreadRef, surfaceId: string, tab: ViewTab | 
 }
 
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
-function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
+function finishPromotion(owner: ScopedThreadRef, surfaceId: string, motion?: PromotionMotion) {
   const side = useToolSidebarStore.getState();
   if (!side.pinned) side.dispatch({ type: "close" });
-  focusTileContent(surfaceId, motion);
+  focusTileContent(owner, surfaceId, motion);
 }
 
 /** Opens the side panel's view as a tab beside the chat of `owner`'s tiles, on the tab it shows. */
@@ -108,7 +141,7 @@ export function promoteViewToTile(
   carryInitiative(owner, surfaceId, viewId, tab);
   carryContextTab(owner, surfaceId, viewId);
   carryLibrary(owner, surfaceId, tab);
-  finishPromotion(surfaceId, motion);
+  finishPromotion(owner, surfaceId, motion);
 }
 
 /**
@@ -127,8 +160,8 @@ export function placeDroppedView(
   if (!drag.fromList) carryLibrary(owner, surfaceId, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
-  if (drag.fromList) focusTileContent(surfaceId);
-  else finishPromotion(surfaceId);
+  if (drag.fromList) focusTileContent(owner, surfaceId);
+  else finishPromotion(owner, surfaceId);
 }
 
 /** Returns a view tab to the side panel, locked to its thread when that is not the tile's own. */
