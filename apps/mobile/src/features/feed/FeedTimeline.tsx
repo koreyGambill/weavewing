@@ -53,6 +53,7 @@ import {
   nextSnoozeWake,
   postMatchesFeedFilter,
   type FeedFilter,
+  openFeedPages,
   showsFeedPages,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
@@ -77,6 +78,9 @@ interface TimelineProps {
   onPage: (page: FeedPage | null) => void;
   onThread: (target: InboxThreadTarget) => void;
 }
+
+/** A post counts as on screen with its first line. */
+const ANY_PART = { viewAreaCoveragePercentThreshold: 0 };
 
 const pagesAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -270,6 +274,8 @@ function TimelineList({
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
+  const [onScreen, setOnScreen] = useState<readonly number[] | null>(null);
+  const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
     // Two pages can fail before the next render, for example when the system ends both views.
@@ -328,7 +334,11 @@ function TimelineList({
           contentContainerStyle={{ paddingTop: barOverlap + 12 }}
           maintainVisibleContentPosition
           data={[...posts].reverse()}
-          extraData={{ expanded, firstUnread, canManage, now, unshowable }}
+          extraData={{ expanded, firstUnread, canManage, now, unshowable, open: openPages.join() }}
+          viewabilityConfig={ANY_PART}
+          onViewableItemsChanged={({ viewableItems }) =>
+            setOnScreen(viewableItems.map(({ item }) => item.id))
+          }
           keyExtractor={(post) => String(post.id)}
           onStartReached={loadOlder}
           onStartReachedThreshold={0.3}
@@ -409,6 +419,7 @@ function TimelineList({
                   onAnswers={() => onPage(post.id)}
                   pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
                   onPageFailed={pageFailed}
+                  pageOpen={openPages.includes(post.id)}
                   onThread={onThread}
                 />
               </View>
@@ -670,6 +681,7 @@ function PostCard({
   onAnswers,
   pageFailed,
   onPageFailed,
+  pageOpen = true,
   action,
   onThread,
 }: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread"> & {
@@ -683,6 +695,8 @@ function PostCard({
   readonly pageFailed: boolean;
   /** The post's page turned out not to be showable, after its frame stood there. */
   readonly onPageFailed: (attachmentId: string) => void;
+  /** False for a page too far from the screen to be worth a browser. */
+  readonly pageOpen?: boolean;
   readonly action: (value: PostAction) => void;
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
@@ -737,6 +751,7 @@ function PostCard({
         <FeedPageView
           page={post.page}
           cleaned={page}
+          open={pageOpen}
           title={post.title}
           body={post.body}
           onFailed={() => {

@@ -23,6 +23,7 @@ const PAGE_CSS =
 export function FeedPageView({
   page,
   cleaned,
+  open,
   title,
   body,
   onFailed,
@@ -30,7 +31,9 @@ export function FeedPageView({
   readonly page: ChannelPostPage;
   /** Undefined while it is not ready. */
   readonly cleaned: { readonly html: string; readonly links: boolean } | undefined;
-  /** The post's text, which stands in the frame until then, so the list does not move. */
+  /** Far from the screen it is not, and only its frame stands there. */
+  readonly open: boolean;
+  /** The post's text, which stands in the frame while no page does, so the list does not move. */
   readonly body: string;
   readonly title: string;
   /** The view broke down. */
@@ -48,7 +51,7 @@ export function FeedPageView({
         style={{ height: cut && !expanded ? COLLAPSED_HEIGHT : fullHeight }}
         onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
       >
-        {!cleaned ? (
+        {!cleaned || !open ? (
           <View className="p-3">
             <FeedPostBody body={body} collapsed />
           </View>

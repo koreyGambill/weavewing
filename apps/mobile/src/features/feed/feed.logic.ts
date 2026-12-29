@@ -185,6 +185,27 @@ export function feedSections<Entry extends { readonly channel: Channel }>(
 export const showsFeedPages = (os: string) => os === "ios";
 
 /**
+ * The posts whose pages are open: those on screen and the next page on either side. Each open page
+ * is a browser of its own, so the rest keep only their frame. `posts` runs down the screen; before
+ * the list has said which of them it shows, it stands at its end.
+ */
+export function openFeedPages(
+  posts: readonly Pick<ChannelPost, "id" | "page">[],
+  onScreen: readonly number[] | null,
+): readonly number[] {
+  const isShown = ({ id }: Pick<ChannelPost, "id">) => onScreen?.includes(id) === true;
+  const end = posts.length - 1;
+  const [first, last] = posts.some(isShown)
+    ? [posts.findIndex(isShown), posts.findLastIndex(isShown)]
+    : [end, end];
+  const before = posts.slice(0, Math.max(0, first)).findLast(({ page }) => page);
+  const after = posts.slice(last + 1).find(({ page }) => page);
+  return [before, ...posts.slice(Math.max(0, first), last + 1), after].flatMap((post) =>
+    post?.page ? [post.id] : [],
+  );
+}
+
+/**
  * Whether a page's web view is a private one. On Android a private view first clears the cookies of
  * every web view in the app; the page has none to keep apart anyway.
  */

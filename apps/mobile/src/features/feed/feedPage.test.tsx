@@ -114,7 +114,9 @@ it("shows the post's text when cleaning breaks, instead of ending the app", asyn
 });
 
 it("lets go of the oldest pages when the kept ones grow large", async () => {
-  const picture = `<img src="data:image/png;base64,${"A".repeat(7_000_000)}">`;
+  // A picture of 30 by 20.
+  const header = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAU";
+  const picture = `<img src="data:image/png;base64,${header}${"A".repeat(7_000_000)}">`;
   fetched.mockImplementation(async () => new Response(picture));
   const only = await reader();
   for (const page of ["a", "b", "c"]) await only.show("large", page);
@@ -134,6 +136,7 @@ it("closes the view off, as a private one only on iOS", async () => {
       <FeedPageView
         page={pageOf("a")}
         cleaned={{ html: "<p>x</p>", links: false }}
+        open
         title="Report"
         body="Report"
         onFailed={() => {}}
