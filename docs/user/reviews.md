@@ -39,7 +39,9 @@ or `mod+Enter` in the card, puts your response in your message box, and it goes
 out with your next message, together with anything you type. While it is there
 the button reads **Remove from message**, and picks or note edits on the card
 update the chip. Removing it, from the card or the chip, keeps your choice and
-note on the card as a draft.
+note on the card as a draft. In the phone's **Questions** sheet, **Cancel** and
+**Send 1 answer** take the place of the other buttons then: Cancel removes the
+answer again, and Send sends your message with every answer in it.
 
 A pick, with or without a note, answers the question and closes it when you
 send. A note with nothing picked is a discussion instead: the question stays

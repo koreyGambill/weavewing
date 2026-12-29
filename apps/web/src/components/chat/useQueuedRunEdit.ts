@@ -32,17 +32,20 @@ import { Atom } from "effect/reactivity";
 import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
+  composerDraftHasUserContent,
   queuedRunEditDraftId,
   storedQueuedRunEditRunId,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  type DraftId,
 } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
+  isAttachmentUploadMoving,
   refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
   startAttachmentUpload,
@@ -57,6 +60,7 @@ import {
   removeInlineContextReference,
 } from "../../lib/composerContextReferences";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
+import { afterTypingPause, trackTyping } from "../../lib/typingPause";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -74,14 +78,20 @@ import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
+import { pendingDraftWork } from "./pendingDraftWork";
+import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
   discardQueuedEditDraft,
   messageDraftText,
+  packQueuedEditImages,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   restoreMessageDraft,
+  stashQueuedEdit,
+  type LeftQueuedMessage,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import { changePromptStash } from "../../promptStashStore";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -103,6 +113,90 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 // Threads whose stored edit was looked for since this page loaded. Later, a stored edit without an
 // open one belongs to another window.
 const resumedThreadKeys = new Set<string>();
+
+const interruptedEditNotice = {
+  kept: { type: "info", where: "are in the message box." },
+  stashed: { type: "info", where: "are under Stashes, above the message box." },
+  "stashed-until-reload": {
+    type: "warning",
+    where: "are under Stashes, above the message box, until you reload this page.",
+  },
+  unsaved: {
+    type: "warning",
+    where: "could not be stashed, because browser storage is full. Free up space, then reload.",
+  },
+  discarded: { type: "warning", where: "were discarded." },
+} as const;
+
+const interruptedEditTitle = {
+  replaced: "You opened another message before you saved your edit",
+  sent: "Your message was sent before you saved your edit",
+  removed: "Your message was removed before you saved your edit",
+  unknown: "Your message left the queue before you saved your edit",
+} as const;
+
+function announceInterruptedEdit(
+  threadRef: ScopedThreadRef,
+  how: keyof typeof interruptedEditTitle,
+  outcome: keyof typeof interruptedEditNotice,
+): void {
+  const title = appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.title;
+  const { type, where } = interruptedEditNotice[outcome];
+  toastManager.add(
+    stackedThreadToast({
+      type,
+      title: interruptedEditTitle[how],
+      description: `Your changes${title === undefined ? "" : ` in “${title}”`} ${where}`,
+    }),
+  );
+}
+
+/** The last pencil pressed in each thread, which alone counts once a wait is over. */
+const lastPencil = new Map<string, EditQueuedRunRequest>();
+
+/** Whether a picture or file is still on its way into the edit, which moves only as a whole. */
+const isEditBusy = (target: DraftId) =>
+  pendingDraftWork.has(target) ||
+  countPreparingComposerImages(target) > 0 ||
+  (useComposerDraftStore.getState().getComposerDraft(target)?.files ?? []).some(({ id }) =>
+    isAttachmentUploadMoving(id),
+  );
+
+/** The edited message as the thread holds it now, and how it left as far as that is certain. */
+function messageThatLeft(
+  threadRef: ScopedThreadRef,
+  edit: EditingQueuedRun,
+): LeftQueuedMessage & { readonly how: keyof typeof interruptedEditTitle } {
+  const projection = appAtomRegistry.get(
+    environmentThreadDetails.quietThreadAtom(threadRef),
+  )?.projection;
+  const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
+  const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
+  // A message that joined a running or a shared turn ends its own run as cancelled, too.
+  const removed =
+    run?.status === "cancelled" &&
+    run.mergedIntoRunId === undefined &&
+    message?.runId === edit.runId;
+  const carrier =
+    run?.mergedIntoRunId === undefined
+      ? run
+      : projection?.runs.find((candidate) => candidate.id === run.mergedIntoRunId);
+  // A run can start and still fail to reach the agent. Only these two prove that it did.
+  const sent =
+    carrier?.activeAttemptId != null &&
+    projection?.providerTurns.some(
+      (turn) =>
+        turn.runAttemptId === carrier.activeAttemptId &&
+        (turn.promptAcknowledged === true || turn.status === "completed"),
+    );
+  return {
+    text: message?.text ?? edit.originalText,
+    context: message?.context ?? edit.context,
+    attachments: message?.attachments ?? edit.existingAttachments,
+    delivered: !removed && sent === true,
+    how: removed ? "removed" : sent ? "sent" : "unknown",
+  };
+}
 
 export function useQueuedRunEditTarget(threadRef: ScopedThreadRef | null) {
   const edit = useAtomValue(queuedRunEdits.atom)[threadRef ? scopedThreadKey(threadRef) : ""];
@@ -335,26 +429,62 @@ export function useQueuedRunEdit(input: {
     else discardQueuedEditDraft(target);
   };
 
+  const setReplacedEditAside = async (edit: EditingQueuedRun) => {
+    const threadRef = { environmentId, threadId: edit.threadId };
+    const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
+    const pictures = await packQueuedEditImages(editTarget);
+    const outcome = await changePromptStash(() => {
+      // Opened again meanwhile, so it goes on as an edit.
+      if (queuedRunEdits.get(editKey)?.runId === edit.runId) return "superseded";
+      const before = useComposerDraftStore.getState().getComposerDraft(editTarget);
+      const recovery = recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget: null,
+        originalText: edit.originalText,
+        removedExistingAttachment: edit.removedExistingAttachment === true,
+        message: messageThatLeft(threadRef, edit),
+      });
+      if (recovery !== "stash") return "superseded";
+      const stashed = stashQueuedEdit({
+        editTarget,
+        thread: threadRef,
+        runId: edit.runId,
+        pictures,
+      });
+      // It stays an edit of its message then, so it gets its chips back.
+      if (stashed !== "stashed" && before !== null)
+        useComposerDraftStore.setState(({ draftsByThreadKey }) => ({
+          draftsByThreadKey: { ...draftsByThreadKey, [editTarget]: before },
+        }));
+      return stashed;
+    });
+    if (outcome !== "superseded") announceInterruptedEdit(threadRef, "replaced", outcome);
+  };
+
   const openEdit = (request: EditQueuedRunRequest, draft: "from-message" | "stored") => {
     if (activeThreadId === null) return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    if (editing !== null && editing.runId !== request.runId) void setReplacedEditAside(editing);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const context = serverProjection?.messages.find(
       (message) => message.id === request.messageId,
     )?.context;
-    const text =
-      draft === "stored"
-        ? messageDraftText({ text: request.text, context })
-        : restoreMessageDraft({
-            target,
-            text: request.text,
-            context,
-            trackedAsks: serverProjection?.thread.trackedAsks ?? [],
-          });
+    // What is stored for this message is an unsaved edit, such as one whose files still upload.
+    const isStored =
+      draft === "stored" ||
+      composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(target));
+    const text = isStored
+      ? messageDraftText({ text: request.text, context })
+      : restoreMessageDraft({
+          target,
+          text: request.text,
+          context,
+          trackedAsks: serverProjection?.thread.trackedAsks ?? [],
+        });
     const storedDeletions = useComposerDraftStore
       .getState()
       .getComposerDraft(target)?.deletedSentAttachmentIds;
     const threadRef = { environmentId, threadId: activeThreadId };
+    trackTyping();
     queuedRunEdits.begin(
       editKey,
       {
@@ -376,39 +506,63 @@ export function useQueuedRunEdit(input: {
               get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection.runs ?? null,
           ),
         }),
+        // The next letter, or Enter, must not land in the draft that comes back.
+        delayExit: (exit) => afterTypingPause(exit, () => isEditBusy(target)),
         // The run started or was cancelled from another client. A changed
-        // edit moves into the thread's own draft when that draft is empty;
-        // otherwise it is dropped. Edits outlive navigation, so the toast is
-        // unscoped and names the thread: the user may be anywhere by now.
+        // edit moves into the thread's own draft when that draft is empty,
+        // and into the stash otherwise. Edits outlive navigation, so the toast
+        // is unscoped and names the thread: the user may be anywhere by now.
         onRunLeftQueue: (_, edit) => {
+          const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
+          const message = messageThatLeft(threadRef, edit);
           const recovery = recoverQueuedMessageEdit({
-            editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
+            editTarget,
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             removedExistingAttachment: edit.removedExistingAttachment === true,
+            message,
           });
           if (recovery === "clean") return;
-          const title = appAtomRegistry.get(
-            environmentThreadShells.threadShellAtom(threadRef),
-          )?.title;
-          const where = title === undefined ? "" : ` in “${title}”`;
-          toastManager.add(
-            stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
-              title: "Queued message is no longer queued",
-              description:
-                recovery === "kept"
-                  ? `Your unsaved edit${where} was kept in the composer.`
-                  : `Your unsaved edit${where} was discarded.`,
-            }),
-          );
+          if (recovery !== "stash")
+            return announceInterruptedEdit(threadRef, message.how, recovery);
+          const setAside = async () => {
+            const pictures = await packQueuedEditImages(editTarget);
+            const outcome = await changePromptStash(() =>
+              stashQueuedEdit({ editTarget, thread: threadRef, runId: edit.runId, pictures }),
+            );
+            if (outcome !== "superseded") announceInterruptedEdit(threadRef, message.how, outcome);
+          };
+          void setAside();
         },
       },
     );
   };
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+  const openFromPencil = useStableCallback((threadKey: string, request: EditQueuedRunRequest) => {
+    if (threadKey !== editKey || lastPencil.get(editKey) !== request) return;
+    const runs = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(routeThreadRef))
+      ?.projection.runs;
+    if (runs && !runs.some(({ id, status }) => id === request.runId && status === "queued")) return;
     openEdit(request, "from-message");
     focusComposerSoon();
+  });
+  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+    lastPencil.set(editKey, request);
+    const open = () => openFromPencil(editKey, request);
+    const openTarget = () => {
+      const edit = queuedRunEdits.get(editKey);
+      return edit === null || edit.runId === request.runId
+        ? null
+        : queuedRunEditDraftId(routeThreadRef, edit.runId);
+    };
+    if (openTarget() === null) return open();
+    // The other edit also needs the answer to its save before it can be set aside.
+    afterTypingPause(open, () => {
+      const target = openTarget();
+      return (
+        target !== null &&
+        (editKey in appAtomRegistry.get(queuedRunEdits.savingAtom) || isEditBusy(target))
+      );
+    });
   });
   // Open edits live in memory and their drafts in storage, so a reload leaves only the draft.
   const resumeStoredEdit = useStableCallback((structure: ThreadStructure) => {

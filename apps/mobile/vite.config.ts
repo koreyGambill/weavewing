@@ -41,6 +41,7 @@ const reactTests = [
   "src/features/settings/components/BranchNamingSettings.test.tsx",
   "src/features/settings/components/SettingsDragHandle.test.tsx",
   "src/features/feed/feedRendering.test.tsx",
+  "src/features/feed/feedPage.test.tsx",
   "src/native/EnrichedMarkdownText.test.tsx",
   "src/native/EnrichedMarkdownText.untrusted.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",

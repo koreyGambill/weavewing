@@ -292,6 +292,120 @@ describe("promptStashStore", () => {
     }
   });
 
+  describe("in two windows at the same moment", () => {
+    /** Two windows on one storage; `between` runs right after the next read of the list. */
+    async function twoWindows() {
+      const storage = createMemoryStorage();
+      let between: (() => void) | null = null;
+      vi.stubGlobal("localStorage", {
+        ...storage,
+        getItem: (key: string) => {
+          const value = storage.getItem(key);
+          const step = key === PROMPT_STASH_STORAGE_KEY ? between : null;
+          if (step) between = null;
+          step?.();
+          return value;
+        },
+      });
+      const open = async () => {
+        vi.resetModules();
+        const { changePromptStash, usePromptStashStore: store } =
+          await import("./promptStashStore");
+        return {
+          change: <T>(run: (stash: ReturnType<typeof store.getState>) => T) =>
+            changePromptStash(() => run(store.getState())),
+        };
+      };
+      const [first, second] = [await open(), await open()];
+      return {
+        first,
+        second,
+        /** Starts `other` in the second window while the first has read the list, not written it. */
+        async interleave<A, B>(run: () => Promise<A>, other: () => Promise<B>) {
+          let started: Promise<B> | null = null;
+          between = () => (started = other());
+          const mine = await run();
+          return [mine, await started!] as const;
+        },
+        savedIds: (): string[] =>
+          JSON.parse(storage.getItem(PROMPT_STASH_STORAGE_KEY) as string).state.entries.map(
+            (entry: PromptStashEntry) => entry.id,
+          ),
+        saved: () => storage.getItem(PROMPT_STASH_STORAGE_KEY),
+      };
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+
+    it("keeps what both save", async () => {
+      const windows = await twoWindows();
+      await windows.first.change((stash) => stash.stashEntry(makeEntry({ id: "before" })));
+      await windows.interleave(
+        () => windows.first.change((stash) => stash.stashEntry(makeEntry({ id: "first" }))),
+        () => windows.second.change((stash) => stash.stashEntry(makeEntry({ id: "second" }))),
+      );
+      expect(windows.savedIds().toSorted()).toEqual(["before", "first", "second"]);
+    });
+
+    it("gives an entry to only one of them", async () => {
+      const windows = await twoWindows();
+      await windows.first.change((stash) => stash.stashEntry(makeEntry({ id: "wanted" })));
+      const taken = await windows.interleave(
+        () => windows.first.change((stash) => stash.takeEntry("wanted").entry?.id ?? null),
+        () => windows.second.change((stash) => stash.takeEntry("wanted").entry?.id ?? null),
+      );
+      expect(taken.filter((id) => id !== null)).toEqual(["wanted"]);
+    });
+
+    it("keeps an entry saved while the other finishes a picture", async () => {
+      const windows = await twoWindows();
+      const { attachments } = makeEntry({ id: "picture", attachmentChars: 4 });
+      await windows.first.change((stash) =>
+        stash.stashEntry({ ...makeEntry({ id: "picture" }), pendingImageCount: 1 }),
+      );
+      await windows.interleave(
+        () =>
+          windows.first.change((stash) =>
+            stash.finalizeEntryImages("picture", {
+              attachments,
+              droppedImageNames: [],
+              unreadableImageNames: [],
+            }),
+          ),
+        () => windows.second.change((stash) => stash.stashEntry(makeEntry({ id: "second" }))),
+      );
+      expect(windows.savedIds().toSorted()).toEqual(["picture", "second"]);
+      expect(windows.saved()).toContain("picture-img");
+    });
+  });
+
+  it("hands out nothing when storage refuses to remove the entry", async () => {
+    const storage = createMemoryStorage();
+    let full = false;
+    vi.stubGlobal("localStorage", {
+      ...storage,
+      setItem: (key: string, value: string) => {
+        if (full) throw new Error("QuotaExceededError");
+        storage.setItem(key, value);
+      },
+    });
+    vi.resetModules();
+    using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { usePromptStashStore: store } = await import("./promptStashStore");
+      store.getState().stashEntry(makeEntry({ id: "stuck" }));
+      full = true;
+      expect(store.getState().takeEntry("stuck")).toEqual({ entry: null, written: false });
+      expect(store.getState().entries.map(({ id }) => id)).toEqual(["stuck"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it.each(["restore", "take"] as const)(
     "keeps a failed finalize after another tab stashes, then handles %s",
     async (action) => {

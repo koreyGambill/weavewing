@@ -16,8 +16,16 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Pressable, View } from "react-native";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -33,7 +41,9 @@ import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
+import { FeedPageView } from "./FeedPageView";
 import { FeedPostBody } from "./FeedPostBody";
+import { useFeedPage } from "./useFeedPage";
 import { FeedPostPage } from "./FeedPostPage";
 import { FeedWoke } from "./FeedWoke";
 import { FeedWritePage } from "./FeedWritePage";
@@ -43,6 +53,8 @@ import {
   nextSnoozeWake,
   postMatchesFeedFilter,
   type FeedFilter,
+  openFeedPages,
+  showsFeedPages,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
@@ -66,6 +78,9 @@ interface TimelineProps {
   onPage: (page: FeedPage | null) => void;
   onThread: (target: InboxThreadTarget) => void;
 }
+
+/** A post counts as on screen with its first line. */
+const ANY_PART = { viewAreaCoveragePercentThreshold: 0 };
 
 const pagesAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -157,6 +172,7 @@ function TimelineList({
   const revision = channel.postsRevision ?? channel.latestPostAt;
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
+  const [unshowable, setUnshowable] = useState<ReadonlySet<string>>(() => new Set());
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
@@ -258,6 +274,16 @@ function TimelineList({
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
+  const [onScreen, setOnScreen] = useState<readonly number[] | null>(null);
+  const openPages = openFeedPages([...posts].reverse(), onScreen);
+  const pageFailed = (attachmentId: string) => {
+    if (unshowable.has(attachmentId)) return;
+    // Two pages can fail before the next render, for example when the system ends both views.
+    setUnshowable((previous) => new Set([...previous, attachmentId]));
+    // The post gives back the page's frame. At its end, the list would keep its place past the
+    // shorter content and stand empty, so it starts there again with the right sizes.
+    if (atBottom) setListVersion((previous) => previous + 1);
+  };
   const refresh = () => {
     registry.refresh(headAtom);
     for (const { atom } of pages) registry.refresh(atom);
@@ -308,7 +334,11 @@ function TimelineList({
           contentContainerStyle={{ paddingTop: barOverlap + 12 }}
           maintainVisibleContentPosition
           data={[...posts].reverse()}
-          extraData={{ expanded, firstUnread, canManage, now }}
+          extraData={{ expanded, firstUnread, canManage, now, unshowable, open: openPages.join() }}
+          viewabilityConfig={ANY_PART}
+          onViewableItemsChanged={({ viewableItems }) =>
+            setOnScreen(viewableItems.map(({ item }) => item.id))
+          }
           keyExtractor={(post) => String(post.id)}
           onStartReached={loadOlder}
           onStartReachedThreshold={0.3}
@@ -387,6 +417,9 @@ function TimelineList({
                   onToggle={toggle}
                   action={(value) => act(post, value)}
                   onAnswers={() => onPage(post.id)}
+                  pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
+                  onPageFailed={pageFailed}
+                  pageOpen={openPages.includes(post.id)}
                   onThread={onThread}
                 />
               </View>
@@ -459,6 +492,10 @@ function TimelineList({
                 canManage={canManage && !gone && !openPost.gone}
                 now={now}
                 full
+                pageFailed={
+                  shownPost.page !== undefined && unshowable.has(shownPost.page.attachmentId)
+                }
+                onPageFailed={pageFailed}
                 action={(value) => act(shownPost, value)}
                 onThread={onThread}
               />
@@ -642,6 +679,9 @@ function PostCard({
   full,
   onToggle,
   onAnswers,
+  pageFailed,
+  onPageFailed,
+  pageOpen = true,
   action,
   onThread,
 }: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread"> & {
@@ -652,10 +692,27 @@ function PostCard({
   readonly onToggle?: () => void;
   /** Absent where the answers already stand below the post. */
   readonly onAnswers?: () => void;
+  readonly pageFailed: boolean;
+  /** The post's page turned out not to be showable, after its frame stood there. */
+  readonly onPageFailed: (attachmentId: string) => void;
+  /** False for a page too far from the screen to be worth a browser. */
+  readonly pageOpen?: boolean;
   readonly action: (value: PostAction) => void;
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
-  const long = post.body.length > 800 || post.body.split("\n").length > 12;
+  const page = useFeedPage(
+    environmentId,
+    pageFailed || !showsFeedPages(Platform.OS) ? undefined : post.page,
+  );
+  const [hadFrame] = useState(page !== null);
+  const failedPage = hadFrame && page === null && !pageFailed ? post.page?.attachmentId : undefined;
+  const reportFailed = useEffectEvent(onPageFailed);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the page is read outside React, and its list has to be measured again when it fails
+  useEffect(() => {
+    if (failedPage !== undefined) reportFailed(failedPage);
+  }, [failedPage]);
+  const showsPage = post.page !== undefined && page !== null;
+  const long = !showsPage && (post.body.length > 800 || post.body.split("\n").length > 12);
   const destination = parseFeedDestination(post.link);
   const linkLabel = post.linkLabel ?? "Open link";
   const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
@@ -690,7 +747,20 @@ function PostCard({
           excerpt={post.reminder.excerpt}
         />
       ) : null}
-      {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
+      {post.page && page !== null ? (
+        <FeedPageView
+          page={post.page}
+          cleaned={page}
+          open={pageOpen}
+          title={post.title}
+          body={post.body}
+          onFailed={() => {
+            if (post.page) onPageFailed(post.page.attachmentId);
+          }}
+        />
+      ) : post.body ? (
+        <FeedPostBody body={post.body} collapsed={long && !full} />
+      ) : null}
       <FeedWoke environmentId={environmentId} message={post} />
       {(long && onToggle) || destination || openThread || acknowledges || showsAnswers ? (
         <View className="flex-row flex-wrap items-center gap-2">

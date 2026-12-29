@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -9,6 +10,7 @@ import {
   CommandId,
   EnvironmentId,
   type ServerLifecycleStreamEvent,
+  ServerSettingsError,
 } from "@weave/contracts";
 import { AgentScope } from "@weave/shared/AgentScope";
 import { DEFAULT_SIGNAL_EXPORT } from "@weave/shared/observability";
@@ -22,6 +24,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -55,6 +58,20 @@ import * as DevelopmentEnvironmentHolds from "./developmentEnvironments/Developm
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
+const gitStarter = vi.hoisted(() => ({ configure: (_mode: string): unknown => undefined }));
+vi.mock("./process/GitStarter.ts", async (original) => ({
+  ...(await original<typeof import("./process/GitStarter.ts")>()),
+  configure: (mode: string) => gitStarter.configure(mode),
+}));
+
+const unreadableSettings = Effect.fail(
+  new ServerSettingsError({
+    settingsPath: "/bootstrap-project/settings.json",
+    operation: "read-file",
+    cause: "test read failure",
+  }),
+);
+
 it.effect.each([
   "disabled-codex",
   "disabled-default",
@@ -79,6 +96,15 @@ it.effect.each([
     const events: ServerLifecycleStreamEvent[] = [];
     const cleanup = yield* Deferred.make<void>();
     const workerStarted = yield* Deferred.make<void>();
+    const gitStarterModes: string[] = [];
+    const gitStarterChanged = yield* Deferred.make<void>();
+    gitStarter.configure = (mode) =>
+      Effect.suspend(() => {
+        gitStarterModes.push(mode);
+        return mode === "on" ? Deferred.succeed(gitStarterChanged, undefined) : Effect.void;
+      });
+    // The first read fails in one scenario, which needs no settings otherwise.
+    const settingsReadable = scenario !== "reopened";
     const recovery = {
       terminalizedRuns: 0,
       stoppedSessions: 0,
@@ -173,18 +199,23 @@ it.effect.each([
       }),
       Layer.mock(ServerSettings.ServerSettingsService)({
         start: Effect.void,
-        getSettings: Effect.succeed({
-          ...DEFAULT_SERVER_SETTINGS,
-          defaultModelSelection:
-            scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
-          providerInstances: {
-            [scenario === "disabled-default" ? instanceId : ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              enabled: false,
-              config: {},
+        subscribeChanges: Effect.succeed(
+          Stream.make({ ...DEFAULT_SERVER_SETTINGS, gitStarter: "on" as const }),
+        ),
+        getSettings: (settingsReadable ? Effect.void : unreadableSettings).pipe(
+          Effect.as({
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultModelSelection:
+              scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
+            providerInstances: {
+              [scenario === "disabled-default" ? instanceId : ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: false,
+                config: {},
+              },
             },
-          },
-        }),
+          }),
+        ),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getDescriptor: Effect.succeed({
@@ -296,6 +327,8 @@ it.effect.each([
         yield* Deferred.succeed(cleanup, undefined);
         yield* Deferred.await(workerStarted);
       }
+      yield* Deferred.await(gitStarterChanged);
+      assert.deepEqual(gitStarterModes, settingsReadable ? ["off", "on"] : ["on"]);
       const welcome = events.find((event) => event.type === "welcome");
       if (scenario === "project-failure") {
         assert.isUndefined(welcome);

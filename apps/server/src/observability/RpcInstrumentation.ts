@@ -211,6 +211,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.linksOccurrences]: "workspace",
   [WS_METHODS.librarySearch]: "workspace",
   [WS_METHODS.libraryCounts]: "workspace",
+  [WS_METHODS.libraryPinsList]: "workspace",
+  [WS_METHODS.libraryPinsUpdate]: "workspace",
   [WS_METHODS.threadInsightsGet]: "workspace",
   [WS_METHODS.threadContextGet]: "workspace",
   [WS_METHODS.threadDefaultContextGet]: "workspace",

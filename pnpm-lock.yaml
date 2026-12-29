@@ -1994,6 +1994,9 @@ importers:
       micromark-util-decode-string:
         specifier: 'catalog:'
         version: 2.0.1
+      parse5:
+        specifier: ^7.3.0
+        version: 7.3.0
       property-information:
         specifier: ^7.2.0
         version: 7.2.0

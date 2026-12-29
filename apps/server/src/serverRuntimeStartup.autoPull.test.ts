@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
@@ -148,6 +149,7 @@ it.effect("parks automatic pull until activation without delaying command readin
       }),
       Layer.mock(ServerSettings.ServerSettingsService)({
         start: Effect.void,
+        subscribeChanges: Effect.succeed(Stream.empty),
         getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true }),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
