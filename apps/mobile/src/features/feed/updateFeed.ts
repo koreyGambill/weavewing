@@ -8,7 +8,7 @@ import { feedDispatch } from "../../state/feed";
 export async function updateFeed(
   environmentId: EnvironmentId,
   input: ChannelDispatchInput,
-  quiet = input.type === "channel.mark-read",
+  quiet = input.type === "channel.mark-read" || input.type === "channel.mark-answers-read",
 ) {
   const result = await runAtomCommand(
     appAtomRegistry,

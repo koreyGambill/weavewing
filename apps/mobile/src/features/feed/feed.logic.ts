@@ -6,6 +6,8 @@ export function feedAttention(channels: Iterable<Channel>) {
   let important = 0;
   let unread = 0;
   for (const channel of channels) {
+    // An answer to the user is news to them, also where posts show only in the list.
+    if (channel.settings.unreadDot !== "muted") unread += channel.unreadAnswers?.count ?? 0;
     if (!channel.settings.raiseBell || channel.settings.unreadDot === "muted") {
       if (channel.kind === "alerts") important += channel.pendingOverrideCount ?? 0;
       continue;
@@ -137,10 +139,18 @@ export interface ChannelNeed {
 
 /** A muted channel stays quiet but keeps its count, unless an agent asks past the muting. */
 export function channelNeed(channel: Channel): ChannelNeed {
-  const acknowledges = channel.kind === "alerts" || channel.settings.mustAcknowledge;
   const muted = channel.settings.unreadDot === "muted";
+  const answers = muted ? 0 : (channel.unreadAnswers?.count ?? 0);
+  // New answers show there once nothing is left to acknowledge.
+  const acknowledges =
+    (channel.kind === "alerts" || channel.settings.mustAcknowledge) &&
+    (channel.unacknowledgedCount > 0 || answers === 0);
   const overrides = channel.kind === "alerts" ? (channel.pendingOverrideCount ?? 0) : 0;
-  const count = acknowledges ? channel.unacknowledgedCount : muted ? 0 : channel.unreadCount;
+  const count = acknowledges
+    ? channel.unacknowledgedCount
+    : muted
+      ? 0
+      : answers + (channel.settings.mustAcknowledge ? 0 : channel.unreadCount);
   const quiet = muted ? overrides === 0 : count === 0;
   return {
     section: quiet ? "quiet" : acknowledges ? "acknowledge" : "unread",

@@ -6,7 +6,8 @@ import {
   type ChannelReply,
   type EnvironmentId,
 } from "@weave/contracts";
-import { useRef, type ReactNode } from "react";
+import { newAnswers } from "@weave/shared/feedPostState";
+import { useEffect, useRef, type ReactNode } from "react";
 import { AccessibilityInfo, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,6 +28,8 @@ import { FeedReachLine } from "./FeedReachLine";
 import { FeedSendingNotice, sendUnlessUnsure } from "./FeedSendingNotice";
 import { feedAnswerTime } from "./feedLabels";
 import { feedAnswerDraftKey, sendFeedDrafts, typeFeedDraft, useFeedDraft } from "./feedSending";
+import { updateFeed } from "./updateFeed";
+import { answersReadThrough, useAnswersSeen } from "./useAnswersSeen";
 import { useFeedWriting } from "./useFeedWriting";
 
 const MAX_ANSWER_LENGTH = 4_000;
@@ -41,6 +44,7 @@ export function FeedPostPage({
   connected,
   gone,
   now,
+  newFrom,
   onSent,
   children,
 }: {
@@ -52,6 +56,8 @@ export function FeedPostPage({
   /** The post or its channel was deleted; what is shown is how it was last seen. */
   readonly gone: boolean;
   readonly now: number;
+  /** The first answer that was new since the channel was opened, seen by now or not. */
+  readonly newFrom: number | undefined;
   readonly onSent: () => void;
   /** The post itself, as the channel shows it. */
   readonly children: ReactNode;
@@ -63,6 +69,25 @@ export function FeedPostPage({
   const largeText = useLargeText();
   const scroll = useRef<ScrollViewInstance>(null);
   const followsEnd = useRef(false);
+  const fresh = newAnswers(replies, newFrom);
+  const unseen = newAnswers(replies, post.newAnswersFrom).map(({ id }) => id);
+  const answers = useAnswersSeen({
+    barOverlap,
+    startAt: unseen[0],
+    scrollTo: (y) => scroll.current?.scrollTo({ y, animated: false }),
+  });
+  const readThrough =
+    canManage && connected && !gone ? answersReadThrough(unseen, answers.seen) : undefined;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the server which answers were on screen
+  useEffect(() => {
+    if (readThrough !== undefined)
+      void updateFeed(environmentId, {
+        type: "channel.mark-answers-read",
+        channelId: channel.id,
+        postId: post.id,
+        answerId: readThrough,
+      });
+  }, [environmentId, channel.id, post.id, readThrough]);
   const draftKey = feedAnswerDraftKey(environmentId, channel.id, post.id);
   const knowsRepeats = useFeedWriting(environmentId);
   const {
@@ -127,7 +152,12 @@ export function FeedPostPage({
         contentContainerClassName="gap-4 px-4 pb-4"
         contentContainerStyle={{ paddingTop: barOverlap + 12 }}
         onContentSizeChange={showEnd}
-        onLayout={showEnd}
+        onLayout={(event) => {
+          showEnd();
+          answers.onListLayout(event);
+        }}
+        onScroll={answers.onScroll}
+        scrollEventThrottle={100}
         onScrollBeginDrag={() => {
           followsEnd.current = false;
         }}
@@ -137,10 +167,17 @@ export function FeedPostPage({
           <Text className="px-1 text-foreground-secondary">No answers yet.</Text>
         ) : (
           replies.map((reply) => (
-            <View key={reply.id} className="gap-1 px-1">
+            <View
+              key={reply.id}
+              className="gap-1 px-1"
+              onLayout={(event) => answers.onAnswerLayout(reply.id, event)}
+            >
               <Text className="text-sm text-foreground-secondary">
                 <FeedAuthorName environmentId={environmentId} message={reply} />
                 {` · ${feedAnswerTime(reply.createdAt, new Date(now))}`}
+                {fresh.includes(reply) ? (
+                  <Text className="font-weave-medium text-sm text-primary-text">{" · New"}</Text>
+                ) : null}
               </Text>
               <FeedPostBody body={reply.body} />
               <FeedWoke environmentId={environmentId} message={reply} />

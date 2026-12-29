@@ -20,7 +20,7 @@ import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDest
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
@@ -34,10 +34,11 @@ import {
   answerRpc,
   answerStream,
   ENVIRONMENT_ID,
+  goOffline,
   installFakeEnvironment,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -153,6 +154,7 @@ async function mountFeed(
               (item) =>
                 item.channelId === input.channelId &&
                 (input.before === undefined || item.id < input.before) &&
+                (input.postId === undefined || item.id === input.postId) &&
                 (!input.unacknowledged || item.acknowledgedAt === null) &&
                 (!input.flagged || item.flagged) &&
                 (!input.threadId ||
@@ -1368,5 +1370,276 @@ describe("a post video's original", () => {
     await activate(mounted.original);
     await linkDialog().getByRole("button", { name: "Open" }).click();
     expect(opened).toHaveBeenCalledExactlyOnceWith(src, "_blank", "noopener,noreferrer");
+  });
+});
+
+describe("answers to the user", () => {
+  const reply = (id: number, body: string, kind: "agent" | "user" = "agent") => ({
+    id,
+    author: { kind, id: kind === "user" ? "local-user" : "tracker" },
+    body,
+    createdAt: "2026-12-01T10:05:00.000Z",
+  });
+  const question = (id: number, fields?: Partial<ChannelPost>) =>
+    post(id, { author: { kind: "user", id: "local-user" }, title: `Question ${id}`, ...fields });
+  const waiting = (count: number, postId: number, revision = 1): Channel => ({
+    ...feed,
+    postsRevision: revision,
+    unreadAnswers: { count, postId, answerId: 9 },
+  });
+  const seen = (postId: number, answerId: number) => ({
+    type: "channel.mark-answers-read",
+    channelId: feed.id,
+    postId,
+    answerId,
+  });
+  const answersSeen = (dispatched: readonly ChannelDispatchInput[]) =>
+    dispatched.filter(({ type }) => type === "channel.mark-answers-read");
+
+  it("opens a post with new answers with the channel and reports them once on screen", async () => {
+    const mounted = await mountFeed(
+      [waiting(2, 1)],
+      [
+        question(1, {
+          replies: [reply(3, "187.70"), reply(4, "Thanks", "user"), reply(5, "Until Friday.")],
+          newAnswersFrom: 3,
+        }),
+        question(2, { replies: [reply(1, "Seen before")] }),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("Until Friday.")).toBeVisible();
+    await expect
+      .element(
+        mounted.feed
+          .getByRole("article", { name: "Question 1" })
+          .getByRole("button", { name: "2 new answers" }),
+      )
+      .toBeVisible();
+    expect(mounted.feed.getByText("Seen before").query()).toBeNull();
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 5)]));
+  });
+
+  it("changes only the post's own line when an answer arrives in an open channel", async () => {
+    const posts = Array.from({ length: 30 }, (_, index) => question(index + 1));
+    const mounted = await mountFeed([feed], posts);
+    await using _app = mounted.stack;
+    const last = mounted.feed.getByRole("article", { name: "Question 30" });
+    await expect.element(last).toBeVisible();
+    // Answered before, so the post already has its line.
+    posts[28] = question(29, { replies: [reply(1, "Seen before")] });
+    await mounted.emitChannels([{ ...feed, postsRevision: 2 }]);
+    const line = mounted.feed.getByRole("button", { name: /^1 answer/ });
+    await expect.element(line).toBeVisible();
+    const top = () => last.element().getBoundingClientRect().top;
+    const before = top();
+
+    posts[28] = question(29, {
+      replies: [reply(1, "Seen before"), reply(2, "187.70")],
+      newAnswersFrom: 2,
+    });
+    await mounted.emitChannels([waiting(1, 29, 3)]);
+    const news = mounted.feed
+      .getByRole("article", { name: "Question 29" })
+      .getByRole("button", { name: /^1 new answer.*last from/ });
+    await expect.element(news).toBeVisible();
+    await expect
+      .element(mounted.feed.getByRole("button", { name: "1 new answer", exact: true }))
+      .toBeVisible();
+    expect(top()).toBe(before);
+    expect(mounted.feed.getByText("187.70").query()).toBeNull();
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
+
+    await news.click();
+    // Its end is still below the edge of the list, so it counts only once the user gets there.
+    const answer = mounted.feed.getByText("187.70");
+    await expect.element(answer).toBeVisible();
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
+    await act(() => answer.element().scrollIntoView({ block: "center" }));
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(29, 2)]));
+  });
+
+  it("finds a new answer far up from the line at the top, unseen until it is on screen", async () => {
+    const posts = Array.from({ length: 40 }, (_, index) =>
+      index === 0
+        ? question(1, { replies: [reply(9, "187.70")], newAnswersFrom: 9 })
+        : question(index + 1),
+    );
+    const mounted = await mountFeed([waiting(1, 1)], posts);
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 40" }))
+      .toBeInViewport();
+    // The post's own line says the same, further down.
+    const line = mounted.feed.getByRole("button", { name: "1 new answer", exact: true }).first();
+    await expect.element(line).toBeVisible();
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
+    await line.click();
+    await expect.element(mounted.feed.getByRole("button", { name: "Back to feed" })).toBeVisible();
+    await expect.element(mounted.feed.getByText("187.70")).toBeInViewport();
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 9)]));
+  });
+
+  /** Resolves once the browser has told every earlier observer what is on screen. */
+  const looked = (element: Element) =>
+    new Promise((reported) => new IntersectionObserver(reported).observe(element));
+
+  it("waits for a visible window before an answer counts as seen", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    onTestFinished(() => visibility.mockRestore());
+    const mounted = await mountFeed(
+      [waiting(1, 1)],
+      [
+        question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 2)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 31" }))
+      .toBeInViewport();
+    using _timers = fakeTimers();
+    const answer = mounted.feed.getByText("187.70").element();
+    await act(() => answer.scrollIntoView({ block: "center" }));
+    await looked(answer);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
+    visibility.mockReturnValue("visible");
+    await act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
+  });
+
+  it("keeps showing which answer is new until the conversation is folded", async () => {
+    const replies = [reply(3, "Seen before"), reply(5, "Until Friday.")];
+    const posts = [question(1, { replies, newAnswersFrom: 5 }), question(2)];
+    const mounted = await mountFeed([waiting(1, 1)], posts);
+    await using _app = mounted.stack;
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 5)]));
+    const article = mounted.feed.getByRole("article", { name: "Question 1" });
+    const below = mounted.feed.getByRole("article", { name: "Question 2" });
+    const top = () => below.element().getBoundingClientRect().top;
+    const before = top();
+
+    // The server now counts it as seen, so the channel's own signs go.
+    posts[0] = question(1, { replies });
+    posts[1] = question(2, { title: "Question 2, refreshed" });
+    await mounted.emitChannels([{ ...feed, postsRevision: 2 }]);
+    const refreshed = mounted.feed.getByRole("article", { name: "Question 2, refreshed" });
+    await expect.element(refreshed).toBeVisible();
+    const line = article.getByRole("button", { name: "1 new answer", exact: true });
+    await expect.element(line).toBeVisible();
+    expect(mounted.feed.getByRole("button", { name: /new answer/ }).elements()).toHaveLength(1);
+    const marks = article.getByText("New", { exact: true });
+    expect(marks.elements()).toHaveLength(1);
+    expect(marks.element().closest("[data-answer]")?.textContent).toContain("Until Friday.");
+    expect(refreshed.element().getBoundingClientRect().top).toBe(before);
+
+    await line.click();
+    const folded = article.getByRole("button", { name: /^2 answers/ });
+    await folded.click();
+    await expect.element(article.getByText("Until Friday.")).toBeVisible();
+    expect(marks.elements()).toHaveLength(0);
+  });
+
+  it("clears new answers with Mark all read, up to the newest one it knew of", async () => {
+    const posts = Array.from({ length: 40 }, (_, index) =>
+      index === 0
+        ? question(1, { replies: [reply(9, "187.70")], newAnswersFrom: 9 })
+        : question(index + 1),
+    );
+    const mounted = await mountFeed([waiting(1, 1)], posts);
+    await using _app = mounted.stack;
+    // Reading down to the newest post marks the posts alone.
+    await vi.waitFor(() =>
+      expect(mounted.dispatched).toEqual([
+        { type: "channel.mark-read", channelId: feed.id, postId: 40 },
+      ]),
+    );
+    await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
+    await page.getByRole("menuitem", { name: "Mark all read" }).click();
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([
+        { type: "channel.mark-answers-read", channelId: feed.id, answerId: 9 },
+      ]),
+    );
+  });
+
+  it("counts a long answer once it fills half of the list, and none that only passes by", async () => {
+    const long = Array.from({ length: 90 }, (_, line) => `Line ${line}`).join("\n\n");
+    const mounted = await mountFeed(
+      [waiting(2, 1)],
+      [
+        question(1, { replies: [reply(3, long)], newAnswersFrom: 3 }),
+        question(2, { replies: [reply(4, "Passes by")], newAnswersFrom: 4 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
+      .toBeInViewport();
+    using _timers = fakeTimers();
+    const passing = mounted.feed.getByText("Passes by").element();
+    await act(() => passing.scrollIntoView({ block: "center" }));
+    await looked(passing);
+    const middle = mounted.feed.getByText("Line 45", { exact: true }).element();
+    await act(() => middle.scrollIntoView({ block: "center" }));
+    await looked(middle);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
+  });
+
+  it("waits until all of a short answer is on screen", async () => {
+    const mounted = await mountFeed(
+      [waiting(2, 1)],
+      [
+        question(1, { replies: [reply(3, "First line\n\nLast line")], newAnswersFrom: 3 }),
+        question(2, { replies: [reply(4, "Below it")], newAnswersFrom: 4 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
+      .toBeInViewport();
+    // Its last line shows at the upper edge, and all of the next answer is on screen.
+    const last = mounted.feed.getByText("Last line").element();
+    await act(() => last.scrollIntoView({ block: "start" }));
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4)]));
+    await act(() => last.scrollIntoView({ block: "center" }));
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4), seen(1, 3)]),
+    );
+  });
+
+  it("reports an answer on screen again when the connection broke before it was saved", async () => {
+    const mounted = await mountFeed(
+      [waiting(1, 1)],
+      [question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 })],
+    );
+    await using _app = mounted.stack;
+    const saving = mounted.holdDispatches();
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
+    const offline = await goOffline();
+    await expect.element(mounted.feed.getByText("187.70")).not.toBeInTheDocument();
+    saving[Symbol.dispose]();
+    offline[Symbol.dispose]();
+    // A server sends its channels to every new connection.
+    await mounted.emitChannels([waiting(1, 1)]);
+    await expect.element(mounted.feed.getByText("187.70")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3), seen(1, 3)]),
+    );
+  });
+
+  it("shows nothing new and reports nothing on a server that does not count answers", async () => {
+    const mounted = await mountFeed([feed], [question(1, { replies: [reply(3, "187.70")] })]);
+    await using _app = mounted.stack;
+    const line = mounted.feed.getByRole("button", { name: /^1 answer/ });
+    await line.click();
+    await expect.element(mounted.feed.getByText("187.70")).toBeInViewport();
+    expect(mounted.feed.getByRole("button", { name: /new answer/ }).query()).toBeNull();
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
   });
 });
