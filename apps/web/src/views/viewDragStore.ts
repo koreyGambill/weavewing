@@ -12,6 +12,8 @@ export interface ViewDrag {
   readonly thread: ScopedThreadRef | null;
   /** The tab a dragged Work or Library opens on. */
   readonly tab?: ViewTab;
+  /** It comes from a list of areas, so there is no side panel to leave. */
+  readonly fromList?: true;
 }
 
 /** Drag data is unreadable during dragover, so the workspace reads the dragged view from here. */

@@ -45,15 +45,32 @@ export function ViewTile(props: {
   surface: ViewSurface;
   owner: ScopedThreadRef;
   visible: boolean;
+  /** `owner` only names the tiles and is no thread, as in the drop-down. */
+  threadless?: boolean;
 }) {
-  return props.visible ? <ViewTileBody surface={props.surface} owner={props.owner} /> : null;
+  return props.visible ? (
+    <ViewTileBody
+      surface={props.surface}
+      owner={props.owner}
+      threadless={props.threadless === true}
+    />
+  ) : null;
 }
 
-function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedThreadRef }) {
+function ViewTileBody({
+  surface,
+  owner,
+  threadless,
+}: {
+  surface: ViewSurface;
+  owner: ScopedThreadRef;
+  threadless: boolean;
+}) {
   const definition = viewDefinition(surface.viewId);
-  const thread = viewTileThread(surface, owner);
+  const thread = threadless ? (surface.threadRef ?? null) : viewTileThread(surface, owner);
+  const beside = threadless ? thread : (thread ?? owner);
   // The tile stays in the saved layout, so it returns when the connection gains the grant.
-  const unavailable = useUnavailableViews(thread ?? owner).includes(surface.viewId);
+  const unavailable = useUnavailableViews(beside).includes(surface.viewId);
   const lockedState = useLockedThreadState(surface.threadRef ?? null);
   const ownerKey = scopedThreadKey(owner);
   const [deferred, setDeferred] = useState(() => settledWorkspaceKey !== ownerKey);
@@ -120,7 +137,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
     <div
       ref={measure}
       data-view-tile={surface.viewId}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col [container:view-tile/size]"
     >
       {lockedState ? (
         <LockedThreadBar
@@ -150,7 +167,12 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
       ) : (
         <DeferEnvironmentQueries value={deferred}>
           {definition.render({
-            target: { threadRef: thread ?? owner, draft: null },
+            // The Library has a list of every thread, whose pins need a computer.
+            target: {
+              threadRef: surface.viewId === "links" ? (thread ?? owner) : beside,
+              draft: null,
+            },
+            threadless: threadless && thread === null,
             layout,
             host: "tile",
             tileId: viewTileId(owner, surface.id),

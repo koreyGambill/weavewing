@@ -1,4 +1,5 @@
 import { BearerConnectionTarget, PrimaryConnectionTarget } from "@weave/client-runtime/connection";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
@@ -33,6 +34,7 @@ const fixture = vi.hoisted(() => {
     primary: null as EnvironmentId | null,
     permitted: new Set<EnvironmentId>(),
     knownSessions: null as KnownTerminalSession[] | null,
+    threads: [] as ReadonlyArray<{ id: string; title: string }>,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -68,6 +70,17 @@ vi.mock("../state/session", async (load) => ({
   useEnvironmentScope: (id: EnvironmentId) => fixture.permitted.has(id),
   readEnvironmentScope: (id: EnvironmentId) => fixture.permitted.has(id),
   useEnvironmentsWithScope: () => fixture.permitted,
+}));
+vi.mock("../state/entities", async (load) => ({
+  ...(await load<typeof import("../state/entities")>()),
+  useVisibleThreadShells: () =>
+    fixture.threads.map((thread) => ({
+      ...thread,
+      environmentId: fixture.primary,
+      projectId: "project",
+      archivedAt: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })),
 }));
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
@@ -118,6 +131,7 @@ function setup() {
   const noFolder = EnvironmentId.make("no-folder");
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
+  fixture.threads = [];
   fixture.primary = local;
   fixture.permitted = new Set([local, remote, noFolder]);
   fixture.environments = (
@@ -860,4 +874,249 @@ it("moves keyboard focus between split terminals with Leader+h", async () => {
   await userEvent.keyboard("{Control>}a{/Control}h");
   expect(layout().focusedGroupId).toBe(leftGroup.id);
   await vi.waitFor(() => expect(focusedTile()).toBe("terminal:left"));
+});
+
+const areaTile = (tab: string) =>
+  dropdownTerminal().element().querySelector<HTMLElement>(`[data-tile-content^="${tab}"]`);
+/** Without the part that is new for every terminal. */
+const named = (tab: string) => tab.replace(/(term-\d+)-[-0-9a-f]{36}/, "$1");
+/** Where the keyboard is: a tab, a chooser, or the element itself. */
+const keyboardIn = () => {
+  const active = document.activeElement;
+  return named(
+    active?.closest("[data-tile-content]")?.getAttribute("data-tile-content") ??
+      (active?.closest("[data-tile-chooser]") ? "chooser" : (active?.tagName ?? "nowhere")),
+  );
+};
+const tabsIn = (ref: ReturnType<typeof dropdownTerminalRef>) =>
+  getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref)).map(
+    (group) => group.tabs.map(named).join(" "),
+  );
+const closeFirstTerminal = (ref: ReturnType<typeof dropdownTerminalRef>) =>
+  act(() => {
+    const store = useRightPanelStore.getState();
+    const [terminal] = selectThreadRightPanelState(store.byThreadKey, ref).surfaces;
+    if (terminal?.kind === "terminal") store.closeTerminal(ref, terminal.id, terminal.resourceId);
+  });
+/** The leader's two keys must come within 200 ms, which a busy computer can miss. */
+const pressLeader = () =>
+  vi.waitFor(async () => {
+    await userEvent.keyboard("{Control>}a{/Control}");
+    expect(document.querySelector("[data-leader-key-sign]")).not.toBeNull();
+  });
+const chooseArea = async (letter = "") => {
+  await pressLeader();
+  await userEvent.keyboard(`a${letter}`);
+};
+
+it("opens a terminal at once for a split, and an area with Leader+A and one more letter", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  const input = dropdownTerminal().getByRole("textbox", { name: "Terminal input" });
+  await expect.element(input).toHaveFocus();
+  const shellGot: string[] = [];
+  input.element().addEventListener("keydown", (event) => {
+    if (!(event as KeyboardEvent).ctrlKey) shellGot.push((event as KeyboardEvent).key);
+  });
+
+  await chooseArea("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  // The letters after the leader pick; none of them reaches the shell.
+  expect(shellGot.filter((key) => key === "c")).toEqual([]);
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", "view:calendar"]);
+
+  await userEvent.keyboard("{Control>}a{/Control}%");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-2"));
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", "view:calendar", "terminal:term-2"]);
+
+  // It is open already, so the chooser leads there instead of opening it twice.
+  await chooseArea();
+  expect(keyboardIn()).toBe("chooser");
+  const again = dropdownTerminal().getByRole("button", { name: "Calendar", exact: true });
+  await expect.element(again).toHaveAttribute("aria-disabled", "true");
+  await expect.element(again).toHaveAccessibleDescription("Calendar is open in tile 2");
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-2"));
+  expect(tabsIn(ref)).toHaveLength(3);
+  await expect.element(dropdownTerminal()).toBeVisible();
+});
+
+it("asks which thread Links shows, and Escape leads back to the areas", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  fixture.threads = [
+    { id: "other", title: "Shop release" },
+    { id: "price", title: "Price check" },
+  ];
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("k");
+  const question = dropdownTerminal().getByRole("group", { name: "Links of which thread?" });
+  const field = question.getByRole("combobox");
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(question).not.toBeInTheDocument();
+  expect(keyboardIn()).toBe("chooser");
+
+  // The first letter typed after the area's own belongs to the search.
+  await userEvent.keyboard("kprice");
+  await expect.element(field).toHaveValue("price");
+  await question.getByRole("option", { name: /Price check/ }).click();
+  const tab = `view:links:${scopedThreadKey({ environmentId: local, threadId: ThreadId.make("price") })}`;
+  await vi.waitFor(() => expect(keyboardIn()).toBe(tab));
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", tab]);
+});
+
+it("keeps its areas after closing and a reload, and its session while one is open", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+
+  await pressMod("j");
+  await expect.element(dropdownTerminal()).not.toBeInTheDocument();
+  await pressMod("j");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  await act(async () => {
+    const saved = localStorage.getItem(useRightPanelStore.persist.getOptions().name!)!;
+    useRightPanelStore.setState({ byThreadKey: {} });
+    localStorage.setItem(useRightPanelStore.persist.getOptions().name!, saved);
+    await useRightPanelStore.persist.rehydrate();
+  });
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", "view:calendar"]);
+
+  // Closing the last terminal leaves the area; closing the area ends the session.
+  await closeFirstTerminal(ref);
+  expect(tabsIn(ref)).toEqual(["view:calendar"]);
+  await act(() => areaTile("view:calendar")!.focus());
+  await userEvent.keyboard("{Control>}a{/Control}x");
+  await expect
+    .element(dropdownTerminal().getByRole("heading", { name: "Choose computer" }))
+    .toBeVisible();
+});
+
+it("leaves nothing of an area behind when its session tab is closed", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  await dropdownTerminal().getByRole("button", { name: "New session tab", exact: true }).click();
+  await userEvent.hover(dropdownTerminal().getByRole("button", { name: "Tab 1", exact: true }));
+  await dropdownTerminal().getByRole("button", { name: "Close tab Tab 1" }).click();
+  await page
+    .getByRole("dialog", { name: "Confirm close tab Tab 1" })
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click();
+  await vi.waitFor(() =>
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
+    ).toEqual([]),
+  );
+});
+
+it("keeps every tile readable once areas share the row, and scrolls to the one in use", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1100, 800);
+  using _environment = installFakeEnvironment([]);
+  setup();
+  stack.use(await renderOpenTerminal());
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  for (const [letter, tab] of [
+    ["c", "view:calendar"],
+    ["f", "view:inbox"],
+    ["u", "view:usage"],
+    ["a", "view:automations"],
+  ] as const) {
+    await chooseArea(letter);
+    await vi.waitFor(() => expect(keyboardIn()).toBe(tab));
+  }
+  const width = (tab: string) => areaTile(tab)!.getBoundingClientRect().width;
+  for (const tab of ["view:calendar", "view:inbox", "view:usage", "view:automations"])
+    expect(width(tab)).toBeGreaterThanOrEqual(280);
+  expect(width("terminal:term-1")).toBeGreaterThanOrEqual(190);
+  const right = () => areaTile("view:automations")!.getBoundingClientRect().right;
+  await vi.waitFor(() => expect(right()).toBeLessThanOrEqual(window.innerWidth));
+  expect(areaTile("terminal:term-1")!.getBoundingClientRect().left).toBeLessThan(0);
+});
+
+it("opens an area from the Areas menu beside the tile in use, or where it is dropped", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  const menu = () => page.getByRole("dialog", { name: "Areas" });
+  const areas = dropdownTerminal().getByRole("button", { name: "Areas", exact: true });
+  await areas.click();
+  await menu().getByRole("button", { name: "Calendar" }).click();
+  await expect.element(menu()).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  expect(tabsIn(ref)).toEqual(["terminal:term-1", "view:calendar"]);
+
+  await areas.click();
+  const shell = () => page.elementLocator(areaTile("terminal:term-1")!);
+  await userEvent.dragAndDrop(menu().getByRole("button", { name: "Feed" }), shell(), {
+    targetPosition: { x: 8, y: 120 },
+  });
+  await vi.waitFor(() =>
+    expect(tabsIn(ref)).toEqual(["view:inbox", "terminal:term-1", "view:calendar"]),
+  );
+  await expect.element(menu()).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:inbox"));
+  // The shell went on running, and a click there types into it again.
+  await shell().click({ position: { x: 40, y: 40 } });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+});
+
+it("says what a computer does not offer, and keeps such a tile in its place", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("p");
+  // This connection may not read it, so its letter does nothing.
+  const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
+  await expect.element(throughput).toHaveAttribute("aria-disabled", "true");
+  await expect.element(throughput).toHaveAccessibleDescription("Not available on this computer");
+  await userEvent.keyboard("c");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
+  await act(() => useRightPanelStore.getState().openView(ref, "throughput", null));
+  await expect
+    .element(dropdownTerminal().getByText("Throughput is not available on this connection."))
+    .toBeVisible();
+  expect(tabsIn(ref).join(" ")).toContain("view:throughput");
+});
+
+it("keeps an open chooser when the last terminal closes, and ends the session from it", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea();
+  await closeFirstTerminal(ref);
+  await expect.element(dropdownTerminal().getByText("Choose an area")).toBeVisible();
+  await act(() =>
+    dropdownTerminal().element().querySelector<HTMLElement>("[data-tile-chooser]")!.focus(),
+  );
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(dropdownTerminal().getByRole("heading", { name: "Choose computer" }))
+    .toBeVisible();
 });

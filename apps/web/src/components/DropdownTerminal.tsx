@@ -102,7 +102,11 @@ import {
   type ThemeDefinition,
 } from "../themePalette";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { CONVERSATION_TAB_ID } from "../threadTileLayout";
+import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayout";
+import { ChosenViewEnvironment } from "../views/globalViewEnvironment";
+import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
+import { DropdownViewTile } from "./DropdownViewTile";
+import { focusTileContent } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
@@ -697,14 +701,18 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
           ];
         },
       );
-      return { ref, terminals };
+      const areas = selectThreadRightPanelState(store.byThreadKey, ref).surfaces.filter(
+        (surface) => surface.kind === "view",
+      );
+      return { ref, terminals, areas };
     });
     if (askBeforeClosing) {
       for (const { ref, terminals } of workspaces) {
         if (terminals.length > 0 && !(await confirmTerminalClose(ref, terminals))) return false;
       }
     }
-    for (const { ref, terminals } of workspaces) {
+    for (const { ref, terminals, areas } of workspaces) {
+      for (const area of areas) store.closeSurface(ref, area.id);
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);
         useTerminalUiStateStore.getState().closeTerminal(ref, terminalId);
@@ -1409,6 +1417,15 @@ function DropdownTerminalPanel() {
           />
         )}
         <div className="ml-auto flex shrink-0 items-center">
+          {workspace && target && root !== null ? (
+            <DropdownAreasButton
+              key={workspace.id}
+              owner={dropdownTerminalRef(target.environmentId, workspace.id)}
+              keys={shortcutLabelForCommand(keybindings, "workspace.tile.chooseArea", {
+                context: { dropdownTerminalFocus: true },
+              })}
+            />
+          ) : null}
           <HeaderControl
             label={expanded ? "Restore drop-down height" : "Fill the window"}
             keys={shortcutLabelForCommand(keybindings, "terminal.dropdownExpand")}
@@ -1450,15 +1467,18 @@ function DropdownTerminalPanel() {
         </div>
       )}
       {activeTab && workspace && target && root !== null ? (
-        <DropdownTerminalWorkspace
-          key={`${workspace.id}:${target.environmentId}`}
-          sessionId={activeTab.id}
-          tabId={workspace.id}
-          themeId={workspace.themeId}
-          target={target}
-          root={root}
-          themes={themes}
-        />
+        <ChosenViewEnvironment value={target.environmentId}>
+          <DropdownTerminalWorkspace
+            key={`${workspace.id}:${target.environmentId}`}
+            sessionId={activeTab.id}
+            tabId={workspace.id}
+            themeId={workspace.themeId}
+            target={target}
+            root={root}
+            themes={themes}
+            sessionTheme={sessionTheme}
+          />
+        </ChosenViewEnvironment>
       ) : activeTab === null ? (
         <div className="m-auto flex max-h-full flex-col gap-2 overflow-y-auto p-4">
           <h3 className="text-sm font-medium">Choose computer</h3>
@@ -1539,6 +1559,7 @@ function DropdownTerminalWorkspace({
   target,
   root,
   themes,
+  sessionTheme,
 }: {
   sessionId: string;
   tabId: string;
@@ -1546,6 +1567,7 @@ function DropdownTerminalWorkspace({
   target: DropdownTerminalTarget;
   root: string;
   themes: ReadonlyArray<ThemeDefinition>;
+  sessionTheme: ThemeDefinition | undefined;
 }) {
   const { resolvedTheme } = useTheme();
   const [themeRules] = useTerminalThemeRules();
@@ -1620,37 +1642,53 @@ function DropdownTerminalWorkspace({
     focusTerminal(ref, terminalId);
   };
 
-  const focusOnOpen = useEffectEvent(() => {
+  const { areas, question } = useDropdownAreas(ref);
+  const focusOnOpen = useEffectEvent((canOperate: boolean) => {
     const store = useRightPanelStore.getState();
-    const terminalId = dropdownTerminalToFocus(
-      selectThreadTileLayout(store.byThreadKey, ref),
-      selectThreadRightPanelState(store.byThreadKey, ref).surfaces,
-    );
-    if (terminalId === null) addTerminal();
-    else if (
-      !document.activeElement?.closest(
+    const layout = selectThreadTileLayout(store.byThreadKey, ref);
+    const { surfaces } = selectThreadRightPanelState(store.byThreadKey, ref);
+    const terminalId = dropdownTerminalToFocus(layout, surfaces);
+    if (surfaces.length === 0) {
+      if (canOperate) addTerminal();
+      return;
+    }
+    if (
+      document.activeElement?.closest(
         "[data-dropdown-session-menu][data-open], [data-dropdown-theme-menu][data-open], [data-dropdown-tab-menu][data-open], [data-dropdown-session-rename]",
       )
-    ) {
-      focusTerminal(ref, terminalId);
-    }
+    )
+      return;
+    const focused = getTileGroups(layout).find((group) => group.id === layout.focusedGroupId);
+    const area = surfaces.find(
+      (surface) => surface.kind === "view" && surface.id === focused?.activeTabId,
+    );
+    if (area) focusTileContent(area.id);
+    else if (terminalId !== null && canOperate) focusTerminal(ref, terminalId);
   });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opening or restoring the operate grant focuses or starts the machine's shell
-  useEffect(() => {
-    if (canOperate) focusOnOpen();
-  }, [canOperate]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- opening or restoring the operate grant focuses the tile that had it or starts the machine's shell
+  useEffect(() => focusOnOpen(canOperate), [canOperate]);
 
-  // Closing a session’s last terminal removes the session so a new one can choose its machine.
+  // Closing a session’s last tile removes the session so a new one can choose its machine.
   const workspaceMoving = useDropdownTerminalStore(
     (state) => (state.movingWorkspaceCounts[tabId] ?? 0) > 0,
   );
-  const [hadTerminals, setHadTerminals] = useState(false);
-  if (terminals.length > 0 && !hadTerminals) setHadTerminals(true);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes the session through its store once its last terminal is gone
+  const removeWorkspace = () =>
+    useDropdownTerminalStore.getState().removeWorkspace(sessionId, tabId);
+  const empty = panelState.surfaces.length === 0;
+  // What was open while anything was: closing the last area leaves an open chooser alone.
+  const [had, setHad] = useState({ surfaces: false, chooser: false });
+  const chooser = useRightPanelStore((state) =>
+    getTileGroups(selectThreadTileLayout(state.byThreadKey, ref)).some((group) =>
+      group.tabs.some(isNewTab),
+    ),
+  );
+  if (!empty && (!had.surfaces || had.chooser !== chooser)) setHad({ surfaces: true, chooser });
+  const done = had.surfaces && !had.chooser && empty && !workspaceMoving;
+  const closeDone = useEffectEvent(removeWorkspace);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes the session through its store once its last tile is gone
   useEffect(() => {
-    if (hadTerminals && terminals.length === 0 && !workspaceMoving)
-      useDropdownTerminalStore.getState().removeWorkspace(sessionId, tabId);
-  }, [hadTerminals, sessionId, tabId, terminals.length, workspaceMoving]);
+    if (done) closeDone();
+  }, [done]);
 
   // A shell that exited has nothing left to confirm.
   const closeExited = (terminalId: string, _target?: unknown, sessionId?: string | null) => {
@@ -1664,6 +1702,7 @@ function DropdownTerminalWorkspace({
     keybindings,
     getShortcutContext: () => ({
       terminalFocus: isTerminalFocused(),
+      dropdownTerminalFocus: true,
       terminalOpen: true,
       previewFocus: false,
       previewOpen: false,
@@ -1707,7 +1746,7 @@ function DropdownTerminalWorkspace({
     terminalMoveMenu: moveMenu,
   };
 
-  if (!canOperate && terminals.length === 0) {
+  if (!canOperate && empty) {
     return (
       <p role="status" className="m-auto p-6 text-sm text-muted-foreground">
         You can’t operate terminals on this machine.
@@ -1730,7 +1769,9 @@ function DropdownTerminalWorkspace({
         panels={panels}
         runningTerminalIds={selectRunningSubprocessTerminalIds(knownSessions ?? [])}
         onCloseTileSurfaces={close.closeSurfacesWithoutTerminalPrompt}
-        terminalsOnly
+        areas={areas}
+        renderChooserQuestion={question}
+        onCloseLastTile={removeWorkspace}
         overlay
         onMaximizeOnlyTile={() => useDropdownTerminalStore.getState().toggleExpanded()}
         renderTerminalTabActions={(terminalId) => {
@@ -1755,6 +1796,15 @@ function DropdownTerminalWorkspace({
           );
         }}
         renderSurface={(surface, visible) => {
+          if (surface.kind === "view")
+            return (
+              <DropdownViewTile
+                surface={surface}
+                owner={ref}
+                visible={visible}
+                theme={workspaceTheme ?? sessionTheme}
+              />
+            );
           if (surface.kind !== "terminal") return null;
           const matchKey = terminalThemeMatchKey(
             ref.environmentId,

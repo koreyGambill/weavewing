@@ -56,7 +56,9 @@ import {
   Move,
   PanelRight,
   X,
+  type LucideIcon,
 } from "lucide-react";
+import { flushSync } from "react-dom";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type {
@@ -274,6 +276,11 @@ function dividerSegmentAt(segments: readonly TileResizeSplit[], position: number
 function isTopRightTile(rect: TileRect): boolean {
   return rect.y === 0 && rect.x + rect.width >= 1 - Number.EPSILON;
 }
+// Room for a view's own minimum of 280 px beside the tile's edges, and for about 25 columns.
+const AREA_TILE_WIDTH_PX = 290;
+const TERMINAL_TILE_WIDTH_PX = 200;
+// Two columns, so a low tile shows the whole list of areas.
+const CHOOSER_TILE_WIDTH_PX = 392;
 const TILE_AREA_ICONS = {
   "Main chat": MessagesSquare,
   Browser: Globe2,
@@ -434,6 +441,20 @@ function TileContent({
   );
 }
 
+/** An area a tile can hold besides a terminal, in tiles that belong to no thread. */
+export interface TileWorkspaceArea {
+  readonly label: string;
+  /** The letter that picks it in the chooser. */
+  readonly key: string;
+  readonly icon: LucideIcon;
+  /** Why it cannot open here now. */
+  readonly unavailable: string | null;
+  /** The tab it opens as; null while that depends on a choice it asks for first. */
+  readonly surfaceId: string | null;
+  /** Opens it in place of the chooser tab, or asks there what it needs. */
+  readonly open: (chooserTabId: string) => void;
+}
+
 export function ThreadTileWorkspace(props: {
   threadRef: ScopedThreadRef;
   projectId: ProjectId | null;
@@ -452,8 +473,15 @@ export function ThreadTileWorkspace(props: {
     layoutVersion: string,
     focused: boolean,
   ) => ReactNode;
-  /** Every tile is a terminal: new tiles and tabs open one at once, and saved layouts are hidden. */
-  terminalsOnly?: boolean;
+  /**
+   * The tiles belong to no thread, as in the drop-down: a new tile or tab opens a terminal at once,
+   * these areas open from the chooser, and saved layouts are hidden.
+   */
+  areas?: ReadonlyArray<TileWorkspaceArea>;
+  /** What a chooser tab asks instead of listing the areas, such as which thread an area shows. */
+  renderChooserQuestion?: (chooserTabId: string) => ReactNode;
+  /** Closes the last tile, once its chooser is all it holds. */
+  onCloseLastTile?: () => void;
   renderTerminalTabActions?: (terminalId: string) => ReactNode;
   /** Runs instead of the maximize command when there is only one tile to maximize. */
   onMaximizeOnlyTile?: () => void;
@@ -463,7 +491,8 @@ export function ThreadTileWorkspace(props: {
   const compact = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const isOutgoing = useContext(OutgoingConversationCheck);
   const [comfyTileSpacing, setComfyTileSpacing] = useComfyTileSpacing();
-  const paddedTiles = comfyTileSpacing && !props.terminalsOnly;
+  const threadless = props.areas !== undefined;
+  const paddedTiles = comfyTileSpacing && !threadless;
   const gutter = tileGutter(paddedTiles);
   const minimumTileWidth = TILE_MIN_WIDTH_PX + gutter - TILE_GUTTER_PX;
   const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
@@ -576,8 +605,8 @@ export function ThreadTileWorkspace(props: {
         .applySavedTileLayout(props.threadRef, savedLayoutTree(defaultLayout), true);
   }, [defaultLayout, props.threadRef]);
   const [localDrag, setDragging] = useState<TileDrag | null>(null);
-  // A view dragged from the side panel drops like a tab; terminal-only workspaces take none.
-  const viewDrag = useViewDragStore((state) => (props.terminalsOnly ? null : state.drag));
+  // A view dragged from the side panel or the drop-down's areas drops like a tab.
+  const viewDrag = useViewDragStore((state) => state.drag);
   // A thread dragged from the sidebar or palette over these tiles; null while it is elsewhere.
   const [threadDrag, setThreadDrag] = useState<ThreadTileDrag | null>(null);
   const dragging: TileDrag | null =
@@ -855,14 +884,29 @@ export function ThreadTileWorkspace(props: {
       ({ id, rect }) =>
         rect.width * titlebarBounds.width >= (headerInsets.get(id) ?? 0) + minimumTileWidth,
     );
+  // The drop-down holds many tiles side by side: once one shows an area, each keeps a width it can
+  // be read at, and the row scrolls. Tiles of terminals alone divide the width as they always did.
+  const readableWidths =
+    threadless && groups.some((group) => group.tabs.some((id) => isViewArea(id) || isNewTab(id)))
+      ? new Map(
+          groups.map((group) => [
+            group.id,
+            (isViewArea(group.activeTabId)
+              ? AREA_TILE_WIDTH_PX
+              : isNewTab(group.activeTabId)
+                ? CHOOSER_TILE_WIDTH_PX
+                : TERMINAL_TILE_WIDTH_PX) - minimumTileWidth,
+          ]),
+        )
+      : undefined;
   const minimumWidth = compact
     ? 0
     : displayRoot
-      ? tileMinimumWidth(displayRoot, undefined, minimumTileWidth)
+      ? tileMinimumWidth(displayRoot, readableWidths, minimumTileWidth)
       : minimumTileWidth;
   const dockedRoot = displayRoot
     ? workspaceWidth > 0
-      ? clampTileWidths(displayRoot, workspaceWidth, undefined, minimumTileWidth)
+      ? clampTileWidths(displayRoot, workspaceWidth, readableWidths, minimumTileWidth)
       : displayRoot
     : null;
   const floatingGroups = compact
@@ -953,9 +997,15 @@ export function ThreadTileWorkspace(props: {
   const dockedCount = shownGroups.filter((group) => !group.floating).length;
   const coveredByTerminal = useDropdownTerminalStore((state) => state.open && !props.overlay);
   const focusedGroupId =
-    !coveredByTerminal && (props.terminalsOnly || visibleGroups.length > 1)
-      ? layout.focusedGroupId
-      : null;
+    !coveredByTerminal && (threadless || visibleGroups.length > 1) ? layout.focusedGroupId : null;
+  const scrollsSideways = readableWidths !== undefined && minimumWidth > workspaceWidth;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the row of tiles, which only the browser can do, to the one that took focus
+  useEffect(() => {
+    if (!scrollsSideways || !focusedGroupId) return;
+    rootRef.current
+      ?.querySelector(`[data-tile-group="${CSS.escape(focusedGroupId)}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [scrollsSideways, focusedGroupId]);
   const visibleTabIds = displayGroups.map((group) => group.activeTabId);
   const [mountedTabIds, setMountedTabIds] = useState<string[]>([]);
   const validIds = new Set<string>(props.panels.surfaces.map((surface) => surface.id));
@@ -1114,7 +1164,7 @@ export function ThreadTileWorkspace(props: {
     );
   // The new tile or tab is focused, so an opened terminal takes its place.
   const fillNewTab = (groupId: string, sourceTabId?: string) =>
-    props.terminalsOnly ? props.panels.onAddTerminal(sourceTabId) : focusChooser(groupId);
+    threadless ? props.panels.onAddTerminal(sourceTabId) : focusChooser(groupId);
   const split = (
     group: TileGroup,
     axis: "horizontal" | "vertical",
@@ -1130,6 +1180,25 @@ export function ThreadTileWorkspace(props: {
       splitId: randomUUID(),
     });
     if (added) fillNewTab(groupId, group.activeTabId);
+  };
+  /** Opens the chooser in a new tile, or goes to the one that has focus. */
+  const chooseAreaBeside = (group: TileGroup) => {
+    const chooser = isNewTab(group.activeTabId) ? group.id : randomUUID();
+    // Rendered at once, so the next letter picks an area and never reaches the shell.
+    flushSync(() => {
+      if (chooser !== group.id)
+        apply({
+          type: "new-group",
+          targetGroupId: group.id,
+          axis: "horizontal",
+          side: "after",
+          groupId: chooser,
+          splitId: randomUUID(),
+        });
+    });
+    rootRef.current
+      ?.querySelector<HTMLElement>(`[data-tile-chooser="${CSS.escape(chooser)}"]`)
+      ?.focus({ preventScroll: true });
   };
   const moveTabToNewTile = (group: TileGroup, axis: "horizontal" | "vertical") =>
     apply({
@@ -1165,9 +1234,16 @@ export function ThreadTileWorkspace(props: {
           },
     );
   };
+  /** The only tab left is a chooser with nothing to close into, so its host closes the tiles. */
+  const closeLastChooser = (tabId: string) => {
+    if (!props.onCloseLastTile || !isNewTab(tabId)) return false;
+    if (getTileGroups(currentLayout()).flatMap((group) => group.tabs).length > 1) return false;
+    props.onCloseLastTile();
+    return true;
+  };
   const closeTileNow = (groupId: string) => {
     const group = getTileGroups(currentLayout()).find((entry) => entry.id === groupId);
-    if (!group) return;
+    if (!group || (group.tabs.length === 1 && closeLastChooser(group.activeTabId))) return;
     const surfaces = props.panels.surfaces.filter((surface) => group.tabs.includes(surface.id));
     if (surfaces.length) props.onCloseTileSurfaces(surfaces);
     apply({ type: "close-group", groupId });
@@ -1216,7 +1292,7 @@ export function ThreadTileWorkspace(props: {
     }
     const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
     if (surface) props.panels.onCloseSurface(surface);
-    else apply({ type: "close-tab", tabId });
+    else if (!closeLastChooser(tabId)) apply({ type: "close-tab", tabId });
     if (!holdsFocus) return;
     const after = currentLayout();
     focus(
@@ -1399,7 +1475,8 @@ export function ThreadTileWorkspace(props: {
   });
   const chatGroup = groups.find((group) => group.tabs.includes(CONVERSATION_TAB_ID));
   const areaChoices: ReadonlyArray<{
-    label: TileAreaLabel;
+    label: string;
+    icon: LucideIcon;
     key: string;
     enabled: boolean;
     /** Why the area can't open here; choosing it shows where it already is. */
@@ -1407,13 +1484,12 @@ export function ThreadTileWorkspace(props: {
     run: (groupId: string) => void;
   }> = (() => {
     const runs = areaRuns;
-    const areas = props.terminalsOnly
-      ? TILE_AREAS.filter((area) => area.label === "Terminal")
-      : TILE_AREAS;
-    return areas.map(({ label, key }) => {
+    const areas = threadless ? TILE_AREAS.filter((area) => area.label === "Terminal") : TILE_AREAS;
+    const builtIn = areas.map(({ label, key }) => {
       const [enabled, run] = runs[label];
       return {
         label,
+        icon: TILE_AREA_ICONS[label],
         key,
         enabled,
         openElsewhere:
@@ -1445,6 +1521,33 @@ export function ThreadTileWorkspace(props: {
         },
       };
     });
+    const extra = (props.areas ?? []).map((area) => {
+      const home = groups.find((group) => area.surfaceId && group.tabs.includes(area.surfaceId));
+      return {
+        label: area.label,
+        icon: area.icon,
+        key: area.key,
+        enabled: area.unavailable === null,
+        openElsewhere:
+          area.unavailable ??
+          (home ? `${area.label} is open in tile ${groups.indexOf(home) + 1}` : null),
+        run: (groupId: string) => {
+          if (area.unavailable !== null) return;
+          if (home && area.surfaceId) {
+            activate(home, area.surfaceId);
+            focus(home.id);
+            return;
+          }
+          const group = getTileGroups(currentLayout()).find((entry) => entry.id === groupId);
+          if (!group) return;
+          parkFocus(groupId);
+          apply({ type: "focus", groupId });
+          area.open(group.activeTabId);
+          if (area.surfaceId) focus(groupId);
+        },
+      };
+    });
+    return [...builtIn, ...extra];
   })();
   const firstOpenable = Math.max(
     0,
@@ -1574,6 +1677,14 @@ export function ThreadTileWorkspace(props: {
         const group = currentGroup();
         if (group) openNewTab(group.id);
       },
+      ...(threadless
+        ? {
+            "workspace.tile.chooseArea": () => {
+              const group = currentGroup();
+              if (group) chooseAreaBeside(group);
+            },
+          }
+        : {}),
       "workspace.tile.closeTab": () => {
         const group = currentGroup();
         if (!group) return;
@@ -1661,7 +1772,13 @@ export function ThreadTileWorkspace(props: {
       const inChooser =
         onChooser ||
         target?.closest("[data-tile-chooser]")?.getAttribute("data-tile-chooser") === group?.id;
-      if (group && isNewTab(group.activeTabId) && !editing && inChooser) {
+      if (
+        group &&
+        isNewTab(group.activeTabId) &&
+        !editing &&
+        inChooser &&
+        !props.renderChooserQuestion?.(group.activeTabId)
+      ) {
         const choices = areaChoices;
         const index = chooserIndex?.groupId === group.id ? chooserIndex.index : firstOpenable;
         const key = event.key.toLowerCase();
@@ -1681,9 +1798,13 @@ export function ThreadTileWorkspace(props: {
             while (choices[next]?.openElsewhere && next !== index);
             setChooserIndex({ groupId: group.id, index: next });
           } else if (event.key === "Escape") {
+            if (closeLastChooser(group.activeTabId)) return;
+            const cameFrom = focusHistory.current?.ids.find((id) => id !== group.id);
             parkFocus(group.id);
             apply({ type: "close-tab", tabId: group.activeTabId });
-            focus(currentLayout().focusedGroupId);
+            const after = currentLayout();
+            const closed = !getTileGroups(after).some((entry) => entry.id === group.id);
+            focus((closed ? cameFrom : undefined) ?? after.focusedGroupId);
           } else (byKey ?? choices[index])?.run(group.id);
           return;
         }
@@ -1754,7 +1875,7 @@ export function ThreadTileWorkspace(props: {
   const layoutIds = tileLayouts.layouts.map((layout) => layout.id).join("\n");
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the palette's saved-layout actions for this mounted thread
   useEffect(() => {
-    if (props.terminalsOnly) return;
+    if (threadless) return;
     const disposers = [
       registerMenuAction("workspace.tile.layout.save", () => saveLayoutFromMenu()),
       registerMenuAction("workspace.tile.layout.inheritProject", () =>
@@ -1773,7 +1894,7 @@ export function ThreadTileWorkspace(props: {
     return () => {
       for (const dispose of disposers) dispose();
     };
-  }, [layoutIds, props.terminalsOnly]);
+  }, [layoutIds, threadless]);
 
   const resize = (event: ReactPointerEvent<HTMLElement>, edges: readonly TileResizeSplit[]) => {
     if (event.button !== 0 || !edges.length) return;
@@ -1998,7 +2119,7 @@ export function ThreadTileWorkspace(props: {
   };
   useThreadTileDrop(rootRef, {
     onOver: (drag) => {
-      const next = drag && !props.terminalsOnly && droppableThreads(drag).length > 0 ? drag : null;
+      const next = drag && !threadless && droppableThreads(drag).length > 0 ? drag : null;
       setThreadDrag(next);
       const target =
         next && localDrag === null && !viewDrag
@@ -2011,7 +2132,7 @@ export function ThreadTileWorkspace(props: {
     onDrop: (drag) => {
       setThreadDrag(null);
       setDropTarget(null);
-      if (props.terminalsOnly || localDrag !== null || viewDrag) return;
+      if (threadless || localDrag !== null || viewDrag) return;
       const target = locateDrop(
         { clientX: drag.x, clientY: drag.y },
         undefined,
@@ -2131,7 +2252,7 @@ export function ThreadTileWorkspace(props: {
       data-shared-tile-titlebar={sharedTitlebar || undefined}
       data-dimmed-behind-terminal={coveredByTerminal || undefined}
     >
-      {props.terminalsOnly ? null : (
+      {threadless ? null : (
         <WorkspaceStripControls>
           <WorkspaceMenu
             api={tileLayouts}
@@ -2161,7 +2282,7 @@ export function ThreadTileWorkspace(props: {
             } as CSSProperties
           }
           className="workspace-tile-canvas relative isolate h-full min-h-0 min-w-0 overflow-hidden"
-          {...(props.terminalsOnly ? {} : threadTileDropTargetProps())}
+          {...(threadless ? {} : threadTileDropTargetProps())}
           onPointerOver={(event) => {
             if (
               event.pointerType === "touch" ||
@@ -2233,7 +2354,9 @@ export function ThreadTileWorkspace(props: {
                 : null;
             const blank = group.tabs.every(isNewTab);
             // The only tile's only New tab has nothing to close into.
-            const lastBlankTab = groups.length === 1 && group.tabs.length === 1 && blank;
+            const lastBlankTab =
+              !props.onCloseLastTile && groups.length === 1 && group.tabs.length === 1 && blank;
+            const question = props.renderChooserQuestion?.(group.activeTabId) ?? null;
             return (
               <section
                 key={id}
@@ -2938,7 +3061,7 @@ export function ThreadTileWorkspace(props: {
                               <TileMenuIconAction
                                 label="Close all tabs in tile"
                                 shortcut={shortcut("workspace.tile.closeAllTabs")}
-                                disabled={groups.length === 1 && blank}
+                                disabled={!props.onCloseLastTile && groups.length === 1 && blank}
                                 onClick={() => closeTile(id)}
                               >
                                 <X />
@@ -3110,7 +3233,7 @@ export function ThreadTileWorkspace(props: {
                           fit="close"
                           hidden={fit.hiddenControls.has("close")}
                           label={blank ? "Close empty tile" : "Close tile"}
-                          disabled={groups.length === 1 && blank}
+                          disabled={!props.onCloseLastTile && groups.length === 1 && blank}
                           onClick={() => closeTile(id)}
                         >
                           <X />
@@ -3134,7 +3257,13 @@ export function ThreadTileWorkspace(props: {
                       floatGesture(event, group);
                     }}
                   >
-                    <div className="mx-auto my-auto flex w-full max-w-sm shrink-0 flex-col gap-2">
+                    {question}
+                    <div
+                      className={cn(
+                        "mx-auto my-auto flex w-full max-w-sm shrink-0 flex-col gap-2",
+                        question !== null && "hidden",
+                      )}
+                    >
                       <p className="px-2 text-sm font-medium">
                         {savedLayout.pendingAreas?.[group.activeTabId]
                           ? tileLayoutAreaLabel(savedLayout.pendingAreas[group.activeTabId]!)
@@ -3153,7 +3282,7 @@ export function ThreadTileWorkspace(props: {
                         aria-label="Areas"
                       >
                         {areaChoices.map((choice, index) => {
-                          const Icon = TILE_AREA_ICONS[choice.label];
+                          const Icon = choice.icon;
                           const selected = chooserActive && index === chooserSelection;
                           const openNote =
                             choice.openElsewhere && chatGroup?.id === id

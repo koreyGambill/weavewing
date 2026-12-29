@@ -15,7 +15,7 @@ import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.l
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
-function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
+export function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
   requestAnimationFrame(() => {
     const content = document.querySelector<HTMLElement>(
       `[data-tile-content="${CSS.escape(surfaceId)}"]:not([hidden])`,
@@ -124,10 +124,11 @@ export function placeDroppedView(
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
   carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
   carryContextTab(owner, surfaceId, drag.viewId);
-  carryLibrary(owner, surfaceId, drag.tab);
+  if (!drag.fromList) carryLibrary(owner, surfaceId, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
-  finishPromotion(surfaceId);
+  if (drag.fromList) focusTileContent(surfaceId);
+  else finishPromotion(surfaceId);
 }
 
 /** Returns a view tab to the side panel, locked to its thread when that is not the tile's own. */

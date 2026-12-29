@@ -131,6 +131,8 @@ export interface ViewDefinition {
     readonly onInitiativeChange?: (section: ArcSection | null) => void;
     /** Names the tile, so two of one view keep their own searches; the side panel has none. */
     readonly tileId?: string;
+    /** The tile belongs to no thread, so the Library in it has every thread and nothing of one. */
+    readonly threadless?: boolean;
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
@@ -160,6 +162,7 @@ function threadView<Id extends ThreadViewId>(
       target,
       host,
       tileId,
+      threadless,
       libraryTab,
       onLibraryTabChange,
       contextTab,
@@ -171,6 +174,7 @@ function threadView<Id extends ThreadViewId>(
         target,
         host: host === "tile" ? "tile" : "panel",
         tileId,
+        threadless,
         libraryTab,
         onLibraryTabChange,
         contextTab,

@@ -33,6 +33,7 @@ Custom bindings survive either choice.
 | `m`                   | Maximize or restore tile                                    |
 | `0` / Space           | Swap tiles / rotate docked tiles                            |
 | `t`                   | New tab                                                     |
+| `a`                   | In the drop-down: choose an area for a new tile             |
 | `n` / `p`             | Next / previous tab                                         |
 | `1`–`9`               | Focus a tile in layout order and keep its selected tab      |
 | `f`                   | Float or dock tile                                          |

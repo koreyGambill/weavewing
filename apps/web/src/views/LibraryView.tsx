@@ -21,18 +21,21 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 /**
  * One thread's Library: Links gathers what the thread points to, and Artifacts holds what agents
  * wrote for it. Everything is all of it in one list, for this thread or for every thread. The side
- * panel remembers its tab; a tile names its own.
+ * panel remembers its tab; a tile names its own. A tile that belongs to no thread shows only
+ * Everything, for every thread.
  */
 export function LibraryView({
   threadRef,
   host,
   tileId,
+  threadless,
   tab: tileTab,
   onTabChange,
 }: {
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
   tileId?: string | undefined;
+  threadless: boolean;
   tab?: LibraryTab | undefined;
   onTabChange?: ((tab: LibraryTab) => void) | undefined;
 }) {
@@ -47,6 +50,8 @@ export function LibraryView({
       useToolSidebarStore.getState().dispatch({ type: "selectLibraryTab", tab: next });
     else onTabChange?.(next);
   }
+
+  if (threadless) return <LibraryList threadRef={threadRef} tile={tileId ?? null} everyThread />;
 
   return (
     <Tabs.Root
