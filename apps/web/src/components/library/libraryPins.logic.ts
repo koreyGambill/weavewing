@@ -15,8 +15,13 @@ import { type LibraryItem, type OwnThing, ownKind, type ShownKind } from "./libr
 export interface ShownPin {
   readonly environmentId: EnvironmentId;
   readonly pin: LibraryPin;
-  /** Why its computer cannot be asked now, and the pin is only remembered. */
-  readonly away: string | null;
+  readonly away: Away | null;
+}
+
+/** Why a computer cannot be asked now, so its pins are only remembered: in a word, and with its name. */
+interface Away {
+  readonly short: string;
+  readonly full: string;
 }
 
 /**
@@ -29,9 +34,11 @@ export function pinsNow(
     | undefined,
   kept: ReadonlyArray<LibraryPin>,
   label: string,
-): { readonly pins: ReadonlyArray<LibraryPin>; readonly away: string | null } {
-  if (answer === undefined) return { pins: kept, away: `${label} is offline` };
-  if (answer.refused) return { pins: kept, away: `No access to ${label}` };
+): { readonly pins: ReadonlyArray<LibraryPin>; readonly away: Away | null } {
+  if (answer === undefined)
+    return { pins: kept, away: { short: "Offline", full: `${label} is offline` } };
+  if (answer.refused)
+    return { pins: kept, away: { short: "No access", full: `No access to ${label}` } };
   return { pins: answer.pins ?? kept, away: null };
 }
 

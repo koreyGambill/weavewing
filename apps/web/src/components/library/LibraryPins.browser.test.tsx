@@ -201,7 +201,7 @@ it("keeps a pin that cannot be opened, says why, and lets it go", async () => {
     ],
   );
   await using _app = fixtures;
-  for (const reason of ["File is gone", "Document is gone", "Its thread was deleted"])
+  for (const reason of ["File is gone", "Document is gone", "Thread deleted"])
     await expect.element(top.getByText(reason, { exact: true })).toBeVisible();
   // Nothing to press but its pin.
   await expect.element(top.getByRole("link")).not.toBeInTheDocument();
@@ -215,7 +215,8 @@ it("keeps showing the pins and rows of a computer that goes offline, with its na
   await using _app = fixtures;
   await expect.element(top.getByRole("link", { name: "prices" })).toBeVisible();
   using _offline = await goOffline();
-  await expect.element(top.getByText(/ is offline$/)).toBeVisible();
+  // Its name, which may be long, is said once above and not in each row, where it would hide the title.
+  await expect.element(top.getByText("Offline", { exact: true })).toBeVisible();
   await expect.element(top.getByText("prices")).toBeVisible();
   await expect.element(top.getByRole("link", { name: "prices" })).not.toBeInTheDocument();
   await expect.element(panel.getByText(/^Not searched: .+ is offline\.$/)).toBeVisible();

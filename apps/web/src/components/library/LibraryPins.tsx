@@ -174,7 +174,9 @@ export function PinButton({
   );
 }
 
-const GONE = { thread: "Its thread was deleted", thing: "Document is gone" } as const;
+const GONE = { thread: "Thread deleted", thing: "Document is gone" } as const;
+
+const KEPT = "It stays here until you unpin it.";
 
 /** Why a pin cannot be opened now, in a few words and in full; null while it can. */
 function useMissing({ environmentId, pin, away }: ShownPin) {
@@ -202,8 +204,8 @@ function useMissing({ environmentId, pin, away }: ShownPin) {
       asked.current = false;
     };
   }, [environmentId, threadId, path]);
-  if (away !== null) return { short: away, full: null };
-  if (pin.gone !== undefined) return { short: GONE[pin.gone], full: null };
+  if (away !== null) return { short: away.short, full: `${away.full}. ${KEPT}` };
+  if (pin.gone !== undefined) return { short: GONE[pin.gone], full: `${GONE[pin.gone]}. ${KEPT}` };
   if (path === undefined || unavailable === null) return null;
   return unavailable.startsWith("The file is no longer available")
     ? { short: "File is gone", full: unavailable }
@@ -330,9 +332,7 @@ function PinnedRow({
           >
             {missing.short}
           </TooltipTrigger>
-          <TooltipPopup className="max-w-80">
-            {missing.full ?? `${missing.short}. It stays here until you unpin it.`}
-          </TooltipPopup>
+          <TooltipPopup className="max-w-80">{missing.full}</TooltipPopup>
         </Tooltip>
       ) : saysWhere && pin.pinnedIn === null ? (
         <Tooltip>

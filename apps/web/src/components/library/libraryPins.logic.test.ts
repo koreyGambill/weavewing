@@ -136,10 +136,13 @@ it("gives a thing one identity, listed by the thread, found by the search, or pi
 
 it("shows what a computer last said while it cannot be read, and what it says once it can", () => {
   const [old, now] = [[pin("old", null)], [pin("now", null)]];
-  expect(pinsNow(undefined, old, "Laptop")).toEqual({ pins: old, away: "Laptop is offline" });
+  expect(pinsNow(undefined, old, "Laptop")).toEqual({
+    pins: old,
+    away: { short: "Offline", full: "Laptop is offline" },
+  });
   expect(pinsNow({ refused: true, pins: null }, old, "Laptop")).toEqual({
     pins: old,
-    away: "No access to Laptop",
+    away: { short: "No access", full: "No access to Laptop" },
   });
   // Until it has answered, the last answer stands in without a word.
   expect(pinsNow({ refused: false, pins: null }, old, "Laptop")).toEqual({ pins: old, away: null });
