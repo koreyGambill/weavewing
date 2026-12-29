@@ -166,6 +166,10 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   run_scheduled_task_now: [{ taskId: hiddenTask }],
   delete_scheduled_task: [{ scheduledTaskId: hiddenTask }],
   comment_read: [{ ids: ["C1"] }, { open: true }],
+  // The id of a task that no thread of this profile has.
+  task_status: [{ taskId: "node:hidden" }],
+  task_progress: [{ taskId: "node:hidden" }],
+  task_cancel: [{ taskId: "node:hidden" }],
   delegate_task: [
     { task: "Look around", target: { provider: "codex", model: "gpt-5" } },
     { task: "Look around", context: { threadId: hidden } },
@@ -175,8 +179,103 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   artifact_read: [{ id: "A1" }],
 };
 
-/** What this test says nothing about, because a service behind the tool is a stand-in here. */
-const UNPROVEN: ReadonlyArray<string> = [];
+/** Why a call says nothing about what the tool would have shown. */
+const doubtOf = (result: string) =>
+  /Tool '\w+' not found/.test(result)
+    ? "not offered to this caller"
+    : /InvalidParams/.test(result)
+      ? "called without valid arguments"
+      : /Internal error|internal server error/.test(result)
+        ? "a service behind it is a stand-in"
+        : undefined;
+
+/**
+ * The tools this test does not prove, with the first reason found. All others got every call of
+ * theirs answered by the real services. A new tool lands here or is proven, never neither.
+ */
+const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "a service behind it is a stand-in": [
+    "calendar_agenda",
+    "delegate_task",
+    "device_close",
+    "device_list",
+    "device_open",
+    "device_screenshot",
+    "orchestrator_capabilities",
+    "preview_open",
+    "preview_recording_start",
+    "preview_recording_stop",
+    "preview_snapshot",
+    "preview_status",
+    "read_pull_request_guide",
+    "terminal_list",
+    "weave_environment_link",
+    "weave_environment_links",
+    "weave_environment_preferences_update",
+    "weave_environment_read",
+    "weave_preview_list",
+    "weave_project_list",
+    "weave_theme_read",
+    "weave_worktree_status",
+    "weave_xwing_environment_list",
+  ],
+  "called without valid arguments": [
+    "answer_give",
+    "comment_post",
+    "context_rewind",
+    "context_rewind_turn",
+    "create_threads",
+    "design_ask",
+    "flag_for_user",
+    "html_render",
+    "preview_act",
+    "preview_dialog",
+    "preview_evaluate",
+    "preview_navigate",
+    "preview_resize",
+    "preview_set_appearance",
+    "preview_wait_for",
+    "question_ask",
+    "question_update",
+    "request_secret",
+    "respond_monitoring_advisory",
+    "send_to_user",
+    "set_wake",
+    "terminal_read",
+    "terminal_send",
+    "thread_record_add",
+    "thread_record_retire",
+    "thread_record_revise",
+    "weave_attachment_discard",
+    "weave_attachment_prepare_upload",
+    "weave_background_wait",
+    "weave_channel_answer",
+    "weave_channel_post",
+    "weave_environment_unlink",
+    "weave_preview_close",
+    "weave_project_clone",
+    "weave_project_create",
+    "weave_project_delete",
+    "weave_project_read",
+    "weave_project_update",
+    "weave_thread_launch",
+    "weave_worktree_handoff",
+    "weave_xwing_environment_pull",
+    "weave_xwing_environment_threads",
+    "write_pull_request_guides",
+  ],
+  "not offered to this caller": [
+    "comment_answer",
+    "comment_read",
+    "enable_mcp_server",
+    "report_goal_look",
+    "weave_channel_alert",
+    "weave_goal_plan",
+    "weave_thread_handoff_check",
+    "weave_thread_handoff_receive",
+    "weave_xwing_environment_capture",
+  ],
+};
 
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -459,7 +558,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
       const problems: Array<string> = [];
       const shown = new Set<string>();
       /** Tools that only reached a stand-in, which says nothing about what they would have shown. */
-      const unproven = new Set<string>();
+      const unproven = new Map<string, string>();
       for (const { tool } of server.tools) {
         const properties = Object.keys(
           (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
@@ -481,8 +580,9 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             );
             result = yield* callAs(caller, tool.name, args);
           }
-          // A stand-in dies when it is called, and the server tells the caller no more than this.
-          if (result.includes("Internal error")) unproven.add(tool.name);
+          const doubt = doubtOf(result);
+          if (doubt !== undefined && !tool.name.startsWith("t3_") && !unproven.has(tool.name))
+            unproven.set(tool.name, doubt);
           // What the caller typed itself may come back.
           const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
           if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
@@ -500,8 +600,14 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         }
       }
       assert.deepEqual(problems, []);
+      const doubts = Object.groupBy([...unproven], ([, doubt]) => doubt);
       assert.deepEqual(
-        [...unproven].filter((name) => !name.startsWith("t3_")).toSorted(),
+        Object.fromEntries(
+          Object.entries(doubts).map(([doubt, tools]) => [
+            doubt,
+            tools!.map(([name]) => name).toSorted(),
+          ]),
+        ),
         UNPROVEN,
       );
       assert.includeMembers(
