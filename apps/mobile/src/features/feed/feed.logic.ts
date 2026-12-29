@@ -177,3 +177,9 @@ export function feedSections<Entry extends { readonly channel: Channel }>(
     return section.length === 0 ? [] : [{ kind, title, rows: section }];
   });
 }
+
+/**
+ * Whether a page's web view is a private one. On Android a private view first clears the cookies of
+ * every web view in the app; the page has none to keep apart anyway.
+ */
+export const feedPageViewIsPrivate = (os: string) => os === "ios";

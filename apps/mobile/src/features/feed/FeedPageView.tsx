@@ -1,12 +1,13 @@
 import { artifactHtmlDocument, type ChannelPostPage } from "@weave/contracts";
 import { htmlRenderFrameHeight, htmlRenderStylesheet } from "@weave/shared/htmlRender";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useHtmlRenderTheme } from "../threads/HtmlRenderWebView";
+import { feedPageViewIsPrivate } from "./feed.logic";
 import { FeedPostBody } from "./FeedPostBody";
 
 const COLLAPSED_HEIGHT = 360;
@@ -63,7 +64,7 @@ export function FeedPageView({
             }}
             javaScriptEnabled={false}
             domStorageEnabled={false}
-            incognito
+            incognito={feedPageViewIsPrivate(Platform.OS)}
             cacheEnabled={false}
             sharedCookiesEnabled={false}
             thirdPartyCookiesEnabled={false}
