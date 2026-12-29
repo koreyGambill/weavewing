@@ -17,15 +17,7 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -322,12 +314,12 @@ function TimelineList({
       setCursors((previous) => (previous.includes(cursor) ? previous : [...previous, cursor]));
     }
   };
-  const restartAtEnd = useCallback(() => {
+  const restartAtEnd = () => {
     setStart("end");
     setSeen(null);
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
-  }, []);
+  };
   const latest = () => {
     if (head) setSettled(reconcileFeedHead(null, head, true));
     setCursors([]);
@@ -400,13 +392,13 @@ function TimelineList({
     }).then((ok) => {
       if (ok) refresh();
     });
-  const sentPost = useCallback(() => {
+  const sentPost = () => {
     onPage(null);
     // The user comes back to what they just wrote.
     setCursors([]);
     restartAtEnd();
     registry.refresh(headAtom);
-  }, [headAtom, onPage, registry, restartAtEnd]);
+  };
   const pagePostId =
     typeof page === "object" ? (page?.whole ?? null) : page === "new" ? null : page;
   const openPost = useOpenPost({
