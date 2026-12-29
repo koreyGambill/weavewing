@@ -143,6 +143,15 @@ export const IncidentNeed = Schema.String.check(SingleParagraph).pipe(
   ),
 );
 
+/** Who said something about an incident. A program's name is its own claim, so clients call it one. */
+export const IncidentAuthor = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("user") }),
+  Schema.Struct({ kind: Schema.Literal("agent"), threadId: ChannelThreadId }),
+  /** The name is null for a script on this machine. */
+  Schema.Struct({ kind: Schema.Literal("program"), name: Schema.NullOr(Schema.String) }),
+]);
+export type IncidentAuthor = typeof IncidentAuthor.Type;
+
 /** Something that went wrong and is not over until its sender, its worker or the user says so. */
 export const ChannelIncident = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
@@ -150,15 +159,12 @@ export const ChannelIncident = Schema.Struct({
   postId: ChannelPostId,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   summary: Schema.String.check(Schema.isMaxLength(2000)),
-  /** Who wrote the text last. A program's name is its own claim, so clients call it a program. */
-  saidBy: Schema.Union([
-    Schema.Struct({ kind: Schema.Literal("user") }),
-    Schema.Struct({ kind: Schema.Literal("agent"), threadId: ChannelThreadId }),
-    /** The name is null for a script on this machine. */
-    Schema.Struct({ kind: Schema.Literal("program"), name: Schema.NullOr(Schema.String) }),
-  ]),
+  /** Who wrote the title and summary last. */
+  saidBy: IncidentAuthor,
   /** Null while nobody said that the user is needed. */
   need: Schema.NullOr(Schema.String.check(Schema.isMaxLength(MAX_INCIDENT_NEED))),
+  /** Who asked for that. Null when nobody did, and when the app itself did after a failed turn. */
+  needBy: Schema.NullOr(IncidentAuthor),
   /** The agent that took it on. Whether it still works is for the thread's own state to say. */
   workerThreadId: Schema.NullOr(ChannelThreadId),
   openedAt: Timestamp,
@@ -168,6 +174,8 @@ export const ChannelIncident = Schema.Struct({
   /** When the user acknowledged, dismissed or snoozed its alert; null while it waits to be seen. */
   seenAt: Schema.NullOr(Timestamp),
   endedAt: Schema.NullOr(Timestamp),
+  /** Who said that it is over, which can be another than who wrote the text. */
+  endedBy: Schema.NullOr(IncidentAuthor),
 });
 export type ChannelIncident = typeof ChannelIncident.Type;
 export const MAX_CHANNEL_INCIDENTS = 20;
@@ -196,10 +204,15 @@ export const Channel = Schema.Struct({
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
-  /** Open incidents and those that ended lately, newest first. Absent when there are none. */
+  /**
+   * Open incidents, those the user has not seen first, then those that ended lately, each newest
+   * first. Absent when there are none.
+   */
   incidents: Schema.optionalKey(
     Schema.Array(ChannelIncident).check(Schema.isMaxLength(MAX_CHANNEL_INCIDENTS)),
   ),
+  /** How many more are open than `incidents` has room for. */
+  incidentsLeftOut: Schema.optionalKey(NonNegativeInt),
 });
 export type Channel = typeof Channel.Type;
 

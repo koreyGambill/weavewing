@@ -5,11 +5,13 @@ const MAX_NAME_LENGTH = 48;
 /** What the `weavewing` command line signs in as. */
 export const LOCAL_CLI_LABEL = "weave thread cli";
 
+/** One line of plain words, without characters that show nothing or turn the text around. */
+export const plainLine = (text: string) =>
+  text.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+
 /** A name a program gave itself, on one short line and without characters that show nothing. */
 export const cleanSenderName = (name: string) =>
-  Array.from(name.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim())
-    .slice(0, MAX_NAME_LENGTH)
-    .join("");
+  Array.from(plainLine(name)).slice(0, MAX_NAME_LENGTH).join("");
 
 /** Names this machine's own posts go by, which a program could also have signed in under. */
 const OWN_NAMES = /^(?:weave(?:wing)?$|(?:task|review|agent|bookmark):)/;

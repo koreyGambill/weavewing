@@ -17,29 +17,45 @@ export default Effect.gen(function* () {
     summary TEXT NOT NULL,
     said_by_json TEXT NOT NULL,
     need TEXT,
+    need_by_json TEXT,
     worker_thread_id TEXT,
+    worker_failed_run_id TEXT,
     opened_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     loud_at TEXT NOT NULL,
-    ended_at TEXT
+    ended_at TEXT,
+    ended_by_json TEXT
   )`;
   yield* sql`CREATE UNIQUE INDEX idx_incidents_open ON incidents(channel_id, incident_key)
     WHERE ended_at IS NULL`;
   yield* sql`CREATE INDEX idx_incidents_ended ON incidents(ended_at) WHERE ended_at IS NOT NULL`;
+  // Every turn that starts or fails asks whether its thread is on an incident.
+  yield* sql`CREATE INDEX idx_incidents_worker ON incidents(worker_thread_id)
+    WHERE ended_at IS NULL AND worker_thread_id IS NOT NULL`;
   yield* sql`CREATE TRIGGER channels_delete_incidents AFTER DELETE ON channels
     BEGIN
       DELETE FROM incidents WHERE channel_id = OLD.id;
     END`;
-  // Urgent alerts that still wait for the user keep their place at the top of the app.
-  yield* sql`INSERT OR IGNORE INTO incidents (
+  // Urgent alerts that still wait for the user keep their place at the top of the app: the newest
+  // for each key, and the ten newest of each sender, whom the first line of the key names.
+  yield* sql`INSERT INTO incidents (
       id, channel_id, channel_sequence, incident_key, title, summary, said_by_json,
       opened_at, updated_at, loud_at
     ) SELECT 'incident:' || n.id, n.channel_id, n.channel_sequence, n.dedupe_key, n.title,
       substr(trim(coalesce(n.body, '')), 1, 600), n.source_json, n.created_at, n.updated_at, n.updated_at
+    FROM (
+      SELECT *, row_number() OVER (
+        PARTITION BY substr(dedupe_key, 1, instr(dedupe_key, char(10)))
+        ORDER BY updated_at DESC, channel_sequence DESC
+      ) AS place FROM (
+    SELECT n.*, row_number() OVER (
+        PARTITION BY n.dedupe_key ORDER BY n.updated_at DESC, n.channel_sequence DESC
+      ) AS repeated
     FROM notifications n JOIN channels c ON c.id = n.channel_id
     WHERE c.slug = 'alerts' AND n.severity = 'critical'
       AND n.read_at IS NULL AND n.dismissed_at IS NULL
       AND (n.verification_json IS NULL OR CASE WHEN json_valid(n.verification_json) THEN
         json_extract(n.verification_json, '$.status') IN ('confirmed', 'unverified') ELSE 0 END)
-    ORDER BY n.updated_at DESC`;
+      ) WHERE repeated = 1
+    ) n WHERE place <= 10`;
 });

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type Channel,
+  type ChannelPost,
   type NotificationStreamEvent,
   type OrchestrationV2DomainEvent,
   ThreadId,
@@ -9,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -56,8 +58,39 @@ const setup = Effect.gen(function* () {
   const incident = channel("alerts").pipe(Effect.map(({ incidents }) => incidents?.[0]));
   /** The alert as clients hear of it; they announce it again only when `updatedAt` has moved. */
   const announced = Queue.take(events).pipe(Effect.map(({ items }) => items[0]!));
-  return { service, channel, send, incident, announced };
+  const act = (
+    post: Pick<ChannelPost, "channelId" | "id">,
+    type: "acknowledge" | "end-incident" | "delete",
+  ) =>
+    service.dispatchChannel(
+      { type: "channel.post-action", channelId: post.channelId, postId: post.id, action: { type } },
+      user,
+    );
+  const say = (post: Pick<ChannelPost, "channelId" | "id">, more: object, threadId = helper) =>
+    service.updateIncident(
+      { channelId: post.channelId, postId: post.id, ...more },
+      threadId,
+      everyoneWorks,
+    );
+  return { service, channel, send, incident, announced, act, say };
 });
+
+/** The latest turn of the helper as the orchestrator stores it. */
+const storeRun = Effect.fnUntraced(function* (id: string, status: string, ordinal: number) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT OR IGNORE INTO orchestration_v2_projection_threads (thread_id, project_id, title,
+      default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${helper}, 'project', 'Helper', 'codex', 'full-access', 'default', '', '', '{}')`;
+  yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal,
+      provider, status, requested_at, payload_json)
+    VALUES (${id}, ${helper}, ${ordinal}, 'codex', ${status}, '', '{}')`;
+});
+const ran = (id: string, status: string, threadId = helper) =>
+  ({
+    type: "run.updated",
+    threadId,
+    payload: { id, status },
+  }) as unknown as OrchestrationV2DomainEvent;
 
 describe("the rules", () => {
   it("calls only a new need loud", () => {
@@ -65,7 +98,7 @@ describe("the rules", () => {
     assert.isTrue(isLoudNews({ need: "Look at it" }, { need: "Store the password" }));
     assert.isFalse(isLoudNews({ need: "Look at it" }, { need: "Look at it" }));
     assert.isFalse(isLoudNews({ need: "Look at it" }, { need: null }));
-    assert.isFalse(isLoudNews({ need: null }, { title: "Failed again" }));
+    assert.isFalse(isLoudNews({ need: null }, {}));
   });
 
   it("leaves news and the end to the sender and the worker, and a working agent its place", () => {
@@ -83,49 +116,51 @@ describe("the rules", () => {
 });
 
 describe("an urgent alert", () => {
-  it.effect("is one incident for days, and rings again only when the user is newly needed", () =>
-    Effect.gen(function* () {
-      const { service, send, incident, announced } = yield* setup;
-      const post = yield* send();
-      const opened = (yield* incident)!;
-      assert.deepInclude(opened, { title: failed.title, summary: failed.body, need: null });
-      const first = yield* announced;
-      yield* service.dispatchChannel(
-        {
-          type: "channel.post-action",
-          channelId: post.channelId,
-          postId: post.id,
-          action: { type: "acknowledge" },
-        },
-        user,
-      );
-      yield* announced;
-      // Seen is not solved.
-      assert.strictEqual((yield* incident)?.endedAt, null);
-      assert.isNotNull((yield* incident)?.seenAt);
+  it.effect(
+    "is one incident while it is reported, and rings again only when the user is newly needed",
+    () =>
+      Effect.gen(function* () {
+        const { service, send, incident, announced } = yield* setup;
+        const post = yield* send();
+        const opened = (yield* incident)!;
+        assert.deepInclude(opened, { title: failed.title, summary: failed.body, need: null });
+        const first = yield* announced;
+        yield* service.dispatchChannel(
+          {
+            type: "channel.post-action",
+            channelId: post.channelId,
+            postId: post.id,
+            action: { type: "acknowledge" },
+          },
+          user,
+        );
+        yield* announced;
+        // Seen is not solved.
+        assert.strictEqual((yield* incident)?.endedAt, null);
+        assert.isNotNull((yield* incident)?.seenAt);
 
-      yield* TestClock.adjust("3 days");
-      const quiet = yield* send({ body: "The second try failed too." });
-      assert.strictEqual(quiet.id, post.id);
-      assert.isNotNull(quiet.acknowledgedAt);
-      const unchanged = yield* announced;
-      assert.strictEqual(unchanged.updatedAt, first.updatedAt);
-      assert.deepInclude(yield* incident, {
-        id: opened.id,
-        summary: "The second try failed too.",
-        openedAt: opened.openedAt,
-        loudAt: opened.loudAt,
-      });
+        yield* TestClock.adjust("11 hours");
+        const quiet = yield* send({ body: "The second try failed too." });
+        assert.strictEqual(quiet.id, post.id);
+        assert.isNotNull(quiet.acknowledgedAt);
+        const unchanged = yield* announced;
+        assert.strictEqual(unchanged.updatedAt, first.updatedAt);
+        assert.deepInclude(yield* incident, {
+          id: opened.id,
+          summary: "The second try failed too.",
+          openedAt: opened.openedAt,
+          loudAt: opened.loudAt,
+        });
 
-      yield* TestClock.adjust("1 minute");
-      const loud = yield* send({ need: "Store the new password" });
-      assert.isNull(loud.acknowledgedAt);
-      const again = yield* announced;
-      assert.isAbove(Date.parse(again.updatedAt), Date.parse(first.updatedAt));
-      assert.strictEqual(again.need, "Store the new password");
-      assert.isAbove(Date.parse((yield* incident)!.loudAt), Date.parse(opened.loudAt));
-      assert.isNull((yield* incident)?.seenAt);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        yield* TestClock.adjust("1 minute");
+        const loud = yield* send({ need: "Store the new password" });
+        assert.isNull(loud.acknowledgedAt);
+        const again = yield* announced;
+        assert.isAbove(Date.parse(again.updatedAt), Date.parse(first.updatedAt));
+        assert.strictEqual(again.need, "Store the new password");
+        assert.isAbove(Date.parse((yield* incident)!.loudAt), Date.parse(opened.loudAt));
+        assert.isNull((yield* incident)?.seenAt);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(
@@ -238,6 +273,95 @@ describe("an urgent alert", () => {
   );
 });
 
+describe("one failure after another", () => {
+  it.effect("tells a client exactly once about a new failure and once about a new need", () =>
+    Effect.gen(function* () {
+      const { service, send, announced, act, say } = yield* setup;
+      // A client pops up for an unread item whose time moved, unless it is a feed's report.
+      let newest = "";
+      const popsUp = announced.pipe(
+        Effect.map(({ source, readAt, updatedAt }) => {
+          const rings = source.kind !== "report" && readAt === null && updatedAt > newest;
+          if (updatedAt > newest) newest = updatedAt;
+          return rings;
+        }),
+      );
+      const post = yield* send();
+      assert.isTrue(yield* popsUp);
+      const step = <E>(effect: Effect.Effect<unknown, E>) =>
+        TestClock.adjust("1 minute").pipe(Effect.andThen(effect), Effect.andThen(popsUp));
+      assert.isFalse(yield* step(send({ body: "The second try failed too." })));
+      assert.isFalse(yield* step(say(post, { takeOn: true, body: "Reading the logs." })));
+      assert.isTrue(yield* step(say(post, { need: "Store the new password" })));
+      assert.isFalse(yield* step(say(post, { need: null, body: "Trying again." })));
+      assert.isFalse(yield* step(act(post, "acknowledge")));
+      assert.isFalse(
+        yield* step(
+          service.resolveAlert({ dedupeKey: failed.dedupeKey, title: "Deployed again" }, SCRIPT),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("takes a report after half a silent day for a new failure once the user saw it", () =>
+    Effect.gen(function* () {
+      const { service, send, channel, act, say } = yield* setup;
+      const incidents = channel("alerts").pipe(Effect.map(({ incidents }) => incidents ?? []));
+      const first = yield* send();
+      // Nobody has seen it, so it goes on calling as it is.
+      yield* TestClock.adjust("13 hours");
+      assert.strictEqual((yield* send()).id, first.id);
+      yield* act(first, "acknowledge");
+      yield* TestClock.adjust("13 hours");
+      const second = yield* send();
+      assert.notStrictEqual(second.id, first.id);
+      assert.isNull(second.acknowledgedAt);
+      // The old one leaves no green banner, because nobody said that it was over.
+      const open = yield* incidents;
+      assert.lengthOf(open, 1);
+      assert.deepInclude(open[0], { postId: second.id, endedAt: null, seenAt: null });
+
+      // An agent at work on it, or its news, keeps it one incident.
+      yield* say(second, { takeOn: true });
+      yield* act(second, "acknowledge");
+      yield* storeRun("run", "running", 1);
+      yield* TestClock.adjust("13 hours");
+      assert.strictEqual((yield* send()).id, second.id);
+      yield* storeRun("run", "completed", 1);
+      yield* TestClock.adjust("13 hours");
+      assert.notStrictEqual((yield* send()).id, second.id);
+      assert.lengthOf((yield* service.pageChannel({ channelId: first.channelId })).posts, 3);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("gives a failure soon after the last one's end a post and an end of its own", () =>
+    Effect.gen(function* () {
+      const { service, send, channel, act } = yield* setup;
+      const states = channel("alerts").pipe(
+        Effect.map(({ incidents }) =>
+          (incidents ?? []).map(({ postId, endedAt }) => [postId, endedAt === null]),
+        ),
+      );
+      const over = { dedupeKey: failed.dedupeKey, title: "acme-shop is deployed again" };
+      const first = yield* send();
+      yield* TestClock.adjust("1 minute");
+      yield* service.resolveAlert(over, SCRIPT);
+      yield* TestClock.adjust("1 minute");
+      const second = yield* send();
+      assert.notStrictEqual(second.id, first.id);
+      assert.deepEqual(yield* states, [
+        [second.id, true],
+        [first.id, false],
+      ]);
+      yield* act(second, "end-incident");
+      assert.deepEqual(yield* states, [[first.id, false]]);
+      const third = yield* send();
+      assert.notInclude([first.id, second.id], third.id);
+      assert.isNull(third.acknowledgedAt);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
 describe("the agent on an incident", () => {
   it.effect("calls the user once when its turn fails, and takes that back when it goes on", () =>
     Effect.gen(function* () {
@@ -252,12 +376,7 @@ describe("the agent on an incident", () => {
       yield* followIncidentWorkers(Stream.fromQueue(runs)).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      const run = (id: string, status: string, threadId = helper) =>
-        Queue.offer(runs, {
-          type: "run.updated",
-          threadId,
-          payload: { id, status },
-        } as unknown as OrchestrationV2DomainEvent);
+      const run = (...turn: Parameters<typeof ran>) => Queue.offer(runs, ran(...turn));
       // Somebody else's failure, a stop by the user and a normal end say nothing.
       yield* run("x", "failed", other);
       yield* run("a", "interrupted");
@@ -285,7 +404,105 @@ describe("the agent on an incident", () => {
   );
 });
 
+describe("following the agents", () => {
+  it.effect("calls once for a turn that failed while nobody followed, also after a restart", () =>
+    Effect.gen(function* () {
+      const { service, send, incident, announced, say } = yield* setup;
+      const post = yield* send();
+      yield* say(post, { takeOn: true });
+      const opened = (yield* incident)!;
+      yield* announced;
+      yield* announced;
+      yield* storeRun("a", "completed", 1);
+      yield* storeRun("b", "failed", 2);
+      yield* storeRun("c", "queued", 3);
+      yield* TestClock.adjust("1 minute");
+      yield* followIncidentWorkers(Stream.empty);
+      const rang = yield* announced;
+      assert.strictEqual(rang.need, WORKER_FAILED_NEED);
+      assert.isAbove(Date.parse((yield* incident)!.loudAt), Date.parse(opened.loudAt));
+      assert.isNull((yield* incident)?.needBy);
+      yield* TestClock.adjust("1 minute");
+      yield* followIncidentWorkers(Stream.empty);
+      yield* service.incidentWorkerRan(helper, "b", "failed");
+      assert.strictEqual((yield* incident)?.loudAt, rang.updatedAt);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("goes on after the stream of turns broke, and looks at what it missed", () =>
+    Effect.gen(function* () {
+      const { send, incident, announced, say } = yield* setup;
+      yield* say(yield* send(), { takeOn: true });
+      yield* announced;
+      yield* announced;
+      let tries = 0;
+      const events = Stream.suspend(() =>
+        tries++ === 0 ? Stream.fail({ _tag: "Broken" as const }) : Stream.never,
+      );
+      yield* followIncidentWorkers(events).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* storeRun("a", "failed", 1);
+      assert.isNull((yield* incident)?.need);
+      yield* TestClock.adjust("30 seconds");
+      assert.strictEqual((yield* announced).need, WORKER_FAILED_NEED);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("finds the incidents of a thread by an index, because every turn asks", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT * FROM incidents
+        WHERE worker_thread_id = ${helper} AND ended_at IS NULL`;
+      assert.include(plan[0]?.detail, "idx_incidents_worker");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps news quiet once the hour of the feed is used up", () =>
+    Effect.gen(function* () {
+      const { service, send, incident, say } = yield* setup;
+      const post = yield* send();
+      yield* say(post, { takeOn: true });
+      for (let repeat = 1; repeat < Service.ALERTS_POSTS_PER_HOUR - 1; repeat++) yield* send();
+      yield* TestClock.adjust("1 minute");
+      yield* say(post, { need: "Store the new password" });
+      const { loudAt } = (yield* incident)!;
+      assert.isAbove(Date.parse(loudAt), Date.parse(post.createdAt));
+      yield* TestClock.adjust("1 minute");
+      yield* say(post, { need: "Store the other password" });
+      assert.deepInclude(yield* incident, { need: "Store the other password", loudAt });
+      yield* say(post, { need: null });
+      yield* service.incidentWorkerRan(helper, "a", "failed");
+      assert.deepInclude(yield* incident, { need: WORKER_FAILED_NEED, loudAt });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
 describe("what others write", () => {
+  it.effect("names for the text, the need and the end whoever really said it", () =>
+    Effect.gen(function* () {
+      const { service, send, incident, say } = yield* setup;
+      const program = { kind: "program", name: "deploy script" } as const;
+      const agent = { kind: "agent", threadId: helper } as const;
+      const post = yield* send({ need: "Look at the logs" });
+      assert.deepInclude(yield* incident, { saidBy: program, needBy: program, endedBy: null });
+      yield* say(post, { takeOn: true, need: "Store the new password" });
+      assert.deepInclude(yield* incident, { saidBy: program, needBy: agent });
+      yield* say(post, { body: "Reading the logs." });
+      yield* send({ body: "The second try failed too." });
+      assert.deepInclude(yield* incident, { saidBy: program, needBy: agent });
+      yield* say(post, { body: "Trying again.", need: null });
+      assert.deepInclude(yield* incident, { saidBy: agent, needBy: null });
+      yield* service.resolveAlert({ dedupeKey: failed.dedupeKey, title: "Over" }, SCRIPT);
+      assert.deepInclude(yield* incident, { title: "Over", saidBy: program, endedBy: program });
+
+      yield* TestClock.adjust("1 minute");
+      const next = yield* send();
+      yield* say(next, { takeOn: true });
+      yield* TestClock.adjust("1 minute");
+      yield* say(next, { resolved: true });
+      assert.deepInclude(yield* incident, { saidBy: program, endedBy: agent });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("is one plain, short line under its author's name", () =>
     Effect.gen(function* () {
       const { service, incident } = yield* setup;
@@ -324,9 +541,81 @@ describe("what others write", () => {
       assert.strictEqual(yield* open, MAX_OPEN_INCIDENTS_PER_SENDER + 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+
+  it.effect("counts only what the user has not seen, and sends that first", () =>
+    Effect.gen(function* () {
+      const { channel, send, act } = yield* setup;
+      const seen: Array<number> = [];
+      for (let index = 0; index < 23; index++) {
+        // The feed takes 20 posts an hour.
+        if (index % 15 === 0) yield* TestClock.adjust("61 minutes");
+        const post = yield* send({ dedupeKey: `key ${index}` });
+        if (index >= 5) yield* act(post, "acknowledge").pipe(Effect.as(seen.push(post.id)));
+      }
+      const { incidents, incidentsLeftOut } = yield* channel("alerts");
+      assert.lengthOf(incidents!, 20);
+      assert.strictEqual(incidentsLeftOut, 3);
+      assert.deepEqual(
+        incidents!.slice(0, 6).map(({ seenAt }) => seenAt === null),
+        [true, true, true, true, true, false],
+      );
+      assert.notIncludeMembers(
+        incidents!.slice(0, 5).map(({ postId }) => postId),
+        seen,
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
 });
 
 describe("another feed", () => {
+  it.effect("keeps the post of an open incident past its history, and folds no new failure", () =>
+    Effect.gen(function* () {
+      const { service, channel, act } = yield* setup;
+      const banner = { size: "compact", color: "neutral", priority: "normal" } as const;
+      const { settings } = yield* channel("alerts");
+      yield* service.dispatchChannel(
+        {
+          type: "channel.create",
+          name: "Builds",
+          settings: { ...settings, mustAcknowledge: false, historyDays: 1, banner },
+        },
+        user,
+      );
+      const post = (more: object = {}) =>
+        service.postChannel(
+          { name: "Builds", title: "Build failed", outcome: "fail", ...more },
+          script,
+        );
+      const link = "https://ci.example.com/acme-shop";
+      const first = yield* post({ link });
+      yield* TestClock.adjust("3 days");
+      yield* post({ title: "Something else", outcome: "none" });
+      const kept = (yield* service.pageChannel({ channelId: first.channelId })).posts;
+      assert.include(
+        kept.map(({ id }) => id),
+        first.id,
+      );
+      yield* act(first, "end-incident");
+      assert.isUndefined((yield* channel("builds")).incidents);
+
+      const second = yield* post({ link });
+      yield* act(second, "end-incident");
+      const third = yield* post({ link });
+      assert.notStrictEqual(third.id, second.id);
+      // Even without its post the incident is there to be closed.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM notifications WHERE channel_sequence = ${third.id}
+        AND channel_id = ${third.channelId}`;
+      assert.lengthOf((yield* channel("builds")).incidents!, 1);
+      yield* act(third, "end-incident");
+      assert.isUndefined((yield* channel("builds")).incidents);
+      assert.strictEqual(
+        (yield* act(third, "end-incident").pipe(Effect.flip)).reason,
+        "incident-over",
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect(
     "shows an incident only with a banner of its own, from a failure to the next success",
     () =>
