@@ -1895,12 +1895,20 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   expect(read()).toEqual([6, 8]);
   await render(8, 3);
   expect(read()).toEqual([6, 8, 9]);
-  // Read while the computer is away, it is told once the computer is back.
-  await render(9, 4, null, false);
+  // One that comes while the app is covered or in the background counts once the user is back.
+  app.active = false;
+  await render(9, 3);
   await act(async () => list.shows([10]));
   expect(read()).toEqual([6, 8, 9]);
-  await render(9, 4);
+  app.active = true;
+  await render(9, 3);
   expect(read()).toEqual([6, 8, 9, 10]);
+  // Read while the computer is away, it is told once the computer is back.
+  await render(10, 4, null, false);
+  await act(async () => list.shows([11]));
+  expect(read()).toEqual([6, 8, 9, 10]);
+  await render(10, 4);
+  expect(read()).toEqual([6, 8, 9, 10, 11]);
   await act(async () => root.unmount());
   registry.dispose();
 });

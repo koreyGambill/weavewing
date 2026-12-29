@@ -10,6 +10,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   type LibraryCountsInput,
+  type LibrarySearchInput,
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
@@ -91,6 +92,7 @@ import {
   olderInput,
   placeKey,
   questionKey,
+  searchInput,
 } from "./librarySearchStore";
 
 const splitIds = (key: string) =>
@@ -429,6 +431,16 @@ function LibraryBody({
   // A thing whose pin shows at the top is not listed again below. The search may leave the pin out
   // and still find the thing, by a document's text or its thread's name.
   const items = listedItems.filter((item) => !pinnedNames.has(nameOfItem(item)));
+  const listedNames = new Set([...pinnedNames, ...listedItems.map(nameOfItem)]);
+  // Asked once this thread's own results are all here.
+  const looksElsewhere =
+    inThread &&
+    query !== "" &&
+    question.kinds.length > 0 &&
+    settled &&
+    !more &&
+    !looking &&
+    listedNames.size > 0;
   const shown = pinned.length + items.length;
   const isFiltered = query !== "" || kinds.length > 0 || unanswered || range.choice !== "all";
   const setScope = (next: "thread" | "all") =>
@@ -646,7 +658,7 @@ function LibraryBody({
           }}
         />
       ) : null}
-      {items.length > 0 || more ? (
+      {items.length > 0 || more || looksElsewhere ? (
         <ul
           aria-label="Results"
           aria-busy={!settled || undefined}
@@ -705,6 +717,13 @@ function LibraryBody({
             />
           ))}
           {more ? <MoreResults onMore={search.loadMore} /> : null}
+          {looksElsewhere ? (
+            <MoreElsewhere
+              question={question}
+              isListed={(item) => listedNames.has(nameOfItem(item))}
+              onShow={() => setScope("all")}
+            />
+          ) : null}
         </ul>
       ) : holdsNothing ? (
         <SideToolEmpty icon={<SearchIcon />}>
@@ -880,6 +899,59 @@ function Elsewhere({
       Nothing in this thread matches “{question.text}”.
       {found > 0 || searching ? null : " No other thread has it either."}
     </SideToolEmpty>
+  );
+}
+
+/** The first page each computer finds in all its threads; null until all of them answered. */
+const firstPagesAtom = Atom.family((key: string) => {
+  const { ids, input } = JSON.parse(key) as { ids: string; input: LibrarySearchInput };
+  return Atom.make((get) => {
+    const pages = splitIds(ids).map((environmentId) => ({
+      environmentId,
+      page: AsyncResult.getOrElse(
+        get(orchestrationEnvironment.librarySearch({ environmentId, input })),
+        () => null,
+      ),
+    }));
+    return pages.every(({ page }) => page !== null) ? pages : null;
+  }).pipe(Atom.setIdleTTL(0));
+});
+
+/**
+ * Says at the end of this thread's results that the others have more. It asks for one page, which
+ * costs what the search before it did; an exact number could take dozens.
+ */
+function MoreElsewhere({
+  question,
+  isListed,
+  onShow,
+}: {
+  readonly question: LibraryQuestion;
+  readonly isListed: (item: LibraryThing) => boolean;
+  readonly onShow: () => void;
+}) {
+  const all = { ...question, thread: null };
+  const { searched, older } = useLibraryComputers(all);
+  const ids = searched
+    .filter((computer) => !older.includes(computer))
+    .map(({ environmentId }) => environmentId)
+    .join("\n");
+  const pages = useAtomValue(firstPagesAtom(JSON.stringify({ ids, input: searchInput(all) })));
+  const others = (pages ?? []).flatMap(({ environmentId, page }) =>
+    page!.entries.filter(
+      (entry) => !isListed({ id: entry.key, entry: { ...entry, environmentId }, own: undefined }),
+    ),
+  );
+  const isAll = (pages ?? []).every(({ page }) => page!.nextCursor === null);
+  if (others.length === 0 && isAll) return null;
+  return (
+    <li className="px-2 py-1">
+      <Button size="xs" variant="ghost-muted" onClick={onShow}>
+        {others.length === 0
+          ? "Search all threads"
+          : `${others.length}${isAll ? "" : "+"} more in all threads`}
+      </Button>
+    </li>
   );
 }
 

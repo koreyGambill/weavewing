@@ -211,8 +211,10 @@ function TimelineList({
   const [seen, setSeen] = useState<SeenPosts | null>(null);
   const [inView, setInView] = useState<readonly number[]>([]);
   const [counted, setCounted] = useState(inView);
-  // Under another page the list goes on moving, but only what it shows afterwards is seen.
-  if (page === null && inView !== counted) {
+  const active = useAppActive();
+  // Under another page, or while the app is not in front, the list goes on moving, but only what it
+  // shows afterwards is seen.
+  if (page === null && active && inView !== counted) {
     setCounted(inView);
     if (inView.length > 0)
       setSeen({
@@ -417,7 +419,6 @@ function TimelineList({
     AccessibilityInfo.announceForAccessibility("Marked as read");
     if (markAll !== null) latest();
   };
-  const active = useAppActive();
   const seesAnswers = canManage && connected && !gone && page === null && active;
   const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {

@@ -265,7 +265,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { useFloatingControlCoverage } from "./useFloatingControlCoverage";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
-import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
+import { ComposerQueuedEditBanner, SetAsideEditRow } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadWakesRow } from "./ThreadWakesRow";
 import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
@@ -2354,6 +2354,14 @@ function ThreadDetailBody(
                       threadBusy={props.activeThreadBusy}
                       onReview={() => void composerSendRef.current?.send()}
                     />
+                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
+                      <SetAsideEditRow
+                        threadRef={props.selectedThreadDetailRef}
+                        threadKey={selectedThreadKey}
+                        composerBusy={props.queuedRunEdit !== null}
+                        connected={props.connectionStateLabel === "connected"}
+                      />
+                    )}
                     {composerError !== null ? (
                       <Animated.View
                         className="shrink-0"
