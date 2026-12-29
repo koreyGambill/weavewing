@@ -3472,7 +3472,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       dispatchMode: { type: "start_immediately" },
       createdBy: "system",
       creationSource: "server",
-    }).pipe(Effect.flip);
+    } as never).pipe(Effect.flip);
     assert.equal(toLook._tag, "OrchestratorGoalLookClosedError");
     // Only the server may mark a thread as a comment answerer or a fork as a comment's check.
     const answerer = yield* ThreadMessageIntake.dispatchCommand({

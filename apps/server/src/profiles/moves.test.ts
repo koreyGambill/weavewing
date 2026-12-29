@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -7,18 +6,15 @@ import {
   type GroupCommand,
   type OrchestrationV2Command,
   type ProfileId,
-  type ThreadId,
+  ThreadId,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
-import { ActsFor } from "./callerHome.ts";
 import { threadsElsewhere } from "./homes.ts";
 import { moveCount, whileUnmoved } from "./moves.ts";
 import {
@@ -175,15 +171,68 @@ it.live("a message made of several threads' words is written again without one t
         nth,
         beside,
         mine,
-        whileUnmoved(sql)(
+        whileUnmoved(sql)((begunAt) =>
           Effect.gen(function* () {
             const gone = (yield* threadsElsewhere(sql, personal, [beside])).size > 0;
             const words = gone ? "Nothing from the other one" : yield* texts(beside);
-            yield* engine.dispatch(message(mine, "quotes", words));
+            yield* engine.dispatch({
+              ...message(mine, "quotes", words),
+              wordsOf: { by: "collected replies", begunAt },
+            });
           }),
         ),
       );
       // It arrives either way, with the words only if it was written before the move.
+      assert.equal(exit._tag, "Success", `statement ${nth}`);
+      assert.equal(stands, stoodThen ?? true, `statement ${nth}`);
+      return reached;
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
+it.live("a new thread's first message is made again without a thread that left", () =>
+  atEveryStatement((nth) =>
+    Effect.gen(function* () {
+      yield* setUp;
+      const engine = yield* OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const beside = yield* start("beside", { homeProfileId: personal });
+      yield* engine.dispatch({ ...message(beside, "said", SECRET), creationSource: "web" });
+      const fresh = ThreadId.make("fresh");
+      const { exit, reached, stoodThen, stands } = yield* movedBefore(
+        nth,
+        beside,
+        fresh,
+        whileUnmoved(sql)((begunAt) =>
+          Effect.gen(function* () {
+            const gone = (yield* threadsElsewhere(sql, personal, [beside])).size > 0;
+            const text = gone ? "Nothing from the other one" : yield* texts(beside);
+            yield* engine.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("create-fresh"),
+              threadId: fresh,
+              projectId,
+              homeProfileId: personal,
+              title: "Fresh",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "agent",
+              creationSource: "mcp",
+              wordsOf: { by: "automation", homeProfileId: personal, begunAt },
+              initialMessage: {
+                messageId: MessageId.make("first"),
+                origin: { kind: "scheduled-task", title: "Task" },
+                text,
+                attachments: [],
+                workspaceStrategy: { type: "root" },
+              },
+            });
+          }),
+        ),
+      );
       assert.equal(exit._tag, "Success", `statement ${nth}`);
       assert.equal(stands, stoodThen ?? true, `statement ${nth}`);
       return reached;
@@ -198,11 +247,14 @@ it.effect("stops after a few tries while threads keep moving", () =>
     const engine = yield* OrchestratorV2;
     const mine = yield* start("mine");
     let builds = 0;
-    const exit = yield* whileUnmoved(sql)(
+    const exit = yield* whileUnmoved(sql)((begunAt) =>
       Effect.gen(function* () {
         builds += 1;
         yield* move(mine, builds % 2 === 0 ? null : personal);
-        yield* engine.dispatch(message(mine, `try-${builds}`, "text"));
+        yield* engine.dispatch({
+          ...message(mine, `try-${builds}`, "text"),
+          wordsOf: { by: "collected replies", begunAt },
+        });
       }),
     ).pipe(Effect.exit);
     assert.equal(exit._tag, "Failure");
@@ -259,46 +311,4 @@ it.effect("counts what changes a profile, and nothing while there is only one", 
     assert.equal(yield* counted(move(mine, personal)), 0);
     assert.isDefined(environmentId);
   }).pipe(Effect.provide(layer)),
-);
-
-it.effect("refuses a message of the server's own that does not say for whom it is", () =>
-  Effect.gen(function* () {
-    yield* setUp;
-    const engine = yield* OrchestratorV2;
-    const mine = yield* start("mine");
-    const sent = (id: string) => Effect.exit(engine.dispatch(message(mine, id, "text")));
-    assert.equal((yield* sent("unsaid"))._tag, "Failure");
-    assert.equal(
-      (yield* sent("said").pipe(Effect.provideService(ActsFor, { threadId: mine })))._tag,
-      "Success",
-    );
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("every place where the server words a message says for whom", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = path.resolve(import.meta.dirname, "..");
-    const files = (yield* fs.readDirectory(root, { recursive: true })).filter(
-      (file) => /\.ts$/.test(file) && !/\.test\.|testkit|legacy/.test(file),
-    );
-    const unsaid = yield* Effect.filter(
-      files,
-      (file) =>
-        Effect.map(fs.readFileString(path.join(root, file)), (source) => {
-          const words =
-            /type: "message\.dispatch"[^]{0,2500}?creationSource: "server"/.test(source) ||
-            /sendToThread\(\{[^]{0,1500}?creationSource: "server"/.test(source);
-          return words && !/ActsFor, \{|whileUnmoved\(sql\)/.test(source);
-        }),
-      { concurrency: 8 },
-    );
-    assert.deepEqual(unsaid.toSorted(), [
-      // Adds the message to the command it is deciding, under that command's own count.
-      "orchestration-v2/Orchestrator.ts",
-      // Builds the command that ThreadManagementService sends.
-      "orchestration-v2/contextRewind.ts",
-    ]);
-  }).pipe(Effect.provide(NodeServices.layer)),
 );

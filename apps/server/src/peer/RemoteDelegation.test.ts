@@ -79,6 +79,7 @@ import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
@@ -1228,19 +1229,21 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         : undefined;
       expect(wake).toBeDefined();
       if (wake === undefined) return yield* Effect.die("The parent wake was not offered.");
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" },
-        commandId: CommandId.make("command:wake:laptop-parent"),
-        threadId: parentThreadId,
-        messageId: wake.messageId,
-        text: "The delegated task completed.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-        delegatedCompletion: { ...wake, taskIds: [delegated.taskId] },
-      });
+      yield* a.orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("command:wake:laptop-parent"),
+          threadId: parentThreadId,
+          messageId: wake.messageId,
+          text: "The delegated task completed.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: { ...wake, taskIds: [delegated.taskId] },
+        }),
+      );
       const observingRun = (yield* a.orchestrator.getThreadProjection(parentThreadId)).runs.find(
         (run) => run.userMessageId === wake.messageId,
       );

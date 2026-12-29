@@ -31,6 +31,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
@@ -353,21 +354,23 @@ const runSequence = (
         }
         ordinal += 1;
         if (step.refuse) yield* Ref.set(refuseStarts, 1);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          ...startedBy(step.from),
-          commandId: CommandId.make(`command:chat-replay:${ordinal}`),
-          threadId,
-          messageId: MessageId.make(`message:chat-replay:${ordinal}`),
-          text: step.text,
-          attachments: [],
-          modelSelection: step.toCodex ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION,
-          dispatchMode: { type: "queue_after_active" },
-          ...(step.fresh ? { freshContext: true } : {}),
-          ...(step.fresh && step.from === "schedule"
-            ? { scheduledTaskId: ScheduledTaskId.make("scheduled-chat-replay") }
-            : {}),
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            ...startedBy(step.from),
+            commandId: CommandId.make(`command:chat-replay:${ordinal}`),
+            threadId,
+            messageId: MessageId.make(`message:chat-replay:${ordinal}`),
+            text: step.text,
+            attachments: [],
+            modelSelection: step.toCodex ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION,
+            dispatchMode: { type: "queue_after_active" },
+            ...(step.fresh ? { freshContext: true } : {}),
+            ...(step.fresh && step.from === "schedule"
+              ? { scheduledTaskId: ScheduledTaskId.make("scheduled-chat-replay") }
+              : {}),
+          }),
+        );
         yield* worker.drain();
         yield* waitForIdle(threadId);
         if (step.refuse) {

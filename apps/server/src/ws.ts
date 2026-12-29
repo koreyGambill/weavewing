@@ -348,6 +348,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import { outsideSource } from "./profiles/wordsOf.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -2494,7 +2495,7 @@ export const layerWsRpc = (
                               },
                             }),
                         createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
+                        creationSource: outsideSource(input.creationSource),
                       }),
                     ),
                     Effect.provide(intakeContext),

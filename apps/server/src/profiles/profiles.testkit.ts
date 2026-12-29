@@ -27,6 +27,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { unattributed } from "./wordsOf.testkit.ts";
 import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
 
 export const environmentId = EnvironmentId.make("environment:replay");
@@ -112,21 +113,23 @@ export const start = Effect.fn("homesTest.start")(function* (
   rest: Partial<Create> = {},
 ) {
   const threadId = ThreadId.make(id);
-  yield* (yield* OrchestratorV2).dispatch({
-    type: "thread.create",
-    commandId: CommandId.make(`create:${id}`),
-    threadId,
-    projectId,
-    title: id,
-    modelSelection,
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    createdBy: "user",
-    creationSource: "web",
-    ...rest,
-  });
+  yield* (yield* OrchestratorV2).dispatch(
+    unattributed({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${id}`),
+      threadId,
+      projectId,
+      title: id,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      ...rest,
+    }),
+  );
   return threadId;
 });
 /** Runs work as an agent of `thread`, or as a program that signs in with `postingIdentity`. */

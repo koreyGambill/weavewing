@@ -68,6 +68,7 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -1277,18 +1278,20 @@ it.live("persists one origin notification for a remote completion across reply r
         creationSource: "web",
       });
       const replyToMessageId = MessageId.make("message:remote-question");
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("start-reply-origin"),
-        threadId: sender,
-        messageId: replyToMessageId,
-        origin: { kind: "system", event: "notice" },
-        text: "Please finish the remote work.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "system",
-        creationSource: "server",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-reply-origin"),
+          threadId: sender,
+          messageId: replyToMessageId,
+          origin: { kind: "system", event: "notice" },
+          text: "Please finish the remote work.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "system",
+          creationSource: "server",
+        }),
+      );
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const session = yield* Ref.make("");
       const b = yield* serveBox(seen, session);

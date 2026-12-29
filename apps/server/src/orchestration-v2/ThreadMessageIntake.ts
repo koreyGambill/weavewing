@@ -37,6 +37,7 @@ import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { GroupService } from "./groups/GroupService.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
+import type { ClientCommand } from "../profiles/wordsOf.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
@@ -145,7 +146,7 @@ const withStoredFindings = Effect.fn("ThreadMessageIntake.withStoredFindings")(f
 const withOwnRecords = (threadId: string | undefined, context: OrchestrationMessageContext) =>
   withStoredFindings(withOwnPageAnswers(threadId, context));
 
-const withOwnRecordsInCommand = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
+const withOwnRecordsInCommand = Effect.fnUntraced(function* (command: ClientCommand) {
   switch (command.type) {
     case "message.dispatch":
     case "queued-run.edit":
@@ -153,16 +154,16 @@ const withOwnRecordsInCommand = Effect.fnUntraced(function* (command: Orchestrat
         ? command
         : { ...command, context: yield* withOwnRecords(command.threadId, command.context) };
     case "thread.create": {
-      const message = command.initialMessage;
-      return message?.context === undefined
+      return command.initialMessage?.context === undefined
         ? command
-        : {
+        : // Only the context changes, so whose words it holds stays named.
+          ({
             ...command,
             initialMessage: {
-              ...message,
-              context: yield* withOwnRecords(command.threadId, message.context),
+              ...command.initialMessage,
+              context: yield* withOwnRecords(command.threadId, command.initialMessage.context),
             },
-          };
+          } as ClientCommand);
     }
     default:
       return command;
@@ -275,7 +276,7 @@ export class ThreadMessageIntakeServerFieldError extends Schema.TaggedError<Thre
 }
 
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
-  command: OrchestrationV2Command,
+  command: ClientCommand,
 ) {
   if (command.type === "thread.create" && command.commentAnswerer !== undefined)
     return yield* new ThreadMessageIntakeServerFieldError({
@@ -319,7 +320,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
 });
 
 const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(function* (
-  command: OrchestrationV2Command,
+  command: ClientCommand,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
@@ -453,9 +454,9 @@ type ClaimingSend = Extract<
  * tracked notes are recorded once it is. A `replay` claims nothing: the first send's receipt decides.
  */
 export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchClaimingUploads")(
-  function* <E, R>(
-    given: ClaimingSend,
-    send: (claimed: ClaimingSend) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
+  function* <Send extends ClaimingSend, E, R>(
+    given: Send,
+    send: (claimed: Send) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
     notAccepted: (
       error: E | Orchestrator.OrchestratorDispatchError,
     ) => boolean | Effect.Effect<boolean, never, R>,
@@ -478,7 +479,9 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
             attachments,
             alreadyCarried: options?.alreadyCarried,
           });
-    return yield* send(AttachmentClaims.withClaimedAttachments(command, claimed.attachments)).pipe(
+    // The same command with its own files, so what the caller knows of its type still holds.
+    const kept = AttachmentClaims.withClaimedAttachments(command, claimed.attachments) as Send;
+    return yield* send(kept).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -605,10 +608,10 @@ export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertSchedule
  * A launch as a client or agent asks for it: it may name an Xwing environment, never a resolved
  * binding, so the checkout always comes from this host's Xwing.
  */
-export type ThreadLaunchRequest = Omit<
-  ThreadLaunch.ThreadLaunchInput,
-  "workspaceStrategy" | "developmentEnvironment"
-> & {
+type WithoutPlace<Input> = Input extends unknown
+  ? Omit<Input, "workspaceStrategy" | "developmentEnvironment">
+  : never;
+export type ThreadLaunchRequest = WithoutPlace<ThreadLaunch.ThreadLaunchInput> & {
   readonly workspaceStrategy:
     | ThreadLaunch.ThreadLaunchWorkspaceStrategy
     | { readonly type: "xwing_environment"; readonly xwingEnvironmentId: string };
@@ -617,17 +620,16 @@ export type ThreadLaunchRequest = Omit<
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
   incoming: ThreadLaunchRequest,
 ) {
-  const message = incoming.initialMessage;
-  const request =
-    message?.context === undefined
+  const request: ThreadLaunchRequest =
+    incoming.initialMessage?.context === undefined
       ? incoming
-      : {
+      : ({
           ...incoming,
           initialMessage: {
-            ...message,
-            context: yield* withOwnRecords(incoming.threadId, message.context),
+            ...incoming.initialMessage,
+            context: yield* withOwnRecords(incoming.threadId, incoming.initialMessage.context),
           },
-        };
+        } as ThreadLaunchRequest);
   const requested = request.workspaceStrategy;
   // Under `worktreeProvider: "xwing"` an isolated launch gets an Xwing environment of its own.
   const prepared =

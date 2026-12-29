@@ -125,6 +125,7 @@ import {
   dedupeError,
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
+import type { WordsOf } from "../profiles/wordsOf.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
@@ -2088,6 +2089,7 @@ export const layer = Layer.effect(
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
+          wordsOf: WordsOf,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
             .sendToThread({
@@ -2113,6 +2115,7 @@ export const layer = Layer.effect(
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: idleCheckin ? "system" : active.createdBy,
               creationSource: idleCheckin ? "server" : active.creationSource,
+              wordsOf,
             })
             .pipe(
               Effect.catchTags({
@@ -2124,7 +2127,7 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1),
+                            : sendBound(threadId, shell.projectId, retries - 1, wordsOf),
                         ),
                       ),
               }),
@@ -2150,19 +2153,24 @@ export const layer = Layer.effect(
             Effect.exit,
           );
         // The prompt names the thread whose event fired the task or whose end was awaited.
-        const asPrompt = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+        const asPrompt = <A, E, R>(run: (wordsOf: WordsOf) => Effect.Effect<A, E, R>) =>
           asTask(
-            whileUnmoved(sql)(
+            whileUnmoved(sql)((begunAt) =>
               Effect.gen(function* () {
                 if ((yield* threadsElsewhere(sql, origin?.home ?? undefined, quoted)).size > 0)
                   return yield* taskError("The thread this run is about is in another profile.", {
                     taskId: active.id,
                   });
-                return yield* run;
+                return yield* run({
+                  by: "automation",
+                  homeProfileId: origin?.home ?? undefined,
+                  begunAt,
+                });
               }),
             ),
           );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
+        const boundThreadId = active.threadId;
         const result =
           active.agent?.type === "review"
             ? yield* asTask(
@@ -2190,7 +2198,7 @@ export const layer = Layer.effect(
                 ).pipe(Effect.as(null)),
               )
             : threadMode === "triggering_thread"
-              ? yield* asPrompt(
+              ? yield* asPrompt((wordsOf) =>
                   Effect.gen(function* () {
                     if (eventThreadId === null) {
                       return yield* taskError(
@@ -2198,12 +2206,12 @@ export const layer = Layer.effect(
                         { taskId: active.id },
                       );
                     }
-                    yield* sendBound(eventThreadId, active.projectId, 2);
+                    yield* sendBound(eventThreadId, active.projectId, 2, wordsOf);
                     return eventThreadId;
                   }),
                 )
-              : active.threadId === null
-                ? yield* asPrompt(
+              : boundThreadId === null
+                ? yield* asPrompt((wordsOf) =>
                     threadLaunch
                       .launch({
                         commandId,
@@ -2215,6 +2223,7 @@ export const layer = Layer.effect(
                         runtimeMode: active.runtimeMode,
                         interactionMode: active.interactionMode,
                         workspaceStrategy: active.workspaceStrategy,
+                        wordsOf,
                         initialMessage: {
                           messageId,
                           scheduledTaskId: active.id,
@@ -2255,12 +2264,12 @@ export const layer = Layer.effect(
                         ),
                       ),
                   )
-                : yield* asPrompt(
+                : yield* asPrompt((wordsOf) =>
                     // The stored selection only seeds fresh threads. A bound run
                     // follows the thread's current provider, so it passes none.
                     (listensTo === undefined || eventFire === null
                       ? Effect.succeed(true)
-                      : EventTriggers.mayStillSend(listensTo, active.threadId, eventFire).pipe(
+                      : EventTriggers.mayStillSend(listensTo, boundThreadId, eventFire).pipe(
                           withSql,
                         )
                     ).pipe(
@@ -2268,10 +2277,8 @@ export const layer = Layer.effect(
                         (may) => may,
                         () => new ListenerSendWithdrawn(),
                       ),
-                      Effect.andThen(
-                        sendBound(ThreadId.make(active.threadId), active.projectId, 2),
-                      ),
-                      Effect.as(ThreadId.make(active.threadId)),
+                      Effect.andThen(sendBound(boundThreadId, active.projectId, 2, wordsOf)),
+                      Effect.as(boundThreadId),
                     ),
                   );
 

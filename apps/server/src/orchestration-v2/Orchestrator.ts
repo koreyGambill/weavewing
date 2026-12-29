@@ -204,7 +204,8 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { isKeptToProfile } from "../profiles/callerHome.ts";
+import { ActsFor, isKeptToProfile } from "../profiles/callerHome.ts";
+import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import { BegunAt, ThreadsMovedError } from "../profiles/moves.ts";
 import { makeProfileWall } from "../profiles/ProfileWall.ts";
 import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
@@ -684,7 +685,7 @@ export interface OrchestratorV2Shape {
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
-    command: OrchestrationV2ServerCommand,
+    command: DispatchedCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   /**
    * Sends a provider switch the user approved. `verify` runs under the thread lock with the
@@ -1090,7 +1091,9 @@ const MIRROR_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new S
 
 /** A message the server words itself, for an agent to read. */
 const isServerMessage = (command: OrchestrationV2ServerCommand) =>
-  command.type === "message.dispatch" && command.creationSource === "server";
+  (command.type === "message.dispatch" ||
+    (command.type === "thread.create" && command.initialMessage !== undefined)) &&
+  command.creationSource === "server";
 
 /** The threads whose profile decides whether the command may run, the one it writes to first. */
 const reachedThreadIds = (command: OrchestrationV2ServerCommand) =>
@@ -19975,7 +19978,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * one it was begun with; an agent's other commands begin here. The user's own need none.
    */
   const begunAt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
-    const brought = command.type === "message.dispatch" ? yield* BegunAt : undefined;
+    const brought =
+      command.type === "message.dispatch" || command.type === "thread.create"
+        ? yield* BegunAt
+        : undefined;
     if (brought !== undefined) return { at: brought, brought: true };
     if (yield* isKeptToProfile)
       return { at: yield* mapDispatchError(command)(projectionStore.getMoveCount), brought: false };
@@ -20079,13 +20085,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const begun = yield* begunAt(command);
     if (begun.at === undefined && isServerMessage(command)) {
-      // Its text would reach the thread unchecked. `ActsFor` or `whileUnmoved` says whose words it has.
-      if (yield* mapDispatchError(command)(projectionStore.hasProfiles))
+      // The type asks for `wordsOf`, so only a cast gets here. The message is lost, which must show.
+      if (yield* mapDispatchError(command)(projectionStore.hasProfiles)) {
+        yield* Effect.logError("Refused a message of the server's own that names nobody's words", {
+          commandId: command.commandId,
+          threadId: commandThreadId(command),
+          origin: command.type === "message.dispatch" ? command.origin : undefined,
+          from: new Error("dispatched here").stack,
+        });
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The server wrote this message without saying for which thread.",
+          cause: "The server wrote this message without saying whose words it holds.",
         });
+      }
     }
     for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
 
@@ -21318,7 +21331,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fnUntraced(function* (sent) {
+      if (!("wordsOf" in sent)) return yield* dispatchWithReceipt(sent);
+      const { wordsOf, ...command } = sent;
+      const dispatched = dispatchWithReceipt(command as OrchestrationV2ServerCommand);
+      if (wordsOf === undefined) return yield* dispatched;
+      const counted = Effect.provideService(dispatched, BegunAt, wordsOf.begunAt);
+      return yield* "threadId" in wordsOf || "homeProfileId" in wordsOf
+        ? Effect.provideService(counted, ActsFor, wordsOf)
+        : counted;
+    }),
     dispatchApprovedProviderSwitch: Effect.fn("OrchestratorV2.dispatchApprovedProviderSwitch")(
       function* (command, approved) {
         return yield* threadDispatch.withLock(

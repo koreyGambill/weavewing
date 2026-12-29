@@ -40,6 +40,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const settings = Schema.decodeSync(CodexSettings)({});
@@ -268,26 +269,28 @@ const runRewindScenario = (options: { readonly twice: boolean }) =>
         >["dispatchMode"];
         readonly attachments?: ReadonlyArray<ChatAttachment>;
       }) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: input.fromAgent
-            ? {
-                kind: "thread",
-                event: "message",
-                threadId: ThreadId.make("thread:lead"),
-                environmentId: EnvironmentId.make("environment:lead"),
-                title: "Lead",
-              }
-            : { kind: "user" },
-          commandId: CommandId.make(input.id),
-          threadId,
-          messageId: MessageId.make(input.id),
-          text: input.text,
-          attachments: input.attachments ?? [],
-          dispatchMode: input.dispatchMode,
-          createdBy: input.fromAgent ? "agent" : "user",
-          creationSource: input.fromAgent ? "server" : "web",
-        });
+        orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: input.fromAgent
+              ? {
+                  kind: "thread",
+                  event: "message",
+                  threadId: ThreadId.make("thread:lead"),
+                  environmentId: EnvironmentId.make("environment:lead"),
+                  title: "Lead",
+                }
+              : { kind: "user" },
+            commandId: CommandId.make(input.id),
+            threadId,
+            messageId: MessageId.make(input.id),
+            text: input.text,
+            attachments: input.attachments ?? [],
+            dispatchMode: input.dispatchMode,
+            createdBy: input.fromAgent ? "agent" : "user",
+            creationSource: input.fromAgent ? "server" : "web",
+          }),
+        );
 
       yield* orchestrator.dispatch({
         type: "thread.create",

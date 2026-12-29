@@ -16,7 +16,6 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 type DelegatedCompletion = NonNullable<
@@ -244,6 +243,8 @@ export const layer = Layer.effectDiscard(
               dispatchMode: { type: "queue_after_active" },
               createdBy: "agent",
               creationSource: "server",
+              // It names the thread's own tasks.
+              wordsOf: { by: "delegated completion", threadId: request.threadId },
               delegatedCompletion: {
                 parentRunId: request.delegatedCompletion.parentRunId,
                 generation: delivery.generation,
@@ -251,8 +252,6 @@ export const layer = Layer.effectDiscard(
               },
             })
             .pipe(
-              // It names the thread's own tasks.
-              Effect.provideService(ActsFor, { threadId: request.threadId }),
               Effect.catchTags({
                 ThreadManagementProviderInstanceDisabledError: (error) =>
                   Effect.logInfo(
@@ -323,6 +322,7 @@ export const layer = Layer.effectDiscard(
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
+            wordsOf: { by: "background continuation", threadId: request.threadId },
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.

@@ -6,7 +6,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 /** How often work is built again after a move before its caller's own retry takes over. */
 const REBUILDS = 2;
 
-/** The count of moves that the work under way began with. */
+/** The count of moves that the command under way was worded with; only `dispatch` sets it. */
 export const BegunAt = Context.Reference<number | undefined>("weave/profiles/BegunAt", {
   defaultValue: () => undefined,
 });
@@ -42,17 +42,17 @@ export const requireUnmoved = Effect.fnUntraced(function* (
 
 /**
  * Runs work that reads homes, or words of several threads, and then writes what it made of them.
- * Nothing it writes commits once something has moved since it began, and it then starts again.
+ * It passes the count it is given on in `wordsOf`. Once something has moved, that write commits
+ * nothing, and the work starts again.
  */
 export const whileUnmoved =
   (sql: SqlClient.SqlClient) =>
-  <A, E, R>(work: Effect.Effect<A, E, R>) => {
+  <A, E, R>(work: (begunAt: number) => Effect.Effect<A, E, R>) => {
     const from = (
       rebuilds: number,
     ): Effect.Effect<A, E | Effect.Error<ReturnType<typeof moveCount>>, R> =>
       Effect.flatMap(moveCount(sql), (begunAt) =>
-        work.pipe(
-          Effect.provideService(BegunAt, begunAt),
+        work(begunAt).pipe(
           Effect.catch((error) =>
             Effect.flatMap(moveCount(sql), (now) =>
               now === begunAt || rebuilds === 0 ? Effect.fail(error) : from(rebuilds - 1),

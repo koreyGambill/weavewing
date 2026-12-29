@@ -21,7 +21,6 @@ import { reportLabel } from "@weave/provider-core/server/notification";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -63,25 +62,24 @@ const make = Effect.gen(function* () {
       request.responseCapability.type === "message"
         ? `Delegated task ${task.id} asked a question and is still working.`
         : `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`;
-    yield* engine
-      .dispatch({
-        type: "message.dispatch",
-        origin: { kind: "system", event: "subagent question" },
-        commandId: CommandId.make(`server:delegated-task-question:${key}`),
-        threadId: task.threadId,
-        messageId: MessageId.make(`message:delegated-task-question:${key}`),
-        text: `${situation} Read it with weave_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
-        notification: {
-          source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
-          outcome: "updated",
-          summary: `Delegated task${label === undefined ? "" : ` "${label}"`} has a question`,
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(Effect.provideService(ActsFor, { threadId: task.childThreadId }));
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "system", event: "subagent question" },
+      commandId: CommandId.make(`server:delegated-task-question:${key}`),
+      threadId: task.threadId,
+      messageId: MessageId.make(`message:delegated-task-question:${key}`),
+      text: `${situation} Read it with weave_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      notification: {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
+        outcome: "updated",
+        summary: `Delegated task${label === undefined ? "" : ` "${label}"`} has a question`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      wordsOf: { by: "subagent question", threadId: task.childThreadId },
+    });
   });
 
   const cancelQueuedWakes = Effect.fnUntraced(function* (

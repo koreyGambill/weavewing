@@ -79,6 +79,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
 import { interimReportMessageId } from "./delegatedTaskStall.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import { contextRewindContinuationCommand } from "./contextRewind.ts";
 
 const layerPlatformTest = Layer.merge(
@@ -415,24 +416,26 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         });
         const parent = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         const delivery = parent.delegatedCompletion!.delivery!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`batch-completion-message:${status}`),
-          threadId,
-          messageId: delivery.messageId,
-          origin: { kind: "system", event: "delegated completion" },
-          text: "Task finished",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            commandId: CommandId.make(`batch-completion-message:${status}`),
+            threadId,
+            messageId: delivery.messageId,
+            origin: { kind: "system", event: "delegated completion" },
+            text: "Task finished",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        );
         const userMessageId = MessageId.make(`batch-user-message:${status}`);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -543,24 +546,26 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           ],
         });
         const delivery = origin.delegatedCompletion!.delivery!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: CommandId.make("stop-wake-start"),
-          threadId,
-          messageId: delivery.messageId,
-          text: "Delegated task completed",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          delegatedCompletion: {
-            parentRunId: originRunId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make("stop-wake-start"),
+            threadId,
+            messageId: delivery.messageId,
+            text: "Delegated task completed",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: {
+              parentRunId: originRunId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        );
         yield* orchestrator.resumeQueuedRuns;
         const wake = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === delivery.messageId,
@@ -911,23 +916,25 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         now,
       });
 
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("command:delegated-delivery-live-cohort"),
-        threadId,
-        messageId,
-        text: `Delegated task ${firstTaskId} reached a terminal state.`,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-        delegatedCompletion: {
-          parentRunId: runId,
-          generation: 1,
-          taskIds: [firstTaskId],
-        },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("command:delegated-delivery-live-cohort"),
+          threadId,
+          messageId,
+          text: `Delegated task ${firstTaskId} reached a terminal state.`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: {
+            parentRunId: runId,
+            generation: 1,
+            taskIds: [firstTaskId],
+          },
+        }),
+      );
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const message = projection.messages.find((candidate) => candidate.id === messageId);
@@ -968,19 +975,21 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         now,
       });
 
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("command:delegated-delivery-notice-count"),
-        threadId,
-        messageId: MessageId.make(`message:delegated-delivery:${threadId}`),
-        text: "Delegated tasks reached a terminal state.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-        delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [firstTaskId] },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("command:delegated-delivery-notice-count"),
+          threadId,
+          messageId: MessageId.make(`message:delegated-delivery:${threadId}`),
+          text: "Delegated tasks reached a terminal state.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [firstTaskId] },
+        }),
+      );
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const notice = projection.turnItems.find((item) => item.type === "notification");
@@ -1016,35 +1025,39 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         now,
       });
       if (delivery === "sent") {
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make(`command:idle-compaction-delivery-${delivery}`),
-          threadId,
-          messageId: MessageId.make(`message:delegated-delivery:${threadId}`),
-          text: `Delegated task ${taskId} reached a terminal state.`,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [taskId] },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make(`command:idle-compaction-delivery-${delivery}`),
+            threadId,
+            messageId: MessageId.make(`message:delegated-delivery:${threadId}`),
+            text: `Delegated task ${taskId} reached a terminal state.`,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [taskId] },
+          }),
+        );
       }
 
       const compactionId = MessageId.make(`idle-compact:${threadId}:${runId}`);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
-        threadId,
-        messageId: compactionId,
-        text: "/compact",
-        attachments: [],
-        createdBy: "agent",
-        creationSource: "server",
-        idleCompaction: "beforeCacheExpires",
-        dispatchMode: { type: "start_immediately" },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
+          threadId,
+          messageId: compactionId,
+          text: "/compact",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "server",
+          idleCompaction: "beforeCacheExpires",
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
@@ -1113,23 +1126,25 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           payload: { ...task, id, result, status, title: "Inspect regression" },
         })),
       });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make(`command:inline-budget:${testCase.name}`),
-        threadId,
-        messageId,
-        text: "Delegated tasks completed.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-        delegatedCompletion: {
-          parentRunId: runId,
-          generation: 1,
-          taskIds: [firstTaskId, secondTaskId],
-        },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make(`command:inline-budget:${testCase.name}`),
+          threadId,
+          messageId,
+          text: "Delegated tasks completed.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: {
+            parentRunId: runId,
+            generation: 1,
+            taskIds: [firstTaskId, secondTaskId],
+          },
+        }),
+      );
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const message = projection.messages.find((candidate) => candidate.id === messageId)!;
       assert.equal(message.text.includes(testCase.first), testCase.inlineFirst);
@@ -1393,24 +1408,26 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       });
       const delivery = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!
         .delegatedCompletion!.delivery!;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "agent",
-        creationSource: "server",
-        origin: { kind: "system", event: "delegated completion" },
-        commandId: CommandId.make("queued-wake-ack-wake"),
-        threadId,
-        messageId: delivery.messageId,
-        text: "Delegated tasks completed",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "queue_after_active" },
-        delegatedCompletion: {
-          parentRunId: runId,
-          generation: delivery.generation,
-          taskIds: delivery.taskIds,
-        },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          origin: { kind: "system", event: "delegated completion" },
+          commandId: CommandId.make("queued-wake-ack-wake"),
+          threadId,
+          messageId: delivery.messageId,
+          text: "Delegated tasks completed",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+          delegatedCompletion: {
+            parentRunId: runId,
+            generation: delivery.generation,
+            taskIds: delivery.taskIds,
+          },
+        }),
+      );
       const acknowledge = (id: NodeId) =>
         orchestrator.dispatch({
           type: "delegated_task.completion-delivery.acknowledge",
@@ -3336,24 +3353,26 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       const delivery = origin.delegatedCompletion!.delivery!;
       // The server offers this wake too, and whichever comes second is refused.
       yield* orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "server",
-          origin: { kind: "system", event: "delegated completion" },
-          commandId: CommandId.make(`${key}-wake`),
-          threadId,
-          messageId: delivery.messageId,
-          text: "Delegated task completed",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          delegatedCompletion: {
-            parentRunId: originRunId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        })
+        .dispatch(
+          unattributed({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            origin: { kind: "system", event: "delegated completion" },
+            commandId: CommandId.make(`${key}-wake`),
+            threadId,
+            messageId: delivery.messageId,
+            text: "Delegated task completed",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: {
+              parentRunId: originRunId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        )
         .pipe(Effect.catchTags({ OrchestratorDispatchError: () => Effect.void }));
       yield* orchestrator.resumeQueuedRuns;
       const wake = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
@@ -4046,23 +4065,25 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.equal(wake?.delegatedCompletion?.parentRunId, runId);
         const delivery = completed.delegatedCompletion!.delivery!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: CommandId.make("command:completion-capture-delivery"),
-          threadId,
-          messageId: delivery.messageId,
-          text: "Child finished",
-          attachments: [],
-          delegatedCompletion: {
-            parentRunId: runId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-          dispatchMode: { type: "queue_after_active" },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make("command:completion-capture-delivery"),
+            threadId,
+            messageId: delivery.messageId,
+            text: "Child finished",
+            attachments: [],
+            delegatedCompletion: {
+              parentRunId: runId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+            dispatchMode: { type: "queue_after_active" },
+          }),
+        );
         const delivered = yield* orchestrator.getThreadProjection(threadId);
         const deliveryRun = delivered.runs.find((run) => run.userMessageId === delivery.messageId);
         assert.isDefined(deliveryRun);
@@ -4295,23 +4316,25 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             )).runs.find((row) => row.id === child.childRunId)?.delegatedCompletion?.delivery;
             assert.deepEqual(delivery?.taskIds, [helper.taskId]);
             wakeMessageId = delivery!.messageId;
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              origin: { kind: "user" as const },
-              createdBy: "agent",
-              creationSource: "server",
-              commandId: CommandId.make(`command:${source}-wake`),
-              threadId: child.childThreadId,
-              messageId: wakeMessageId,
-              text: "Helper finished",
-              attachments: [],
-              delegatedCompletion: {
-                parentRunId: child.childRunId,
-                generation: delivery!.generation,
-                taskIds: delivery!.taskIds,
-              },
-              dispatchMode: { type: "queue_after_active" },
-            });
+            yield* orchestrator.dispatch(
+              unattributed({
+                type: "message.dispatch",
+                origin: { kind: "user" as const },
+                createdBy: "agent",
+                creationSource: "server",
+                commandId: CommandId.make(`command:${source}-wake`),
+                threadId: child.childThreadId,
+                messageId: wakeMessageId,
+                text: "Helper finished",
+                attachments: [],
+                delegatedCompletion: {
+                  parentRunId: child.childRunId,
+                  generation: delivery!.generation,
+                  taskIds: delivery!.taskIds,
+                },
+                dispatchMode: { type: "queue_after_active" },
+              }),
+            );
             yield* orchestrator.dispatch({
               type: "notification.delivery.accept",
               commandId: CommandId.make(`command:${source}-wake-accept`),
@@ -4375,23 +4398,25 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           }
           assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
           const delivery = wake.delegatedCompletion!;
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            createdBy: "agent",
-            creationSource: "server",
-            commandId: CommandId.make(`command:${source}-wake-delivery`),
-            threadId: parentThreadId,
-            messageId: delivery.messageId,
-            text: "Child finished",
-            attachments: [],
-            delegatedCompletion: {
-              parentRunId,
-              generation: delivery.generation,
-              taskIds: [followup.id],
-            },
-            dispatchMode: { type: "queue_after_active" },
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              createdBy: "agent",
+              creationSource: "server",
+              commandId: CommandId.make(`command:${source}-wake-delivery`),
+              threadId: parentThreadId,
+              messageId: delivery.messageId,
+              text: "Child finished",
+              attachments: [],
+              delegatedCompletion: {
+                parentRunId,
+                generation: delivery.generation,
+                taskIds: [followup.id],
+              },
+              dispatchMode: { type: "queue_after_active" },
+            }),
+          );
           const notices = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.filter(
             (message) => message.delegatedCompletion?.taskIds.includes(followup.id),
           );
@@ -4529,20 +4554,22 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.deepEqual(cohort.delivery?.taskIds, [taskId]);
           // A cancelled run's report goes out under a new message, any other under its own.
           assert.equal(cohort.delivery?.messageId === delivery.messageId, then === "sent again");
-          yield* orchestrator.dispatch({
-            ...report,
-            type: "message.dispatch",
-            commandId: CommandId.make(`command:${name}:again`),
-            threadId,
-            messageId: cohort.delivery!.messageId,
-            modelSelection,
-            dispatchMode: { type: "queue_after_active" },
-            delegatedCompletion: {
-              parentRunId: originRunId,
-              generation: cohort.delivery!.generation,
-              taskIds: cohort.delivery!.taskIds,
-            },
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              ...report,
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:${name}:again`),
+              threadId,
+              messageId: cohort.delivery!.messageId,
+              modelSelection,
+              dispatchMode: { type: "queue_after_active" },
+              delegatedCompletion: {
+                parentRunId: originRunId,
+                generation: cohort.delivery!.generation,
+                taskIds: cohort.delivery!.taskIds,
+              },
+            }),
+          );
           const sent = yield* orchestrator.getThreadProjection(threadId);
           assert.lengthOf(
             sent.runs.filter((run) => run.userMessageId === cohort.delivery!.messageId),
@@ -4790,23 +4817,25 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const first = original.subagents.find((task) => task.id === firstId)!;
         const delivery = original.runs.find((run) => run.id === originRunId)!.delegatedCompletion!
           .delivery!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: reconcileCommandId("checkpoint-own-delivery-wake"),
-          threadId,
-          messageId: delivery.messageId,
-          text: "First result",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          delegatedCompletion: {
-            parentRunId: originRunId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: reconcileCommandId("checkpoint-own-delivery-wake"),
+            threadId,
+            messageId: delivery.messageId,
+            text: "First result",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: {
+              parentRunId: originRunId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        );
         const started = yield* orchestrator.getThreadProjection(threadId);
         const run = started.runs.find(
           (candidate) => candidate.userMessageId === delivery.messageId,
@@ -6830,20 +6859,22 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.lengthOf(claimed, 1);
         const { parentRunId, generation, messageId, taskIds } = claimed[0]!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "server",
-          origin: { kind: "system", event: "delegated completion" },
-          commandId: CommandId.make(`command:${name}-wake`),
-          threadId: parentThreadId,
-          messageId,
-          text: "Delegated tasks completed",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          delegatedCompletion: { parentRunId, generation, taskIds },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            origin: { kind: "system", event: "delegated completion" },
+            commandId: CommandId.make(`command:${name}-wake`),
+            threadId: parentThreadId,
+            messageId,
+            text: "Delegated tasks completed",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: { parentRunId, generation, taskIds },
+          }),
+        );
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
         const section = (run: OrchestrationV2Run, text: string) => {
           const task = parent.subagents.find((row) => row.id === run.delegatedTaskId)!;
@@ -7091,20 +7122,22 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           yield* orchestrator.recoverDelegatedTasks;
         }
         const waiting = taskIds.filter((id) => id !== read);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "server",
-          origin: { kind: "system", event: "delegated completion" },
-          commandId: CommandId.make(`command:${name}-wake`),
-          threadId: parentThreadId,
-          messageId,
-          text: "Delegated tasks completed",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          delegatedCompletion: { parentRunId, generation, taskIds },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            origin: { kind: "system", event: "delegated completion" },
+            commandId: CommandId.make(`command:${name}-wake`),
+            threadId: parentThreadId,
+            messageId,
+            text: "Delegated tasks completed",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: { parentRunId, generation, taskIds },
+          }),
+        );
         const text = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.find(
           (message) => message.id === messageId,
         )!.text;
@@ -7169,25 +7202,27 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         });
         const selfQueuedMessageId = MessageId.make(`message:${name}-self-send`);
         yield* orchestrator.dispatch(
-          selfSend?.(child.childThreadId, selfQueuedMessageId) ?? {
-            type: "message.dispatch",
-            createdBy: "agent",
-            creationSource: "mcp",
-            origin: {
-              kind: "thread",
-              event: "message",
-              title: "Child",
+          unattributed(
+            selfSend?.(child.childThreadId, selfQueuedMessageId) ?? {
+              type: "message.dispatch",
+              createdBy: "agent",
+              creationSource: "mcp",
+              origin: {
+                kind: "thread",
+                event: "message",
+                title: "Child",
+                threadId: child.childThreadId,
+                environmentId: EnvironmentId.make("environment:delegated"),
+              },
+              commandId: CommandId.make(`command:${name}-self-send`),
               threadId: child.childThreadId,
-              environmentId: EnvironmentId.make("environment:delegated"),
+              senderThreadId: child.childThreadId,
+              messageId: selfQueuedMessageId,
+              text: "Finish the work after this turn.",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
             },
-            commandId: CommandId.make(`command:${name}-self-send`),
-            threadId: child.childThreadId,
-            senderThreadId: child.childThreadId,
-            messageId: selfQueuedMessageId,
-            text: "Finish the work after this turn.",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          },
+          ),
         );
         const selfQueuedRun = (yield* orchestrator.getThreadProjection(
           child.childThreadId,
@@ -7656,24 +7691,26 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
 
           // The finished command wakes the child; that turn continues the same follow-up.
           const wakeMessageId = MessageId.make(`message:followup-command-wake-${ending}`);
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            createdBy: "agent",
-            creationSource: "server",
-            commandId: CommandId.make(`command:followup-command-wake-${ending}`),
-            threadId: child.childThreadId,
-            messageId: wakeMessageId,
-            text: "Background activity updated",
-            notification: {
-              source: { kind: "command" },
-              outcome: "completed",
-              summary: 'Command "sleep 90" finished',
-              startedByRunId: followupRun.id,
-            },
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              createdBy: "agent",
+              creationSource: "server",
+              commandId: CommandId.make(`command:followup-command-wake-${ending}`),
+              threadId: child.childThreadId,
+              messageId: wakeMessageId,
+              text: "Background activity updated",
+              notification: {
+                source: { kind: "command" },
+                outcome: "completed",
+                summary: 'Command "sleep 90" finished',
+                startedByRunId: followupRun.id,
+              },
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+            }),
+          );
           const wakeRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
             (run) => run.userMessageId === wakeMessageId,
           )!;
@@ -8057,19 +8094,21 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               )!.result,
             );
             const continuationMessageId = MessageId.make("message:followup-restart-continuation");
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              origin: { kind: "user" as const },
-              createdBy: "agent",
-              creationSource: "server",
-              commandId: CommandId.make("command:followup-restart-continuation"),
-              threadId: child.childThreadId,
-              restartContinuationOfRunId: run.id,
-              messageId: continuationMessageId,
-              text: "Continue where you left off.",
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-            });
+            yield* orchestrator.dispatch(
+              unattributed({
+                type: "message.dispatch",
+                origin: { kind: "user" as const },
+                createdBy: "agent",
+                creationSource: "server",
+                commandId: CommandId.make("command:followup-restart-continuation"),
+                threadId: child.childThreadId,
+                restartContinuationOfRunId: run.id,
+                messageId: continuationMessageId,
+                text: "Continue where you left off.",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+              }),
+            );
             const continuation = (yield* orchestrator.getThreadProjection(
               child.childThreadId,
             )).runs.find((row) => row.userMessageId === continuationMessageId)!;
@@ -8418,23 +8457,25 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(recovered.contextTransfers.length, finished.contextTransfers.length);
           if (outcome === "completed") {
             const automaticMessageId = MessageId.make("message:followup-automatic-wake");
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              origin: { kind: "user" as const },
-              createdBy: "agent",
-              creationSource: "server",
-              commandId: CommandId.make("command:followup-automatic-wake"),
-              threadId: child.childThreadId,
-              messageId: automaticMessageId,
-              text: "A monitor reported new output.",
-              attachments: [],
-              notification: {
-                source: { kind: "monitor" },
-                outcome: "updated",
-                summary: "Monitor updated",
-              },
-              dispatchMode: { type: "queue_after_active" },
-            });
+            yield* orchestrator.dispatch(
+              unattributed({
+                type: "message.dispatch",
+                origin: { kind: "user" as const },
+                createdBy: "agent",
+                creationSource: "server",
+                commandId: CommandId.make("command:followup-automatic-wake"),
+                threadId: child.childThreadId,
+                messageId: automaticMessageId,
+                text: "A monitor reported new output.",
+                attachments: [],
+                notification: {
+                  source: { kind: "monitor" },
+                  outcome: "updated",
+                  summary: "Monitor updated",
+                },
+                dispatchMode: { type: "queue_after_active" },
+              }),
+            );
             const automatic = (yield* orchestrator.getThreadProjection(
               child.childThreadId,
             )).runs.find((run) => run.userMessageId === automaticMessageId)!;
@@ -8577,7 +8618,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           DateTime.toEpochMillis(yield* DateTime.now),
         );
         assert(resume?.type === "message.dispatch");
-        yield* orchestrator.dispatch(resume);
+        yield* orchestrator.dispatch(unattributed(resume));
 
         const resumed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
           (run) => run.userMessageId === resume.messageId,
@@ -8879,23 +8920,25 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         const delivery = recovered.runs.find((candidate) => candidate.id === runId)!
           .delegatedCompletion!.delivery!;
         const messageId = delivery.messageId;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make(`command:result-message${key}-delivery`),
-          threadId,
-          messageId,
-          text: "Delegated task finished.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId: runId,
-            generation: delivery.generation,
-            taskIds: [child.taskId],
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make(`command:result-message${key}-delivery`),
+            threadId,
+            messageId,
+            text: "Delegated task finished.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: runId,
+              generation: delivery.generation,
+              taskIds: [child.taskId],
+            },
+          }),
+        );
         const queued = yield* orchestrator.getThreadProjection(threadId);
         assert.include(
           queued.messages.find((message) => message.id === messageId)?.text ?? "",

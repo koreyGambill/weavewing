@@ -42,7 +42,6 @@ import {
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -278,29 +277,28 @@ const make = Effect.gen(function* () {
     const { text } = subagentResultForRun({ ...written, providerTurns: [] }, run);
     if (subagentEndedWithoutResult("completed", text)) return;
     const name = `Delegated task${taskLabel(task)}`;
-    yield* engine
-      .dispatch({
-        type: "message.dispatch",
-        origin: { kind: "system", event: "subagent interim report" },
-        commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
-        threadId: leadThreadId,
-        messageId,
-        text: `${name} (taskId ${taskId}) wrote this at ${DateTime.formatIso(run.completedAt)} and still works or waits for a job. It is an interim report; the final one follows.\n\n${
-          Buffer.byteLength(text) <= INTERIM_INLINE_BYTES
-            ? blockQuote(text)
-            : `It is long: read it with weave_thread_read, threadId ${watch.threadId}.`
-        }`,
-        notification: {
-          source: { kind: "subagent", childThreadId: watch.threadId },
-          outcome: "updated",
-          summary: `${name} sent an interim report`,
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(Effect.provideService(ActsFor, { threadId: watch.threadId }));
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "system", event: "subagent interim report" },
+      commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
+      threadId: leadThreadId,
+      messageId,
+      text: `${name} (taskId ${taskId}) wrote this at ${DateTime.formatIso(run.completedAt)} and still works or waits for a job. It is an interim report; the final one follows.\n\n${
+        Buffer.byteLength(text) <= INTERIM_INLINE_BYTES
+          ? blockQuote(text)
+          : `It is long: read it with weave_thread_read, threadId ${watch.threadId}.`
+      }`,
+      notification: {
+        source: { kind: "subagent", childThreadId: watch.threadId },
+        outcome: "updated",
+        summary: `${name} sent an interim report`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      wordsOf: { by: "subagent interim report", threadId: watch.threadId },
+    });
   });
 
   const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
@@ -347,31 +345,30 @@ const make = Effect.gen(function* () {
       since: `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`,
     })}${held}`;
     // Sending checks that the stall is still current, and so does the start of a queued message.
-    yield* engine
-      .dispatch({
-        type: "message.dispatch",
-        origin: { kind: "system", event: `subagent ${stall.type}` },
-        // A rejected command id stays rejected, so each attempt has its own.
-        commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
-        threadId: leadThreadId,
-        messageId,
-        text,
-        notification: {
-          source: {
-            kind: "delegated_task",
-            taskIds: [taskId],
-            childThreadId: watch.threadId,
-            stall,
-          },
-          outcome: "updated",
-          summary: `${name} ${stall.type === "approval" ? "waits for your approval" : "has gone silent"}`,
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "system", event: `subagent ${stall.type}` },
+      // A rejected command id stays rejected, so each attempt has its own.
+      commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
+      threadId: leadThreadId,
+      messageId,
+      text,
+      notification: {
+        source: {
+          kind: "delegated_task",
+          taskIds: [taskId],
+          childThreadId: watch.threadId,
+          stall,
         },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(Effect.provideService(ActsFor, { threadId: watch.threadId }));
+        outcome: "updated",
+        summary: `${name} ${stall.type === "approval" ? "waits for your approval" : "has gone silent"}`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      wordsOf: { by: "subagent stall", threadId: watch.threadId },
+    });
   });
 
   /** Live output is no event, so a silence that is due first asks when a command last printed. */

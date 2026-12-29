@@ -19,6 +19,7 @@ import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { readGoalInventory } from "../orchestration-v2/groups/GroupStore.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import { unattributed } from "./wordsOf.testkit.ts";
 import {
   as,
   environmentId,
@@ -144,7 +145,9 @@ it.effect("lets no agent write across the wall, nor copy from behind it", () =>
       },
     ];
     for (const command of refused) {
-      const error = yield* engine.dispatch(command).pipe(as({ thread: mine }), Effect.flip);
+      const error = yield* engine
+        .dispatch(unattributed(command))
+        .pipe(as({ thread: mine }), Effect.flip);
       assert.equal(error._tag, "OrchestratorProjectionError", command.type);
       assert.include(JSON.stringify(error), "ProjectionStoreThreadNotFoundError", command.type);
     }

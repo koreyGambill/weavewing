@@ -519,6 +519,8 @@ export const layerExecutor: Layer.Layer<
                         },
                         createdBy: message.createdBy,
                         creationSource: message.creationSource,
+                        // It already stands in this thread.
+                        wordsOf: { by: "steer follow-up", threadId: effect.threadId },
                         ...(message.delegatedCompletion === undefined
                           ? {}
                           : { delegatedCompletion: message.delegatedCompletion }),

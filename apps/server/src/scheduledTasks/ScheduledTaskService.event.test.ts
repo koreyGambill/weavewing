@@ -45,7 +45,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { BegunAt } from "../profiles/moves.ts";
 import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -122,7 +121,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
             Effect.andThen(
               Ref.update(launchHomes, (all) => [...all, request.homeProfileId ?? null]),
             ),
-            Effect.andThen(noteActor(actors)),
+            Effect.andThen(noteActor(actors, request.wordsOf)),
             Effect.andThen(Ref.getAndUpdate(attempts, (n) => n + 1)),
             Effect.flatMap((attempt) =>
               attempt < (options.failLaunches ?? 0)
@@ -158,7 +157,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
         commandAccepted: () => Effect.succeed(options.arrived ?? false),
         sendToThread: (send) =>
           Ref.update(sends, (all) => [...all, send]).pipe(
-            Effect.andThen(noteActor(actors)),
+            Effect.andThen(noteActor(actors, send.wordsOf)),
             Effect.andThen(
               (options.onSend?.(send, publish) ?? Effect.void).pipe(
                 Effect.catchTags({ SqlError: (cause) => Effect.die(cause) }),
@@ -202,9 +201,9 @@ const makeFixture = (options: FixtureOptions = {}) =>
       feedsOnly: NotificationService.layer.pipe(Layer.provide(dependencies)),
     };
   });
-const noteActor = (actors: Ref.Ref<ReadonlyArray<unknown>>) =>
+const noteActor = (actors: Ref.Ref<ReadonlyArray<unknown>>, wordsOf: unknown) =>
   Effect.gen(function* () {
-    const noted = { for: yield* ActsFor, begunAt: yield* BegunAt };
+    const noted = { for: yield* ActsFor, wordsOf };
     yield* Ref.update(actors, (all) => [...all, noted]);
   });
 const fixture = makeFixture();
@@ -3139,6 +3138,9 @@ it.effect("a task's threads start in the profile it was made in", () =>
             VALUES (${id}, ${id}, 'briefcase', 'blue', 0, ${first}, '2026-01-01', '2026-01-01')`;
         const base = yield* channelPostTask(yield* createChannel("reports"));
         const personal = ProfileId.make("personal");
+        yield* insertThread("thread:personal");
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
         const by = (thread: string) =>
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             thread: { threadId: thread },
@@ -3213,11 +3215,11 @@ it.effect("a task hears of threads in its own profile only, and its runs act for
         expect(actors).toHaveLength(2);
         expect(actors).toContainEqual({
           for: { homeProfileId: "personal" },
-          begunAt: expect.any(Number),
+          wordsOf: { by: "automation", homeProfileId: "personal", begunAt: expect.any(Number) },
         });
         expect(actors).toContainEqual({
           for: { homeProfileId: undefined },
-          begunAt: expect.any(Number),
+          wordsOf: { by: "automation", homeProfileId: undefined, begunAt: expect.any(Number) },
         });
       }),
     );

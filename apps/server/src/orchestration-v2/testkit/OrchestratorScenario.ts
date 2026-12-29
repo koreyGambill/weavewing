@@ -26,6 +26,7 @@ import { TestClock } from "effect/testing";
 
 import * as Orchestrator from "../Orchestrator.ts";
 import type { RecordedCommandOutput } from "./CommandOutputRecorder.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import type { ProviderReplayGate } from "@weave/provider-testing/replayGate";
 
 export type OrchestratorV2ScenarioStep =
@@ -657,7 +658,7 @@ export function runOrchestratorV2Scenario(
         switch (step.type) {
           case "dispatch": {
             if (step.await ?? true) {
-              const result = yield* orchestrator.dispatch(step.command);
+              const result = yield* orchestrator.dispatch(unattributed(step.command));
               storedEventGroups.push(result.storedEvents);
               break;
             }
@@ -666,7 +667,7 @@ export function runOrchestratorV2Scenario(
             const key = step.key ?? `dispatch:${anonymousBackgroundDispatchIndex}`;
             backgroundDispatches.set(
               key,
-              yield* orchestrator.dispatch(step.command).pipe(
+              yield* orchestrator.dispatch(unattributed(step.command)).pipe(
                 Effect.map((result) => result.storedEvents),
                 Effect.forkScoped,
               ),

@@ -24,7 +24,6 @@ import { forkParked } from "../../serverActivation.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { isTerminalRunStatus, ThreadManagementService } from "../ThreadManagementService.ts";
-import { ActsFor } from "../../profiles/callerHome.ts";
 import { groupsElsewhere, threadHome } from "../../profiles/homes.ts";
 import { whileUnmoved } from "../../profiles/moves.ts";
 import { GroupDecision } from "./GroupDecision.ts";
@@ -241,6 +240,7 @@ const make = Effect.gen(function* () {
   });
 
   const send = Effect.fn("GoalUpdateDelivery.send")(function* (
+    begunAt: number,
     shell: OrchestrationV2ThreadShell,
     delivery: { readonly deliveryId: string } & ReturnType<typeof renderGoalUpdates>,
   ) {
@@ -264,9 +264,9 @@ const make = Effect.gen(function* () {
         mode: "queue",
         createdBy: "agent",
         creationSource: "server",
+        wordsOf: { by: "goal news", begunAt },
       })
       .pipe(
-        Effect.provideService(ActsFor, { threadId: shell.id }),
         Effect.as(undefined),
         Effect.catch((cause) => Effect.succeed({ cause })),
       );
@@ -426,12 +426,12 @@ const make = Effect.gen(function* () {
       );
       if (!isDue(at) || (yield* isBusy(threadId)) || running.size >= MAX_RUNNING) return;
       if (!isDue(yield* limitedUntil)) return;
-      const sent = yield* whileUnmoved(sql)(
+      const sent = yield* whileUnmoved(sql)((begunAt) =>
         Effect.gen(function* () {
           const delivery = yield* claim(threadId, recent.starts);
           if (delivery === undefined) return undefined;
           following = new Set([...following, threadId]);
-          return yield* send(shell, delivery);
+          return yield* send(begunAt, shell, delivery);
         }),
       );
       if (sent === undefined) return;

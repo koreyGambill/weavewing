@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   MessageId,
   OrchestratorMcpFailure,
-  type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -30,7 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
-import { BegunAt } from "../profiles/moves.ts";
+import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -42,7 +41,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadReplies from "./ThreadReplies.ts";
 
-type Dispatch = Extract<OrchestrationV2Command, { type: "message.dispatch" }>;
+type Dispatch = Extract<DispatchedCommand, { type: "message.dispatch" }>;
 
 const sender = ThreadId.make("thread:replies:sender");
 const target = ThreadId.make("thread:replies:target");
@@ -84,7 +83,7 @@ interface World {
   /** The target thread's runs, where a reply reads them. */
   runs?: readonly OrchestrationV2Run[];
   /** Runs instead of the first dispatch, which then fails. */
-  refuseFirst?: Effect.Effect<void>;
+  refuseFirst?: (command: Dispatch) => Effect.Effect<void>;
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -180,7 +179,7 @@ const threadsFor = (
         const refuse = world.refuseFirst;
         if (refuse !== undefined) {
           delete world.refuseFirst;
-          yield* refuse;
+          yield* refuse(command as Dispatch);
           return yield* new Orchestrator.OrchestratorProjectionError({ threadId: sender });
         }
         if (world.crashAfterReplyCommit !== undefined) {
@@ -299,16 +298,16 @@ describe("ThreadReplies", () => {
         targetDeleted: false,
         answerText: "The private answer",
         // The write itself refuses, as the store does once the asked thread has moved.
-        refuseFirst: Effect.gen(function* () {
-          begunAt.push(yield* BegunAt);
+        refuseFirst: Effect.fnUntraced(function* (command) {
+          begunAt.push(command.wordsOf);
           yield* sql`UPDATE orchestration_v2_projection_threads
             SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = ${target}`;
-        }).pipe(Effect.orDie),
+        }, Effect.orDie),
       };
       const sent = yield* serve(world, (replies, delivered) =>
         replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
       );
-      expect(begunAt).toEqual([0]);
+      expect(begunAt).toEqual([{ by: "thread reply", begunAt: 0 }]);
       expect(sent.text).toContain("No reply will come");
       expect(JSON.stringify(sent)).not.toContain("The private answer");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

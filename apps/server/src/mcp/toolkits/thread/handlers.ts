@@ -17,7 +17,6 @@ import {
   type OrchestrationV2ThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
-  type OrchestrationV2Command,
   type OrchestrationV2LinkOrigin,
 } from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -50,6 +49,7 @@ import { htmlRenderFailure } from "../html/handlers.ts";
 import { callerIsOutside, isOutsideThread } from "../../../orchestration-v2/StartedOutside.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
+import type { DispatchedCommand } from "../../../profiles/wordsOf.ts";
 import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
 
 function queueEntry(
@@ -69,7 +69,7 @@ function queueEntry(
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
-  command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
+  command: (common: { commandId: CommandId; threadId: ThreadId }) => DispatchedCommand,
 ) {
   const { threads, projection } = yield* readThread(threadId);
   const result = yield* threads
@@ -961,7 +961,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
             .pipe(Effect.mapError(dispatchFailure));
         }
-        let command: OrchestrationV2Command;
+        let command: DispatchedCommand;
         switch (input.action) {
           case "snooze":
             if (input.snoozedUntil === undefined) {

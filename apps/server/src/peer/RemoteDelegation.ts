@@ -659,13 +659,13 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        // A linked computer's words count as the first profile's; a failure is told in our own.
+        wordsOf:
+          status === "failed"
+            ? { by: "linked result", threadId: parentThreadId }
+            : { by: "linked result", homeProfileId: undefined },
       })
       .pipe(
-        // A linked computer's words count as the first profile's; a failure is told in our own.
-        Effect.provideService(
-          ActsFor,
-          status === "failed" ? { threadId: parentThreadId } : { homeProfileId: undefined },
-        ),
         Effect.catch((error) =>
           readTask(parentThreadId, taskId).pipe(
             Effect.flatMap(({ task }) => (task?.result != null ? Effect.void : Effect.fail(error))),
