@@ -16,6 +16,7 @@ import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ActsFor } from "./callerHome.ts";
 import { Quotes, type Quoted } from "./homes.ts";
 import {
   as,
@@ -405,5 +406,15 @@ it.effect("refuses to write words of a thread or goal that no longer shares the 
     assert.equal(yield* write("own", { threadIds: [beside], groupIds: [goal] }), "Success");
     assert.equal(yield* write("thread", { threadIds: [beside, other] }), "Failure");
     assert.equal(yield* write("goal", { groupIds: [goal, otherGoal] }), "Failure");
+    // A thread that is only now started goes where the work is for.
+    const startQuoting = (id: string, quoted: Quoted) =>
+      start(id).pipe(
+        Effect.provideService(Quotes, quoted),
+        Effect.provideService(ActsFor, { homeProfileId: personal }),
+        Effect.exit,
+        Effect.map(({ _tag }) => _tag),
+      );
+    assert.equal(yield* startQuoting("quotes-own", { threadIds: [beside] }), "Success");
+    assert.equal(yield* startQuoting("quotes-other", { threadIds: [other] }), "Failure");
   }).pipe(Effect.provide(layer)),
 );

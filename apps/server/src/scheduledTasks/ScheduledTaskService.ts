@@ -96,7 +96,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import { ActsFor, callerHome } from "../profiles/callerHome.ts";
-import { storedHome, threadHome } from "../profiles/homes.ts";
+import { Quotes, storedHome, threadHome } from "../profiles/homes.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -2126,9 +2126,13 @@ export const layer = Layer.effect(
           Effect.orElseSucceed(() => [{ from_outside: 1, home: null }]),
         );
         // The run outlives whoever wrote or fired the task, and stays in the task's profile.
+        const quoted = [eventThreadId, reason?.threadId].filter((id) => id != null);
         const asTask = <A, E, R>(run: Effect.Effect<A, E, R>) =>
-          Effect.exit(
-            Effect.provideService(run, ActsFor, { homeProfileId: origin?.home ?? undefined }),
+          run.pipe(
+            Effect.provideService(ActsFor, { homeProfileId: origin?.home ?? undefined }),
+            // The prompt names the thread whose event fired the task or whose end was awaited.
+            Effect.provideService(Quotes, { threadIds: quoted }),
+            Effect.exit,
           );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =

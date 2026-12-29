@@ -169,7 +169,8 @@ export const requireSameProfile = Effect.fn("profiles.requireSameProfile")(funct
   if (beyond !== undefined) return yield* new BehindWallError({ threadId: beyond });
   const quoted = yield* Quotes;
   if (quoted === undefined) return;
-  const home = yield* threadHome(sql, target);
+  // A thread that is only now created goes where its creator belongs.
+  const home = ((yield* readThreadHome(sql, target)) ?? caller)?.homeProfileId;
   const groups = yield* groupsElsewhere(sql, home);
   if (
     (yield* threadsElsewhere(sql, home, quoted.threadIds ?? [])).size > 0 ||
