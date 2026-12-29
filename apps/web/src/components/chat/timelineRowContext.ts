@@ -128,6 +128,8 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  /** The entry find went to; an open work group scrolls to it once per navigation. */
+  foundWorkEntry?: { readonly entryId: string; readonly navigationId: number } | undefined;
   /** Which loaded user messages speak about each waiting item, for a card's Next reference. */
   waitingReferences?: WaitingReferences | undefined;
 }

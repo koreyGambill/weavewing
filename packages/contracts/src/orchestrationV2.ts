@@ -6535,6 +6535,11 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
     ).check(Schema.isMaxLength(1_000)),
   ),
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /**
+   * Also match what the agent's work rows stand for, one match per row, among the rows this tool
+   * call visibility shows. Tool output is never searched.
+   */
+  work: Schema.optionalKey(Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"])),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(
@@ -6553,6 +6558,8 @@ export const OrchestrationV2ThreadFindMatch = Schema.Struct({
 });
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
   complete: Schema.optionalKey(Schema.Boolean),
+  /** Every message is counted and can be stepped through; work rows are still being read. */
+  searchingWork: Schema.optionalKey(Schema.Boolean),
   snapshotSequence: NonNegativeInt,
   totalMatches: NonNegativeInt,
   activeIndex: NonNegativeInt,

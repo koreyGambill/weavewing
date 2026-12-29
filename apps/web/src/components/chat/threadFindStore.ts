@@ -25,6 +25,8 @@ export interface ThreadFindState {
   readonly navigationId: number;
   readonly requestId: number;
   readonly localSelection: ThreadFindLocalSelection | null;
+  /** The navigation whose match could not be loaded. */
+  readonly unopenedNavigationId: number | null;
 }
 
 export const CLOSED_THREAD_FIND: ThreadFindState = {
@@ -36,6 +38,7 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   navigationId: 0,
   requestId: 0,
   localSelection: null,
+  unopenedNavigationId: null,
 };
 
 export const useThreadFindStore = create<ThreadFindState>(() => CLOSED_THREAD_FIND);

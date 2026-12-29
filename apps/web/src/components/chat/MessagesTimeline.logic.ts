@@ -1877,6 +1877,8 @@ export function deriveMessagesTimelineRows(input: {
   expandedRunIds?: ReadonlySet<RunId>;
   expandedAttemptIds?: ReadonlySet<RunAttemptId>;
   expandedWorkGroupIds?: ReadonlySet<string>;
+  /** Opens the group that holds this entry, on top of the ones the reader opened. */
+  revealWorkEntryId?: string | undefined;
   isWorking: boolean;
   /** Native subagent work has no app run; runless entries form the live response. */
   runlessWorkActive?: boolean;
@@ -1892,6 +1894,9 @@ export function deriveMessagesTimelineRows(input: {
   wokenQuestionAt?: ReadonlyMap<string, string>;
 }): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
+  const workGroupExpanded = (groupId: string, entries: ReadonlyArray<WorkLogEntry>) =>
+    input.expandedWorkGroupIds?.has(groupId) === true ||
+    entries.some((entry) => entry.id === input.revealWorkEntryId);
   const embeddedResultRunIds = new Set<RunId>();
   const shownAnswerRefs = new Set<string>();
   for (const entry of timelineEntries) {
@@ -2092,7 +2097,10 @@ export function deriveMessagesTimelineRows(input: {
             entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
             groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
             groupId,
-            expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
+            expanded: workGroupExpanded(
+              groupId,
+              visibleActiveToolEntries.map((entry) => entry.entry),
+            ),
             active: latestRunningToolEntry !== undefined,
             ...(latestRunningToolEntry && isAwaitingApproval(latestRunningToolEntry.entry)
               ? { awaitingApproval: true as const }
@@ -2409,7 +2417,7 @@ export function deriveMessagesTimelineRows(input: {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
         if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
-          const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+          const expanded = workGroupExpanded(groupId, visibleGroupedEntries);
           const latestActiveToolEntry =
             activeInProgressToolEntries.findLast((entry) => !isAwaitingApproval(entry)) ??
             activeInProgressToolEntries.at(-1)!;
@@ -2448,7 +2456,7 @@ export function deriveMessagesTimelineRows(input: {
           });
         } else {
           const groupId = workGroupId(timelineEntry.id);
-          const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+          const expanded = workGroupExpanded(groupId, visibleGroupedEntries);
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
@@ -2765,8 +2773,8 @@ export function deriveMessagesTimelineRows(input: {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
       const groupId = workGroupId(failedGroupAnchor.id);
-      const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
       const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
+      const expanded = workGroupExpanded(groupId, groupedEntries);
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
@@ -3005,6 +3013,33 @@ interface MessagesTimelineRowsProjection {
  * Runless (imported V1) turns and work after a steer fold under synthetic
  * keys, so the entry's own run id is not enough to open them.
  */
+/**
+ * The loaded stand-in for a run's folded work, while a match may lie in that work. It stays until
+ * every page is in, since a group is known by its first step and pages add earlier ones.
+ */
+export function deferredWorkHolding(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  match: { readonly entryId: string; readonly runId: RunId | null } | null,
+): string | null {
+  if (!match?.runId) return null;
+  const found = timelineEntries.find((entry) => entry.id === match.entryId);
+  if (found && found.kind !== "work") return null;
+  for (const entry of timelineEntries) {
+    const projected = entry.kind === "work" ? entry.entry.projectedItem : undefined;
+    if (projected?.item.deferredWork && projected.item.runId === match.runId)
+      return projected.sourceItemId;
+  }
+  return null;
+}
+
+/** The row that shows an entry: its own, or the open work group around it. */
+export function timelineRowShowsEntry(row: MessagesTimelineRow, entryId: string): boolean {
+  return (
+    row.id === entryId ||
+    (row.kind === "work" && row.groupedEntries.some((entry) => entry.id === entryId))
+  );
+}
+
 export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
     MessagesTimelineRowsInput,

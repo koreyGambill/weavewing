@@ -11,6 +11,9 @@ interface ThreadFindBarProps {
   readonly query: string;
   readonly matchCount: number;
   readonly counting?: boolean;
+  /** The counted matches can be stepped through while more may still come. */
+  readonly searchingWork?: boolean;
+  readonly openFailed?: boolean;
   readonly status: "loading" | "error" | null;
   readonly onRetry: () => void;
   readonly activeIndex: number;
@@ -27,8 +30,10 @@ interface ThreadFindBarProps {
 export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 
 export function ThreadFindBar(props: ThreadFindBarProps) {
-  const { label: name = "Find in thread", emptyHint = "Searches messages, not tool output" } =
-    props;
+  const {
+    label: name = "Find in thread",
+    emptyHint = "Searches messages and visible steps, not tool output",
+  } = props;
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
@@ -45,10 +50,11 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   if (!props.open) return null;
 
   const hasQuery = props.query.trim().length > 0;
-  const noResults = hasQuery && !props.status && props.matchCount === 0;
+  const noResults = hasQuery && !props.status && !props.searchingWork && props.matchCount === 0;
   let label = "";
   if (hasQuery) {
     label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
+    if (props.searchingWork) label = props.matchCount === 0 ? "Searching…" : `${label}…`;
   }
   if (props.status === "loading") label = "Searching…";
   if (props.status === "error") label = "Search failed";
@@ -75,7 +81,9 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
         aria-label={name}
-        aria-busy={props.status === "loading" || props.counting === true}
+        aria-busy={
+          props.status === "loading" || props.counting === true || props.searchingWork === true
+        }
         className="w-full"
       >
         <InputGroupInput
@@ -129,12 +137,12 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           </Button>
         </InputGroupAddon>
       </InputGroup>
-      {noResults ? (
+      {noResults || props.openFailed ? (
         <p
           role="status"
           className="mt-1 rounded-lg border bg-popover px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
         >
-          {emptyHint}
+          {props.openFailed ? "Couldn't open this result" : emptyHint}
         </p>
       ) : null}
     </div>
