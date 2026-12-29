@@ -3,7 +3,7 @@ import "~/index.css";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
@@ -54,6 +54,7 @@ it("a second try keeps the text and goes only to the threads that were missed", 
     { sentThreadIds: ["login"], failedThreadIds: ["prices"] },
     { sentThreadIds: ["prices"], failedThreadIds: [] },
   );
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
   await using screen = await render(<AskThreadsDialogHost />);
   await act(() =>
     openAskThreads({
@@ -75,6 +76,11 @@ it("a second try keeps the text and goes only to the threads that were missed", 
 
   expect(asked.inputs.map(({ threadIds }) => threadIds)).toEqual([["login", "prices"], ["prices"]]);
   expect(new Set(asked.inputs.map(({ requestId }) => requestId)).size).toBe(1);
+  // Said a moment after the dialog closed, which would otherwise be during a later test.
+  await vi.waitFor(
+    () => expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: "success" })),
+    { timeout: 5_000 },
+  );
 });
 
 it("keeps the reason in view when too many threads are selected on a narrow screen", async () => {
@@ -203,7 +209,21 @@ it("says that it was sent only when the asking thread's own row is out of view",
   const row = document.createElement("div");
   row.textContent = "Sent to 1 thread";
   document.body.prepend(row);
-  const observed = vi.spyOn(IntersectionObserver.prototype, "observe");
+  const reported = new Promise<boolean>((resolve) => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class extends IntersectionObserver {
+        constructor(report: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super((entries, observer) => {
+            report(entries, observer);
+            const entry = entries.find(({ target }) => target === row);
+            if (entry) resolve(entry.isIntersecting);
+          }, options);
+        }
+      },
+    );
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
   const sentBefore = asked.inputs.length;
   const named = vi.waitFor(() => {
     const input = asked.inputs[sentBefore];
@@ -212,12 +232,13 @@ it("says that it was sent only when the asking thread's own row is out of view",
   });
   await send();
   await named;
-  await vi.waitFor(() => expect(observed).toHaveBeenCalledWith(row));
+  // Removed before the browser reports it, the row would count as out of view.
+  expect(await reported).toBe(true);
 
   // The second message has no row, so of the two only this one is announced.
   row.remove();
   await send();
-  await vi.waitFor(() => expect(add).toHaveBeenCalled());
+  await vi.waitFor(() => expect(add).toHaveBeenCalled(), { timeout: 5_000 });
   expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "success" }));
 });
 
