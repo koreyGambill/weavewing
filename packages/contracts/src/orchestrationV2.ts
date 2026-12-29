@@ -47,6 +47,7 @@ import {
   NonNegativeInt,
   PlanId,
   PositiveInt,
+  ProfileId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -894,6 +895,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   tags: Schema.optional(StoredThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  /** Other profiles whose lists show the thread too. That gives agents there no access to it. */
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   compactionOverrides: Schema.optional(ThreadCompactionOverrides),
@@ -3180,6 +3185,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   tags: Schema.optional(StoredThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  /** Other profiles whose lists show the thread too. That gives agents there no access to it. */
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   compactionOverrides: Schema.optional(ThreadCompactionOverrides),
@@ -4174,6 +4183,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    /** Where the thread belongs when nothing it starts from says so. A helper follows its parent. */
+    homeProfileId: Schema.optionalKey(ProfileId),
     groupSource: Schema.optionalKey(GroupThreadSource),
     title: TrimmedNonEmptyString,
     modelSelection: ModelSelection,
@@ -5219,6 +5230,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),
   projectId: ProjectId,
+  /** The profile open in the client. Absent means the first one. */
+  homeProfileId: Schema.optionalKey(ProfileId),
   groupSource: Schema.optionalKey(GroupThreadSource),
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),

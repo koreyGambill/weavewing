@@ -5106,6 +5106,7 @@ const arrives = {
     name: "row",
     parentId: "row",
     homeProject: "row",
+    homeProfileId: "row",
     kind: "row",
     order: "row",
     purpose: "row",

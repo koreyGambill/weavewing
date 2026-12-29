@@ -2516,6 +2516,12 @@ export function threadShellFromProjection(
     ...(projection.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: projection.thread.sidebarGroup }),
+    ...(projection.thread.homeProfileId === undefined
+      ? {}
+      : { homeProfileId: projection.thread.homeProfileId }),
+    ...(projection.thread.shownInProfileIds === undefined
+      ? {}
+      : { shownInProfileIds: projection.thread.shownInProfileIds }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2882,6 +2888,12 @@ function shellFromState(input: {
     ...(input.state.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: input.state.thread.sidebarGroup }),
+    ...(input.state.thread.homeProfileId === undefined
+      ? {}
+      : { homeProfileId: input.state.thread.homeProfileId }),
+    ...(input.state.thread.shownInProfileIds === undefined
+      ? {}
+      : { shownInProfileIds: input.state.thread.shownInProfileIds }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),

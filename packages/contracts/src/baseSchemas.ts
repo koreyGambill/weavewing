@@ -266,6 +266,9 @@ const makeEntityId = <Brand extends string>(brand: Parameters<typeof Schema.bran
 
 export const ThreadId = makeEntityId("ThreadId");
 export type ThreadId = typeof ThreadId.Type;
+/** Never the first profile's when it names a home: what has no home id belongs to the first profile. */
+export const ProfileId = makeEntityId("ProfileId");
+export type ProfileId = typeof ProfileId.Type;
 export const ProjectId = makeEntityId("ProjectId");
 export type ProjectId = typeof ProjectId.Type;
 export const EnvironmentId = makeEntityId("EnvironmentId");
