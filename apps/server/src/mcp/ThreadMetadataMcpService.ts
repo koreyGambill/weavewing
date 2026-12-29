@@ -251,6 +251,12 @@ const make = Effect.gen(function* () {
           ),
         );
     });
+    if (input.label !== undefined) {
+      // Imports an old thread's transcript, if it still has to be, before other agents' labels wait.
+      yield* threadManagement
+        .getThreadRecords(threadId, [])
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+    }
     const dispatched = yield* input.label === undefined ? run : labeling.withPermits(1)(run);
     const metadataEvent = dispatched.storedEvents.find(
       ({ event }) =>
