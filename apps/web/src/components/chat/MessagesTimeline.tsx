@@ -699,7 +699,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? archiveDisclosures.closed
       : EMPTY_CONTEXT_ARCHIVE_IDS;
   const citedMessageId = citationRequest?.citation.messageId;
-  const foundEntryId = findActive ? activeFindMatch?.entryId : undefined;
+  const deferredWorkItemId = deferredWorkHolding(ungroupedEntries, activeFindMatch);
+  const openableFindMatch = findActive && deferredWorkItemId === null ? activeFindMatch : null;
+  const foundEntryId = openableFindMatch?.entryId;
   const rememberedRowId =
     rememberedPosition?.atEnd === false ? rememberedPosition.rowId : undefined;
   const timelineEntries = groupContextArchiveEntries({
@@ -981,7 +983,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       })
     : null;
   const activeFindRunId =
-    findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
+    foundEntryId === undefined ? undefined : findFoldRunIds?.get(foundEntryId);
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
@@ -1042,8 +1044,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? paintedExpandedRunIds
       : new Set(paintedExpandedRunIds).add(activeFindRunId);
 
-  const activeFindAttemptId = activeFindMatch
-    ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
+  const activeFindAttemptId = foundEntryId
+    ? timelineEntries.find((entry) => entry.id === foundEntryId)?.attempt?.id
     : undefined;
   const [expandedFindAttemptId, setExpandedFindAttemptId] = useState<RunAttemptId | undefined>();
   if (expandedFindAttemptId !== activeFindAttemptId) {
@@ -1456,8 +1458,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
-  const findRowIndex = activeFindMatch
-    ? rows.findIndex((row) => timelineRowShowsEntry(row, activeFindMatch.entryId))
+  const findRowIndex = foundEntryId
+    ? rows.findIndex((row) => timelineRowShowsEntry(row, foundEntryId))
     : -1;
   // Find measures a work row and the rows just above it before it scrolls, so it lands once.
   const foundWorkRows =
@@ -2050,7 +2052,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const deferredWorkItemId = deferredWorkHolding(timelineEntries, activeFindMatch);
   const loadDeferredWork = (workAnchorId: string) => {
     if (!citationThreadRef) return;
     const { environmentId, threadId } = citationThreadRef;

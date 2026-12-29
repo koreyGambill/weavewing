@@ -3013,12 +3013,17 @@ interface MessagesTimelineRowsProjection {
  * Runless (imported V1) turns and work after a steer fold under synthetic
  * keys, so the entry's own run id is not enough to open them.
  */
-/** The loaded stand-in for a run's folded work, when it may hold a match that is not loaded yet. */
+/**
+ * The loaded stand-in for a run's folded work, while a match may lie in that work. It stays until
+ * every page is in, since a group is known by its first step and pages add earlier ones.
+ */
 export function deferredWorkHolding(
   timelineEntries: ReadonlyArray<TimelineEntry>,
   match: { readonly entryId: string; readonly runId: RunId | null } | null,
 ): string | null {
-  if (!match?.runId || timelineEntries.some((entry) => entry.id === match.entryId)) return null;
+  if (!match?.runId) return null;
+  const found = timelineEntries.find((entry) => entry.id === match.entryId);
+  if (found && found.kind !== "work") return null;
   for (const entry of timelineEntries) {
     const projected = entry.kind === "work" ? entry.entry.projectedItem : undefined;
     if (projected?.item.deferredWork && projected.item.runId === match.runId)

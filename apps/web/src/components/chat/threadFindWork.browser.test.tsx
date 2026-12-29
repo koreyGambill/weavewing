@@ -68,15 +68,25 @@ function step(id: string, runId: RunId, deferredWork?: object): Entry {
   } as unknown as Entry;
 }
 
-/** Every turn's work is folded; only the loaded turn has more than the first step of it. */
-function timeline(loadedTurn?: number): Entry[] {
+/** Every turn's work is folded; the loaded turn also has its steps from `loadedFrom` on. */
+function timeline(loadedTurn?: number, loadedFrom = 0): Entry[] {
   return Array.from({ length: TURNS }, (_, turn) => {
     const runId = RunId.make(`run-${turn}`);
     return [
       message(`question-${turn}`, "user", `Question ${turn}`, runId),
+      step(
+        `${turn}-start`,
+        runId,
+        turn === loadedTurn && loadedFrom === 0
+          ? undefined
+          : { cursor: "folded", itemCount: STEPS, lastOrdinal: STEPS },
+      ),
+      message(`note-${turn}`, "assistant", "Checking every part now.", runId),
       ...(turn === loadedTurn
-        ? Array.from({ length: STEPS }, (_, index) => step(`${turn}-${index}`, runId))
-        : [step(`${turn}-0`, runId, { cursor: "folded", itemCount: STEPS, lastOrdinal: STEPS })]),
+        ? Array.from({ length: STEPS - loadedFrom }, (_, index) =>
+            step(`${turn}-${index + loadedFrom}`, runId),
+          )
+        : []),
       message(
         `reply-${turn}`,
         "assistant",
@@ -89,7 +99,7 @@ function timeline(loadedTurn?: number): Entry[] {
 
 it("loads a folded step, scrolls to it once, and moves on inside its open group", async () => {
   const listRef = createRef<LegendListRef | null>();
-  const element = (turn: number | undefined, found?: string, navigation = 0) => (
+  const element = (turn: number | undefined, found?: string, navigation = 0, loadedFrom = 0) => (
     <MessagesTimeline
       isWorking={false}
       listRef={listRef}
@@ -116,7 +126,7 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
       emptyPlaceholderInset={0}
       onIsAtEndChange={() => {}}
       liveFollowEnabled={found === undefined}
-      timelineEntries={timeline(turn)}
+      timelineEntries={timeline(turn, loadedFrom)}
       {...(found === undefined
         ? {}
         : {
@@ -136,6 +146,9 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
 
   const scrolls = new Set<number>();
   viewport.addEventListener("scroll", () => scrolls.add(Math.round(viewport.scrollTop)));
+  // Rows above can shrink while the reader waits at the end; a corrected jump lands twice.
+  const landings = () =>
+    [...scrolls].filter((top) => Math.abs(top - viewport.scrollTop) < 2000).length;
   const landed = (id: string) =>
     vi.waitFor(() => {
       const row = container.querySelector(`[data-work-entry-id="${id}"]`);
@@ -154,18 +167,22 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
 
   await screen.rerender(element(undefined, "8-45", 1));
   await vi.waitFor(() => expect(loadWork).toHaveBeenCalledOnce());
-  expect(loadWork.mock.calls[0]![0]).toMatchObject({ input: { workAnchorId: "8-0" } });
+  expect(loadWork.mock.calls[0]![0]).toMatchObject({ input: { workAnchorId: "8-start" } });
   expect(scrolls.size).toBe(0);
 
+  // The work comes in pages, newest first, and the group's first step changes with each.
+  await screen.rerender(element(8, "8-45", 1, 40));
+  await screen.rerender(element(8, "8-45", 1, 20));
+  expect(container.querySelector('[data-work-entry-id="8-45"]')).toBeNull();
   await screen.rerender(element(8, "8-45", 1));
   await landed("8-45");
-  expect(scrolls.size).toBe(1);
+  expect(landings()).toBe(1);
 
   await screen.rerender(element(8, "8-58", 2));
   await landed("8-58");
   await screen.rerender(element(8, "8-2", 3));
   await landed("8-2");
-  expect(scrolls.size).toBe(1);
+  expect(landings()).toBe(1);
 
   const group = screen.getByRole("button", { name: `Ran ${STEPS} commands` });
   await group.click();

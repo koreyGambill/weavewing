@@ -265,19 +265,14 @@ export function useThreadFindNavigation({
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
-    if (
-      !match ||
-      !listReady ||
-      rowIndex >= 0 ||
-      entries.some((entry) => entry.id === match.entryId)
-    )
-      return;
+    if (!match || !listReady) return;
     if (deferredWorkItemId !== null) {
       if (requestedPagesRef.current.pages.has(deferredWorkItemId)) return;
       requestedPagesRef.current.pages.add(deferredWorkItemId);
       loadDeferredWork(deferredWorkItemId);
       return;
     }
+    if (rowIndex >= 0 || entries.some((entry) => entry.id === match.entryId)) return;
     if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
       return;
     const cursor = entries[0]?.id ?? "first";
