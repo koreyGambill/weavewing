@@ -4,6 +4,8 @@ import {
   type LibraryCountsInput,
   type LibraryEntry,
   type LibraryKind,
+  type LibraryPin,
+  type LibraryPinnedThing,
   type LibrarySearchInput,
   type LibrarySearchResult,
   MessageId,
@@ -117,8 +119,18 @@ export class LibrarySearch extends Context.Service<
     ) => Effect.Effect<LibrarySearchResult, LibraryError>;
     /** How many things a search without words finds of each kind. */
     readonly counts: (input: LibraryCountsInput) => Effect.Effect<LibraryCounts, LibraryError>;
+    /**
+     * These things as they are now, with a document's latest version and a pull request's state,
+     * and which cannot be opened any more. A document counts as gone only once every file was read.
+     */
+    readonly current: (
+      things: ReadonlyArray<LibraryPinnedThing>,
+    ) => Effect.Effect<ReadonlyArray<CurrentThing>, LibraryError>;
   }
 >()("weave/threadWorkspace/LibrarySearch") {}
+
+export type CurrentThing = Pick<LibraryPin, "gone"> &
+  Omit<LibraryPin, "pinId" | "pinnedIn" | "gone">;
 
 /** A document or page as its file holds it, before its thread is known to be readable. */
 interface MadeItem {
@@ -881,7 +893,57 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return LibrarySearch.of({ search, counts });
+  const current: LibrarySearch["Service"]["current"] = Effect.fn("LibrarySearch.current")(
+    function* (things) {
+      if (things.length === 0) return [];
+      const isMade = ({ kind }: LibraryPinnedThing) => kind === "artifact" || kind === "page";
+      const allRead = things.some(isMade) ? yield* filesRead(true) : true;
+      const made = new Map(
+        [...files.values()].flatMap(({ items }) => items.map((item) => [item.key, item] as const)),
+      );
+      const threads = yield* threadsById(things.map(({ threadId }) => threadId));
+      return things.map((thing): CurrentThing => {
+        const thread = threads.get(thing.threadId);
+        const document = isMade(thing) ? made.get(thing.key) : undefined;
+        const found =
+          thing.kind === "pull-request" && thing.target !== undefined && thread !== undefined
+            ? pullRequestOf(thing.target)
+            : null;
+        const pullRequest = found && thread ? pullRequestSeen(found, thread) : undefined;
+        // An address and a ticket outlive the thread that named them.
+        const needsThread = !["link", "pull-request", "ticket"].includes(thing.kind);
+        const gone =
+          thread === undefined && needsThread
+            ? "thread"
+            : isMade(thing) && document === undefined && allRead
+              ? "thing"
+              : undefined;
+        return {
+          ...thing,
+          title:
+            document?.title ??
+            (thing.kind === "thread" ? thread?.title : undefined) ??
+            (pullRequest?.title ? `${pullRequest.title} #${pullRequest.number}` : thing.title),
+          threadTitle: thread?.title ?? "",
+          ...(thread?.glyphSeed == null ? {} : { glyphSeed: thread.glyphSeed }),
+          ...(document?.format === undefined ? {} : { format: document.format }),
+          ...(document?.version === undefined
+            ? {}
+            : { version: PositiveInt.make(document.version) }),
+          ...(document?.unansweredQuestions === undefined
+            ? {}
+            : { unansweredQuestions: NonNegativeInt.make(document.unansweredQuestions) }),
+          ...(pullRequest === undefined ? {} : { pullRequest }),
+          ...(gone === undefined ? {} : { gone }),
+        };
+      });
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(new LibraryError({ reason: "query", cause })),
+    }),
+  );
+
+  return LibrarySearch.of({ search, counts, current });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);

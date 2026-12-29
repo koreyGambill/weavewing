@@ -198,6 +198,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * fields they do not know, so a search of one thread would answer with all of them.
    */
   libraryFilters: Schema.optionalKey(Schema.Boolean),
+  /** Serves `libraryPins.list` and `libraryPins.update`. */
+  libraryPins: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
