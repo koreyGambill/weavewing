@@ -18302,6 +18302,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
       )
         return;
+      if (childRun.status === "cancelled") {
+        // The next wake can arrive after the runs were read. Its run then settles the task.
+        const { runs } = yield* projectionStore.getThreadRecords(childThreadId, ["runs"]);
+        if (runs.length > options.childRuns.length) return;
+      }
       if (
         yield* childAwaitsRestartContinuation(
           taskRuns.length === 0 ? childControls.runs : taskRuns,
