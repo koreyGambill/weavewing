@@ -441,6 +441,16 @@ export function createLibrarySearch() {
   };
 }
 
+/** What a reader chose, without what the servers answered to it. */
+function chosenIn({ store }: LibrarySearch) {
+  const { thread, scope, text, kinds, unanswered, oldest, range, days, opened } = store.getState();
+  return { thread, scope, text, kinds, unanswered, oldest, range, days, opened };
+}
+
+/** Gives one view's search to another, which asks for it anew. Null is the side panel's. */
+export const carryLibrarySearch = (from: string | null, to: string | null) =>
+  librarySearchOf(to).store.setState(chosenIn(librarySearchOf(from)));
+
 const PANEL = "panel";
 const searches = new Map<string, LibrarySearch>();
 

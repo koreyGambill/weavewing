@@ -870,7 +870,8 @@ alarm…**. Start, change and stop the check on web or desktop.
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
-You can open **Links** and **Artifacts** in separate tiles and search each one.
+You can open **Everything**, **Links** and **Artifacts** in separate tiles and search each one. **Open as
+tile** takes the search of **Everything** along, and **Move to side panel** brings it back.
 In **Artifacts**, choose **With questions to answer** to find documents awaiting
 your input. In **Links**, copy one link, ticket ID or thread link, or copy all
 the results that match your filters. Select **Thread** in the service filter
