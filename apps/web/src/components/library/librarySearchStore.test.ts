@@ -303,3 +303,16 @@ it("does not let a slow computer's next page hold back what another one sent", a
   await answer(laptop, [45, 10]);
   expect(shown()).toEqual({ rows: ["50", "40", "30", "20", "10"], late: 1 });
 });
+
+it("asks for the oldest again when told to, and drops what is gone in place", async () => {
+  library.search({ ...everything, oldest: true }, [desk]);
+  requests.splice(0, requests.length);
+  library.reset();
+  library.search({ ...everything, oldest: true }, [desk]);
+  await answer(desk, [10, 20, 30]);
+  library.hold();
+  library.askAgain();
+  expect(requests).toHaveLength(1);
+  await answer(desk, [10, 30]);
+  expect(shown()).toEqual({ rows: ["10", "30"], late: 0 });
+});

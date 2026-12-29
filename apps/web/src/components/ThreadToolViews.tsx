@@ -9,7 +9,10 @@ import {
 } from "@weave/contracts";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import {
+  changeRequestIdentity,
+  sourceControlClients,
+} from "@weave/client-runtime/source-control-clients";
 import {
   ChevronLeftIcon,
   FilesIcon,
@@ -831,11 +834,8 @@ export function useThreadLinkRows(
   };
 }
 
-/** A GitHub pull request URL as `host/owner/repo#number`, so spellings of one pull request match. */
-export function pullRequestKey(url: string): string | null {
-  const link = githubPullRequest(url);
-  return link ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}` : null;
-}
+/** A pull or merge request's address as `host/owner/repo#number`, so spellings of one match. */
+export const pullRequestKey = (url: string) => changeRequestIdentity(url)?.key ?? null;
 
 /** Which Links filter a side panel reveal asks for, once, as it arrives. */
 export function useLinksReveal(followsPanelReveal: boolean, onReveal: (threads: boolean) => void) {
@@ -1258,12 +1258,6 @@ export function linkOpensInWorkspace(url: string): boolean {
     sourceControlClients.parseChangeRequestUrl(url) !== null ||
     sourceControlClients.parseCommitUrl(url) !== null
   );
-}
-
-function githubPullRequest(url: string) {
-  return URL.parse(url)?.hostname === "github.com"
-    ? sourceControlClients.parseChangeRequestUrl(url)?.link
-    : undefined;
 }
 
 function PullRequestLinkState({ state }: { state?: string | undefined }) {

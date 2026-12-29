@@ -785,4 +785,36 @@ describe("LibrarySearch", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("knows a pull or merge request by any spelling and page of its address", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      const pull = "https://github.com/acme/orders/pull/5";
+      yield* addMention("alpha", "github", "https://github.com/Acme/Orders/pull/5/files", 1);
+      yield* addMention("alpha", "github", pull, 2);
+      yield* addMention("alpha", "github", `${pull}8`, 3);
+      const merge = "https://gitlab.com/acme/group/orders/-/merge_requests/12";
+      yield* addMention("alpha", "web", `${merge}/diffs`, 4);
+      yield* addMention("alpha", "web", merge, 5);
+      const threadId = ThreadId.make("alpha");
+      for (const scope of [{}, { threadId }]) {
+        const { entries } = yield* search({
+          ...scope,
+          kinds: ["pull-request"],
+          pullRequestsApart: true,
+        });
+        assert.deepEqual(
+          entries.map(({ target, mentions, linkKeys }) => [target, mentions, linkKeys?.length]),
+          [
+            [merge, 2, 2],
+            [`${pull}8`, 1, 1],
+            [pull, 2, 2],
+          ],
+        );
+      }
+      const { counts } = yield* LibrarySearch.LibrarySearch;
+      const also = [{ kind: "pull-request", target: `${merge}/commits` }] as const;
+      assert.equal((yield* counts({ threadId, also }))["pull-request"], 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

@@ -141,16 +141,20 @@ const TITLE =
 
 function WebTitle({
   href,
+  source,
   threadRef,
   rowId,
   children,
 }: {
   readonly href: string;
+  /** Where it was found, whose computer knows its project. */
+  readonly source: ScopedThreadRef;
+  /** The thread it opens beside. */
   readonly threadRef: ScopedThreadRef;
   readonly rowId: string;
   readonly children: string;
 }) {
-  const openPrLink = useOpenPrLink(threadRef);
+  const openPrLink = useOpenPrLink(source, threadRef);
   return (
     <a
       href={href}
@@ -318,7 +322,12 @@ export function LibraryRow({
         <div className="min-w-0 flex-1">
           <span className="sr-only">{SHOWN_KIND[kind].one}: </span>
           {(kind === "link" || kind === "pull-request") && isWebUrl(target) ? (
-            <WebTitle href={target} threadRef={threadRef} rowId={id}>
+            <WebTitle
+              href={target}
+              source={entry ? threadOf(entry) : threadRef}
+              threadRef={threadRef}
+              rowId={id}
+            >
               {title}
             </WebTitle>
           ) : kind === "file" && entry?.target !== undefined ? (
@@ -357,7 +366,7 @@ export function LibraryRow({
               {title}
             </ThreadOpenLink>
           ) : isWebUrl(own.href) ? (
-            <WebTitle href={own.href} threadRef={threadRef} rowId={id}>
+            <WebTitle href={own.href} source={threadRef} threadRef={threadRef} rowId={id}>
               {title}
             </WebTitle>
           ) : (

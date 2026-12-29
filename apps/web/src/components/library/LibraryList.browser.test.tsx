@@ -45,6 +45,18 @@ vi.mock(
   },
 );
 
+// Which thread a pull request is looked up from, and which one it opens beside.
+const opened = vi.hoisted(() => ({ from: "", beside: "" }));
+vi.mock(import("../../lib/openPullRequestLink"), async (original) => ({
+  ...(await original()),
+  useOpenPrLink: (source, panel) => (event) => {
+    event.preventDefault();
+    opened.from = `${source?.environmentId} ${source?.threadId}`;
+    opened.beside = `${panel?.environmentId} ${panel?.threadId}`;
+    return true;
+  },
+}));
+
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
@@ -507,27 +519,31 @@ it("never shows another thread's results under this thread while the answer is u
   await expect.element(results.getByRole("button", { name: here.title })).toBeVisible();
 });
 
-it("lets an answered document go when the reader comes back from it", async () => {
-  let isAnswered = false;
-  const { panel, results, fixtures } = await mountSearch(() =>
-    Effect.sync(() =>
-      isAnswered
-        ? page1([])
-        : page1([{ ...plan(3), unansweredQuestions: here.unansweredQuestions! }], 2),
-    ),
-  );
-  await using _app = fixtures;
-  await userEvent.click(panel.getByRole("button", { name: /questions in documents wait/ }));
-  const asking = results.getByRole("button", { name: "Plan 3", exact: true });
-  await userEvent.click(asking);
-  await expect.element(panel.getByText("The body of plan 3")).toBeVisible();
-  isAnswered = true;
-  await userEvent.click(panel.getByRole("button", { name: "Back to results" }));
-  await expect.element(asking).not.toBeInTheDocument();
-  await expect
-    .element(panel.getByText("Every question in a document has its answer."))
-    .toBeVisible();
-});
+it.each(["newest", "oldest"])(
+  "lets an answered document go on the way back from it, %s first",
+  async (order) => {
+    let isAnswered = false;
+    const { panel, results, fixtures } = await mountSearch(() =>
+      Effect.sync(() =>
+        isAnswered
+          ? page1([])
+          : page1([{ ...plan(3), unansweredQuestions: here.unansweredQuestions! }], 2),
+      ),
+    );
+    await using _app = fixtures;
+    await act(() => librarySearchOf(null).store.setState({ oldest: order === "oldest" }));
+    await userEvent.click(panel.getByRole("button", { name: /questions in documents wait/ }));
+    const asking = results.getByRole("button", { name: "Plan 3", exact: true });
+    await userEvent.click(asking);
+    await expect.element(panel.getByText("The body of plan 3")).toBeVisible();
+    isAnswered = true;
+    await userEvent.click(panel.getByRole("button", { name: "Back to results" }));
+    await expect.element(asking).not.toBeInTheDocument();
+    await expect
+      .element(panel.getByText("Every question in a document has its answer."))
+      .toBeVisible();
+  },
+);
 
 const menuOf = async (title: string, item: string) => {
   const more = page.getByRole("button", { name: `More for ${title}`, exact: true });
@@ -618,11 +634,28 @@ it("copies a document's text, and a file's path with its lines", async () => {
 
 it("limits the list to a time range, says so, and takes custom days", async () => {
   const asked: LibrarySearchInput[] = [];
-  const { panel, fixtures } = await mountSearch((input) => {
+  const dated = (title: string, day: string): LibraryEntry => ({
+    ...plan(1),
+    key: title,
+    title,
+    at: new Date(`${day}T12:00:00`).toISOString(),
+  });
+  const all = [dated("On the third", "2026-11-03"), dated("On the first", "2026-11-01")];
+  const { panel, results, fixtures } = await mountSearch((input) => {
     asked.push(input);
-    return Effect.succeed(page1([plan(1)]));
+    return Effect.succeed(
+      page1(
+        all.filter(
+          ({ at }) =>
+            (input.since === undefined || at >= input.since) &&
+            (input.until === undefined || at < input.until),
+        ),
+      ),
+    );
   });
   await using _app = fixtures;
+  const third = results.getByRole("button", { name: "On the third" });
+  const first = results.getByRole("button", { name: "On the first" });
   const choose = async (name: string) => {
     await userEvent.click(panel.getByRole("button", { name: "Library options" }));
     await userEvent.click(page.getByRole("menuitemradio", { name }));
@@ -647,6 +680,21 @@ it("limits the list to a time range, says so, and takes custom days", async () =
       until: new Date("2026-11-04T00:00:00").toISOString(),
     }),
   );
+  await expect.element(third).toBeVisible();
+  await expect.element(first).not.toBeInTheDocument();
+  // A range that ends before it starts holds nothing, and asks for nothing.
+  const before = asked.length;
+  await range.getByLabelText("Until").fill("2026-10-01");
+  await expect.element(range.getByText("The range ends before it starts")).toBeVisible();
+  await expect.element(third).not.toBeInTheDocument();
+  await userEvent.click(panel.getByRole("button", { name: "Library options" }));
+  await expect
+    .element(page.getByRole("menuitem", { name: /^Copy the/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
+  expect(asked).toHaveLength(before);
+  await range.getByLabelText("Until").fill("2026-11-03");
+  await expect.element(third).toBeVisible();
   await userEvent.click(range.getByRole("button", { name: "Show all time" }));
   await vi.waitFor(() => expect(asked.at(-1)!.since).toBeUndefined());
   await expect.element(range).not.toBeInTheDocument();
@@ -692,4 +740,44 @@ it("calls a link what the agent named it, and lists the thread's environments", 
   await expect.element(results.getByText("When each shop opens")).toBeVisible();
   await userEvent.click(results.getByRole("button", { name: "The orders environment" }));
   await vi.waitFor(() => expect(useToolSidebarStore.getState().view).toBe("work-map"));
+});
+
+it("looks a pull request up on the computer it was found on, and opens it beside this thread", async () => {
+  const url = "https://gitlab.com/acme/orders/-/merge_requests/12";
+  const found: LibraryEntry = {
+    ...plan(1),
+    key: "mr",
+    kind: "pull-request",
+    title: "Lock orders",
+    target: url,
+  };
+  const { results, fixtures } = await mountSearch(() => Effect.succeed(page1([found])));
+  await using _app = fixtures;
+  await userEvent.click(results.getByRole("link", { name: "Lock orders" }));
+  expect(opened).toEqual({
+    from: `${ENVIRONMENT_ID} ${elsewhere.id}`,
+    beside: `${ENVIRONMENT_ID} ${thread.id}`,
+  });
+});
+
+it("lists a merge request once that the thread links and a message names by another page", async () => {
+  const url = "https://gitlab.com/Acme/orders/-/merge_requests/12";
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      { url, name: "Lock orders", service: "Web", timestamp: plan(1).at, description: "" },
+    ] satisfies ThreadMark[]),
+  );
+  const found: LibraryEntry = {
+    ...here,
+    key: "pull-request:gitlab.com/acme/orders#12",
+    kind: "pull-request",
+    title: "orders#12",
+    target: `${url}/diffs`,
+    pullRequest: { host: "gitlab.com", repository: "acme/orders", number: PositiveInt.make(12) },
+  };
+  const { panel, results, fixtures } = await mountSearch(() => Effect.succeed(page1([found])));
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(results.getByRole("link", { name: "Lock orders" })).toBeVisible();
+  expect(results.getByRole("listitem").elements()).toHaveLength(1);
 });
