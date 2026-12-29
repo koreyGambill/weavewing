@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { ChannelId, type ChannelProfiles, type ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Notifications from "../notifications/NotificationService.ts";
@@ -51,6 +53,9 @@ it.effect("keeps the agents of a profile to its channels, and shows the user eve
     assert.equal(yield* read("budget").pipe(as({ thread: mine })), "done");
     assert.equal(yield* read("budget").pipe(as({ thread: office })), "channel-not-found");
     assert.equal(yield* read("nothing").pipe(as({ thread: office })), "channel-not-found");
+    const byId = reasonOf(service.pageChannel({ channelId: budget.channelId }));
+    assert.equal(yield* byId.pipe(as({ thread: mine })), "done");
+    assert.equal(yield* byId.pipe(as({ thread: office })), "channel-not-found");
     // The name stays taken, and nothing says by whom.
     assert.equal(yield* reasonOf(post(office, "budget", "Sneaky")), "channel-name-unavailable");
     const answer = (thread: ThreadId) =>
@@ -78,6 +83,22 @@ it.effect("keeps the agents of a profile to its channels, and shows the user eve
     assert.deepEqual(stored!.belongsTo, { kind: "profiles", ids: [personal] });
     assert.isUndefined(plain!.belongsTo);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends the user's clients every channel when an agent changes one", () =>
+  Effect.gen(function* () {
+    const { service, office, mine, post } = yield* world;
+    yield* post(mine, "budget", "Rent");
+    const lists = yield* service
+      .subscribeChannels()
+      .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+    yield* post(office, "builds", "Green");
+    const [, changed] = yield* Fiber.join(lists);
+    assert.deepEqual(
+      changed!.map(({ name }) => name),
+      ["Alerts", "budget", "builds"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("shares a channel with other profiles, whose agents read its posts as text only", () =>
