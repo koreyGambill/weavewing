@@ -126,6 +126,7 @@ import {
 import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
+import { useThreadFindStore } from "./threadFindStore";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -2053,7 +2054,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const loadDeferredWork = (workAnchorId: string) => {
     if (!citationThreadRef) return;
     const { environmentId, threadId } = citationThreadRef;
-    void loadWork({ environmentId, input: { threadId, workAnchorId } });
+    void loadWork({ environmentId, input: { threadId, workAnchorId } }).then((result) => {
+      if (result._tag === "Failure" || result.value._tag === "error")
+        useThreadFindStore.setState({ unopenedNavigationId: findNavigationId });
+    });
   };
   useThreadFindNavigation({
     // Find reveals its match only after the opening restore settles; both

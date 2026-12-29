@@ -218,6 +218,7 @@ export function useThreadFind({
       matchCount: count,
       counting,
       searchingWork,
+      openFailed: state.unopenedNavigationId === navigationId,
       activeIndex,
       status,
       focusRequestId: state.focusRequestId,

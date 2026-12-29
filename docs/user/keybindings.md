@@ -254,11 +254,12 @@ Combine keys with `!` for not, `&&` for and, `||` for or, and parentheses:
 
 ## Find in the current thread
 
-`chat.find` searches conversation messages and proposed plans in the active thread. Entering a
-query searches the entire thread, including older messages. Thread search requires server support;
-update an older server to enable it. Select **Retry** if a search fails. It defaults to
-`mod+f` outside terminals and previews. Press **Enter** or **Shift+Enter** to move between matches,
-and **Escape** to close find.
+`chat.find` searches messages, proposed plans and the agent's work steps, such as commands, file
+names and thoughts, in the active thread. It does not search tool output. Each step counts as one
+match, and going to it opens the turn and group around it. Entering a query searches the entire
+thread, including older messages. Thread search requires server support; update an older server to
+enable it. Select **Retry** if a search fails. It defaults to `mod+f` outside terminals and
+previews. Press **Enter** or **Shift+Enter** to move between matches, and **Escape** to close find.
 
 On mobile, choose **Find in this thread** in the thread's menu. A bar shows which match you're at, and
 its arrows go to the previous and next one. The message that holds the match is marked at its left

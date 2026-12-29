@@ -7,8 +7,11 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { useThreadFindStore } from "./threadFindStore";
 
-const loadWork = vi.hoisted(() => vi.fn(async (_request: unknown) => {}));
+const loadWork = vi.hoisted(() =>
+  vi.fn(async (_request: unknown) => ({ _tag: "Success", value: { _tag: "loaded" } })),
+);
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => loadWork }));
 
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
@@ -143,6 +146,11 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
       const [marked] = CSS.highlights.get("weave-thread-find-active") ?? [];
       expect(row!.contains((marked as Range).startContainer)).toBe(true);
     });
+
+  loadWork.mockResolvedValueOnce({ _tag: "Success", value: { _tag: "error" } });
+  await screen.rerender(element(undefined, "8-45", 0));
+  await vi.waitFor(() => expect(useThreadFindStore.getState().unopenedNavigationId).toBe(0));
+  loadWork.mockClear();
 
   await screen.rerender(element(undefined, "8-45", 1));
   await vi.waitFor(() => expect(loadWork).toHaveBeenCalledOnce());

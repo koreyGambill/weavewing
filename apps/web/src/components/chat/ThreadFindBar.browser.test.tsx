@@ -34,3 +34,24 @@ it.each([
     else await expect.element(note).not.toBeInTheDocument();
   },
 );
+
+it("says when a result could not be opened", async () => {
+  const noop = () => {};
+  await using _screen = await render(
+    <ThreadFindBar
+      open
+      openFailed
+      query="marmalade"
+      matchCount={3}
+      status={null}
+      activeIndex={0}
+      focusRequestId={0}
+      onRetry={noop}
+      onQueryChange={noop}
+      onNext={noop}
+      onPrevious={noop}
+      onClose={noop}
+    />,
+  );
+  await expect.element(page.getByText("Couldn't open this result")).toBeVisible();
+});

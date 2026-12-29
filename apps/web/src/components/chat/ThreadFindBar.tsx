@@ -13,6 +13,7 @@ interface ThreadFindBarProps {
   readonly counting?: boolean;
   /** The counted matches can be stepped through while more may still come. */
   readonly searchingWork?: boolean;
+  readonly openFailed?: boolean;
   readonly status: "loading" | "error" | null;
   readonly onRetry: () => void;
   readonly activeIndex: number;
@@ -136,12 +137,12 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           </Button>
         </InputGroupAddon>
       </InputGroup>
-      {noResults ? (
+      {noResults || props.openFailed ? (
         <p
           role="status"
           className="mt-1 rounded-lg border bg-popover px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
         >
-          {emptyHint}
+          {props.openFailed ? "Couldn't open this result" : emptyHint}
         </p>
       ) : null}
     </div>
