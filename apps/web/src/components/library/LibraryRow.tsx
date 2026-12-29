@@ -99,7 +99,13 @@ export function LibraryRow({
   const place = thingPlaceOf(item);
   if (place)
     facts.push(
-      <span key="place" data-shrinks className="relative z-1 flex min-w-0">
+      <span
+        key="place"
+        data-shrinks
+        // Beside a thread's name, a narrow row has room for neither.
+        data-wants-room={showsThread || undefined}
+        className="relative z-1 flex min-w-0"
+      >
         <StartTruncatedPath path={place.short} full={place.full} />
       </span>,
     );
@@ -169,7 +175,7 @@ export function LibraryRow({
               <span
                 // oxlint-disable-next-line react/no-array-index-key -- the facts of a row have a fixed order
                 key={index}
-                className="flex min-w-0 shrink-0 gap-1 has-data-shrinks:shrink"
+                className="flex min-w-0 shrink-0 gap-1 has-data-shrinks:shrink @max-[340px]/side-tool:has-data-wants-room:hidden"
               >
                 {index > 0 && <span aria-hidden>·</span>}
                 {typeof fact === "string" ? <span>{fact}</span> : fact}

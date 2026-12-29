@@ -652,6 +652,20 @@ it("says how a pull request stands, and lists every mention under all its addres
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("acme/orders#58"));
 });
 
+it("leaves a narrow row of all threads to its thread's name, and names the folder with more room", async () => {
+  const file = { ...namedFile, target: "docs/guides/source-guide.md" };
+  const { panel, results, fixtures } = await mountSearch(() => Effect.succeed(page1([file])));
+  await using _app = fixtures;
+  const folder = results.getByText("docs/guides", { exact: true });
+  await expect.element(results.getByText(elsewhere.title)).toBeVisible();
+  await expect.element(folder).not.toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 480 }));
+  await expect.element(folder).toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(folder).toBeVisible();
+});
+
 it("copies a document's text, and a file's path with its lines", async () => {
   using _link = answerRpc(WS_METHODS.sourceControlFileLink, () =>
     Effect.succeed({ _tag: "Unavailable" as const, reason: "not-repository" as const }),
