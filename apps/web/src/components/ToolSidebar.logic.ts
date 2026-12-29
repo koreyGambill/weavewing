@@ -749,6 +749,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       arc: arcOfSection(current.value.arc),
       revealSection: shown?.section ?? null,
+      revealDocument: null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
       threadSection: last && isThreadViewId(last.view) ? (last.section ?? null) : null,
     };
