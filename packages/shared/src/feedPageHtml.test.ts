@@ -6,6 +6,7 @@ import {
   FEED_PAGE_MAX_ELEMENTS,
   FEED_PAGE_MAX_LENGTH,
   FEED_PAGE_MAX_MARKUP,
+  FEED_PAGE_MAX_PIXELS,
   FEED_PAGE_SVG_ATTRIBUTES,
   FEED_PAGE_SVG_TAGS,
   FEED_PAGE_TAGS,
@@ -13,7 +14,14 @@ import {
   cssWithoutAddresses,
 } from "./feedPageHtml.ts";
 
-const PIXEL = `data:image/png;base64,${"iVBORw0KGgo".repeat(9)}=`;
+const png = (width: number, height: number, more = 0) => {
+  const size = [width, height].flatMap((side) =>
+    [24, 16, 8, 0].map((bits) => (side >> bits) & 255),
+  );
+  const head = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, ...size, 8, 2, 0];
+  return `data:image/png;base64,${btoa(String.fromCharCode(...head))}${"A".repeat(more)}`;
+};
+const PIXEL = png(30, 20, 40);
 const OUT = "http://out.test/x";
 const KEY = "k3y0f1rand0mletters9";
 const cleanFeedPage = (html: string) => cleanWithKey(html, KEY);
@@ -144,7 +152,7 @@ it("gives up on a page that is empty, too large or too deep", () => {
 });
 
 it("does not count an embedded file as markup, and repairs broken markup", () => {
-  const image = `data:image/png;base64,${"A".repeat(FEED_PAGE_MAX_MARKUP * 2)}`;
+  const image = png(30, 20, FEED_PAGE_MAX_MARKUP * 2);
   expect(clean(`<img src="${image}">`)).toBe(`<img src="${image}">`);
   expect(clean("</div></body><table><tr><td>Half<!-- never closed <b>")).toBe(
     "<table><tbody><tr><td>Half</td></tr></tbody></table>",
@@ -199,12 +207,12 @@ it("counts the elements that the parser makes, not those that the page names", (
 });
 
 it("adds up copies of an embedded file before it writes them", () => {
-  const image = `data:image/png;base64,${"A".repeat(300_000)}`;
+  const image = png(30, 20, 300_000);
   const copied = (times: number) =>
     cleanFeedPage(`<p><b style="background:url(${image})">x${"<p>x".repeat(times)}`);
   expect(copied(3)?.html.length).toBeGreaterThan(1_000_000);
   expect(copied(40)).toBeNull();
-  const large = `<img src="data:image/png;base64,${"A".repeat(FEED_PAGE_MAX_LENGTH - 100)}">`;
+  const large = `<img src="${png(30, 20, FEED_PAGE_MAX_LENGTH - 100)}">`;
   expect(clean(large)).toBe(large);
 });
 
@@ -234,4 +242,60 @@ it("keeps no embedded SVG file, but the page's own drawings", () => {
   expect(clean(`<img src="${svg}" alt="Chart">`)).toBe("<span>Chart</span>");
   expect(cssWithoutAddresses(`background:url("${svg}")`)).toBe("background:none");
   expect(clean('<svg><path d="M0 0"></path></svg>')).toBe('<svg><path d="M0 0"></path></svg>');
+});
+
+it("leaves out the pictures that go beyond the page's pixels, and keeps the rest", () => {
+  const side = Math.sqrt(FEED_PAGE_MAX_PIXELS / 6);
+  const [large, small] = [png(2 * side, 2 * side), png(side, side)];
+  expect(
+    clean(
+      `<p><img src="${large}" alt="1"><img src="${large}" alt="2"><img src="${small}" alt="3"></p>`,
+    ),
+  ).toBe(`<p><img src="${large}" alt="1"><span>2</span><img src="${small}" alt="3"></p>`);
+  // Pictures in CSS count as well, and the parser's copies of a tag do too.
+  expect(clean(`<style>b{background:url(${large})}i{background:url(${large})}</style>x`)).toBe(
+    `<style>b{background:url(${large})}i{background:none}</style>x`,
+  );
+  expect(
+    clean(`<p><b style="background:url(${large})">1<p>2`)?.match(/background:none/g),
+  ).toHaveLength(1);
+  expect(clean(`<img src="${png(65_535, 65_535)}" alt="Chart">`)).toBe("<span>Chart</span>");
+});
+
+it("shows no picture whose size it cannot read", () => {
+  const pixel = PIXEL.slice("data:image/png;base64,".length);
+  for (const source of [
+    `data:image/avif;base64,${pixel}`,
+    `data:image/svg+xml;base64,${pixel}`,
+    `data:image/png;base64,${btoa("<svg xmlns='http://www.w3.org/2000/svg'/>")}`,
+    "data:image/png;base64,iVBORw0KGgo=",
+    "data:image/png,%89PNG",
+    `data:image/png;x=y;base64,${pixel}`,
+  ]) {
+    expect(clean(`<img src="${source}" alt="Chart">`), source).toBe("<span>Chart</span>");
+    expect(clean(`<p style="background:url('${source}')">x</p>`), source).toBe(
+      '<p style="background:none">x</p>',
+    );
+  }
+  // A picture that calls itself a font.
+  expect(clean(`<p style="background:url(data:font/woff2;base64,${pixel})">x</p>`)).toBe(
+    '<p style="background:none">x</p>',
+  );
+  const font = `<style>@font-face{font-family:a;src:url(data:font/woff2;base64,d09GMgABAAAA)}</style>x`;
+  expect(clean(font)).toBe(font);
+  // What the base64 command writes has line breaks.
+  const wrapped = `<img src="${PIXEL}\nAAAA\nAAAA">`;
+  expect(clean(wrapped)).toBe(wrapped);
+});
+
+it("lets no file outside an address into CSS, where its letters could spell one", () => {
+  for (const css of [
+    `b{--a:data:image/png;base64,${"A".repeat(64)}/url(${OUT})}`,
+    `b{background:url(${PIXEL})data:a/a;base64,A+url(${OUT})}`,
+    `b{color:red}data:a/a;base64,A/* */`,
+  ]) {
+    const cleaned = clean(`<style>${css}</style>x`);
+    expect(cleaned, css).toContain("x-none");
+    expect(cleaned, css).not.toMatch(/[+/]url\(|A\/\*/);
+  }
 });

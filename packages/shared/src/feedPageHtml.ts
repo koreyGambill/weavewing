@@ -7,6 +7,8 @@ import {
   serialize,
 } from "parse5";
 
+import { picturePixels } from "./pictureSize.ts";
+
 /**
  * Every tag that a feed page keeps where a client cleans it itself. Any other goes, and what it
  * holds stays as text. None of these can load, link, submit, run or move by itself.
@@ -200,13 +202,14 @@ const SVG_ATTRIBUTES = new Set<string>([...FEED_PAGE_ATTRIBUTES, ...FEED_PAGE_SV
 /** The attributes that are read as CSS, where an address can stand. */
 const CSS_ATTRIBUTES = new Set(["style", "clip-path", "fill", "stroke"]);
 
-/** No SVG: a small one can keep the view busy for minutes. Drawings in the page itself stay. */
-const EMBEDDED_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif)[;,]/i;
-
 /** Characters of markup, embedded files not counted. */
 export const FEED_PAGE_MAX_MARKUP = 50_000;
 /** Characters of a page with its embedded files, both as it comes and as it leaves. */
 export const FEED_PAGE_MAX_LENGTH = 8_000_000;
+/** Pixels of all pictures on a page. Each takes four bytes once drawn, however small its file. */
+export const FEED_PAGE_MAX_PIXELS = 24_000_000;
+/** Blocks read in all pictures of a page to find their sizes. The largest GIF needs about 24,000. */
+const MAX_PICTURE_STEPS = 40_000;
 /** Elements the parser may make. It copies unclosed tags, so a page can hold more than it names. */
 export const FEED_PAGE_MAX_ELEMENTS = 5_000;
 /** Elements, texts and comments together. */
@@ -363,11 +366,58 @@ function checkDepth(root: PageNode) {
   }
 }
 
-const PAGE_OWN_URL =
-  /^(?:#[\w-]+|data:(?:image\/(?:png|jpeg|gif|webp|avif)|font\/[\w.+-]+|application\/(?:x-)?font[\w.+-]*)[;,][^\s"'()\\]*)$/i;
+const PAGE_OWN_NAME = /^#[\w-]+$/;
+/** What a font file starts with, in base64: WOFF2, WOFF, OpenType, a collection or TrueType. */
+const FONT_START = /^(?:d09GM|d09GR|T1RUT|dHRjZ|AAEAA|dHJ1Z)/;
+
+/** The embedded files of one page, while a placeholder stands for each. */
+interface PageFiles {
+  /** Whether an embedded picture may show. It takes its pixels from what the page has left. */
+  readonly picture: (address: string) => boolean;
+  /** Whether CSS may use this embedded file: a picture as above, or a font. */
+  readonly inStyle: (address: string) => boolean;
+  /** CSS outside an address that was accepted: a file there could spell out `url` itself. */
+  readonly outside: (css: string) => string;
+}
+
+function pageFiles(key: string, files: readonly string[]): PageFiles {
+  // The base64 command breaks lines, and an image's address may keep them. No SVG: a small one can
+  // keep the view busy for minutes. Drawings in the page itself stay.
+  const image = new RegExp(
+    `^\\s*data:image/(?:png|jpeg|gif|webp);base64,${key}x(\\d+)x[a-z0-9+/=\\s]*$`,
+    "i",
+  );
+  const styled = new RegExp(`^data:(image|font|application)/[\\w.+-]+;base64,${key}x(\\d+)x$`, "i");
+  const placeholder = new RegExp(`${key}x\\d+x`, "g");
+  const sizes = new Map<string, number | null>();
+  const steps = { left: MAX_PICTURE_STEPS };
+  let left = FEED_PAGE_MAX_PIXELS;
+  const picture = (address: string) => {
+    const index = image.exec(address)?.[1];
+    if (index === undefined) return false;
+    const known = sizes.get(index);
+    const pixels = known === undefined ? picturePixels(files[Number(index)] ?? "", steps) : known;
+    sizes.set(index, pixels);
+    if (pixels === null || pixels > left) return false;
+    left -= pixels;
+    return true;
+  };
+  return {
+    picture,
+    inStyle: (address) => {
+      const [, kind, index] = styled.exec(address) ?? [];
+      if (kind === undefined) return false;
+      if (kind.toLowerCase() === "image") return picture(address);
+      return FONT_START.test(files[Number(index)] ?? "");
+    },
+    outside: (css) => css.replace(placeholder, "x-none"),
+  };
+}
+
+const NO_FILES: PageFiles = { picture: () => false, inStyle: () => false, outside: (css) => css };
 
 /** Takes every address out of `url(…)`. It walks through the text once, whatever stands in it. */
-function withoutUrls(css: string): string {
+function withoutUrls(css: string, files: PageFiles): string {
   const start = /url\(/gi;
   const blank = /\s*/y;
   // A quote or bracket that is not found once will not be found further on either.
@@ -391,10 +441,12 @@ function withoutUrls(css: string): string {
     const quote = css[inside] === '"' || css[inside] === "'" ? css[inside]! : "";
     const end = next(quote || ")", inside + quote.length);
     const close = end === -1 ? -1 : quote ? after(end + 1) : end;
-    clean += css.slice(done, match.index);
+    clean += files.outside(css.slice(done, match.index));
     const address = end === -1 ? "" : css.slice(inside + quote.length, end);
     if (close !== -1 && css[close] === ")" && !address.includes("(")) {
-      clean += PAGE_OWN_URL.test(address.trimEnd()) ? css.slice(match.index, close + 1) : "none";
+      const own = address.trimEnd();
+      clean +=
+        PAGE_OWN_NAME.test(own) || files.inStyle(own) ? css.slice(match.index, close + 1) : "none";
       done = close + 1;
     } else {
       // Broken, such as an address that never ends. The name goes, and the rest is read on.
@@ -403,7 +455,7 @@ function withoutUrls(css: string): string {
     }
     start.lastIndex = done;
   }
-  return clean + css.slice(done);
+  return clean + files.outside(css.slice(done));
 }
 
 /** A comment that never ends takes the rest. The phone's engine is slow at this as a pattern. */
@@ -425,7 +477,7 @@ function withoutComments(css: string): string {
  * something in its place, so that no two halves can join. Embedded images and fonts stay, and so
  * does a drawing's `url(#name)`, which points into the page.
  */
-export function cssWithoutAddresses(css: string): string {
+export function cssWithoutAddresses(css: string, files = NO_FILES): string {
   const read = css
     .replace(
       /\\(?:([0-9a-f]{1,6})\s?|([\s\S]|$))/gi,
@@ -447,6 +499,7 @@ export function cssWithoutAddresses(css: string): string {
     withoutComments(read)
       .replace(/@(?:import|namespace)[^;{}]*;?/gi, "@x-none;")
       .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none("),
+    files,
   );
 }
 
@@ -454,7 +507,7 @@ const textOf = (item: PageNode): string =>
   item.kind === "text" ? item.value : item.children.map(textOf).join("");
 
 /** Keeps what the lists allow, turns links into marked text and cleans styles. */
-function keepAllowed(root: PageNode): boolean {
+function keepAllowed(root: PageNode, files: PageFiles): boolean {
   let links = false;
   const element = (tag: string, namespace: spec.NS, children: PageNode[]): PageNode => {
     const made: PageNode = { ...node("element", "", tag), namespace, children };
@@ -490,10 +543,12 @@ function keepAllowed(root: PageNode): boolean {
     if (!known.has(item.tag) || (!drawing && item.namespace !== spec.NS.HTML))
       return item.children.flatMap((child) => keep(child, parentTag, inDrawing));
     if (item.tag === "style")
-      return [element("style", item.namespace, [node("text", cssWithoutAddresses(textOf(item)))])];
+      return [
+        element("style", item.namespace, [node("text", cssWithoutAddresses(textOf(item), files))]),
+      ];
     const source = item.tag === "img" ? attribute("src") : undefined;
-    // An image from outside never loads, so its description stands in for it.
-    if (item.tag === "img" && !EMBEDDED_IMAGE.test(source ?? ""))
+    // An image from outside never loads, and one can be too large, so its description stands there.
+    if (item.tag === "img" && !files.picture(source ?? ""))
       return [element("span", item.namespace, [node("text", attribute("alt") ?? "")])];
     const allowed = drawing ? SVG_ATTRIBUTES : HTML_ATTRIBUTES;
     const kept = element(
@@ -505,7 +560,7 @@ function keepAllowed(root: PageNode): boolean {
       if (prefix || !(allowed.has(name) || (name === "src" && source !== undefined))) continue;
       kept.attributes.push({
         name,
-        value: CSS_ATTRIBUTES.has(name) ? cssWithoutAddresses(value) : value,
+        value: CSS_ATTRIBUTES.has(name) ? cssWithoutAddresses(value, files) : value,
       });
     }
     return [kept];
@@ -530,7 +585,7 @@ function withoutFiles(html: string, key: string, files: string[]): string | null
     const start = match.index + match[0].length;
     other.lastIndex = start;
     const end = other.exec(html)?.index ?? html.length;
-    if (end - start < 64) continue;
+    if (end === start) continue;
     markup += `${html.slice(done, start)}${key}x${files.push(html.slice(start, end)) - 1}x`;
     done = end;
     head.lastIndex = end;
@@ -557,7 +612,7 @@ export function cleanFeedPage(
     const treeAdapter = pageTreeAdapter();
     const root = parsePage(markup, treeAdapter);
     checkDepth(root);
-    const links = keepAllowed(root);
+    const links = keepAllowed(root, pageFiles(key, files));
     const cleaned = serialize<PageTree>(root, { treeAdapter, scriptingEnabled: false });
     if (cleaned.trim() === "") return null;
     const kept = new RegExp(`${key}x(\\d+)x`, "g");
