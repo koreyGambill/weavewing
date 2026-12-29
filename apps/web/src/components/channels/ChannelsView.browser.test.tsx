@@ -1500,6 +1500,40 @@ describe("answers to the user", () => {
     }
   });
 
+  it("keeps showing which answer is new until the conversation is folded", async () => {
+    const replies = [reply(3, "Seen before"), reply(5, "Until Friday.")];
+    const posts = [question(1, { replies, newAnswersFrom: 5 }), question(2)];
+    const mounted = await mountFeed([waiting(1, 1)], posts);
+    await using _app = mounted.stack;
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 5)]));
+    const article = mounted.feed.getByRole("article", { name: "Question 1" });
+    const below = mounted.feed.getByRole("article", { name: "Question 2" });
+    const top = () => below.element().getBoundingClientRect().top;
+    const before = top();
+
+    // The server now counts it as seen, so the channel's own signs go.
+    posts[0] = question(1, { replies });
+    posts[1] = question(2, { title: "Question 2, refreshed" });
+    await mounted.emitChannels([{ ...feed, postsRevision: 2 }]);
+    const refreshed = mounted.feed.getByRole("article", { name: "Question 2, refreshed" });
+    await expect.element(refreshed).toBeVisible();
+    const line = article.getByRole("button", { name: "1 new answer", exact: true });
+    await expect.element(line).toBeVisible();
+    expect(mounted.feed.getByRole("button", { name: /new answer/ }).elements()).toHaveLength(1);
+    const marks = article.getByText("New", { exact: true });
+    expect(marks.elements()).toHaveLength(1);
+    expect(marks.element().closest("div:has(> [data-answer-end])")?.textContent).toContain(
+      "Until Friday.",
+    );
+    expect(refreshed.element().getBoundingClientRect().top).toBe(before);
+
+    await line.click();
+    const folded = article.getByRole("button", { name: /^2 answers/ });
+    await folded.click();
+    await expect.element(article.getByText("Until Friday.")).toBeVisible();
+    expect(marks.elements()).toHaveLength(0);
+  });
+
   it("clears new answers with Mark all read, up to the newest one it knew of", async () => {
     const posts = Array.from({ length: 40 }, (_, index) =>
       index === 0

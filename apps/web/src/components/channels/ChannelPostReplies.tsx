@@ -89,8 +89,13 @@ export function ChannelPostReplies({
   });
   const last = rows.at(-1);
   const list = useRef<HTMLDivElement>(null);
-  const fresh = newAnswers(replies, newAnswersFrom);
-  useAnswersSeen(list, open && canWrite ? fresh.map(({ id }) => id) : [], onSeen);
+  const unseen = newAnswers(replies, newAnswersFrom).map(({ id }) => id);
+  useAnswersSeen(list, open && canWrite ? unseen : [], onSeen);
+  // An answer counts as seen at once, so an open conversation keeps showing which ones were new.
+  const [openedFrom, setOpenedFrom] = useState<number>();
+  const keptFrom = open ? (openedFrom ?? newAnswersFrom) : undefined;
+  if (keptFrom !== openedFrom) setOpenedFrom(keptFrom);
+  const fresh = newAnswers(replies, keptFrom ?? newAnswersFrom);
   if (!last && !open && taker === undefined && refusedBy === undefined) return null;
   const submit = async () => {
     const body = draft.trim();
@@ -154,6 +159,9 @@ export function ChannelPostReplies({
                 <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
                 {outside ? <OutsideBadge /> : null}
                 <span className="shrink-0 tabular-nums">{time}</span>
+                {fresh.includes(reply) ? (
+                  <span className="shrink-0 font-medium text-info-foreground">New</span>
+                ) : null}
               </div>
               <div className="mt-0.5">
                 <ChatMarkdown

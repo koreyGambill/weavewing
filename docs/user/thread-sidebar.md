@@ -389,7 +389,8 @@ none. An answer reaches an agent only through a thread that listens to the feed.
 When someone else answers under a post you wrote or answered, the channel's number and the Feed button
 show it as new, also when the channel's posts show only in the list. A muted channel stays silent. The
 line **1 new answer** at the top of the channel opens the post. The answer stops being new, on all
-your devices, once it was on your screen. On desktop you also get a notification if the channel notifies for
+your devices, once it was on your screen or you chose **Mark all read**. In the open conversation it
+stays marked **New** until you fold it or leave the channel. On desktop you also get a notification if the channel notifies for
 every post and the answered post is among its ten newest.
 
 To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
