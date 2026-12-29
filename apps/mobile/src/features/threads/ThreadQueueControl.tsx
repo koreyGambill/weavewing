@@ -206,6 +206,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        () => appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection,
       );
       navigation.goBack();
       return;

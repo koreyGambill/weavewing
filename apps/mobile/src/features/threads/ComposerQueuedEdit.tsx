@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
-import type { ChatAttachment, EnvironmentId } from "@weave/contracts";
+import type { ChatAttachment, EnvironmentId, ScopedThreadRef } from "@weave/contracts";
+import { useEffect } from "react";
 import { Image } from "expo-image";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -7,13 +8,105 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAssetUrl } from "../../state/assets";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { useAtomValue } from "@effect/atom-react";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
+import * as Dialog from "../../components/ui/Dialog";
+import { Toast } from "../../components/ui/Toast";
+import {
+  deletedEditsAtom,
+  deleteSetAsideEdit,
+  finishDeleteSetAsideEdit,
+  interruptedEditMessage,
+  isAlreadyInMessage,
+  takeBackEdit,
+  undoDeleteSetAsideEdit,
+} from "../../state/queued-run-edit";
+import { clearComposerDraft, setAsideEditsAtom } from "../../state/use-composer-drafts";
+import { environmentThreadDetails } from "../../state/threads";
+
+/** The newest edit that something interrupted, until the user takes it back or deletes it. */
+export function SetAsideEditRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadKey: string;
+  readonly composerBusy: boolean;
+  readonly connected: boolean;
+}) {
+  const stored = useAtomValue(setAsideEditsAtom(props.threadKey));
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
+  // Before that, the message may have changed or gone out without this phone knowing.
+  const isCurrent =
+    useAtomValue(environmentThreadDetails.statusAtom(props.threadRef)) === "live" &&
+    props.connected;
+  const saved = stored.filter((edit) => isCurrent && isAlreadyInMessage(edit, thread?.projection));
+  const edits = stored.filter((edit) => !saved.includes(edit));
+  const savedKeys = saved.map(({ key }) => key).join("\n");
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes stored edits that turn out to be in their message once the thread has loaded from the server
+  useEffect(() => {
+    for (const key of savedKeys.split("\n")) if (key) clearComposerDraft(key);
+  }, [savedKeys]);
+  const deleted = useAtomValue(deletedEditsAtom);
+  const undoable = edits.find(({ key }) => key in deleted);
+  if (undoable !== undefined)
+    return (
+      <View className="px-4 pb-3">
+        <Toast
+          message="Edit deleted"
+          action={{ label: "Undo", onPress: () => undoDeleteSetAsideEdit(undoable.key) }}
+          onDismiss={() => finishDeleteSetAsideEdit(undoable.key)}
+        />
+      </View>
+    );
+  const [edit] = edits;
+  if (edit === undefined) return null;
+  const { text, attachments, messageEdit } = edit.draft;
+  const words = readableMessageText(text).trim().replace(/\s+/g, " ");
+  const status = [
+    interruptedEditMessage[messageEdit?.interruptedBy ?? "unknown"],
+    ...(messageEdit?.attachmentMissing ? ["An attachment you were adding is missing."] : []),
+    ...(edits.length > 1 ? [`${edits.length} unsaved edits.`] : []),
+    ...(isCurrent ? [] : [props.connected ? "Checking…" : "Waiting for the connection…"]),
+  ].join(" ");
+  const takeBack = () => {
+    if (!takeBackEdit(props.threadKey, edit.key, thread?.projection))
+      Dialog.alert("Too many attachments", "Remove some from your message to take this edit back.");
+  };
+  return (
+    <View className="px-4 pb-3">
+      <View className="gap-2 rounded-2xl border border-border bg-card p-3">
+        <Text className="text-xs text-foreground-muted" accessibilityLiveRegion="polite">
+          {status}
+        </Text>
+        <Text className="text-foreground" numberOfLines={1}>
+          {words || `Attachments: ${attachments.length}`}
+        </Text>
+        <View className="flex-row flex-wrap items-center justify-end gap-2">
+          <Button
+            label="Delete"
+            tone="text"
+            size="compact"
+            accessibilityLabel="Delete unsaved edit"
+            onPress={() => deleteSetAsideEdit(edit.key)}
+          />
+          <Button
+            label="Take back"
+            tone="outline"
+            size="compact"
+            accessibilityLabel="Take unsaved edit back into the message box"
+            disabled={props.composerBusy || !isCurrent}
+            onPress={takeBack}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
 
 export function ComposerQueuedEditBanner(props: {
   readonly saving: boolean;
   readonly onCancel: () => void;
 }) {
   return (
-    <View className="flex-row items-center gap-2 px-4 pb-2">
+    <View className="mx-4 mb-3 flex-row items-center gap-2 rounded-2xl border border-border bg-card py-1 pl-3">
       <SymbolView name="pencil" size={12} tintColorClassName="accent-foreground-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
         Editing queued message
@@ -21,6 +114,7 @@ export function ComposerQueuedEditBanner(props: {
       <Button
         label="Cancel"
         tone="text"
+        size="compact"
         accessibilityLabel="Cancel editing queued message"
         disabled={props.saving}
         onPress={props.onCancel}

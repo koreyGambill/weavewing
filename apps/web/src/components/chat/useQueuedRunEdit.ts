@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  howQueuedMessageLeft,
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedEditAttachments,
@@ -171,30 +172,13 @@ function messageThatLeft(
     environmentThreadDetails.quietThreadAtom(threadRef),
   )?.projection;
   const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
-  const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
-  // A message that joined a running or a shared turn ends its own run as cancelled, too.
-  const removed =
-    run?.status === "cancelled" &&
-    run.mergedIntoRunId === undefined &&
-    message?.runId === edit.runId;
-  const carrier =
-    run?.mergedIntoRunId === undefined
-      ? run
-      : projection?.runs.find((candidate) => candidate.id === run.mergedIntoRunId);
-  // A run can start and still fail to reach the agent. Only these two prove that it did.
-  const sent =
-    carrier?.activeAttemptId != null &&
-    projection?.providerTurns.some(
-      (turn) =>
-        turn.runAttemptId === carrier.activeAttemptId &&
-        (turn.promptAcknowledged === true || turn.status === "completed"),
-    );
+  const how = howQueuedMessageLeft(projection, edit);
   return {
     text: message?.text ?? edit.originalText,
     context: message?.context ?? edit.context,
     attachments: message?.attachments ?? edit.existingAttachments,
-    delivered: !removed && sent === true,
-    how: removed ? "removed" : sent ? "sent" : "unknown",
+    delivered: how === "sent",
+    how,
   };
 }
 

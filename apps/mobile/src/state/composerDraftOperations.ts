@@ -1,4 +1,9 @@
+import { foregroundHandoffEndedAt } from "../lib/foreground-handoff";
+
+const STALLED_MS = 30_000;
+
 const operationsByDraftKey = new Map<string, Set<AbortController>>();
+const startedAt = new WeakMap<AbortController, number>();
 
 /**
  * Async work that writes into one draft (a context import, a picker) starts
@@ -12,6 +17,7 @@ export function startComposerDraftOperation(draftKey: string): {
   const controller = new AbortController();
   const operations = operationsByDraftKey.get(draftKey) ?? new Set();
   operations.add(controller);
+  startedAt.set(controller, Date.now());
   operationsByDraftKey.set(draftKey, operations);
   return {
     signal: controller.signal,
@@ -23,6 +29,20 @@ export function startComposerDraftOperation(draftKey: string): {
     },
   };
 }
+
+export const hasComposerDraftOperations = (draftKey: string): boolean =>
+  operationsByDraftKey.has(draftKey);
+
+/**
+ * Whether work for the draft can still finish. Without a result after 30 seconds it counts as
+ * failed, so that nobody waits for it; time spent in a picker is the user's and does not count.
+ */
+export const areComposerDraftOperationsMoving = (draftKey: string): boolean =>
+  [...(operationsByDraftKey.get(draftKey) ?? [])].some(
+    (controller) =>
+      Date.now() - Math.max(startedAt.get(controller) ?? 0, foregroundHandoffEndedAt()) <
+      STALLED_MS,
+  );
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
