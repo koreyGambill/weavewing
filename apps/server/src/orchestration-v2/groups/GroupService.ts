@@ -95,7 +95,8 @@ import {
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
-import { storedHome, threadHome } from "../../profiles/homes.ts";
+import { callerHome } from "../../profiles/callerHome.ts";
+import { groupsElsewhere, storedHome, threadHome, threadsElsewhere } from "../../profiles/homes.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
 import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
@@ -385,6 +386,82 @@ const make = Effect.gen(function* () {
       threadId === undefined ? undefined : { environmentId, threadId },
       includeAncestors,
     ).pipe(Effect.mapError(storageError));
+  });
+
+  const agentHome = callerHome((id) =>
+    Effect.map(threadHome(sql, id), (homeProfileId) =>
+      homeProfileId === undefined ? {} : { homeProfileId },
+    ),
+  );
+
+  /** The arcs, goals and folders the calling agent may not know of. None for the user. */
+  const behindWall = Effect.gen(function* () {
+    const caller = yield* agentHome;
+    return caller === undefined
+      ? new Set<GroupId>()
+      : yield* groupsElsewhere(sql, caller.homeProfileId);
+  }).pipe(Effect.mapError(storageError));
+
+  /** A group of another profile answers an agent like one that does not exist. */
+  const requireReach = Effect.fn("GroupService.requireReach")(function* (groupId: GroupId) {
+    if ((yield* behindWall).has(groupId))
+      return yield* new GroupError({ reason: "group-not-found" });
+  });
+
+  /** The list as the calling agent may see it: the groups and member threads of its profile. */
+  const withinWall = Effect.fn("GroupService.withinWall")(function* (projection: GroupProjection) {
+    const caller = yield* agentHome;
+    if (caller === undefined) return projection;
+    const groups = yield* groupsElsewhere(sql, caller.homeProfileId);
+    const threads = yield* threadsElsewhere(
+      sql,
+      caller.homeProfileId,
+      projection.memberships.flatMap(({ thread }) =>
+        thread.environmentId === environmentId ? [thread.threadId] : [],
+      ),
+    );
+    if (groups.size === 0 && threads.size === 0) return projection;
+    return {
+      ...projection,
+      groups: projection.groups.filter(({ id }) => !groups.has(id)),
+      memberships: projection.memberships.filter(
+        ({ groupId, thread }) =>
+          !groups.has(groupId) &&
+          !(thread.environmentId === environmentId && threads.has(thread.threadId)),
+      ),
+    };
+  }, Effect.mapError(storageError));
+
+  /** Refuses an agent's change that names an arc, goal, folder or thread of another profile. */
+  const refuseAcrossWall = Effect.fn("GroupService.refuseAcrossWall")(function* (
+    commands: ReadonlyArray<GroupCommand>,
+  ) {
+    const caller = yield* agentHome.pipe(Effect.mapError(storageError));
+    if (caller === undefined) return;
+    const groups = yield* behindWall;
+    const named = commands.flatMap((command) => [
+      command.groupId,
+      ...("parentId" in command && command.parentId != null ? [command.parentId] : []),
+      ...("toGroupId" in command ? [command.toGroupId] : []),
+      ...("waitsForGoalId" in command && command.waitsForGoalId != null
+        ? [command.waitsForGoalId]
+        : []),
+    ]);
+    if (named.some((id) => groups.has(id)))
+      return yield* new GroupError({ reason: "group-not-found" });
+    const threads = yield* threadsElsewhere(
+      sql,
+      caller.homeProfileId,
+      commands.flatMap((command) => [
+        ...("threadId" in command && command.threadId !== null ? [command.threadId] : []),
+        ...(command.type === "group.attach-document" &&
+        command.source.kind === "artifact" &&
+        command.source.thread.environmentId === environmentId
+          ? [command.source.thread.threadId]
+          : []),
+      ]),
+    ).pipe(Effect.mapError(storageError));
+    if (threads.size > 0) return yield* new GroupError({ reason: "thread-not-found" });
   });
 
   /**
@@ -720,6 +797,7 @@ const make = Effect.gen(function* () {
               : yield* new GroupError({ reason: "command-id-conflict" });
           }
 
+          if (input.type === "dispatch") yield* refuseAcrossWall(input.request.commands);
           const before = yield* list();
           const recordingTurn =
             input.type === "dispatch" &&
@@ -1129,13 +1207,16 @@ const make = Effect.gen(function* () {
       threadId?: ThreadId,
       includeAncestors?: boolean,
     ) {
-      return (yield* outgoing).projection(yield* list(threadId, includeAncestors));
+      const projection = yield* withinWall(yield* list(threadId, includeAncestors));
+      return (yield* outgoing).projection(projection);
     }),
     goal: Effect.fn("GroupService.goal")(function* (goalId: GroupId) {
       const goal = yield* readGoal(sql, goalId);
-      return goal && (yield* outgoing).group(goal);
+      if (goal === undefined || (yield* behindWall).has(goalId)) return undefined;
+      return (yield* outgoing).group(goal);
     }, Effect.mapError(storageError)),
     history: Effect.fn("GroupService.history")(function* (input: GroupHistoryInput) {
+      yield* requireReach(input.initiativeId);
       const page = yield* readGroupHistory(sql, input);
       const { plans, group } = yield* outgoing;
       return {
@@ -1156,7 +1237,9 @@ const make = Effect.gen(function* () {
       };
     }, Effect.mapError(storageError)),
     search: Effect.fn("GroupService.search")(function* (input: GroupSearchInput) {
-      return { hits: yield* searchGoalEvidence(sql, input, loggedUnreadable) };
+      const hits = yield* searchGoalEvidence(sql, input, loggedUnreadable);
+      const hidden = yield* behindWall;
+      return { hits: hits.filter(({ goalId }) => !hidden.has(goalId)) };
     }, Effect.mapError(storageError)),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();
@@ -1225,12 +1308,18 @@ const make = Effect.gen(function* () {
       return missing.flat();
     }),
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
-      requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
+      requireReach(goalId).pipe(
+        Effect.andThen(requireOpenGoal(sql, goalId)),
+        Effect.mapError(storageError),
+      ),
     ),
     openGoals: Effect.fn("GroupService.openGoals")(function* (leadThreadId: ThreadId) {
       const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId });
       const { group } = yield* outgoing;
-      return goals.map(({ goal, memberships }) => ({ goal: group(goal), memberships }));
+      const hidden = yield* behindWall;
+      return goals.flatMap(({ goal, memberships }) =>
+        hidden.has(goal.id) ? [] : [{ goal: group(goal), memberships }],
+      );
     }, Effect.mapError(storageError)),
     goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (
       leadThreadId: ThreadId,
@@ -1267,7 +1356,8 @@ const make = Effect.gen(function* () {
     }, Effect.mapError(storageError)),
     plannedPhases,
     reviews: Effect.fn("GroupService.reviews")((goalId: GroupId) =>
-      readGoalReviews(sql, goalId).pipe(
+      requireReach(goalId).pipe(
+        Effect.andThen(readGoalReviews(sql, goalId)),
         Effect.map((reviews) => ({ reviews })),
         Effect.mapError(storageError),
       ),
@@ -1336,6 +1426,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
+      yield* refuseAcrossWall(request.commands);
       return yield* commit({ type: "dispatch", request, actor }, recordingRunId, files);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>

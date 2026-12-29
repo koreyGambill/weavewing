@@ -13,6 +13,8 @@ type Homes = Pick<OrchestrationV2AppThread, "homeProfileId" | "shownInProfileIds
 
 const decodeProfileIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ProfileId)));
 
+const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+
 /** A home as it is stored: none for the first profile, and for one that no longer exists. */
 export const storedHome = Effect.fn("profiles.storedHome")(function* (
   sql: SqlClient.SqlClient,
@@ -50,6 +52,40 @@ export const groupHome = Effect.fn("profiles.groupHome")(function* (
     SELECT home FROM above WHERE parent_id IS NULL
   `;
   return row?.home ?? undefined;
+});
+
+/** The groups among all that belong to another profile than `home`, with everything in them. */
+export const groupsElsewhere = Effect.fn("profiles.groupsElsewhere")(function* (
+  sql: SqlClient.SqlClient,
+  home: ProfileId | undefined,
+) {
+  const rows = yield* sql<{ readonly group_id: GroupId }>`
+    WITH RECURSIVE elsewhere(group_id) AS (
+      SELECT group_id FROM orchestration_group_projection
+      WHERE parent_id IS NULL
+        AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
+      UNION
+      SELECT child.group_id FROM elsewhere JOIN orchestration_group_projection AS child
+        ON child.parent_id = elsewhere.group_id
+    )
+    SELECT group_id FROM elsewhere
+  `;
+  return new Set(rows.map(({ group_id }) => group_id));
+});
+
+/** The threads among these that belong to another profile than `home`. Unknown ones do not. */
+export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function* (
+  sql: SqlClient.SqlClient,
+  home: ProfileId | undefined,
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  if (threadIds.length === 0) return new Set<ThreadId>();
+  const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+    SELECT thread_id FROM orchestration_v2_projection_threads
+    WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
+      AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
+  `;
+  return new Set(rows.map(({ thread_id }) => thread_id));
 });
 
 /* Runs for every stored thread event; the enclosing commit owns the span. */

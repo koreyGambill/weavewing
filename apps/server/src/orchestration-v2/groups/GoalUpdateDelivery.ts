@@ -24,6 +24,7 @@ import { forkParked } from "../../serverActivation.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { isTerminalRunStatus, ThreadManagementService } from "../ThreadManagementService.ts";
+import { groupsElsewhere } from "../../profiles/homes.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import { GroupService } from "./GroupService.ts";
 import { readGroupProjection, recordGroupChange } from "./GroupStore.ts";
@@ -180,7 +181,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * A closed thread cannot be told anything, so its watches end where everyone can see it, and what
+   * A closed or moved thread cannot be told anything, so its watches end where everyone can see it, and what
    * the user answered it goes to whoever works on the goal, or waits until somebody does.
    */
   const retire = Effect.fn("GoalUpdateDelivery.retire")(function* (threadId: ThreadId) {
@@ -369,6 +370,15 @@ const make = Effect.gen(function* () {
       const shell = yield* engine.getThreadShell(threadId);
       if (shell === null || shell.archivedAt !== null) {
         // Whoever takes over an answer is found by the next sweep.
+        if (yield* retire(threadId)) isDue(now + 1);
+        return;
+      }
+      // What it watched belongs to the profile it was in, and no news of that crosses to another.
+      const elsewhere = yield* groupsElsewhere(sql, shell.homeProfileId);
+      if (
+        elsewhere.size > 0 &&
+        (yield* readGoalUpdates(sql, threadId)).some(({ update }) => elsewhere.has(update.goal.id))
+      ) {
         if (yield* retire(threadId)) isDue(now + 1);
         return;
       }

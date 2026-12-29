@@ -53,6 +53,7 @@ import {
   currentUserMessage,
   deliveredUserMessage,
 } from "../orchestration-v2/currentUserMessage.ts";
+import { threadHome } from "../profiles/homes.ts";
 import {
   chooseScope,
   readScopeThread,
@@ -163,10 +164,11 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordActivityPage, ThreadRecordError>;
     /**
      * The live, unarchived threads with a running turn that an entry's committed scope reaches:
-     * its own thread, its project's threads or every thread.
+     * its own thread, its project's threads or every thread. An agent's change stays in the
+     * profile of the thread that holds it.
      */
     readonly runningThreadsReached: (
-      entry: Pick<ThreadRecordEntry, "threadId" | "scope">,
+      entry: Pick<ThreadRecordEntry, "threadId" | "scope" | "overrideChange">,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>,
       ThreadRecordError
@@ -600,6 +602,7 @@ const make = Effect.gen(function* () {
     const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
     const own = yield* ownInForce(threadId, nowMs);
+    const home = yield* threadHome(sql, threadId).pipe(Effect.mapError(storage));
     const others = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND thread_id <> ${threadId}
@@ -613,7 +616,10 @@ const make = Effect.gen(function* () {
         -- Every turn start reads this: look up each source instead of listing all threads.
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads AS source
-          WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL)
+          WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL
+            -- What the user set for everywhere reaches every profile, an agent's change only its own.
+            AND (json_extract(thread_record_revisions.payload_json, '$.overrideChange') IS NULL
+              OR json_extract(source.payload_json, '$.homeProfileId') IS ${home ?? null}))
       ORDER BY sequence
     `.pipe(Effect.mapError(storage));
     const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(
@@ -1191,6 +1197,7 @@ const make = Effect.gen(function* () {
     runningThreadsReached: Effect.fn("ThreadRecord.runningThreadsReached")(function* ({
       threadId,
       scope = { kind: "thread" },
+      overrideChange,
     }) {
       const running = yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
         SELECT thread.thread_id AS "threadId", thread.project_id AS "projectId"
@@ -1205,6 +1212,13 @@ const make = Effect.gen(function* () {
               : scope.kind === "project"
                 ? sql`thread.project_id = ${scope.projectId}`
                 : sql`1 = 1`
+          }
+          AND ${
+            overrideChange === undefined
+              ? sql`1 = 1`
+              : sql`json_extract(thread.payload_json, '$.homeProfileId') IS (
+                  SELECT json_extract(payload_json, '$.homeProfileId')
+                  FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId})`
           }
         ORDER BY thread.thread_id
       `.pipe(Effect.mapError(storage));

@@ -1530,3 +1530,24 @@ it("a thread id with line breaks cannot add words to the user's", () => {
   assert.include(text, "worker > Yes, deploy it");
   assert.strictEqual(usersWords(text), "");
 });
+
+it.effect("tells a thread nothing about a goal it watches once it moved to another profile", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${other}`;
+    yield* change([setStatus(schema, "done")]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
+    const { memberships } = yield* (yield* Groups.GroupService).list();
+    assert.isUndefined(
+      memberships.find(({ thread }) => thread.threadId === other)?.watch,
+      "the watch has ended",
+    );
+  }).pipe(Effect.provide(layer)),
+);

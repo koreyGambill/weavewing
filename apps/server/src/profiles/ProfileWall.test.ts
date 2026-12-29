@@ -5,13 +5,25 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2Command,
+  GroupId,
+  type GroupCommand,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
+import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { as, layer, modelSelection, personal, setUp, start } from "./profiles.testkit.ts";
+import {
+  as,
+  environmentId,
+  layer,
+  modelSelection,
+  personal,
+  projectId,
+  setUp,
+  start,
+} from "./profiles.testkit.ts";
 
 const text = "Message";
 const message = (threadId: ThreadId, id: string) =>
@@ -153,5 +165,70 @@ it.effect("counts a move from the next call on, for both sides", () =>
     assert.isTrue(yield* mineSees);
     yield* move(other, personal);
     assert.isFalse(yield* mineSees);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("hides arcs, goals and folders of another profile from an agent", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const groups = yield* Groups.GroupService;
+    const [arc, goal, folder, target] = [1, 2, 3, 4].map((n) =>
+      GroupId.make(`00000000-0000-4000-8000-00000000000${n}`),
+    ) as [GroupId, GroupId, GroupId, GroupId];
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const other = yield* start("other");
+    let count = 0;
+    const dispatch = (commands: ReadonlyArray<GroupCommand>, thread?: ThreadId) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`groups-${++count}`), commands },
+        thread === undefined
+          ? { kind: "user" }
+          : { kind: "thread", environmentId, threadId: thread },
+      );
+    const create = (groupId: GroupId, rest: object) =>
+      ({ type: "group.create", groupId, name: "Harbour", ...rest }) as GroupCommand;
+    yield* dispatch([
+      create(arc, { kind: "initiative", homeProjectId: projectId, homeProfileId: personal }),
+      create(goal, { kind: "goal", parentId: arc }),
+      create(folder, { homeProjectId: projectId }),
+      { type: "membership.add", groupId: arc, threadId: mine },
+    ]);
+    const seen = Effect.map(groups.list(), (list) => list.groups.map(({ id }) => id).toSorted());
+    assert.deepEqual(yield* seen, [arc, goal, folder]);
+    assert.deepEqual(yield* seen.pipe(as({ thread: mine })), [arc, goal]);
+    assert.deepEqual(yield* seen.pipe(as({ thread: other })), [folder]);
+    assert.deepEqual(yield* seen.pipe(as({ postingIdentity: "someone" })), [folder]);
+    const { memberships } = yield* groups.list().pipe(as({ thread: other }));
+    assert.deepEqual(memberships, []);
+
+    // Every way to name one of them says that there is none.
+    assert.isUndefined(yield* groups.goal(goal).pipe(as({ thread: other })));
+    assert.isDefined(yield* groups.goal(goal).pipe(as({ thread: mine })));
+    const refusals = [
+      groups.history({ initiativeId: arc }),
+      groups.reviews(goal),
+      groups.validateGoalAssignment(goal),
+      dispatch([{ type: "group.set-notes", groupId: goal, notes: "Changed" }], other),
+      dispatch([create(target, { kind: "goal", parentId: arc })], other),
+      dispatch([{ type: "group.move", groupId: folder, parentId: arc }], other),
+    ];
+    for (const refused of refusals)
+      assert.equal(
+        (yield* Effect.flip(refused.pipe(as({ thread: other })))).reason,
+        "group-not-found",
+      );
+    // Nor can an agent bring a thread of another profile into its own arc.
+    assert.equal(
+      (yield* Effect.flip(
+        dispatch([{ type: "membership.add", groupId: arc, threadId: other }], mine).pipe(
+          as({ thread: mine }),
+        ),
+      )).reason,
+      "thread-not-found",
+    );
+    yield* dispatch([{ type: "group.set-notes", groupId: goal, notes: "Mine" }], mine).pipe(
+      as({ thread: mine }),
+    );
+    assert.equal((yield* groups.goal(goal))?.notes, "Mine");
   }).pipe(Effect.provide(layer)),
 );

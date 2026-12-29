@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
 import { readContinuedRuns } from "./continuedRuns.ts";
@@ -281,6 +282,17 @@ const make = Effect.gen(function* () {
     return numberedTurnOrigins(messages);
   });
 
+  /**
+   * Whether the two threads belong to different profiles now, as after a move. Nothing the asked
+   * thread says, nor its name since, then reaches the one that asked.
+   */
+  const crossesWall = Effect.fn("ThreadReplies.crossesWall")(function* (
+    request: Pick<ThreadReplyRequest, "senderThreadId" | "targetThreadId">,
+  ) {
+    const home = yield* threadHome(sql, request.senderThreadId);
+    return (yield* threadsElsewhere(sql, home, [request.targetThreadId])).size > 0;
+  });
+
   const markDelivered = (request: ThreadReplyRequest) =>
     DateTime.now.pipe(
       Effect.flatMap(
@@ -328,6 +340,27 @@ const make = Effect.gen(function* () {
       return yield* markDelivered(request);
     if (yield* answered(request, request.messageId, environmentId))
       return yield* markDelivered(request);
+    if (yield* crossesWall(request)) {
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
+        onlyIfOpen: true,
+        threadId: request.senderThreadId,
+        messageId: replyMessageId(request.messageId),
+        origin: { kind: "system", event: "no reply" },
+        text: `No reply will come to the message you sent to thread ${request.targetThreadId}. Do not wait or ask again.`,
+        notification: {
+          source: { kind: "thread_reply", threadId: request.targetThreadId },
+          outcome: "failed",
+          summary: "No reply will come",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      return yield* markDelivered(request);
+    }
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
     let answer = "";
@@ -520,6 +553,13 @@ const make = Effect.gen(function* () {
     end: Ended,
     textLimit: number,
   ) {
+    if (yield* crossesWall(request))
+      return {
+        threadId: request.targetThreadId,
+        title: "A thread",
+        text: "",
+        note: "will not answer.",
+      };
     const { thread } = yield* threads.getThreadRecords(request.targetThreadId, []);
     const part = {
       threadId: request.targetThreadId,
@@ -758,13 +798,12 @@ const make = Effect.gen(function* () {
     );
     const waitingFor = yield* Effect.forEach(
       due.filter(({ messageId }) => !ended.has(messageId)),
-      ({ targetThreadId: threadId }) =>
-        threads.getThreadShell(threadId).pipe(
-          Effect.map((shell) => ({
-            threadId,
-            title: shownTitle(shell?.title),
-          })),
-        ),
+      Effect.fnUntraced(function* (stored) {
+        const threadId = stored.targetThreadId;
+        if (yield* crossesWall(stored)) return { threadId, title: "A thread" };
+        const shell = yield* threads.getThreadShell(threadId);
+        return { threadId, title: shownTitle(shell?.title) };
+      }),
     );
     const summary = `Replies from ${batch.length} of ${requests.length} threads`;
     const first = batch[0]!.stored.messageId;

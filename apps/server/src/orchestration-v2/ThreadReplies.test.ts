@@ -235,7 +235,39 @@ const admit = Effect.gen(function* () {
   `;
 });
 
+/** The stored home of a thread. The rest of the row is what the table asks for. */
+const storeHome = Effect.fn("test.storeHome")(function* (threadId: ThreadId, home: string | null) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_threads
+    (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+      interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${threadId}, ${projectId}, 'Thread', 'codex', 'codex', 'full-access', 'default',
+      '2026-11-07', '2026-11-07', json_object('homeProfileId', ${home}))`;
+});
+
 describe("ThreadReplies", () => {
+  it.effect("tells the asker only that no reply comes once a move put a wall between them", () =>
+    Effect.gen(function* () {
+      yield* storeHome(sender, null);
+      yield* storeHome(target, "personal");
+      yield* admit;
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        answerText: "The private answer",
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(sent.threadId).toBe(sender);
+      expect(sent.text).toContain("No reply will come");
+      const crossed = JSON.stringify(sent);
+      expect(crossed).not.toContain("The private answer");
+      expect(crossed).not.toContain("Builder");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
   it.effect.each([
     ...[false, true].flatMap((remote) =>
       (
