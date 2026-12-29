@@ -223,6 +223,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * listening thread for the user's answer under a post it wrote.
    */
   feedWriting: Schema.optionalKey(Schema.Boolean),
+  /** Mutes a channel for a time and remembers what "Unread dot" was. */
+  channelMute: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   /** Sent by servers that honor the gitStarter setting. */

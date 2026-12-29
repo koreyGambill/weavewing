@@ -286,6 +286,7 @@ export const make = Effect.gen(function* () {
       worktreesDirectory: true,
       feedListeners: true,
       feedWriting: true,
+      channelMute: true,
       ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
       ...(GitStarter.isSupported() ? { gitStarter: true } : {}),
       threadAutoSettlementScope: true,

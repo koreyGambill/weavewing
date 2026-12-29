@@ -532,13 +532,15 @@ const make = Effect.gen(function* () {
       ORDER BY n.channel_sequence DESC LIMIT -1 OFFSET ${MAX_POSTS}
     ) AND NOT (${hasOpenIncident})`;
   });
+  /** The wake loop clears `muted_until` once it has passed. */
+  const mutedChannel = sql`unread_dot = 'muted' OR muted_until IS NOT NULL`;
   const notifies = sql`channel_notify_suppressed = 0 AND channel_id IN (
-    SELECT id FROM channels WHERE unread_dot <> 'muted' AND
+    SELECT id FROM channels WHERE NOT (${mutedChannel}) AND
       (notify = 'every-post' OR (notify = 'failures-and-warnings' AND
         (notifications.outcome IN ('warn', 'fail') OR notifications.severity IN ('warning', 'critical'))))
   )`;
   const ringing = sql`channel_notify_suppressed = 0 AND channel_id IN (
-    SELECT id FROM channels WHERE raise_bell = 1 AND unread_dot <> 'muted'
+    SELECT id FROM channels WHERE raise_bell = 1 AND NOT (${mutedChannel})
   )`;
   const legacy = sql`CASE WHEN json_valid(source_json) THEN
     CASE json_extract(source_json, '$.kind')
@@ -708,12 +710,16 @@ const make = Effect.gen(function* () {
             const rows = yield* sql<Row>`SELECT * FROM notifications WHERE ${woken}
               ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
             const items = yield* toNotifications(rows);
-            const next = yield* sql<{
-              at: string | null;
-            }>`SELECT min(snoozed_until) AS at FROM notifications
-              WHERE ${delivered} AND dismissed_at IS NULL AND julianday(snoozed_until) > julianday(${woke})`;
+            const unmuted = yield* sql`UPDATE channels SET muted_until = NULL
+              WHERE julianday(muted_until) <= julianday(${woke}) RETURNING id`;
+            // Offsets can differ, so the earliest is picked by its instant.
+            const next = yield* sql<{ at: string }>`SELECT at FROM (
+                SELECT snoozed_until AS at FROM notifications WHERE ${delivered} AND dismissed_at IS NULL
+                UNION ALL SELECT muted_until FROM channels
+              ) WHERE julianday(at) > julianday(${woke}) ORDER BY julianday(at) LIMIT 1`;
             const at = Option.flatMap(Option.fromNullishOr(next[0]?.at), DateTime.make);
-            if (changed.length > 0) yield* publish(items, true);
+            if (unmuted.length > 0) yield* publish([], true, true);
+            else if (changed.length > 0) yield* publish(items, true);
             return Option.isNone(at)
               ? null
               : DateTime.toEpochMillis(at.value) - DateTime.toEpochMillis(wokeAt);
@@ -1407,7 +1413,8 @@ const make = Effect.gen(function* () {
       const rows = yield* sql`WITH listeners AS MATERIALIZED (${feedListeners(sql)})
       SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
-      c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
+      CASE WHEN ${mutedChannel} THEN 'muted' ELSE c.unread_dot END AS unread_dot,
+      c.muted_until, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       c.subscriptions_json, c.banner_json, c.listener_messages, c.listener_outside_thread_id,
       ${threadMessages(sql, sql`c.id`)} AS thread_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
@@ -1473,6 +1480,7 @@ const make = Effect.gen(function* () {
             ...(standing === undefined || standing.leftOut === 0
               ? {}
               : { incidentsLeftOut: standing.leftOut }),
+            ...(row.muted_until === null ? {} : { mutedUntil: row.muted_until }),
             unreadHasIssues: Number(row.unreadIssues) > 0,
             ...(row.unread_dot !== "muted" && unreadAnswers.has(String(row.id))
               ? { unreadAnswers: unreadAnswers.get(String(row.id)) }
@@ -1871,7 +1879,7 @@ const make = Effect.gen(function* () {
           const displaced = yield* displace(victim ?? undefined, now);
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
-              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
+              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'bell-and-list', ${FEED_POSTS_PER_HOUR})`;
           }
           const postId = fold ?? repeat?.id ?? id;
           const at = isAlert && !quiet ? yield* ringTime(now) : now;
@@ -1944,7 +1952,7 @@ const make = Effect.gen(function* () {
           ? []
           : yield* sql<Row>`SELECT * FROM notifications
           WHERE channel_id = ${post.channelId} AND channel_sequence = ${post.id}
-            AND channel_id IN (SELECT id FROM channels WHERE unread_dot <> 'muted')`;
+            AND channel_id IN (SELECT id FROM channels WHERE NOT (${mutedChannel}))`;
       const changed = [...rows, ...displaced];
       if (changed.length === 0) {
         yield* publishChannelSnapshot();
@@ -2147,7 +2155,7 @@ const make = Effect.gen(function* () {
           id, slug, name, unread_dot, notify, history_days, raise_bell, must_acknowledge, posts_per_hour, guidance,
           subscriptions_json, banner_json
         ) SELECT ${id}, ${slug || `channel-${id}`}, ${input.name},
-          ${settings?.unreadDot ?? "list-only"}, ${settings?.notify ?? "never"},
+          ${settings?.unreadDot ?? "bell-and-list"}, ${settings?.notify ?? "never"},
           ${settings?.historyDays ?? 90}, ${settings?.raiseBell ?? false},
           ${settings?.mustAcknowledge ?? false}, ${settings?.postsPerHour ?? FEED_POSTS_PER_HOUR}, ${settings?.guidance ?? null},
           ${subscriptions},
@@ -2220,7 +2228,12 @@ const make = Effect.gen(function* () {
           const now = DateTime.formatIso(yield* DateTime.now);
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE channels SET unread_dot = ${settings.unreadDot},
+              // "Muted" keeps what showed before. A client that only saw it saves it back.
+              yield* sql`UPDATE channels SET
+          muted_until = CASE WHEN ${settings.unreadDot !== "muted"} THEN NULL
+            WHEN unread_dot = 'muted' THEN muted_until ELSE coalesce(muted_until, 'forever') END,
+          unread_dot = CASE WHEN ${settings.unreadDot !== "muted"}
+            THEN ${settings.unreadDot} ELSE unread_dot END,
           notify = ${settings.notify}, history_days = ${settings.historyDays},
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
@@ -2234,6 +2247,21 @@ const make = Effect.gen(function* () {
               yield* pruneChannel(input.channelId, now);
             }),
           );
+          break;
+        }
+        case "channel.mute": {
+          const { until } = input;
+          if (
+            until !== null &&
+            until !== "forever" &&
+            Date.parse(until) <= (yield* Clock.currentTimeMillis)
+          )
+            return yield* new ChannelError({ reason: "invalid-input" });
+          // Muted before servers kept an end, a channel does not know what showed before.
+          yield* sql`UPDATE channels SET muted_until = ${until},
+            unread_dot = CASE WHEN unread_dot = 'muted' THEN 'bell-and-list' ELSE unread_dot END
+            WHERE id = ${input.channelId}`;
+          yield* scheduleWake;
           break;
         }
         case "channel.mark-read":
@@ -2357,7 +2385,7 @@ const make = Effect.gen(function* () {
           return;
         }
       }
-      if (alerts && input.type === "channel.set-settings") {
+      if (alerts && (input.type === "channel.set-settings" || input.type === "channel.mute")) {
         yield* publish([], true, true);
       } else {
         yield* publishChannelSnapshot();
@@ -2408,7 +2436,7 @@ const make = Effect.gen(function* () {
     const id = yield* random.uuidV4();
     const subscriptions = yield* encodeSubscriptions([{ event: "goal-finished" }]);
     yield* sql`INSERT INTO channels (id, slug, name, unread_dot, notify, posts_per_hour, subscriptions_json)
-      VALUES (${id}, ${PROGRESS.slug}, ${PROGRESS.name}, 'list-only', 'never', ${FEED_POSTS_PER_HOUR}, ${subscriptions})`;
+      VALUES (${id}, ${PROGRESS.slug}, ${PROGRESS.name}, 'bell-and-list', 'never', ${FEED_POSTS_PER_HOUR}, ${subscriptions})`;
     return true;
   });
 

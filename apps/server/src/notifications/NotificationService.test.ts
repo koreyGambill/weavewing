@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  type Channel,
   ChannelDispatchInput,
   type ChannelError,
   type ChannelPost,
@@ -942,9 +943,16 @@ it.effect("limits channel creation and every sender's posts per feed and per Ale
         .pipe(Effect.flip)).reason,
       "channel-limit",
     );
-    assert.strictEqual(
-      (yield* service.listChannels()).find((item) => item.slug === "feed")?.settings.unreadDot,
-      "list-only",
+    // Made by its first post or by hand, a channel shows at the Feed button and stays silent.
+    const made = (yield* service.listChannels()).filter(
+      ({ slug }) => slug === "feed" || slug === "fixture-3",
+    );
+    assert.deepStrictEqual(
+      made.map(({ settings }) => [settings.unreadDot, settings.notify]),
+      [
+        ["bell-and-list", "never"],
+        ["bell-and-list", "never"],
+      ],
     );
     yield* TestClock.adjust("1 hour");
     yield* service.postChannel(feed, author);
@@ -1785,6 +1793,78 @@ const goalFinished = (thread: string, title = "Benchmark baseline recorded") => 
   groupIds: [goalId, initiativeId],
 });
 
+it.effect("mutes a channel for a time, and brings back what showed before", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    const tracker = { kind: "agent", id: "tracker" } as const;
+    const made = yield* service.postChannel({ name: "Reports", title: "First" }, tracker);
+    const { channelId } = made;
+    const channel = service
+      .listChannels()
+      .pipe(Effect.map((channels) => channels.find(({ id }) => id === channelId)!));
+    const shows = channel.pipe(
+      Effect.map(({ settings, mutedUntil }) => [settings.unreadDot, mutedUntil]),
+    );
+    const mute = (until: string | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId, until }, owner);
+    const save = (unreadDot: "bell-and-list" | "list-only" | "muted") =>
+      channel.pipe(
+        Effect.flatMap(({ settings }) =>
+          service.dispatchChannel(
+            { type: "channel.set-settings", channelId, settings: { ...settings, unreadDot } },
+            owner,
+          ),
+        ),
+      );
+    yield* save("list-only");
+    const lists = yield* Queue.unbounded<ReadonlyArray<Channel>>();
+    yield* Stream.runForEach(service.subscribeChannels(), (channels) =>
+      Queue.offer(lists, channels),
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Queue.take(lists);
+
+    const hour = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    yield* mute(hour);
+    assert.deepStrictEqual(yield* shows, ["muted", hour]);
+    yield* Queue.take(lists);
+    // An older app saves the settings it was shown, and must not lose what comes back.
+    yield* save("muted");
+    yield* Queue.take(lists);
+    yield* service.postChannel({ name: "Reports", title: "Quiet" }, tracker);
+    yield* Queue.take(lists);
+    yield* TestClock.adjust("59 minutes");
+    assert.deepStrictEqual(yield* shows, ["muted", hour]);
+    yield* TestClock.adjust("1 minute");
+    const ended = (yield* Queue.take(lists)).find(({ id }) => id === channelId)!;
+    assert.deepStrictEqual(
+      [ended.settings.unreadDot, ended.mutedUntil, ended.unreadCount],
+      ["list-only", undefined, 2],
+    );
+
+    yield* mute("forever");
+    yield* TestClock.adjust("400 days");
+    assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    // Muted in the settings, it can be unmuted the same way; another choice there ends the mute.
+    yield* save("muted");
+    assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    yield* mute("forever");
+    yield* save("bell-and-list");
+    assert.deepStrictEqual(yield* shows, ["bell-and-list", undefined]);
+
+    // One muted before there was an end only knows that it was muted.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE channels SET unread_dot = 'muted' WHERE id = ${channelId}`;
+    assert.deepStrictEqual(yield* shows, ["muted", undefined]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["bell-and-list", undefined]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.effect("creates Progress once on the first finished goal and posts it about the thread", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -1797,6 +1877,7 @@ it.effect("creates Progress once on the first finished goal and posts it about t
     assert.deepInclude(progress, { name: "Progress", unreadCount: 1 });
     assert.deepStrictEqual(progress.settings, {
       ...eventSettings,
+      unreadDot: "bell-and-list",
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
       banner: { size: "off", color: "neutral", priority: "normal" },
@@ -2238,7 +2319,7 @@ it.effect("counts an answer as new only when it is for the user", () =>
     // They are news beside the posts, which older apps keep counting as before.
     assert.strictEqual((yield* channel).unreadCount, 2);
     const { settings } = yield* channel;
-    assert.strictEqual(settings.unreadDot, "list-only");
+    assert.strictEqual(settings.unreadDot, "bell-and-list");
     yield* service.dispatchChannel(
       {
         type: "channel.set-settings",
