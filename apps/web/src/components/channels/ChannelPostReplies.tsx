@@ -7,7 +7,7 @@ import {
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { ArrowUpIcon, BotIcon, ChevronDownIcon, GlobeIcon, UserIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
@@ -17,6 +17,7 @@ import { ThreadSymbol } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { newAnswers, newAnswersText, useAnswersSeen } from "./channelAnswers";
 import { channelPostTime } from "./channelPostTime";
 import { channelSender, channelSenderThread } from "./channelSender";
 import type { FeedDestination } from "@weave/shared/feedLinkDestination";
@@ -27,6 +28,8 @@ export function ChannelPostReplies({
   postTitle,
   postedAt,
   replies,
+  newAnswersFrom,
+  onSeen,
   taken,
   refusedBy,
   open,
@@ -39,6 +42,9 @@ export function ChannelPostReplies({
   postTitle: string;
   postedAt: string;
   replies: readonly ChannelReply[];
+  newAnswersFrom: number | undefined;
+  /** The new answers up to this one were on screen. */
+  onSeen: (answerId: number) => Promise<boolean>;
   taken: ChannelPostTaken | undefined;
   /** The listening thread the post did not wake, because that thread may do more than its author. */
   refusedBy: string | undefined;
@@ -82,6 +88,9 @@ export function ChannelPostReplies({
     };
   });
   const last = rows.at(-1);
+  const list = useRef<HTMLDivElement>(null);
+  const fresh = newAnswers(replies, newAnswersFrom);
+  useAnswersSeen(list, open && canWrite ? fresh.map(({ id }) => id) : [], onSeen);
   if (!last && !open && taker === undefined && refusedBy === undefined) return null;
   const submit = async () => {
     const body = draft.trim();
@@ -114,8 +123,14 @@ export function ChannelPostReplies({
             aria-hidden
             className={`size-3.5 shrink-0 ${open ? "" : "-rotate-90"}`}
           />
-          <span className="shrink-0 font-medium text-foreground">
-            {rows.length === 1 ? "1 answer" : `${rows.length} answers`}
+          <span
+            className={`shrink-0 font-medium ${fresh.length ? "text-info-foreground" : "text-foreground"}`}
+          >
+            {fresh.length
+              ? newAnswersText(fresh.length)
+              : rows.length === 1
+                ? "1 answer"
+                : `${rows.length} answers`}
           </span>
           {open ? null : (
             <span className="min-w-0 truncate">
@@ -125,7 +140,7 @@ export function ChannelPostReplies({
         </button>
       ) : null}
       {open ? (
-        <div className="mt-2 grid gap-3 border-s ps-3">
+        <div ref={list} className="mt-2 grid gap-3 border-s ps-3">
           {rows.map(({ reply, name, outside, thread, Icon, time }) => (
             <div key={reply.id} className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -154,6 +169,7 @@ export function ChannelPostReplies({
               {reply.refusedBy === undefined ? null : (
                 <p className="mt-0.5 text-xs text-muted-foreground">{refusal(reply.refusedBy)}</p>
               )}
+              <div aria-hidden data-answer-end={reply.id} className="h-px" />
             </div>
           ))}
           {canWrite ? (

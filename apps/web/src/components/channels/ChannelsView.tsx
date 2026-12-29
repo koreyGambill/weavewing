@@ -93,6 +93,7 @@ import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks
 import { channelSender, channelSenderThread } from "./channelSender";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { ChannelPostPage } from "./ChannelPostPage";
+import { newAnswersText } from "./channelAnswers";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";
@@ -689,6 +690,27 @@ function ChannelFeed({
           />
         ) : (
           <>
+            {soleEntry?.channel.unreadAnswers ? (
+              // Floats, so an answer that arrives moves nothing, and waits while one on screen settles.
+              <div className="relative z-10 h-0 shrink-0">
+                <div className="absolute start-1/2 top-2 -translate-x-1/2 transition-opacity delay-500 duration-150 starting:opacity-0">
+                  <Button
+                    size="sm-pill"
+                    variant="outline"
+                    onClick={() =>
+                      openChannels(
+                        soleEntry.key,
+                        null,
+                        null,
+                        soleEntry.channel.unreadAnswers!.postId,
+                      )
+                    }
+                  >
+                    {newAnswersText(soleEntry.channel.unreadAnswers.count)}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             <div
               ref={viewport}
               aria-label="Channel scrollback"
@@ -1137,7 +1159,8 @@ const PostMessage = memo(function PostMessage({
   const event = post.event ?? goalCheck;
   const senderThread = channelSenderThread(post.author, environmentId);
   const thread = post.alert?.threadId ?? event?.threadId ?? senderThread?.threadId ?? null;
-  const [answering, setAnswering] = useState(false);
+  // New answers open with their post. Those that arrive later wait in its line, so nothing moves.
+  const [answering, setAnswering] = useState(post.newAnswersFrom !== undefined);
   const [pageFailed, setPageFailed] = useState(false);
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
@@ -1554,6 +1577,15 @@ const PostMessage = memo(function PostMessage({
           postTitle={post.title}
           postedAt={post.createdAt}
           replies={post.replies ?? NO_REPLIES}
+          newAnswersFrom={post.newAnswersFrom}
+          onSeen={(answerId) =>
+            mutate(environmentId, {
+              type: "channel.mark-answers-read",
+              channelId,
+              postId: post.id,
+              answerId,
+            })
+          }
           taken={post.taken}
           refusedBy={post.refusedBy}
           open={answering}
