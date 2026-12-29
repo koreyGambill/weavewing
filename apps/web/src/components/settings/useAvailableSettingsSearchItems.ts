@@ -3,7 +3,11 @@ import { AuthEnvironmentMaintainScope } from "@weave/contracts";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -12,7 +16,18 @@ import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
+  type MachineCapability,
 } from "./settingsSearch";
+
+/** Whether the machine is connected and honors the setting. */
+export function machineOffers(
+  { connection, serverConfig }: Pick<EnvironmentPresentation, "connection" | "serverConfig">,
+  capability: MachineCapability,
+) {
+  return (
+    connection.phase === "connected" && serverConfig?.environment.capabilities[capability] === true
+  );
+}
 
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
@@ -26,13 +41,8 @@ export function useAvailableSettingsSearchItems() {
         hasServerConfig: environment.serverConfig !== null,
       }),
     ) === true;
-  // Any machine that offers it; the row then shows for a settings scope where all selected ones do.
-  const isOffered = (capability: "fastWorktreeCheckout" | "gitStarter"): boolean =>
-    environments.some(
-      ({ connection, serverConfig }) =>
-        connection.phase === "connected" &&
-        serverConfig?.environment.capabilities[capability] === true,
-    );
+  const isOffered = (capability: MachineCapability): boolean =>
+    environments.some((environment) => machineOffers(environment, capability));
   const hasFastWorktreeCheckoutEnvironment = isOffered("fastWorktreeCheckout");
   const hasGitStarterEnvironment = isOffered("gitStarter");
   const hasTextGeneratorsEnvironment =
