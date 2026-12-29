@@ -31,6 +31,7 @@ const menus = vi.hoisted(
 );
 /** What reading a page has led to, by its file. */
 const pages = vi.hoisted(() => new Map<string, { html: string; links: boolean } | null>());
+const phone = vi.hoisted(() => ({ os: "ios" }));
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -289,9 +290,22 @@ vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   runAtomCommand: vi.fn(),
 }));
+// The build writes the platform into the code, so a test for Android sets it here.
+vi.mock("./feed.logic", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./feed.logic")>();
+  return { ...real, showsFeedPages: () => real.showsFeedPages(phone.os) };
+});
 vi.mock("./FeedPageView", () => ({
-  FeedPageView: ({ cleaned, body }: { cleaned?: { html: string } | null; body: string }) =>
-    cleaned ? <div data-page={cleaned.html} /> : <div data-frame={body} />,
+  FeedPageView: ({
+    cleaned,
+    body,
+    onFailed,
+  }: {
+    cleaned?: { html: string } | null;
+    body: string;
+    onFailed: () => void;
+  }) =>
+    cleaned ? <button data-page={cleaned.html} onClick={onFailed} /> : <div data-frame={body} />,
 }));
 vi.mock("./useFeedPage", () => ({
   useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
@@ -1433,6 +1447,56 @@ it("shows a post's page once it is ready, and its text until then", () => {
   expect(timeline("unreadable")).toContain('data-markdown="The text"');
   expect(timeline("ready")).toContain("data-page");
   expect(timeline("ready")).not.toContain("The text");
+  phone.os = "android";
+  try {
+    for (const page of ["loading", "ready"]) {
+      expect(timeline(page)).not.toMatch(/data-page|data-frame/);
+      expect(timeline(page)).toContain('data-markdown="The text"');
+    }
+  } finally {
+    phone.os = "ios";
+  }
+});
+
+it("gives up two pages that break down at the same moment", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const shown = ["first", "second"];
+  for (const id of shown) pages.set(id, { html: `<p>${id}</p>`, links: false });
+  server.set(undefined, {
+    posts: shown.map((attachmentId, index) => ({
+      ...post,
+      id: post.id + index,
+      body: `Text of ${attachmentId}`,
+      page: { attachmentId, height: 300 },
+    })),
+    nextCursor: null,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
+          channel={channel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const views = [...container.querySelectorAll<HTMLElement>("[data-page]")];
+  expect(views).toHaveLength(2);
+  // The system can end the web process of both views at once.
+  await act(async () => views.forEach((view) => view.click()));
+  expect(container.querySelector("[data-page]")).toBeNull();
+  for (const id of shown) expect(container.innerHTML).toContain(`data-markdown="Text of ${id}"`);
+  await act(async () => root.unmount());
+  registry.dispose();
 });
 
 it("starts the list again at its end when a page fails there, and once only", async () => {

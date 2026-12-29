@@ -179,6 +179,12 @@ export function feedSections<Entry extends { readonly channel: Channel }>(
 }
 
 /**
+ * Whether posts show their pages. Not on Android yet: the test with hostile pages, which checks that
+ * nothing in one reaches the outside, has only run on iOS. Posts there show their text.
+ */
+export const showsFeedPages = (os: string) => os === "ios";
+
+/**
  * Whether a page's web view is a private one. On Android a private view first clears the cookies of
  * every web view in the app; the page has none to keep apart anyway.
  */

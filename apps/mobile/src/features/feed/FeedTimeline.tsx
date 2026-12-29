@@ -25,7 +25,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Pressable, View } from "react-native";
+import { Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -53,6 +53,7 @@ import {
   nextSnoozeWake,
   postMatchesFeedFilter,
   type FeedFilter,
+  showsFeedPages,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
 import { feedAuthorName, feedAuthorThread, feedDayLabel, feedPostRepeatLabel } from "./feedLabels";
@@ -271,7 +272,8 @@ function TimelineList({
   };
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
-    setUnshowable(new Set([...unshowable, attachmentId]));
+    // Two pages can fail before the next render, for example when the system ends both views.
+    setUnshowable((previous) => new Set([...previous, attachmentId]));
     // The post gives back the page's frame. At its end, the list would keep its place past the
     // shorter content and stand empty, so it starts there again with the right sizes.
     if (atBottom) setListVersion((previous) => previous + 1);
@@ -684,7 +686,10 @@ function PostCard({
   readonly action: (value: PostAction) => void;
 }) {
   const [choosingSnooze, setChoosingSnooze] = useState(false);
-  const page = useFeedPage(environmentId, pageFailed ? undefined : post.page);
+  const page = useFeedPage(
+    environmentId,
+    pageFailed || !showsFeedPages(Platform.OS) ? undefined : post.page,
+  );
   const [hadFrame] = useState(page !== null);
   const failedPage = hadFrame && page === null && !pageFailed ? post.page?.attachmentId : undefined;
   const reportFailed = useEffectEvent(onPageFailed);
