@@ -48,6 +48,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { channelsAtom as mockedChannelsAtom } from "~/state/channels";
+import { toastManager } from "../ui/toast";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useChannelSelection } from "./channelNavigation";
 import { IncidentHost, useHiddenIncidents } from "./IncidentHost";
@@ -360,6 +361,17 @@ it.each([
   await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
   await vi.waitFor(() => expect(covered()).toEqual([]));
   await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+
+  // The pop-up about the same alert comes at the same moment.
+  await act(() => void toastManager.add({ type: "error", title: "Deploy of shop failed (P0)" }));
+  const popUp = page.getByText("Deploy of shop failed (P0)");
+  await expect.element(popUp).toBeVisible();
+  await vi.waitFor(() =>
+    expect(popUp.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      banner().element().getBoundingClientRect().bottom,
+    ),
+  );
+  await act(() => toastManager.close());
 
   await banner().getByRole("button", { name: "Hide banner" }).click();
   // The room goes back with the banner.
