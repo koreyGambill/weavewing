@@ -56,6 +56,29 @@ const layerSessionStore = (
     Layer.provide(layerServerConfig(overrides)),
   );
 
+const layerSessionStoreWithSecrets = Layer.mergeAll(
+  SessionStore.layer.pipe(
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+    Layer.provide(layerServerConfig()),
+  ),
+  TestClock.layer(),
+);
+
+const signWithServerKey = Effect.fn("signWithServerKey")(function* (payload: string) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const signer = yield* PayloadSigner.fromSecret(
+    yield* secrets.getOrCreateRandom("server-signing-key", 32),
+  );
+  return yield* signer.sign(payload);
+});
+
+const shortCookie = (sessionId: string) =>
+  signWithServerKey(`browser-session:v1:${sessionId}`).pipe(
+    Effect.map((signature) => `b1.${sessionId}.${signature}`),
+  );
+
 const relaySessionInput = {
   subject: "managed-relay-bootstrap",
   method: "dpop-access-token",
@@ -680,6 +703,108 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         ),
       ),
     ),
+  );
+
+  it.effect("reads a short browser cookie as the sign-in it names, until that ends", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const issued = yield* sessions.issue({
+        subject: "one-time-token",
+        scopes: ["orchestration:read"],
+        client: { label: "Sam's laptop", deviceType: "desktop" },
+      });
+      const token = yield* shortCookie(issued.sessionId);
+      expect(token.length).toBeLessThan(120);
+      const long = yield* sessions.verify(issued.token);
+      expect(yield* sessions.verify(token)).toEqual({ ...long, token });
+
+      yield* TestClock.adjust(Duration.days(29));
+      expect((yield* sessions.verify(token)).expiresAt).toEqual(issued.expiresAt);
+      yield* TestClock.adjust(Duration.days(1));
+      const expired = yield* Effect.flip(sessions.verify(token));
+      expect(expired).toEqual(yield* Effect.flip(sessions.verify(issued.token)));
+      expect(expired._tag).toBe("SessionTokenExpiredError");
+    }).pipe(Effect.provide(layerSessionStoreWithSecrets)),
+  );
+
+  it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
+    "refuses the short cookie of a device removed by %s at once",
+    (removal) =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const issued = yield* sessions.issue();
+        const other = yield* sessions.issue();
+        const token = yield* shortCookie(issued.sessionId);
+        expect((yield* sessions.verify(token)).sessionId).toBe(issued.sessionId);
+
+        if (removal === "revoke") yield* sessions.revoke(issued.sessionId);
+        else if (removal === "revokeAllExcept") yield* sessions.revokeAllExcept(other.sessionId);
+        else yield* sessions.issue({ replaceSessionId: issued.sessionId });
+
+        const refused = yield* Effect.flip(sessions.verify(token));
+        expect(refused).toEqual(yield* Effect.flip(sessions.verify(issued.token)));
+        expect(refused._tag).toBe("SessionTokenRevokedError");
+      }).pipe(Effect.provide(layerSessionStoreWithSecrets)),
+  );
+
+  it.effect("refuses a short cookie whose signature or number was changed", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const { sessionId, token: longToken } = yield* sessions.issue();
+      const other = yield* sessions.issue();
+      const token = yield* shortCookie(sessionId);
+      const signature = token.split(".")[2]!;
+      const otherLetter = signature.startsWith("A") ? "B" : "A";
+      const longSignature = longToken.split(".")[1]!;
+      const ticket = (yield* sessions.issueWebSocketToken(sessionId)).token;
+
+      expect((yield* sessions.verify(token)).sessionId).toBe(sessionId);
+      for (const refused of [
+        `b1.${sessionId}.${otherLetter}${signature.slice(1)}`,
+        `b1.${other.sessionId}.${signature}`,
+        `b1.${sessionId}`,
+        `b1.${sessionId}.`,
+        `${sessionId}.${signature}`,
+        `${token}.${signature}`,
+        // Signatures the server made for something else.
+        `b1.${sessionId}.${longSignature}`,
+        `b1.${sessionId}.${ticket.split(".")[1]}`,
+        `b1.${sessionId}.${yield* signWithServerKey(sessionId)}`,
+        `b1.${sessionId}.${yield* signWithServerKey(`b1.${sessionId}`)}`,
+        ticket,
+      ]) {
+        const error = yield* Effect.flip(sessions.verify(refused));
+        expect(SessionStore.isSessionCredentialInvalidError(error)).toBe(true);
+      }
+      expect((yield* Effect.flip(sessions.verifyWebSocketToken(token)))._tag).toBe(
+        "InvalidWebSocketTokenSignatureError",
+      );
+      // The cookie's own signature fits its signed text, so only the form tells the two apart.
+      const rewrapped = `browser-session:v1:${sessionId}.${signature}`;
+      expect((yield* Effect.flip(sessions.verify(rewrapped)))._tag).toBe(
+        "MalformedSessionTokenError",
+      );
+      expect((yield* Effect.flip(sessions.verifyWebSocketToken(rewrapped)))._tag).toBe(
+        "MalformedWebSocketTokenError",
+      );
+    }).pipe(Effect.provide(layerSessionStoreWithSecrets)),
+  );
+
+  it.effect("refuses a short cookie that names anything but a browser sign-in", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const phone = yield* sessions.issue(extendingSessionInput);
+      const relay = yield* sessions.issue(relaySessionInput);
+      const unknown = "00000000-0000-4000-8000-000000000000";
+      for (const sessionId of [phone.sessionId, relay.sessionId, unknown]) {
+        const error = yield* Effect.flip(sessions.verify(yield* shortCookie(sessionId)));
+        expect(error._tag).toBe("UnknownSessionTokenError");
+      }
+      expect((yield* sessions.verify(phone.token)).sessionId).toBe(phone.sessionId);
+      const browser = yield* sessions.issue();
+      const accepted = yield* sessions.verify(yield* shortCookie(browser.sessionId));
+      expect(accepted.sessionId).toBe(browser.sessionId);
+    }).pipe(Effect.provide(layerSessionStoreWithSecrets)),
   );
 
   it.effect("atomically replaces active sessions with the same subject and method", () =>

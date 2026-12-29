@@ -531,6 +531,17 @@ const WebSocketClaims = Schema.Struct({
 });
 type WebSocketClaims = typeof WebSocketClaims.Type;
 
+/**
+ * The short form of a browser sign-in's cookie: its session id and a signature. The session's row
+ * says the rest, and only a session this server issued to a browser may be named by one.
+ */
+const SHORT_COOKIE = /^b1\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([\w-]+)$/;
+/**
+ * The purpose is signed along, so no other signature of this key fits. This one does fit its own
+ * text as a long token or socket ticket; those sign base64url and refuse any colon first.
+ */
+const shortCookiePayload = (sessionId: AuthSessionId) => `browser-session:v1:${sessionId}`;
+
 const decodeSessionClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionClaims));
 const decodeWebSocketClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(WebSocketClaims));
 
@@ -874,47 +885,61 @@ const make = Effect.gen(function* () {
             ),
           );
 
+  /** Verifies a browser session from its row alone, for an authentic token that holds no claims. */
+  const verifyBrowserSessionRow = Effect.fn("SessionStore.verifyBrowserSessionRow")(function* (
+    sessionId: AuthSessionId,
+    token: string,
+  ) {
+    const row = yield* authSessions
+      .getById({ sessionId })
+      .pipe(
+        Effect.mapError((cause) => new SessionCredentialVerificationError({ sessionId, cause })),
+      );
+    if (Option.isNone(row) || row.value.method !== "browser-session-cookie") {
+      return yield* new UnknownSessionTokenError({ sessionId });
+    }
+    if (row.value.revokedAt !== null) {
+      return yield* new SessionTokenRevokedError({
+        sessionId,
+        revokedAt: row.value.revokedAt,
+        ...(yield* accessRemoval(row.value, row.value.revokedAt)),
+      });
+    }
+    const observedAt = yield* DateTime.now;
+    if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
+      return yield* new SessionTokenExpiredError({
+        sessionId,
+        expiresAt: row.value.expiresAt,
+        observedAt,
+      });
+    }
+    return {
+      sessionId: row.value.sessionId,
+      token,
+      method: row.value.method,
+      client: toClientMetadata(row.value.client),
+      expiresAt: row.value.expiresAt,
+      subject: row.value.subject,
+      scopes: row.value.scopes,
+      ...(row.value.feedChannels === null ? {} : { feedChannels: row.value.feedChannels }),
+    } satisfies VerifiedSession;
+  });
+
   const verify: SessionStore["Service"]["verify"] = Effect.fn("SessionStore.verify")(
     function* (token) {
       if (devAuth?.matches(token)) {
-        const row = yield* authSessions
-          .getById({ sessionId: devAuth.sessionId })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new SessionCredentialVerificationError({ sessionId: devAuth.sessionId, cause }),
-            ),
-          );
-        if (Option.isNone(row)) {
-          return yield* new UnknownSessionTokenError({ sessionId: devAuth.sessionId });
+        return yield* verifyBrowserSessionRow(devAuth.sessionId, token);
+      }
+      const shortCookie = SHORT_COOKIE.exec(token);
+      if (shortCookie) {
+        const sessionId = AuthSessionId.make(shortCookie[1]!);
+        if (!(yield* signer.verify(shortCookiePayload(sessionId), shortCookie[2]!))) {
+          return yield* new InvalidSessionTokenSignatureError({});
         }
-        if (row.value.revokedAt !== null) {
-          return yield* new SessionTokenRevokedError({
-            sessionId: devAuth.sessionId,
-            revokedAt: row.value.revokedAt,
-            ...(yield* accessRemoval(row.value, row.value.revokedAt)),
-          });
-        }
-        const observedAt = yield* DateTime.now;
-        if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
-          return yield* new SessionTokenExpiredError({
-            sessionId: devAuth.sessionId,
-            expiresAt: row.value.expiresAt,
-            observedAt,
-          });
-        }
-        return {
-          sessionId: row.value.sessionId,
-          token,
-          method: row.value.method,
-          client: toClientMetadata(row.value.client),
-          expiresAt: row.value.expiresAt,
-          subject: row.value.subject,
-          scopes: row.value.scopes,
-        } satisfies VerifiedSession;
+        return yield* verifyBrowserSessionRow(sessionId, token);
       }
       const [encodedPayload, signature] = token.split(".");
-      if (!encodedPayload || !signature) {
+      if (!encodedPayload || !signature || encodedPayload.includes(":")) {
         return yield* new MalformedSessionTokenError({});
       }
 
@@ -1084,7 +1109,7 @@ const make = Effect.gen(function* () {
     "SessionStore.verifyWebSocketToken",
   )(function* (token) {
     const [encodedPayload, signature] = token.split(".");
-    if (!encodedPayload || !signature) {
+    if (!encodedPayload || !signature || encodedPayload.includes(":")) {
       return yield* new MalformedWebSocketTokenError({});
     }
 
