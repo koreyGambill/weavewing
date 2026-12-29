@@ -87,6 +87,7 @@ const movedBefore = Effect.fnUntraced(function* <A, E, R>(
   const sql = yield* SqlClient.SqlClient;
   let seen = 0;
   let stoodThen: boolean | undefined;
+  let left = false;
   const step: Statement.Transformer = (statement) =>
     Effect.gen(function* () {
       const inside = yield* Effect.serviceOption(sql.transactionService);
@@ -94,6 +95,7 @@ const movedBefore = Effect.fnUntraced(function* <A, E, R>(
         yield* Effect.gen(function* () {
           stoodThen = yield* holdsSecret(sql, target);
           yield* move(leaving, null);
+          left = true;
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.provideService(Statement.CurrentTransformer, undefined),
@@ -105,6 +107,7 @@ const movedBefore = Effect.fnUntraced(function* <A, E, R>(
     Effect.provideService(Statement.CurrentTransformer, step),
     Effect.exit,
   );
+  assert.strictEqual(left, seen >= nth, `the move at statement ${nth} took place`);
   return { exit, reached: seen >= nth, stoodThen, stands: yield* holdsSecret(sql, target) };
 });
 

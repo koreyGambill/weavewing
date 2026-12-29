@@ -16,12 +16,15 @@ import {
   type GroupCommand,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -652,6 +655,19 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.homeProfileId', ${homeProfileId})
         WHERE thread_id = ${hidden}`;
+      // Its own fiber, since a move inside the tool's read would run on a read-only connection.
+      const leaves = yield* Queue.unbounded<Deferred.Deferred<void, SqlError.SqlError>>();
+      yield* Queue.take(leaves).pipe(
+        Effect.flatMap((left) =>
+          home(null).pipe(
+            Effect.asVoid,
+            Effect.exit,
+            Effect.flatMap((exit) => Deferred.done(left, exit)),
+          ),
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
       for (const [name, args] of [
         ["weave_thread_read", { threadId: hidden, view: "messages" }],
         ["weave_thread_search", { query: "lighthouse" }],
@@ -663,21 +679,25 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         assert.include(yield* callAs(peer, name, args), SECRET, `${name} shows it before`);
         for (let nth = 1, reached = true; reached; nth += 1) {
           let seen = 0;
+          const left = yield* Deferred.make<void, SqlError.SqlError>();
           const step: Statement.Transformer = (statement) =>
             Effect.gen(function* () {
               const inside = yield* Effect.serviceOption(sql.transactionService);
-              if (Option.isNone(inside) && ++seen === nth)
-                yield* home(null).pipe(
-                  Effect.provideService(Statement.CurrentTransformer, undefined),
-                  Effect.orDie,
-                );
+              if (Option.isNone(inside) && ++seen === nth) {
+                yield* Queue.offer(leaves, left);
+                yield* Deferred.await(left).pipe(Effect.orDie);
+              }
               return statement;
             });
           const answer = yield* callAs(peer, name, args).pipe(
             Effect.provideService(Statement.CurrentTransformer, step),
           );
           reached = seen >= nth;
-          if (reached) assert.notInclude(answer, SECRET, `${name}, statement ${nth}`);
+          if (reached) {
+            yield* Deferred.await(left);
+            assert.notInclude(answer, SECRET, `${name}, statement ${nth}`);
+            assert.notInclude(answer, "internal server error", `${name}, statement ${nth}`);
+          }
           yield* home("personal");
         }
       }
