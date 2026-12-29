@@ -746,9 +746,9 @@ it.live("tools for special callers show only what their own profile holds", () =
 
       // Threads that used an environment both profiles may work in.
       const xwingEnvironmentId = "0123456789abcdef";
-      yield* sql`INSERT INTO orchestration_v2_projection_development_environment_usage
-        ${sql.insert(
-          [hidden, caller].map((thread_id) => ({
+      for (const thread_id of [hidden, caller])
+        yield* sql`INSERT INTO orchestration_v2_projection_development_environment_usage
+          ${sql.insert({
             thread_id,
             xwing_environment_id: xwingEnvironmentId,
             repository_source: "app",
@@ -757,8 +757,7 @@ it.live("tools for special callers show only what their own profile holds", () =
             environment_name: "app",
             first_selected_at: at,
             last_selected_at: at,
-          })),
-        )}`;
+          })}`;
       const users = (threadId: ThreadId) =>
         callAs(threadId, "weave_xwing_environment_threads", { xwingEnvironmentId });
       const theirs = yield* users(peer);
