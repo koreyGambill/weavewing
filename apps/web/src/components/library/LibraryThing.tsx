@@ -17,7 +17,9 @@ import { type MouseEvent, useState } from "react";
 import { useAssetUrlIssuer, useAssetUrlState } from "../../assets/assetUrls";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { useRevealFlagSource } from "../flags/threadFlags-web-state";
 import { pictureResource } from "../initiative/GoalPictureGallery";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -120,6 +122,7 @@ export function ThingIcon({
   readonly small?: boolean;
 }) {
   const [near, setNear] = useState(false);
+  const theme = useRenderedAppearance();
   const Icon =
     entry?.kind === "page"
       ? PanelsTopLeftIcon
@@ -149,6 +152,13 @@ export function ThingIcon({
     >
       {near && entry ? (
         <PictureThumbnail entry={entry} />
+      ) : kind === "file" && entry?.target !== undefined ? (
+        <PierreEntryIcon
+          pathValue={entry.target}
+          kind="file"
+          theme={theme}
+          className={small ? "size-3.5" : "size-4"}
+        />
       ) : (
         <Icon aria-hidden className={small ? "size-3.5" : "size-4"} />
       )}

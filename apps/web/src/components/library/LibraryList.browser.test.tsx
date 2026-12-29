@@ -665,6 +665,13 @@ it("copies a document's text, and a file's path with its lines", async () => {
   const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   fixtures.defer(() => written.mockRestore());
   await expect.element(results.getByText("L12–20")).toBeVisible();
+  // The icon of a Markdown file, not of any file.
+  await vi.waitFor(() =>
+    expect(results.element().querySelector("[data-icon-token]")).toHaveAttribute(
+      "data-icon-token",
+      "markdown",
+    ),
+  );
   await menuOf("Plan 4", "Copy content");
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("The body of plan 4"));
   await menuOf("Plan 4", "Copy ID");
