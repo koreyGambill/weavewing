@@ -1810,6 +1810,8 @@ it.effect("walks the arc list by keyboard, opens a goal and returns to its line"
       const list = arcPage().getByRole("tree", { name: "Arcs and goals" });
       const press = (key: string) => userEvent.keyboard(`{${key}}`);
       await expect.element(arcRow("Improve navigation")).toHaveAttribute("tabindex", "0");
+      // The narrow page's extra row stays until the browser reports the new width.
+      await expect.element(arcRow("About Improve navigation")).not.toBeInTheDocument();
       await act(() => arcRow("Improve navigation").element().focus());
       await expect.element(arcRow("Improve navigation")).toHaveFocus();
       await press("ArrowDown");
