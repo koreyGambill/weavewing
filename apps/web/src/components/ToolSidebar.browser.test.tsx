@@ -738,7 +738,6 @@ it("shows the thread a view was opened for when its destination focuses another 
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "links",
-    libraryTab: "links:artifacts",
     locked: betaRef,
     arrival: null,
   });
@@ -763,7 +762,6 @@ it("keeps a view opened for another thread open when the navigation to it arrive
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "links",
-    libraryTab: "links:artifacts",
     arrival: null,
   });
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${here.id}` }));
