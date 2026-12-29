@@ -199,6 +199,7 @@ import {
 } from "../features/threads/waiting/waitingItemDiscuss";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { threadOutboxManager } from "./thread-outbox";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import {
@@ -218,6 +219,9 @@ import {
   createComposerDraftContextHistory,
   setComposerDraftContext,
   decodePersistedComposerState,
+  moveInterruptedEdit,
+  noteRemovedMessageAttachment,
+  startQueuedEditDraft,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
   findNewTaskDraftKeys,
@@ -688,6 +692,81 @@ describe("mobile composer drafts", () => {
       "skill-0",
       "skill-2",
     ]);
+  });
+
+  describe("an open edit of a queued message, written to storage and read again", () => {
+    const threadKey = "environment-1:edited-thread";
+    const editKey = queuedEditDraftKey(threadKey, "run-1");
+    const texts = (drafts: Record<string, ComposerDraft>) =>
+      Object.entries(drafts)
+        .filter(([key]) => key.startsWith(threadKey))
+        .map(([key, draft]) => [key === editKey ? "open" : "waits", draft.text]);
+
+    /** What the app holds after it closed and started again. */
+    async function restart() {
+      await flushComposerDrafts();
+      appAtomRegistry.set(composerDraftsAtom, {});
+      resetComposerDraftsLoadState();
+      await waitForComposerDraftsLoaded();
+      return texts(appAtomRegistry.get(composerDraftsAtom));
+    }
+
+    it.each([
+      { change: "its text", after: [["waits", "changed"]] },
+      { change: "nothing", after: [] },
+      { change: "a picture of its message, taken out", after: [["waits", "original"]] },
+    ])("waits after a restart when the user changed $change", async ({ change, after }) => {
+      await waitForComposerDraftsLoaded();
+      startQueuedEditDraft(editKey, "original", undefined);
+      if (change === "its text") setComposerDraftText(editKey, "changed");
+      if (change.startsWith("a picture")) noteRemovedMessageAttachment(editKey, "shot");
+      expect(await restart()).toEqual(after);
+    });
+
+    it("waits after a restart when an older version stored it without its first text", async () => {
+      composerDraftFileMocks.setDocument({
+        schemaVersion: 1,
+        drafts: { [editKey]: { text: "original", attachments: [] } },
+      });
+      appAtomRegistry.set(composerDraftsAtom, {});
+      resetComposerDraftsLoadState();
+      await waitForComposerDraftsLoaded();
+      expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["waits", "original"]]);
+    });
+
+    it("waits after signing out and in again", async () => {
+      const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      onTestFinished(() => load.mockRestore());
+      await waitForComposerDraftsLoaded();
+      startQueuedEditDraft(editKey, "original", undefined);
+      setComposerDraftText(editKey, "changed");
+      const environment = EnvironmentId.make("environment-1");
+      await archiveCloudComposerDrafts("account", new Set([environment]), [environment]);
+      expect(await restart()).toEqual([]);
+      await restoreCloudComposerDrafts("account");
+      expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["waits", "changed"]]);
+    });
+
+    it("is stored before it leaves the composer, and stays there when storage refuses", async () => {
+      await waitForComposerDraftsLoaded();
+      startQueuedEditDraft(editKey, "original", undefined);
+      setComposerDraftText(editKey, "changed");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      onTestFinished(() => warn.mockRestore());
+      composerDraftFileMocks.setWriteError(new Error("No space left"));
+      expect(await moveInterruptedEdit(editKey, "unknown", null)).toBe(false);
+      expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["open", "changed"]]);
+
+      composerDraftFileMocks.setWriteError(null);
+      composerDraftFileMocks.setOnWrite(() =>
+        expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["open", "changed"]]),
+      );
+      expect(await moveInterruptedEdit(editKey, "unknown", null)).toBe(true);
+      composerDraftFileMocks.setOnWrite(null);
+      const stored = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+      expect(texts(stored.drafts)).toEqual([["waits", "changed"]]);
+      expect(await restart()).toEqual([["waits", "changed"]]);
+    });
   });
 
   it("restores and persists both full cloud and live context drafts", async () => {

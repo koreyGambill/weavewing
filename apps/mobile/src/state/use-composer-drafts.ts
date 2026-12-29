@@ -22,6 +22,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -60,6 +61,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  hasComposerDraftOperations,
 } from "./composerDraftOperations";
 import {
   isNewTaskDraftKey,
@@ -497,6 +499,8 @@ interface MessageEdit {
   /** Pictures and files of the message that the edit took out. */
   readonly removedAttachmentIds?: ReadonlyArray<string> | undefined;
   readonly interruptedBy?: InterruptedEditCause | undefined;
+  /** A picture or file was still being prepared, and did not come along. */
+  readonly attachmentMissing?: boolean | undefined;
 }
 
 export interface FeedRequest {
@@ -591,6 +595,7 @@ const ComposerDraftSchema = Schema.Struct({
       originalText: Schema.String,
       removedAttachmentIds: Schema.optional(Schema.Array(Schema.String)),
       interruptedBy: Schema.optional(InterruptedEditCause),
+      attachmentMissing: Schema.optional(Schema.Boolean),
     }),
   ),
 });
@@ -821,7 +826,11 @@ export function migrateLegacyNewTaskDraft(
 }
 
 /** The message keeps its own pictures and files, so their chips become words in the edit. */
-function interruptedEdit(draft: ComposerDraft, interruptedBy: InterruptedEditCause): ComposerDraft {
+function interruptedEdit(
+  draft: ComposerDraft,
+  interruptedBy: InterruptedEditCause,
+  attachmentMissing = false,
+): ComposerDraft {
   const own = new Set(draft.attachments.map(({ id }) => id));
   const left = new Set(
     (draft.context?.records ?? [])
@@ -836,7 +845,12 @@ function interruptedEdit(draft: ComposerDraft, interruptedBy: InterruptedEditCau
     text,
     attachments: draft.attachments,
     ...(context ? { context } : {}),
-    messageEdit: { originalText: draft.text, ...draft.messageEdit, interruptedBy },
+    messageEdit: {
+      originalText: draft.text,
+      ...draft.messageEdit,
+      interruptedBy,
+      ...(attachmentMissing ? { attachmentMissing } : {}),
+    },
   };
 }
 
@@ -851,14 +865,14 @@ function recoverClosedEdit(
   at: string,
 ): ReadonlyArray<readonly [string, ComposerDraft]> {
   if (!isQueuedEditDraftKey(key)) return [[key, draft]];
-  const edit = draft.messageEdit;
-  const unchanged =
-    edit !== undefined &&
-    draft.text === edit.originalText &&
-    draft.attachments.length === 0 &&
-    !edit.removedAttachmentIds?.length;
-  return unchanged ? [] : [[setAsideEditKey(key, at), interruptedEdit(draft, "restarted")]];
+  if (draft.messageEdit !== undefined && !isEditChanged(draft)) return [];
+  return [[setAsideEditKey(key, at), interruptedEdit(draft, "restarted")]];
 }
+
+export const isEditChanged = ({ text, attachments, messageEdit }: ComposerDraft): boolean =>
+  text !== (messageEdit?.originalText ?? "") ||
+  attachments.length > 0 ||
+  (messageEdit?.removedAttachmentIds?.length ?? 0) > 0;
 
 export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
@@ -1503,62 +1517,55 @@ const queuedEditTypedAt = new Map<string, number>();
 export const readQueuedEditTypedAt = (draftKey: string) => queuedEditTypedAt.get(draftKey) ?? 0;
 
 /** Fills the draft of a queued edit; nobody typed this. */
-export function startQueuedEditDraft(draftKey: string, originalText: string): void {
-  setComposerDraftText(draftKey, originalText);
+export function startQueuedEditDraft(
+  draftKey: string,
+  originalText: string,
+  context: OrchestrationMessageContext | undefined,
+): void {
   queuedEditTypedAt.delete(draftKey);
+  const draft = { text: originalText, attachments: [], messageEdit: { originalText } };
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...normalizeDraft(current[draftKey]), messageEdit: { originalText } },
+    [draftKey]: context ? { ...draft, context } : draft,
   }));
 }
 
-/** Stores a change before the app shows it. False, changing nothing, when storage refuses it. */
-async function commitComposerDrafts(
-  change: Parameters<typeof updateComposerDrafts>[0],
+/**
+ * Moves an interrupted edit out of the composer, into the thread's empty draft or to wait above it.
+ * Stored before the app shows it. False, changing nothing, when storage refuses.
+ */
+export async function moveInterruptedEdit(
+  draftKey: string,
+  cause: InterruptedEditCause,
+  /** The thread whose draft takes it, or null to wait. */
+  emptyThreadKey: string | null,
 ): Promise<boolean> {
+  const key = setAsideEditKey(draftKey, new Date().toISOString());
+  const attachmentMissing = hasComposerDraftOperations(draftKey);
+  const move = (current: Record<string, ComposerDraft>) => {
+    const { [draftKey]: open, ...others } = current;
+    if (!open) return current;
+    const edit = interruptedEdit(open, cause, attachmentMissing);
+    return emptyThreadKey === null
+      ? { ...others, [key]: edit }
+      : mergeComposerDraftContentState(others, emptyThreadKey, edit);
+  };
   try {
     await waitForComposerDraftsLoaded();
     await persistenceQueue.run(() =>
       writePersistedComposerState(
-        change(appAtomRegistry.get(composerDraftsAtom)),
+        move(appAtomRegistry.get(composerDraftsAtom)),
         appAtomRegistry.get(stickyComposerModelSelectionAtom),
       ),
     );
   } catch (error) {
-    console.warn("[composer-drafts] could not store a change", error);
+    console.warn("[composer-drafts] could not store an interrupted edit", error);
     return false;
   }
-  updateComposerDrafts(change);
+  // Applied to the drafts as they are now, so nothing typed during the write is lost.
+  updateComposerDrafts(move);
+  clearComposerDraft(draftKey);
   return true;
-}
-
-/** Moves an interrupted edit out of the composer, into the thread's empty draft or to wait above it. */
-export async function moveInterruptedEdit(input: {
-  readonly draftKey: string;
-  readonly threadKey: string;
-  readonly to: "message-box" | "row";
-  readonly cause: InterruptedEditCause;
-}): Promise<boolean> {
-  const { draftKey, threadKey, to, cause } = input;
-  const key = setAsideEditKey(draftKey, new Date().toISOString());
-  const moved = await commitComposerDrafts((current) => {
-    const { [draftKey]: open, ...others } = current;
-    if (!open) return current;
-    const edit = interruptedEdit(open, cause);
-    return to === "row"
-      ? { ...others, [key]: edit }
-      : mergeComposerDraftContentState(others, threadKey, edit);
-  });
-  if (moved) clearComposerDraft(draftKey);
-  return moved;
-}
-
-/** Removes a draft for good. False, keeping it, when storage refuses. */
-export async function deleteStoredComposerDraft(draftKey: string): Promise<boolean> {
-  const { attachments } = getComposerDraftSnapshot(draftKey);
-  const deleted = await commitComposerDrafts(({ [draftKey]: _deleted, ...others }) => others);
-  if (deleted) scheduleUnusedComposerAttachmentCleanup(attachments);
-  return deleted;
 }
 
 export function noteRemovedMessageAttachment(draftKey: string, attachmentId: string): void {
@@ -2530,12 +2537,7 @@ export const setAsideEditsAtom = Atom.family((threadKey: string) =>
       .filter(([key]) => isSetAsideEditKey(key, threadKey))
       .map(([key, draft]) => ({ key, draft }))
       .sort((a, b) => b.key.localeCompare(a.key)),
-  ).pipe(
-    Atom.withEquality(
-      (a: ReadonlyArray<SetAsideEdit>, b: ReadonlyArray<SetAsideEdit>) =>
-        a.length === b.length && a.every(({ draft }, index) => draft === b[index]?.draft),
-    ),
-  ),
+  ).pipe(Atom.withEquality(Equal.equals)),
 );
 
 export function useHasComposerDraft(draftKey: string): boolean {

@@ -1,3 +1,5 @@
+import { foregroundHandoffEndedAt } from "../lib/foreground-handoff";
+
 const STALLED_MS = 30_000;
 
 const operationsByDraftKey = new Map<string, Set<AbortController>>();
@@ -28,10 +30,18 @@ export function startComposerDraftOperation(draftKey: string): {
   };
 }
 
-/** Work that has shown no result for 30 seconds counts as failed, so that nobody waits for it. */
 export const hasComposerDraftOperations = (draftKey: string): boolean =>
+  operationsByDraftKey.has(draftKey);
+
+/**
+ * Whether work for the draft can still finish. Without a result after 30 seconds it counts as
+ * failed, so that nobody waits for it; time spent in a picker is the user's and does not count.
+ */
+export const areComposerDraftOperationsMoving = (draftKey: string): boolean =>
   [...(operationsByDraftKey.get(draftKey) ?? [])].some(
-    (controller) => Date.now() - (startedAt.get(controller) ?? 0) < STALLED_MS,
+    (controller) =>
+      Date.now() - Math.max(startedAt.get(controller) ?? 0, foregroundHandoffEndedAt()) <
+      STALLED_MS,
   );
 
 export function abortComposerDraftOperations(draftKey: string): void {

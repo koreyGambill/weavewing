@@ -24,7 +24,6 @@ import {
   clearComposerDraft,
   setAsideEditsAtom,
   takeBackSetAsideEdit,
-  type SetAsideEdit,
 } from "../../state/use-composer-drafts";
 import { environmentThreadDetails } from "../../state/threads";
 
@@ -35,16 +34,10 @@ export function SetAsideEditRow(props: {
   /** The composer holds something else, such as another edit. */
   readonly composerBusy: boolean;
 }) {
-  const edits = useAtomValue(setAsideEditsAtom(props.threadKey));
-  return edits.length === 0 ? null : <SetAsideEdits {...props} stored={edits} />;
-}
-
-function SetAsideEdits(
-  props: Parameters<typeof SetAsideEditRow>[0] & { readonly stored: ReadonlyArray<SetAsideEdit> },
-) {
+  const stored = useAtomValue(setAsideEditsAtom(props.threadKey));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
-  const saved = props.stored.filter((edit) => isAlreadyInMessage(edit, thread?.projection));
-  const edits = props.stored.filter((edit) => !saved.includes(edit));
+  const saved = stored.filter((edit) => isAlreadyInMessage(edit, thread?.projection));
+  const edits = stored.filter((edit) => !saved.includes(edit));
   const savedKeys = saved.map(({ key }) => key).join("\n");
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes stored edits that turn out to be in their message once the thread has loaded from the server
   useEffect(() => {
@@ -58,7 +51,7 @@ function SetAsideEdits(
         <Toast
           message="Edit deleted"
           action={{ label: "Undo", onPress: () => undoDeleteSetAsideEdit(undoable.key) }}
-          onDismiss={() => void finishDeleteSetAsideEdit(props.threadKey, undoable.key)}
+          onDismiss={() => finishDeleteSetAsideEdit(undoable.key)}
         />
       </View>
     );
@@ -66,7 +59,6 @@ function SetAsideEdits(
   if (edit === undefined) return null;
   const { text, attachments, messageEdit } = edit.draft;
   const words = readableMessageText(text).trim().replace(/\s+/g, " ");
-  const files = `${attachments.length} ${attachments.length === 1 ? "attachment" : "attachments"}`;
   const takeBack = () => {
     if (!takeBackSetAsideEdit(props.threadKey, edit.key))
       Dialog.alert("Too many attachments", "Remove some from your message to take this edit back.");
@@ -76,9 +68,10 @@ function SetAsideEdits(
       <View className="gap-2 rounded-2xl border border-border bg-card p-3">
         <Text className="text-xs text-foreground-muted" accessibilityLiveRegion="polite">
           {interruptedEditMessage[messageEdit?.interruptedBy ?? "unknown"]}
+          {messageEdit?.attachmentMissing ? " An attachment you were adding is missing." : ""}
         </Text>
         <Text className="text-foreground" numberOfLines={1}>
-          {words || files}
+          {words || `Attachments: ${attachments.length}`}
         </Text>
         <View className="flex-row items-center justify-end gap-2">
           <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
@@ -88,7 +81,7 @@ function SetAsideEdits(
             label="Delete"
             tone="text"
             accessibilityLabel="Delete unsaved edit"
-            onPress={() => deleteSetAsideEdit(props.threadKey, edit.key)}
+            onPress={() => deleteSetAsideEdit(edit.key)}
           />
           <Button
             label="Take back"
