@@ -46,6 +46,13 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as CommentService from "../comments/CommentService.ts";
+import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
+import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
+import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { TerminalManager } from "../terminal/Manager.ts";
+import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
+import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -197,8 +204,9 @@ const doubtOf = (result: string) =>
         : undefined;
 
 /**
- * The tools this test does not prove, with the first reason found. All others got every call of
- * theirs answered by the real services. A new tool lands here or is proven, never neither.
+ * The tools this test says nothing about, with the first reason found. All others answered over the
+ * real services and changed nothing of the other profile. Only those in `SHOWS_ITS_OWNER` also had
+ * something private that they could have shown.
  */
 const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
   "a service behind it is a stand-in": [
@@ -282,6 +290,20 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
 };
 
+/** The tools that showed the private item to an agent of its own profile, and to no other. */
+const SHOWS_ITS_OWNER = [
+  "list_scheduled_tasks",
+  "schedule_task",
+  "thread_brief_read",
+  "thread_record_preview",
+  "thread_record_read",
+  "weave_channel_read",
+  "weave_group_list",
+  "weave_thread_list",
+  "weave_thread_read",
+  "weave_thread_search",
+];
+
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -300,7 +322,7 @@ const makeLayer = (root: string) => {
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const config = ServerConfig.layerTest(root, root).pipe(Layer.provide(NodeServices.layer));
-  const settings = ServerSettings.layerTest();
+  const settings = ServerSettings.layerTest({ goalPlansEnabled: true });
   const threads = ThreadManagement.layer.pipe(
     Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
     Layer.provideMerge(
@@ -364,6 +386,22 @@ const makeLayer = (root: string) => {
     comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
+    DevelopmentEnvironments.layer.pipe(
+      Layer.provide(threads),
+      Layer.provide(
+        Layer.mergeAll(
+          base,
+          Layer.mock(ProjectService)({}),
+          Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+          Layer.mock(DevelopmentEnvironmentCheckouts)({}),
+          Layer.mock(TerminalManager)({}),
+          Layer.mock(DevelopmentEnvironmentHolds)({}),
+          Layer.mock(WorkspacePaths)({}),
+          Layer.mock(GitVcsDriver)({}),
+          Layer.succeed(WorktreeRemovalOwnership, {} as never),
+        ),
+      ),
+    ),
     records,
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
     ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
@@ -549,7 +587,12 @@ const stored = Effect.gen(function* () {
 /** Calls tools as the agent of a thread, over the same server that agents reach. */
 const toolCaller = Effect.gen(function* () {
   const server = yield* McpServer.McpServer;
-  const callAs = (threadId: ThreadId, name: string, args: Record<string, unknown>) =>
+  const callAs = (
+    threadId: ThreadId,
+    name: string,
+    args: Record<string, unknown>,
+    special: Partial<McpInvocationContext.McpInvocationScope> = {},
+  ) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         environmentId,
@@ -568,6 +611,7 @@ const toolCaller = Effect.gen(function* () {
           "context-rewind-turn",
         ]),
         issuedAt: 1,
+        ...special,
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
       // A tool whose service is a stand-in here dies, and has shown nothing.
@@ -643,18 +687,105 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         ),
         UNPROVEN,
       );
-      assert.includeMembers(
-        [...shown],
-        [
-          "weave_thread_list",
-          "weave_thread_search",
-          "weave_thread_read",
-          "weave_group_list",
-          "thread_record_read",
-          "weave_channel_read",
-          "list_scheduled_tasks",
-        ],
+      assert.deepEqual(
+        [...shown].filter((name) => !name.startsWith("t3_")).toSorted(),
+        SHOWS_ITS_OWNER,
       );
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("tools for special callers show only what their own profile holds", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-special-tools-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const { callAs } = yield* toolCaller;
+      const sql = yield* SqlClient.SqlClient;
+
+      // The check of a private comment, and the same check once it was moved away.
+      const at = "2026-12-29T09:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_comments ${sql.insert({
+        thread_id: hidden,
+        comment_id: "C1",
+        comment_number: 1,
+        check_state: "running",
+        updated_at: at,
+        payload_json: JSON.stringify({
+          id: "C1",
+          threadId: hidden,
+          anchor: {
+            kind: "message",
+            messageId: `said:${hidden}`,
+            text: SECRET,
+            start: 0,
+            end: SECRET.length,
+            prefix: "",
+            suffix: "",
+          },
+          state: "open",
+          check: { state: "running", forkThreadId: peer, ordinal: 0, updatedAt: at },
+          note: null,
+          revisedAt: null,
+          createdAt: at,
+          updatedAt: at,
+        }),
+      })}`;
+      for (const check of [peer, caller])
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(
+            payload_json, '$.lineage.parentThreadId', ${hidden},
+            '$.lineage.comment', json('{"commentId":"C1"}'))
+          WHERE thread_id = ${check}`;
+      const read = (check: ThreadId) => callAs(check, "comment_read", { ids: ["C1"] });
+      assert.include(yield* read(peer), SECRET);
+      const moved = yield* read(caller);
+      assert.notInclude(moved, SECRET);
+      assert.include(moved, "The commented thread is out of reach.");
+
+      // Threads that used an environment both profiles may work in.
+      const xwingEnvironmentId = "0123456789abcdef";
+      yield* sql`INSERT INTO orchestration_v2_projection_development_environment_usage
+        ${sql.insert(
+          [hidden, caller].map((thread_id) => ({
+            thread_id,
+            xwing_environment_id: xwingEnvironmentId,
+            repository_source: "app",
+            checkout_path: "/environments/1/app",
+            environment_number: 1,
+            environment_name: "app",
+            first_selected_at: at,
+            last_selected_at: at,
+          })),
+        )}`;
+      const users = (threadId: ThreadId) =>
+        callAs(threadId, "weave_xwing_environment_threads", { xwingEnvironmentId });
+      const theirs = yield* users(peer);
+      assert.include(theirs, SECRET);
+      assert.notInclude(theirs, "Office thread");
+      const ours = yield* users(caller);
+      assert.include(ours, "Office thread");
+      assert.notInclude(ours, SECRET);
+      assert.notInclude(ours, hidden);
+
+      // Only an agent at work plans, and no run is started here.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running',
+        payload_json = json_set(payload_json, '$.status', 'running') WHERE ordinal = 1`;
+      const plan = (threadId: ThreadId) =>
+        callAs(
+          threadId,
+          "weave_goal_plan",
+          { goalId: hiddenGoal, phases: [{ kind: "implementation", name: "Build" }] },
+          { goalPlans: true },
+        );
+      const planned = sql`SELECT payload_json FROM orchestration_group_projection
+        WHERE group_id = ${hiddenGoal}`;
+      const before = yield* planned;
+      assert.include(yield* plan(caller), "no longer exists in this environment");
+      assert.deepEqual(yield* planned, before);
+      assert.include(yield* plan(hidden), '"isError":false');
+      assert.notDeepEqual(yield* planned, before);
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
