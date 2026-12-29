@@ -486,6 +486,14 @@ it.each([
   expect(close()).toBeCloseTo(withLabel, 1);
   if (size.width < 1000) return;
 
+  // A large banner leaves the panel's own header free.
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("mail")])]);
+  await vi.waitFor(() =>
+    expect(banner().element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      document.querySelector("[data-side-area]")!.getBoundingClientRect().left,
+    ),
+  );
+
   await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
   await panel({ type: "maximize" });
   await expect.element(label()).toBeVisible();

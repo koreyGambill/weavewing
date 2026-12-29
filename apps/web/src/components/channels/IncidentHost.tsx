@@ -8,6 +8,7 @@ import { persist } from "zustand/middleware";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "../../lib/observeResize";
 import { channelsAtom, incidentWorkersAtom } from "../../state/channels";
+import { bindSideAreaCover } from "../sideAreaCover";
 import { openChannels } from "./channelNavigation";
 import { IncidentAnnouncer, IncidentBanner, IncidentLabel } from "./IncidentBanner";
 import { useIncidentLabelHost } from "./incidentLabelHost";
@@ -57,15 +58,17 @@ function putAway(
   }));
 }
 
-/** Tells pop-ups how tall the banner is, so they come up below it. */
+/** Tells pop-ups how tall the banner is, so they come up below it, and learns of the side panel. */
 function reserveRow(banner: HTMLDivElement | null) {
   if (!banner) return;
   const { style } = document.documentElement;
   const reserve = () => style.setProperty("--urgent-alert-row", `${banner.offsetHeight}px`);
   reserve();
   const stop = observeResize(banner, reserve);
+  const unbindCover = bindSideAreaCover(banner);
   return () => {
     stop();
+    unbindCover();
     style.removeProperty("--urgent-alert-row");
   };
 }
@@ -171,7 +174,8 @@ export function IncidentHost() {
             setFocused(target.matches(":focus-visible") ? shown.view.id : null)
           }
           onBlur={() => setFocused(null)}
-          className="pointer-events-none fixed inset-x-0 top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
+          // Beside a docked side panel, unless that leaves less than 30rem.
+          className="pointer-events-none fixed left-0 right-[min(var(--side-area-cover-right,0px),max(0px,(100vw-var(--side-area-cover-right,0px)-30rem)*1000))] top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
         >
           <IncidentBanner
             // New controls for each incident, so a key pressed for one never acts on the next.
