@@ -1514,16 +1514,18 @@ describe("muting a channel", () => {
       await search.fill(query);
       await page.getByRole("option", { name }).click();
     };
-    await choose("mute", /^Mute channel: Reports/);
-    await page.getByRole("option", { name: /Until I turn it back on/ }).click();
+    await choose("mute", /^Mute channel: Reports.*Urgent alerts still show at the top/);
     await vi.waitFor(() =>
       expect(muteOf(mounted.dispatched)).toEqual([
-        { type: "channel.mute", channelId: other.id, until: "forever" },
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
       ]),
     );
+    await choose("mute", /^Mute for…: Reports/);
+    await page.getByRole("option", { name: "8 hours" }).click();
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched)[1]?.forMinutes).toBe(480));
     await mounted.emitChannels([feed, muted]);
     await choose("mute", /^Unmute channel: Reports/);
-    await vi.waitFor(() => expect(muteOf(mounted.dispatched).at(-1)?.until).toBeNull());
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched).at(-1)?.forMinutes).toBeNull());
   });
 
   it("changes the setting on a server that keeps no end", async () => {

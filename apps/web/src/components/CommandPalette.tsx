@@ -241,7 +241,7 @@ import { useCanTrackAnswerTarget } from "./answers/trackedAnswers-availability";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useQueuedRunEditTarget } from "./chat/useQueuedRunEdit";
 import { openTrackedAnswersSection } from "./answers/AnswersSection";
-import { readMuteMenu, useChannelMute } from "./channels/ChannelMute";
+import { readMuteMenu, STILL_IN_BANNER, useChannelMute } from "./channels/ChannelMute";
 import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { openThreadInstructions } from "./decisions/decisionReveal";
@@ -2643,33 +2643,35 @@ function OpenCommandPaletteDialog(props: {
       run: async () => openChannels(entry.key),
     });
     if (!mutableEnvironments.has(entry.environmentId)) continue;
-    const { now, lengths } = readMuteMenu([entry]);
+    const { now, lengths, keepsBanner } = readMuteMenu([entry]);
+    const MuteIcon = now.id === "unmute" ? BellIcon : BellOffIcon;
     const muteItem = {
+      searchTerms: ["channels", "mute", "notifications", entry.channel.slug],
+      ...(keepsBanner ? { description: STILL_IN_BANNER } : {}),
+    };
+    actionItems.push({
+      ...muteItem,
+      kind: "action",
       value: `action:channel-mute:${entry.key}`,
       title: `${now.label}: ${entry.label}`,
-      searchTerms: ["channels", "mute", "notifications", entry.channel.slug],
-    };
-    const MuteIcon = now.id === "unmute" ? BellIcon : BellOffIcon;
-    if (lengths.length === 0)
-      actionItems.push({
-        ...muteItem,
-        kind: "action",
-        icon: <MuteIcon className={ITEM_ICON_CLASS} />,
-        run: () => muteChannel([entry], now.id),
-      });
-    else
+      icon: <MuteIcon className={ITEM_ICON_CLASS} />,
+      run: () => muteChannel([entry], now.id),
+    });
+    if (lengths.length > 0)
       actionItems.push({
         ...muteItem,
         kind: "submenu",
-        icon: <MuteIcon className={ITEM_ICON_CLASS} />,
-        addonIcon: <MuteIcon className={ADDON_ICON_CLASS} />,
+        value: `action:channel-mute-for:${entry.key}`,
+        title: `Mute for…: ${entry.label}`,
+        icon: <ClockIcon className={ITEM_ICON_CLASS} />,
+        addonIcon: <ClockIcon className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: "lengths",
             label: `Mute ${entry.label} for`,
             items: lengths.map(({ id, label }) => ({
               kind: "action" as const,
-              value: `action:channel-mute:${entry.key}:${id}`,
+              value: `action:channel-mute-for:${entry.key}:${id}`,
               title: label,
               searchTerms: [],
               icon: <ClockIcon className={ITEM_ICON_CLASS} />,
