@@ -438,13 +438,20 @@ one that needs you stands in front, and **1 more** opens the list.
 Hiding the banner, or acknowledging the alert, leaves a small siren in the top bar, because the
 problem is still open. The banner comes back when you are newly needed, or when the agent on it
 stops. A pop-up and a desktop notification come only when the alert opens, when somebody says that
-you have to do something, or when the agent on it fails. A green banner says that it is over; it
-goes when you hide it, or an hour after you were first there to see it.
+you have to do something, or when the agent on it fails, and only within the feed's hourly limit.
+
+Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
+hours, the next report counts as a new failure: it gets its own post and calls you again. The same
+goes for a failure that comes back after the last one was over.
+
+A green banner says that it is over; it goes when you hide it, or an hour after you were first there
+to see it.
 
 Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
 **Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
-from what it says. One sender can have ten incidents open; its further alerts still arrive in the
-feed.
+from what it says. One sender can have ten incidents open that you have not acknowledged; its
+further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
+keeps the post of an incident for as long as it is open.
 
 Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
 before other feeds. Alerts starts with a large red one and every other feed with none. In another

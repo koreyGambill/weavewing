@@ -78,9 +78,9 @@ export const whoIsOnIt = ({ worker, state }: IncidentView) => {
   return worker.working ? "is on it" : "stopped, nobody is on it";
 };
 
-export const whatIsNeeded = ({ need, state }: IncidentView) =>
+export const whatIsNeeded = ({ need, needBy, state }: IncidentView) =>
   need !== null
-    ? `Your turn: ${need}`
+    ? `Your turn${needBy === null ? "" : `, says ${needBy}`}: ${need}`
     : state === "recovered"
       ? "Nothing left for you to do"
       : "Nothing needed from you";
@@ -103,6 +103,7 @@ function incidentAnnouncement(
   const facts = (view: IncidentView, count: number) => [
     view.title,
     view.summary,
+    view.author === "" ? "" : `Written by ${view.author}`,
     view.worker === null ? whoIsOnIt(view) : `${view.worker.name} ${whoIsOnIt(view)}`,
     whatIsNeeded(view),
     count === 0
@@ -115,7 +116,7 @@ function incidentAnnouncement(
   const same = previous?.incident.id === incident.id;
   const before = same ? facts(previous.incident, previous.others) : [];
   const fresh = now.filter(
-    (fact, index) => fact !== "" && fact !== before[index] && (same || index < 4 || others > 0),
+    (fact, index) => fact !== "" && fact !== before[index] && (same || index < 5 || others > 0),
   );
   if (fresh.length === 0) return "";
   const opening = !same
@@ -216,17 +217,28 @@ export function IncidentBanner({
               ? "line-clamp-2 text-base leading-5 sm:line-clamp-1"
               : cn(
                   "text-sm leading-4 sm:line-clamp-1",
-                  need === null ? "line-clamp-2" : "line-clamp-1",
+                  incident.author === "" ? "line-clamp-2" : "line-clamp-1",
                 ),
             HEADING[tone],
           )}
         />
-        {!large && need !== null ? (
-          <Clamped
-            text={todo}
-            className="line-clamp-1 text-xs font-medium break-all text-foreground"
-          />
-        ) : null}
+        {large || incident.author === "" ? null : (
+          <div className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
+            {need === null ? null : (
+              <Clamped
+                text={todo}
+                className="line-clamp-1 min-w-0 font-medium break-all text-foreground"
+              />
+            )}
+            <Clamped
+              text={need === null ? incident.updated : `by ${incident.author}`}
+              className={cn(
+                "line-clamp-1 break-all",
+                need === null ? "min-w-0" : "max-w-1/2 shrink-0",
+              )}
+            />
+          </div>
+        )}
       </div>
       {large ? (
         <>

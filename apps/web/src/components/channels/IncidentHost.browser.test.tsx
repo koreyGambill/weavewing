@@ -83,12 +83,14 @@ const incident = (id: string, more: object = {}) =>
     summary: "The health check got no answer.",
     saidBy: { kind: "program", name: null },
     need: null,
+    needBy: null,
     workerThreadId: null,
     openedAt: opened,
     updatedAt: opened,
     loudAt: opened,
     seenAt: null,
     endedAt: null,
+    endedBy: null,
     ...more,
   }) as unknown as NonNullable<Channel["incidents"]>[number];
 
@@ -183,6 +185,67 @@ it("keeps the banner under the pointer, and hides only one on a double click", a
   await userEvent.dblClick(banner().getByRole("button", { name: "Hide banner" }));
   await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
   expect(Object.keys(useHiddenIncidents.getState().marks)).toEqual([`first:${alerts.id}:shop`]);
+});
+
+it("stays while the keyboard is on one of its controls, and moves on once it leaves", async () => {
+  await using _screen = await mount([alertsOn("first", [incident("shop")])]);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(banner().getByRole("button", { name: "Open" })).toHaveFocus();
+  await setEntries([alertsOn("first", [incident("shop"), incident("mail", { loudAt: later })])]);
+  await expect.element(banner().getByRole("button", { name: "1 more" })).toBeVisible();
+  await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
+  // Hiding it leaves the keyboard on the next one, which stays from then on.
+  await act(() => banner().getByRole("button", { name: "Hide banner" }).element().focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
+  const newest = incident("blog", { loudAt: "2099-01-02T00:00:00.000Z" });
+  await setEntries([
+    alertsOn("first", [incident("shop"), incident("mail", { loudAt: later }), newest]),
+  ]);
+  await expect.element(banner().getByRole("button", { name: "2 more" })).toBeVisible();
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
+  await act(() => (document.activeElement as HTMLElement).blur());
+  await expect.element(banner().getByText("Deploy of blog failed")).toBeVisible();
+});
+
+it("stays hidden for one computer's incident while another computer reports its own", async () => {
+  const shop = incident("shop");
+  await using _screen = await mount([alertsOn("first", [shop]), alertsOn("second", [])]);
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(banner()).not.toBeInTheDocument();
+  // The same id on another computer is another incident.
+  await setEntries([alertsOn("first", [shop]), alertsOn("second", [shop, incident("mail")])]);
+  await expect.element(banner().getByRole("button", { name: "2 more" })).toBeVisible();
+  await banner().getByRole("button", { name: "Open" }).click();
+  expect(useChannelSelection.getState().key).toBe(`second:${alerts.id}`);
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(banner()).not.toBeInTheDocument();
+  // One computer that goes and comes back brings nothing back that was hidden.
+  await setEntries([alertsOn("second", [shop, incident("mail")])]);
+  await setEntries([alertsOn("first", [shop]), alertsOn("second", [shop, incident("mail")])]);
+  await expect
+    .element(page.getByRole("button", { name: /3 incidents are still open/ }))
+    .toBeVisible();
+  await expect.element(banner()).not.toBeInTheDocument();
+});
+
+it("names the author in a compact banner and aloud, and counts what was left out", async () => {
+  const compact = { size: "compact", color: "neutral", priority: "normal" } as const;
+  const bot = { kind: "program", name: "deploy-bot" } as const;
+  const entry = alertsOn("first", [incident("shop", { saidBy: bot })], { banner: compact });
+  const crowded = { ...entry, channel: { ...entry.channel, incidentsLeftOut: 4 } };
+  await using _screen = await mount([crowded]);
+  await expect.element(banner().getByText(/by the program “deploy-bot”/)).toBeVisible();
+  await expect.element(banner().getByRole("button", { name: "4 more" })).toBeVisible();
+  await expect
+    .element(page.getByRole("status").getByText(/Written by the program “deploy-bot”/))
+    .toBeInTheDocument();
+  await setEntries([
+    alertsOn("first", [incident("shop", { saidBy: bot, need: "Look at it" })], { banner: compact }),
+  ]);
+  await expect.element(banner().getByText("Your turn: Look at it")).toBeVisible();
+  await expect.element(banner().getByText("by the program “deploy-bot”")).toBeVisible();
 });
 
 it("lets a new failure pass a pointer that only rests on the banner", async () => {

@@ -3,10 +3,12 @@ import {
   type Channel,
   type ChannelBanner,
   type ChannelIncident,
+  type IncidentAuthor,
   type EnvironmentId,
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
+import { plainLine } from "@weave/shared/feedSender";
 
 /** One incident as its banner shows it. */
 export interface IncidentView {
@@ -17,6 +19,8 @@ export interface IncidentView {
   /** Such as "Failing for 4 min". */
   readonly duration: string;
   readonly updated: string;
+  /** Who wrote the title and summary, such as "a script on this computer". */
+  readonly author: string;
   readonly worker: {
     readonly thread: ScopedThreadRef;
     readonly name: string;
@@ -25,6 +29,8 @@ export interface IncidentView {
   } | null;
   /** What the user has to do; null when nothing is needed. */
   readonly need: string | null;
+  /** Who asked for that, where it is another than the author. */
+  readonly needBy: string | null;
   /** Both set by the feed. */
   readonly color: "red" | "neutral";
   readonly size: "large" | "compact";
@@ -77,18 +83,24 @@ const since = (at: string, now: number) => {
 };
 
 /** Names the author as such, because the rest of the banner speaks for the app itself. */
-function by({ saidBy }: ChannelIncident, agent: string) {
-  switch (saidBy.kind) {
+function nameOf(
+  author: IncidentAuthor,
+  agentThread: (threadId: string) => WorkerThread | undefined,
+) {
+  switch (author.kind) {
     case "user":
-      return "by you";
-    case "agent":
-      return `by the agent of “${agent}”`;
+      return "you";
+    case "agent": {
+      const thread = agentThread(author.threadId);
+      return `the agent of “${thread === undefined ? "another thread" : titleOf(thread)}”`;
+    }
     case "program":
-      return saidBy.name === null
-        ? "by a script on this computer"
-        : `by the program “${saidBy.name}”`;
+      return author.name === null ? "a script on this computer" : `the program “${author.name}”`;
   }
 }
+
+/** An agent can name its own thread, so the name follows the rules for texts of others. */
+const titleOf = ({ title }: WorkerThread) => plainLine(title) || "Untitled thread";
 
 const later = (left: string, right: string | null) =>
   right !== null && Date.parse(right) > Date.parse(left) ? right : left;
@@ -100,11 +112,10 @@ export function standing(
   now: number,
 ): StandingIncident {
   const { color, size, priority } = channel.settings.banner ?? QUIET;
-  const thread =
-    incident.workerThreadId === null
-      ? null
-      : scopeThreadRef(environmentId, ThreadId.make(incident.workerThreadId));
-  const worker = thread === null ? undefined : workers.get(scopedThreadKey(thread));
+  const refOf = (threadId: string) => scopeThreadRef(environmentId, ThreadId.make(threadId));
+  const threadOf = (threadId: string) => workers.get(scopedThreadKey(refOf(threadId)));
+  const thread = incident.workerThreadId === null ? null : refOf(incident.workerThreadId);
+  const worker = incident.workerThreadId === null ? undefined : threadOf(incident.workerThreadId);
   const over = incident.endedAt !== null;
   const stopped = !over && thread !== null && worker?.working !== true;
   const need = over
@@ -115,13 +126,8 @@ export function standing(
         : thread === null && color === "red"
           ? "Look at it or ask an agent"
           : null));
-  const author =
-    incident.saidBy.kind === "agent"
-      ? (workers.get(
-          scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(incident.saidBy.threadId))),
-        )?.title ?? "another thread")
-      : "";
-  const said = by(incident, author);
+  const author = nameOf(incident.saidBy, threadOf);
+  const needBy = incident.needBy === null || over ? null : nameOf(incident.needBy, threadOf);
   const loudMark = stopped ? later(incident.loudAt, worker?.stoppedAt ?? null) : incident.loudAt;
   return {
     view: {
@@ -133,17 +139,19 @@ export function standing(
         ? `Failed for ${span(Date.parse(incident.endedAt) - Date.parse(incident.openedAt))}`
         : `Failing for ${span(now - Date.parse(incident.openedAt))}`,
       updated: over
-        ? `recovered ${since(incident.endedAt, now)}, reported ${said}`
-        : `updated ${since(incident.updatedAt, now)} ${said}`,
+        ? `recovered ${since(incident.endedAt, now)}, reported by ${incident.endedBy === null ? author : nameOf(incident.endedBy, threadOf)}`
+        : `updated ${since(incident.updatedAt, now)} by ${author}`,
+      author,
       worker:
         thread === null
           ? null
           : {
               thread,
-              name: worker?.title ?? "An agent",
+              name: worker === undefined ? "An agent" : titleOf(worker),
               working: worker?.working === true,
             },
       need,
+      needBy: needBy === author ? null : needBy,
       color,
       size: size === "compact" ? "compact" : "large",
     },
@@ -180,8 +188,10 @@ function fromOlderServer({ channel, key }: ChannelOfMachine): StandingIncident |
       state: "ongoing",
       duration: "",
       updated: "",
+      author: "",
       worker: null,
       need: null,
+      needBy: null,
       color: "red",
       size: "compact",
     },
@@ -216,8 +226,7 @@ export function standingIncidents(
       if (channel.settings.unreadDot === "muted") return [];
       const older = fromOlderServer(entry);
       if (older !== null) return [older];
-      if (channel.settings.banner === undefined || channel.settings.banner.size === "off")
-        return [];
+      if (!hasBanner(channel)) return [];
       return (channel.incidents ?? [])
         .filter(({ endedAt }) => endedAt === null || now - Date.parse(endedAt) < OVER_KEPT_MS)
         .map((incident) => standing(incident, entry, workers, now));
@@ -226,6 +235,16 @@ export function standingIncidents(
       (left, right) => rank(right) - rank(left) || lastNews(right).localeCompare(lastNews(left)),
     );
 }
+
+const hasBanner = ({ settings }: Channel) =>
+  settings.unreadDot !== "muted" && settings.banner !== undefined && settings.banner.size !== "off";
+
+/** How many more incidents are open than the machines had room to send. */
+export const incidentsLeftOut = (channels: ReadonlyArray<ChannelOfMachine>) =>
+  channels.reduce(
+    (sum, { channel }) => sum + (hasBanner(channel) ? (channel.incidentsLeftOut ?? 0) : 0),
+    0,
+  );
 
 /** Whether this device has said for long enough that the incident is over. */
 export const isOldNews = (

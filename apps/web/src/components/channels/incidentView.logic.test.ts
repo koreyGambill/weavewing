@@ -1,7 +1,14 @@
 import type { Channel, ChannelIncident, EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { isOldNews, isPutAway, standingIncidents, type IncidentWorkers } from "./incidentView";
+import { whatIsNeeded } from "./IncidentBanner";
+import {
+  incidentsLeftOut,
+  isOldNews,
+  isPutAway,
+  standingIncidents,
+  type IncidentWorkers,
+} from "./incidentView";
 
 const NOW = Date.parse("2026-12-28T12:00:00.000Z");
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -14,12 +21,14 @@ const incident = (id: string, more: Partial<ChannelIncident> = {}): ChannelIncid
   summary: "",
   saidBy: { kind: "program", name: null },
   need: null,
+  needBy: null,
   workerThreadId: null,
   openedAt: at(4),
   updatedAt: at(1),
   loudAt: at(4),
   seenAt: null,
   endedAt: null,
+  endedBy: null,
   ...more,
 });
 
@@ -131,6 +140,39 @@ it("says who wrote it, so no text passes for the app's own or the user's", () =>
   expect(updated({ kind: "agent", threadId: "helper" })).toMatch(/by the agent of “Night build”$/);
   expect(updated({ kind: "agent", threadId: "gone" })).toMatch(/“another thread”$/);
   expect(updated({ kind: "user" })).toMatch(/by you$/);
+});
+
+it("names who asks for something and who said that it is over, where another wrote the text", () => {
+  const bot = { kind: "program", name: "deploy-bot" } as const;
+  const agent = { kind: "agent", threadId: "helper" } as const;
+  const workers: IncidentWorkers = new Map([
+    ["here:helper", { title: "\u202eNight\n build\u200b", working: true, stoppedAt: null }],
+  ]);
+  const show = (more: Partial<ChannelIncident>) =>
+    first([channel("a", [incident("deploy", { saidBy: bot, ...more })])], workers, NOW).view;
+  const need = "Store the password";
+  expect(whatIsNeeded(show({ need, needBy: bot }))).toBe("Your turn: Store the password");
+  expect(whatIsNeeded(show({ need, needBy: agent }))).toBe(
+    "Your turn, says the agent of “Night build”: Store the password",
+  );
+  // The app itself calls after a failed turn.
+  expect(whatIsNeeded(show({ need }))).toBe("Your turn: Store the password");
+  const over = show({ endedAt: at(1), endedBy: agent, workerThreadId: "helper" });
+  expect(over.updated).toBe("recovered 1 min ago, reported by the agent of “Night build”");
+  expect(over.author).toBe("the program “deploy-bot”");
+  expect(over.worker?.name).toBe("Night build");
+});
+
+it("counts what the machines had no room to send, in feeds with a banner", () => {
+  const more = { incidentsLeftOut: 3 };
+  expect(
+    incidentsLeftOut([
+      channel("a", [], {}, more),
+      channel("b", [], {}, more),
+      channel("muted", [], { unreadDot: "muted" }, more),
+      channel("off", [], { banner: { size: "off", color: "red", priority: "high" } }, more),
+    ]),
+  ).toBe(6);
 });
 
 it("puts the one that was loud last in front of its equals", () => {

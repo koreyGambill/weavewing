@@ -84,10 +84,10 @@ export const channelAlertSignalAtom = Atom.make((get) => {
 export const incidentWorkersAtom = Atom.make((get): IncidentWorkers => {
   const workers = new Map<string, WorkerThread>();
   for (const { channel, environmentId } of get(channelsAtom))
-    for (const { workerThreadId, saidBy } of channel.incidents ?? [])
+    for (const { workerThreadId, saidBy, needBy, endedBy } of channel.incidents ?? [])
       for (const threadId of new Set([
         workerThreadId,
-        saidBy.kind === "agent" ? saidBy.threadId : null,
+        ...[saidBy, needBy, endedBy].map((by) => (by?.kind === "agent" ? by.threadId : null)),
       ])) {
         if (threadId === null) continue;
         const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));

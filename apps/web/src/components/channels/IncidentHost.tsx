@@ -9,7 +9,13 @@ import { observeResize } from "../../lib/observeResize";
 import { channelsAtom, incidentWorkersAtom } from "../../state/channels";
 import { openChannels } from "./channelNavigation";
 import { IncidentAnnouncer, IncidentBanner, IncidentChip } from "./IncidentBanner";
-import { isOldNews, isPutAway, standingIncidents, type StandingIncident } from "./incidentView";
+import {
+  incidentsLeftOut,
+  isOldNews,
+  isPutAway,
+  standingIncidents,
+  type StandingIncident,
+} from "./incidentView";
 
 /** What this device remembers of incidents: banners put away, and since when it says one is over. */
 export const useHiddenIncidents = create<{
@@ -87,7 +93,13 @@ export function IncidentHost() {
       !isOldNews(incident, seenOver, now) &&
       (incident.view.id === broughtBack || !isPutAway(incident, hidden)),
   );
-  const shown = inView.find(({ view }) => view.id === held) ?? inView[0] ?? null;
+  // The one a keyboard user is in stays too, for as long as the focus shows on one of its controls.
+  const [focused, setFocused] = useState<{ readonly id: string | null } | null>(null);
+  const stays = held ?? focused?.id;
+  const shown = inView.find(({ view }) => view.id === stays) ?? inView[0] ?? null;
+  // Another banner takes over the same controls, and with them the focus.
+  if (focused !== null && focused.id !== (shown?.view.id ?? null))
+    setFocused(shown === null ? null : { id: shown.view.id });
   const over = shown?.endedAt != null ? shown.view.id : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the first sign that a person is at this device while a banner says that an incident is over; a window left open overnight must not use up that news
   useEffect(() => {
@@ -103,7 +115,8 @@ export function IncidentHost() {
     };
   }, [over]);
   const open = standing.filter(({ view }) => view.state === "ongoing");
-  const others = open.filter((incident) => incident !== shown).length;
+  const leftOut = incidentsLeftOut(channels);
+  const others = open.filter((incident) => incident !== shown).length + leftOut;
   const away = shown === null ? open[0] : undefined;
   return (
     <>
@@ -112,7 +125,7 @@ export function IncidentHost() {
         <div className="pointer-events-none fixed top-(--workspace-controls-top) right-[calc(var(--workspace-tools-controls-right)+2.25rem)] z-50 flex h-(--workspace-topbar-height) items-center">
           <IncidentChip
             incident={away.view}
-            count={open.length}
+            count={open.length + leftOut}
             onShow={() => setBroughtBack(away.view.id)}
           />
         </div>
@@ -122,6 +135,10 @@ export function IncidentHost() {
           ref={reserveRow}
           onPointerMove={() => hold(shown.view.id)}
           onPointerLeave={() => hold(null)}
+          onFocus={({ target }) =>
+            setFocused(target.matches(":focus-visible") ? { id: shown.view.id } : null)
+          }
+          onBlur={() => setFocused(null)}
           className="pointer-events-none fixed inset-x-0 top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 sm:px-4"
         >
           <IncidentBanner
