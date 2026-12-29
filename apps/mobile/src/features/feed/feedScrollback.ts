@@ -88,7 +88,7 @@ export interface SeenPosts {
   readonly last: number;
 }
 
-/** Alerts end before one that is hidden or not loaded, so that it is still new when it wakes. */
+/** Alerts end before one that is snoozed or not loaded, so that it is still new when it wakes. */
 const alertsRead = (
   input: {
     readonly posts: readonly ChannelPost[];
@@ -135,7 +135,7 @@ export function feedReadThrough(input: {
 
 /**
  * Up to where "Mark all read" reads a channel: its newest loaded post, or for alerts the last one
- * before any that is hidden or not loaded. Null while every unread post is on screen.
+ * before any that is snoozed or not loaded. Null while every unread post is on screen.
  */
 export function feedMarkAllRead(input: {
   readonly kind: Channel["kind"];

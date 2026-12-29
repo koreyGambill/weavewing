@@ -147,6 +147,13 @@ it("marks a channel read to its newest post while some unread ones are off scree
   expect(
     until({ kind: "alerts", posts: alerts, shown: alerts.slice(1), readThrough: 2 }),
   ).toBeNull();
+  // One that was dismissed is dealt with.
+  const dismissed = posts.map((post) => ({
+    ...post,
+    alert: { ...alert, dismissedAt: post.id === 7 ? "2026-12-01T00:00:00Z" : null },
+  }));
+  const active = dismissed.filter(({ id }) => id !== 7);
+  expect(until({ kind: "alerts", posts: dismissed, shown: active, onScreen: [6] })).toBe(9);
   // While older ones load, nobody knows what stands above.
   expect(until({ kind: "alerts", posts: alerts, readThrough: 2, cursor: undefined })).toBeNull();
 });
