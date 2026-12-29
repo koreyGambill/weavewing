@@ -35,6 +35,21 @@ interface FindRow {
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
 }
+interface WorkRow extends FindRow {
+  readonly runId: OrchestrationV2TurnItem["runId"];
+  readonly settled: boolean;
+}
+const WORK_TYPES: ReadonlySet<string> = new Set([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "reasoning",
+  "todo_list",
+]);
+/** Small enough that other reads on the same connection get their turn in between. */
+const WORK_BATCH = 500;
 interface FindPayload extends FindRow {
   readonly payload: string;
   readonly entryId: string;
@@ -66,6 +81,7 @@ interface RenderedSnapshot {
         key: string;
         sequence: number;
         documents: readonly RenderedDocument[];
+        workRows: readonly WorkRow[];
         sourceThreadIds: readonly ThreadId[];
       }
     | undefined;
@@ -206,7 +222,7 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId" | "status">;
     })[],
     ProjectionStoreV2Error
   >,
@@ -218,6 +234,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId: ThreadId,
         cwd: Schema.optional(Schema.String),
         query: Schema.optional(Schema.String),
+        work: Schema.optional(Schema.Boolean),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
       }),
     ),
@@ -277,6 +294,37 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           });
     });
   });
+  // Tool output stays unread. Rows show one line, so a long text is matched by its beginning.
+  const loadWorkTexts = Effect.fn("ThreadFind.loadWorkTexts")(function* (
+    rows: readonly WorkRow[],
+    texts: Map<TurnItemId, string>,
+  ) {
+    const ids = yield* encodeSources(
+      rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+    );
+    const loaded = yield* sql<{ id: TurnItemId; text: string }>`
+        SELECT item.turn_item_id AS id, substr(CASE item.type
+          WHEN 'command_execution' THEN json_extract(item.payload_json, '$.input')
+          WHEN 'reasoning' THEN json_extract(item.payload_json, '$.text')
+          WHEN 'file_search' THEN json_extract(item.payload_json, '$.pattern')
+          WHEN 'web_search' THEN json_extract(item.payload_json, '$.patterns')
+          WHEN 'file_change' THEN concat_ws(char(10), json_extract(item.payload_json, '$.fileName'),
+            (SELECT group_concat(json_extract(value, '$.path'), char(10))
+              FROM json_each(item.payload_json, '$.changes')))
+          WHEN 'todo_list' THEN (SELECT group_concat(json_extract(value, '$.text'), char(10))
+            FROM json_each(item.payload_json, '$.steps'))
+          ELSE concat_ws(char(10), json_extract(item.payload_json, '$.input.file_path'),
+            json_extract(item.payload_json, '$.input.path'),
+            json_extract(item.payload_json, '$.input.pattern'),
+            json_extract(item.payload_json, '$.input.query'))
+        END || char(10) || coalesce(json_extract(item.payload_json, '$.title'), ''), 1, 2000) AS text
+        FROM orchestration_v2_projection_turn_items AS item
+        JOIN json_each(${ids}) AS wanted
+          ON item.thread_id = json_extract(wanted.value, '$.threadId')
+            AND item.turn_item_id = json_extract(wanted.value, '$.id')
+      `;
+    for (const row of loaded) texts.set(row.id, row.text ?? "");
+  }, NodeSqliteClient.readOnly);
   const makeTextCache = (capacity: number) =>
     Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
@@ -290,6 +338,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       largeText: makeTextCache(32),
       scans: Effect.sync((): CompletedScans => new Map()),
       rendered: Effect.sync((): RenderedSnapshot => ({ current: undefined })),
+      workTexts: Effect.sync(() => new Map<TurnItemId, string>()),
     }),
     idleTimeToLive: "1 minute",
   });
@@ -333,6 +382,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         query: input.query,
+        work: input.work,
         skills: input.skills ?? [],
       });
       const cached = scans.get(cacheKey);
@@ -354,6 +404,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       ) {
         return {
           rendered: rendered.documents,
+          workRows: rendered.workRows,
           cwd,
           sequence: rendered.sequence,
           cacheKey,
@@ -383,6 +434,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               row.item.type,
             ),
         );
+      // The timeline shows no row for a step that ended without a result.
+      const workRows = index.flatMap(({ item, ...row }, position): WorkRow[] =>
+        WORK_TYPES.has(item.type) &&
+        ["completed", "failed", "running"].includes(item.status) &&
+        !answerIds.has(JSON.stringify([row.sourceThreadId, row.sourceItemId]))
+          ? [{ ...row, position, runId: item.runId, settled: item.status !== "running" }]
+          : [],
+      );
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
         for (let start = 0; start < rows.length; start += 128) {
@@ -409,7 +468,16 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               emptyReplyRunIds.has(row.item.runId),
           ),
       );
-      return { payloads, toolPayloads, cwd, sequence, cacheKey, documentKey, sourceThreadIds };
+      return {
+        payloads,
+        toolPayloads,
+        workRows,
+        cwd,
+        sequence,
+        cacheKey,
+        documentKey,
+        sourceThreadIds,
+      };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
     (effect, input) =>
@@ -424,11 +492,16 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
+        const {
+          scans,
+          rendered: renderedSnapshot,
+          workTexts,
+          ...textCache
+        } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const data = yield* snapshot(input, scans, renderedSnapshot);
         if (data.result) return Stream.succeed(data.result);
-        const { cwd, sequence, cacheKey, documentKey, sourceThreadIds } = data;
+        const { cwd, sequence, cacheKey, documentKey, sourceThreadIds, workRows } = data;
         const payloads = data.payloads ?? [];
         const toolPayloads = data.toolPayloads ?? [];
         const decode = (row: FindPayload) =>
@@ -498,7 +571,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           yield* Effect.yieldNow;
           return document;
         });
-        const finish = Effect.gen(function* () {
+        const countMessages = Effect.gen(function* () {
           for (const row of rows) yield* count(row);
           const ordered = rows.map((row) => documents.get(row.position)!);
           renderedSnapshot.current =
@@ -508,24 +581,70 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
               0,
             ) <= 2_097_152
-              ? { key: documentKey, sequence, documents: ordered, sourceThreadIds }
+              ? { key: documentKey, sequence, documents: ordered, workRows, sourceThreadIds }
               : undefined;
+          return ordered.map(
+            ({ segments: _segments, sourceLength: _sourceLength, ...document }): FindDocument =>
+              document,
+          );
+        });
+        const countWork = Effect.gen(function* () {
+          const missing = workRows.filter(
+            (row) => !row.settled || !workTexts.has(row.sourceItemId),
+          );
+          for (let start = 0; start < missing.length; start += WORK_BATCH) {
+            yield* loadWorkTexts(missing.slice(start, start + WORK_BATCH), workTexts);
+          }
+          const matching = workRows.flatMap(({ settled: _settled, ...row }): FindDocument[] =>
+            countThreadSearchOccurrences(workTexts.get(row.sourceItemId) ?? "", input.query) > 0
+              ? [{ ...row, entryId: row.sourceItemId, count: 1 }]
+              : [],
+          );
+          // The text of a running step can still grow.
+          for (const row of workRows) if (!row.settled) workTexts.delete(row.sourceItemId);
+          return matching;
+        }).pipe(
+          Effect.mapError(
+            (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
+          ),
+        );
+        const finish = Effect.fnUntraced(function* (
+          messages: readonly FindDocument[],
+          selection: Parameters<typeof selectMatch>[1] = input,
+        ) {
+          const ordered = input.work
+            ? [...messages, ...(yield* countWork)].sort((a, b) => a.position - b.position)
+            : messages;
           scans.delete(cacheKey);
-          scans.set(cacheKey, {
-            sequence,
-            documents: ordered.map(
-              ({ segments: _segments, sourceLength: _sourceLength, ...document }) => document,
-            ),
-            sourceThreadIds,
-          });
+          scans.set(cacheKey, { sequence, documents: ordered, sourceThreadIds });
           if (scans.size > 8) {
             const oldest = scans.keys().next().value;
             if (oldest !== undefined) scans.delete(oldest);
           }
-          return resultForSelection(selectMatch(ordered, input), ordered, sequence);
+          return resultForSelection(selectMatch(ordered, selection), ordered, sequence);
         });
-        if (input.index !== undefined || (input.offset ?? 0) !== 0)
-          return Stream.fromEffect(finish);
+        const finishAll = Stream.fromEffect(Effect.flatMap(countMessages, (all) => finish(all)));
+        // A start inside the work can only be placed once the work is counted.
+        const startsInWork =
+          input.start !== undefined &&
+          workRows.some((row) => row.sourceItemId === input.start?.entryId);
+        if (input.index !== undefined || (input.offset ?? 0) !== 0 || startsInWork)
+          return finishAll;
+        const messagesThenWork = Stream.unwrap(
+          Effect.map(countMessages, (messages) => {
+            const selected = selectMatch(messages, input);
+            const found = resultForSelection(selected, messages, sequence);
+            // The match already shown stays selected when earlier work rows join the count.
+            const kept = found.match
+              ? { start: { entryId: found.match.entryId, occurrence: found.match.occurrence } }
+              : input;
+            return Stream.concat(
+              Stream.succeed({ ...found, complete: false, searchingWork: true }),
+              Stream.fromEffect(finish(messages, kept)),
+            );
+          }),
+        );
+        const rest = input.work ? messagesThenWork : finishAll;
         const anchor = Math.max(
           0,
           rows.findIndex((row) => row.entryId === input.start?.entryId),
@@ -547,9 +666,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             activeIndex: 0,
             match: { entryId: document.entryId, runId: document.runId, occurrence },
           };
-          return Stream.concat(Stream.succeed(first), Stream.fromEffect(finish));
+          return Stream.concat(Stream.succeed(first), rest);
         }
-        return Stream.fromEffect(finish);
+        return rest;
       }),
     );
   return {

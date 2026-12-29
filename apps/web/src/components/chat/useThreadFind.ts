@@ -74,7 +74,8 @@ export function useThreadFind({
   const entryId = selectedMatch?.entryId;
   const runId = selectedMatch?.runId;
   const occurrence = selectedMatch?.occurrence;
-  const counting = remote.data?.complete === false;
+  const searchingWork = remote.data?.searchingWork === true;
+  const counting = remote.data?.complete === false && !searchingWork;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
   const findQuery = isOpen && remote.data?.match ? state.query : "";
@@ -113,7 +114,7 @@ export function useThreadFind({
       const nextNavigationId = previous.navigationId + 1;
       if (
         !pending &&
-        !remote.isPending &&
+        (searchingWork || !remote.isPending) &&
         entry &&
         remote.data &&
         (!local ||
@@ -216,6 +217,7 @@ export function useThreadFind({
       query: state.query,
       matchCount: count,
       counting,
+      searchingWork,
       activeIndex,
       status,
       focusRequestId: state.focusRequestId,
@@ -290,6 +292,7 @@ function useServerResults(
           input: {
             threadId,
             query: debouncedQuery,
+            work: true,
             ...(start ? { start } : {}),
             ...(offset !== 0 ? { offset } : {}),
             skills: skillLabels,

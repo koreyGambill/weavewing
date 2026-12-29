@@ -219,7 +219,106 @@ const tracePayloadLoads = () => {
   return { tracer, batches: () => batches };
 };
 
+const step = (id: string, ordinal: number, fields: Record<string, unknown>) => {
+  const {
+    messageId: _id,
+    text: _text,
+    streaming: _streaming,
+    ...base
+  } = item(id, ordinal, "") as Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>;
+  return { ...base, ...fields } as OrchestrationV2TurnItem;
+};
+
 describe("V2 thread find", () => {
+  it.effect("finds a work step by what its row stands for, and never by its output", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const plan = { type: "todo_list", planId: PlanId.make("plan") };
+      yield* putItems([
+        item("reply", 1, "A needle and another needle"),
+        step("command", 2, { type: "command_execution", input: "grep NEEDLE; echo needle" }),
+        step("thought", 3, { type: "reasoning", text: "The needle is lost", streaming: false }),
+        step("tasks", 4, {
+          ...plan,
+          steps: [{ id: "one", text: "Thread the needle", status: "completed" }],
+        }),
+        step("edit", 5, {
+          type: "file_change",
+          fileName: "hay.ts",
+          changes: [{ path: "src/needle.ts", operation: "update" }],
+        }),
+        step("read", 6, {
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { file_path: "docs/needle.md" },
+          output: "hay",
+        }),
+        step("output", 7, { type: "command_execution", input: "cat hay", output: "needle" }),
+        step("stopped", 8, {
+          type: "command_execution",
+          input: "needle",
+          status: "cancelled",
+        }),
+      ]);
+      const search = { threadId, query: "needle" } as const;
+      assert.equal((yield* projection.searchThread(search)).totalMatches, 2);
+      const found = yield* projection.searchThread({ ...search, work: true });
+      assert.deepEqual(
+        found.navigation?.map(({ entryId, count }) => [entryId, count]),
+        [
+          ["reply", 2],
+          ["command", 1],
+          ["thought", 1],
+          ["tasks", 1],
+          ["edit", 1],
+          ["read", 1],
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("sends every message match before it reads the work, and keeps the selection", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const running = step("running", 3, {
+        type: "command_execution",
+        input: "build",
+        status: "running",
+      });
+      yield* putItems([
+        step("early", 1, { type: "command_execution", input: "needle" }),
+        item("reply", 2, "needle needle"),
+        running,
+      ]);
+      const search = { threadId, query: "needle", work: true } as const;
+      const frames = yield* Stream.runCollect(projection.searchThreadStream(search));
+      assert.deepEqual(
+        frames.map(({ complete, searchingWork, totalMatches, activeIndex, match }) => [
+          complete,
+          searchingWork,
+          totalMatches,
+          activeIndex,
+          match?.entryId,
+        ]),
+        [
+          [false, undefined, 1, 0, "reply"],
+          [false, true, 2, 0, "reply"],
+          [undefined, undefined, 3, 1, "reply"],
+        ],
+      );
+      const start = { entryId: "early", occurrence: 0 };
+      const refreshed = yield* Stream.runCollect(
+        projection.searchThreadStream({ ...search, start }),
+      );
+      assert.deepEqual(
+        refreshed.map(({ match }) => match?.entryId),
+        ["early"],
+      );
+      yield* putItems([{ ...running, input: "build needle" } as typeof running], "grown");
+      assert.equal((yield* projection.searchThread(search)).totalMatches, 4);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["rendered text", "source text"] as const)(
     "does not retain rendered snapshots over the %s budget",
     (limit) =>

@@ -29,7 +29,7 @@ it.each([
       />,
     );
     await expect.element(page.getByRole("searchbox", { name: "Find in thread" })).toBeVisible();
-    const note = page.getByText("Searches messages, not tool output");
+    const note = page.getByText("Searches messages and work steps, not tool output");
     if (says) await expect.element(note).toBeVisible();
     else await expect.element(note).not.toBeInTheDocument();
   },

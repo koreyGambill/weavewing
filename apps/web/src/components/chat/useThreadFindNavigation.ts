@@ -10,6 +10,8 @@ type FindEntries = readonly { readonly id: string }[];
 interface RevealInputs {
   readonly matchKey: string | null;
   readonly rowIndex: number;
+  /** The list already mounts the match's row, so its range comes before the scroll. */
+  readonly premeasured: boolean;
   readonly entries: FindEntries;
   readonly listReady: boolean;
   readonly historyLoading: boolean;
@@ -120,7 +122,7 @@ function revealThreadFindMatch(
       });
   };
   if (!range) {
-    if (container) materialize();
+    if (container && !inputs.premeasured) materialize();
     return;
   }
 
@@ -177,17 +179,21 @@ export function useThreadFindNavigation({
   match,
   navigationId,
   rowIndex,
+  premeasured,
   entries,
   listRef,
   contentInsetEndAdjustment,
   listReady,
   historyControls,
+  deferredWorkItemId,
+  loadDeferredWork,
 }: {
   container: HTMLElement | null;
   query: string;
   match: ThreadFindMatch | null;
   navigationId: number;
   rowIndex: number;
+  premeasured: boolean;
   entries: FindEntries;
   listRef: RefObject<LegendListRef | null>;
   contentInsetEndAdjustment: number;
@@ -200,6 +206,9 @@ export function useThreadFindNavigation({
         readonly onLoadEarlier: (throughEntryId?: string) => void;
       }
     | undefined;
+  /** Folded work that may hold the match; it loads before anything opens or scrolls. */
+  deferredWorkItemId: string | null;
+  loadDeferredWork: (itemId: string) => void;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -215,6 +224,7 @@ export function useThreadFindNavigation({
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
     rowIndex,
+    premeasured,
     entries,
     listReady,
     historyLoading,
@@ -262,6 +272,12 @@ export function useThreadFindNavigation({
       entries.some((entry) => entry.id === match.entryId)
     )
       return;
+    if (deferredWorkItemId !== null) {
+      if (requestedPagesRef.current.pages.has(deferredWorkItemId)) return;
+      requestedPagesRef.current.pages.add(deferredWorkItemId);
+      loadDeferredWork(deferredWorkItemId);
+      return;
+    }
     if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
       return;
     const cursor = entries[0]?.id ?? "first";
@@ -269,7 +285,16 @@ export function useThreadFindNavigation({
     requestedPagesRef.current.pages.add(cursor);
 
     historyControls.onLoadEarlier(match.entryId);
-  }, [entries, historyControls, listReady, match, matchKey, rowIndex]);
+  }, [
+    deferredWorkItemId,
+    entries,
+    historyControls,
+    listReady,
+    loadDeferredWork,
+    match,
+    matchKey,
+    rowIndex,
+  ]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
   );
@@ -289,6 +314,7 @@ export function useThreadFindNavigation({
     reveal(stateRef.current.activeRange, {
       matchKey,
       rowIndex,
+      premeasured,
       entries,
       listReady,
       historyLoading,
@@ -300,6 +326,7 @@ export function useThreadFindNavigation({
     container,
     matchKey,
     rowIndex,
+    premeasured,
     entries,
     listReady,
     historyLoading,

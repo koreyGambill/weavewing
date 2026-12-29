@@ -7,6 +7,7 @@ const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "weave-thread-find-active";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
+const WORK_ENTRY_SELECTOR = "[data-work-entry-id]";
 const TIMELINE_VIEWPORT_SELECTOR = "[data-assistant-citation-viewport]";
 
 interface ThreadFindRange {
@@ -107,7 +108,9 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
   for (const scope of container.querySelectorAll(THREAD_FIND_TEXT_SELECTOR)) {
     if (scope.closest(TIMELINE_VIEWPORT_SELECTOR) !== viewport) continue;
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
-    const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
+    const rowId =
+      scope.closest(WORK_ENTRY_SELECTOR)?.getAttribute("data-work-entry-id") ??
+      scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
 
     for (const range of collectFindRanges(scope, query)) {
@@ -117,6 +120,26 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     }
   }
   return ranges;
+}
+
+/**
+ * A work row counts as one match on what it stands for, so its label may shorten or reword the
+ * text. The whole label is marked then.
+ */
+function workEntryRange(
+  container: HTMLElement,
+  entryId: string,
+  shown: Range | undefined,
+): Range | null {
+  const label = container.querySelector(
+    `[data-work-entry-id="${CSS.escape(entryId)}"] ${THREAD_FIND_TEXT_SELECTOR}`,
+  );
+  if (!label) return shown ?? null;
+  if (shown && shown.getBoundingClientRect().right <= label.getBoundingClientRect().right)
+    return shown;
+  const whole = label.ownerDocument.createRange();
+  whole.selectNodeContents(label);
+  return whole;
 }
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
@@ -311,7 +334,11 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     const selected =
       selection.activeRowId === null
         ? null
-        : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+        : workEntryRange(
+            container,
+            selection.activeRowId,
+            rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence],
+          );
     active.clear();
     if (selected) inactive.delete(selected);
     previousActive = selected;

@@ -114,6 +114,8 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStripWidth,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  deferredWorkHolding,
+  timelineRowShowsEntry,
   timelineTurnFoldRunIdsByEntryId,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
@@ -123,6 +125,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -334,6 +337,7 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   },
 } as const satisfies MaintainScrollAtEndOptions;
 const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
+const FIND_PREMEASURED_ROWS = 8;
 const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
   ...TIMELINE_MAINTAIN_SCROLL_AT_END,
@@ -1084,6 +1088,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         : [],
     ),
   );
+  const findRevealKey = foundEntryId ? `${findNavigationId}:${foundEntryId}` : null;
+  const [openedFindGroupFor, setOpenedFindGroupFor] = useState<string | null>(null);
+  const revealWorkEntryId = openedFindGroupFor === findRevealKey ? undefined : foundEntryId;
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
@@ -1094,6 +1101,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
+    revealWorkEntryId,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,
@@ -1107,6 +1115,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     wokenQuestionAt,
   });
   const visibleRows = useStableRows(rawRows, listIdentityKey);
+  const foundGroup = revealWorkEntryId
+    ? visibleRows.find(
+        (row) =>
+          row.kind === "work" &&
+          row.isExpandedToolGroup &&
+          timelineRowShowsEntry(row, revealWorkEntryId),
+      )
+    : undefined;
+  if (foundGroup) {
+    // From here the group is one the reader opened, so they can close it again.
+    setOpenedFindGroupFor(findRevealKey);
+    setExpandedWorkGroupIds((previous) =>
+      new Set(previous).add(foundGroup.id.slice(0, -":details".length)),
+    );
+  }
   const trackedAsks = useTrackedAsks(useStartedThreadRef(citationThreadRef));
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   const answerPassages = citationThreadRef
@@ -1432,6 +1455,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
+  const findRowIndex = activeFindMatch
+    ? rows.findIndex((row) => timelineRowShowsEntry(row, activeFindMatch.entryId))
+    : -1;
+  // Find measures a work row and the rows just above it before it scrolls, so it lands once.
+  const foundWorkRows =
+    rows[findRowIndex]?.kind === "work"
+      ? rows.slice(Math.max(0, findRowIndex - FIND_PREMEASURED_ROWS), findRowIndex + 1)
+      : [];
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
     ...timelineRowSpanIndices(rows, selectedRowIds),
@@ -1444,6 +1475,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...foundWorkRows.map((row) => row.id),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1808,6 +1840,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    foundWorkEntry: foundEntryId
+      ? { entryId: foundEntryId, navigationId: findNavigationId }
+      : undefined,
     waitingReferences,
   };
   const compactionAwaitingRow =
@@ -1882,6 +1917,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const listHeader = (
     <>
+      {findOpen ? <div style={{ height: THREAD_FIND_BAR_RESERVED_HEIGHT }} /> : null}
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
@@ -2012,6 +2048,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     contentInsetEndAdjustment,
   });
 
+  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
+  const deferredWorkItemId = deferredWorkHolding(timelineEntries, activeFindMatch);
+  const loadDeferredWork = (workAnchorId: string) => {
+    if (!citationThreadRef) return;
+    const { environmentId, threadId } = citationThreadRef;
+    void loadWork({ environmentId, input: { threadId, workAnchorId } });
+  };
   useThreadFindNavigation({
     // Find reveals its match only after the opening restore settles; both
     // scroll the list directly, so the restore would otherwise pull it back.
@@ -2022,7 +2065,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     query: normalizedFindQuery,
     match: activeFindMatch,
     navigationId: findNavigationId,
-    rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
+    rowIndex: findRowIndex,
+    premeasured: foundWorkRows.length > 0,
+    deferredWorkItemId,
+    loadDeferredWork,
     listRef,
     contentInsetEndAdjustment,
   });
