@@ -619,6 +619,8 @@ const make = Effect.gen(function* () {
     { groups }: GroupProjection,
     goalId: GroupId,
   ) {
+    // Its caller's list holds every profile, and a goal can move while a look at it runs.
+    yield* requireReach(goalId);
     const goal = groups.find(({ id }) => id === goalId);
     if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId)
       return yield* new GroupError({ reason: "group-not-found" });
