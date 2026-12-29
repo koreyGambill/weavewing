@@ -222,7 +222,9 @@ it("keeps a view promoted from a panel locked elsewhere on that thread, then mov
   const { stack, screen } = await mountApp(THREADS);
   await using _app = stack;
   await act(() => {
-    useToolSidebarStore.getState().dispatch({ type: "show", view: "links" });
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" });
     useToolSidebarStore.getState().dispatch({ type: "lock", thread: refOf(elsewhere) });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });

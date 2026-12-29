@@ -200,6 +200,19 @@ describe("searchSettings", () => {
     );
   });
 
+  it("finds the Git trial only where a machine can run it", () => {
+    const found = (hasGitStarterEnvironment: boolean) =>
+      filterAvailableSettingsSearchItems({
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: true,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasGitStarterEnvironment,
+      }).some((item) => item.id === "git-starter");
+    expect([found(false), found(true)]).toEqual([false, true]);
+  });
+
   it("finds the Welcome page only where a primary computer can open it", () => {
     const availability = {
       hasEnvironment: true,
@@ -341,6 +354,32 @@ describe("auto-settlement search availability", () => {
       ).toEqual({ eligibleEnvironmentIds: [capable.environmentId], isTargetAvailable: false });
     },
   );
+
+  it("offers the machines that have a setting while a chosen one does not", () => {
+    const having = {
+      ...environment("having"),
+      serverConfig: { environment: { capabilities: { gitStarter: true } } },
+    };
+    const target = getSettingsSearchTargetScope("git-starter")!;
+    const availability = (kind: "all" | "environment", ...chosen: Array<typeof capable>) =>
+      getThreadAutoSettlementSearchAvailability(
+        [capable, having, offline],
+        { kind, environmentIds: chosen.map((entry) => entry.environmentId) },
+        target.capability,
+      );
+    const eligibleEnvironmentIds = [having.environmentId];
+    expect(availability("all", capable, having)).toEqual({
+      eligibleEnvironmentIds,
+      isTargetAvailable: false,
+    });
+    expect(availability("environment", capable).isTargetAvailable).toBe(false);
+    expect(availability("environment", having)).toEqual({
+      eligibleEnvironmentIds,
+      isTargetAvailable: true,
+    });
+    // With only such machines the row shows for all of them, without a question.
+    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(true);
+  });
 
   it("ignores offline and unloaded targets when all connected targets support the setting", () => {
     const selected = [capable, offline, loading];

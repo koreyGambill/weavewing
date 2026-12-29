@@ -516,10 +516,12 @@ export type WorkTab = (typeof WORK_TABS)[number];
 export const DEFAULT_WORK_TAB: WorkTab = "work-map:map";
 
 /** Library's tabs in their order. Library keeps the Links view's id, so Links is `links:links`. */
-export const LIBRARY_TABS = ["links:links", "links:artifacts", "links:everything"] as const;
+export const LIBRARY_TABS = ["links:everything", "links:links", "links:artifacts"] as const;
 export type LibraryTab = (typeof LIBRARY_TABS)[number];
 
-export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
+export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:everything";
+/** What a tile saved without a tab showed, when Library was only its links. */
+export const SAVED_LIBRARY_TILE_TAB: LibraryTab = "links:links";
 
 /** Context's tabs in their order, named for the sections they replaced so reveals still land. */
 const CONTEXT_TABS = [
@@ -548,7 +550,9 @@ const PersistedSideArea = Schema.Struct({
   stripVisible: Schema.optionalKey(Schema.Boolean),
   stripExpanded: Schema.optionalKey(Schema.Boolean),
   workTab: Schema.optionalKey(Schema.String),
+  /** For older builds, whose Library always stored a tab, picked or not. */
   libraryTab: Schema.optionalKey(Schema.String),
+  libraryView: Schema.optionalKey(Schema.String),
   contextTab: Schema.optionalKey(Schema.String),
   arc: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hidden: Schema.optionalKey(Schema.Unknown),
@@ -734,7 +738,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
         INITIAL_SIDE_AREA.workTab,
       libraryTab:
         libraryTabOfSection(shown?.section) ??
-        libraryTab(current.value.libraryTab) ??
+        libraryTab(current.value.libraryView) ??
         INITIAL_SIDE_AREA.libraryTab,
       contextTab:
         contextTab(shown?.section) ??

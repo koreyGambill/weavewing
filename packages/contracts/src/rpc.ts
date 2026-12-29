@@ -68,6 +68,12 @@ import {
   LibrarySearchResult,
 } from "./library.ts";
 import {
+  LibraryPin,
+  LibraryPinError,
+  LibraryPinsListInput,
+  LibraryPinsUpdateInput,
+} from "./libraryPins.ts";
+import {
   ThreadInsights,
   ThreadInsightsGetInput,
   ThreadInsightsError,
@@ -714,6 +720,8 @@ export const WS_METHODS = {
   linksOccurrences: "links.occurrences",
   librarySearch: "library.search",
   libraryCounts: "library.counts",
+  libraryPinsList: "libraryPins.list",
+  libraryPinsUpdate: "libraryPins.update",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -1965,6 +1973,18 @@ const WsLibraryCountsRpc = Rpc.make(WS_METHODS.libraryCounts, {
   payload: LibraryCountsInput,
   success: LibraryCounts,
   error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsLibraryPinsListRpc = Rpc.make(WS_METHODS.libraryPinsList, {
+  payload: LibraryPinsListInput,
+  success: Schema.Array(LibraryPin),
+  error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
+});
+
+const WsLibraryPinsUpdateRpc = Rpc.make(WS_METHODS.libraryPinsUpdate, {
+  payload: LibraryPinsUpdateInput,
+  success: Schema.Void,
+  error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
@@ -3508,6 +3528,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinksOccurrencesRpc,
   WsLibrarySearchRpc,
   WsLibraryCountsRpc,
+  WsLibraryPinsListRpc,
+  WsLibraryPinsUpdateRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

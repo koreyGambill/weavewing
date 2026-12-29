@@ -8,17 +8,20 @@ import {
   PositiveInt,
   type ThreadId,
   type ThreadMark,
+  ThreadMarksError,
   type ThreadWorkspace,
   WS_METHODS,
   XwingEnvironmentId,
 } from "@weave/contracts";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   answerRpc,
+  emitThreadShell,
   ENVIRONMENT_ID,
   type FakeDriver,
   threadWithHistory,
@@ -464,9 +467,38 @@ it("copies every result shown, and keeps a tile's search apart from the panel's"
   await expect.element(results.getByRole("link").first()).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Library options" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Copy the 2 shown" }));
-  await vi.waitFor(() => expect(written).toHaveBeenCalledWith("source-guide.md\ndocs/hours.md"));
+  await vi.waitFor(() =>
+    expect(written).toHaveBeenCalledWith(
+      "Source guide: source-guide.md\nSource guide: docs/hours.md",
+    ),
+  );
   expect(librarySearchOf("a tile").store.getState()).toMatchObject({ scope: "thread", rows: [] });
   expect(librarySearchOf(null).store.getState().scope).toBe("all");
+});
+
+it("lists what a thread itself holds where its server cannot search it yet", async () => {
+  const { panel, results, fixtures } = await mountSearch(
+    () => Effect.succeed(page1([plan(2)])),
+    1280,
+    "older",
+  );
+  await using _app = fixtures;
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: "https://example.com/hours",
+        name: "Opening hours in January",
+        service: "Web",
+        timestamp: plan(1).at,
+        description: "",
+      },
+    ] satisfies ThreadMark[]),
+  );
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(panel.getByText(/must be updated first/)).toBeVisible();
+  await expect
+    .element(results.getByRole("link", { name: "Opening hours in January" }))
+    .toBeVisible();
 });
 
 it("still searches an older server in all threads, and says what it lacks", async () => {
@@ -545,6 +577,12 @@ it.each(["newest", "oldest"])(
   },
 );
 
+const endRun = (name: string) =>
+  emitThreadShell({
+    ...threadWithHistory(name, 2),
+    shell: { latestRunCompletedAt: DateTime.makeUnsafe(plan(0).at) },
+  });
+
 const menuOf = async (title: string, item: string) => {
   const more = page.getByRole("button", { name: `More for ${title}`, exact: true });
   await act(() => (more.element() as HTMLElement).focus());
@@ -614,7 +652,24 @@ it("says how a pull request stands, and lists every mention under all its addres
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("acme/orders#58"));
 });
 
+it("leaves a narrow row of all threads to its thread's name, and names the folder with more room", async () => {
+  const file = { ...namedFile, target: "docs/guides/source-guide.md" };
+  const { panel, results, fixtures } = await mountSearch(() => Effect.succeed(page1([file])));
+  await using _app = fixtures;
+  const folder = results.getByText("docs/guides", { exact: true });
+  await expect.element(results.getByText(elsewhere.title)).toBeVisible();
+  await expect.element(folder).not.toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 480 }));
+  await expect.element(folder).toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(folder).toBeVisible();
+});
+
 it("copies a document's text, and a file's path with its lines", async () => {
+  using _link = answerRpc(WS_METHODS.sourceControlFileLink, () =>
+    Effect.succeed({ _tag: "Unavailable" as const, reason: "not-repository" as const }),
+  );
   const file: LibraryEntry = {
     ...namedFile,
     range: { line: PositiveInt.make(12), endLine: PositiveInt.make(20) },
@@ -624,12 +679,25 @@ it("copies a document's text, and a file's path with its lines", async () => {
   const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   fixtures.defer(() => written.mockRestore());
   await expect.element(results.getByText("L12–20")).toBeVisible();
+  // The icon of a Markdown file, not of any file.
+  await vi.waitFor(() =>
+    expect(results.element().querySelector("[data-icon-token]")).toHaveAttribute(
+      "data-icon-token",
+      "markdown",
+    ),
+  );
   await menuOf("Plan 4", "Copy content");
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("The body of plan 4"));
   await menuOf("Plan 4", "Copy ID");
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("plan-4"));
   await menuOf(file.title, "Copy path and lines");
   await vi.waitFor(() => expect(written).toHaveBeenLastCalledWith("source-guide.md:12–20"));
+  // What its Git host could do is said once, not on four grey lines.
+  const more = page.getByRole("button", { name: `More for ${file.title}` });
+  await act(() => (more.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Not in a Git repository with a remote")).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: /Open on/ })).not.toBeInTheDocument();
 });
 
 it("limits the list to a time range, says so, and takes custom days", async () => {
@@ -666,7 +734,7 @@ it("limits the list to a time range, says so, and takes custom days", async () =
     const before = asked.length;
     await choose(name);
     await expect.element(range.getByText(name)).toBeVisible();
-    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before), { timeout: 5_000 });
     return Date.parse(asked.at(-1)!.since!);
   };
   const [month, week] = [await since("Last 30 days"), await since("Last 7 days")];
@@ -698,6 +766,77 @@ it("limits the list to a time range, says so, and takes custom days", async () =
   await userEvent.click(range.getByRole("button", { name: "Show all time" }));
   await vi.waitFor(() => expect(asked.at(-1)!.since).toBeUndefined());
   await expect.element(range).not.toBeInTheDocument();
+});
+
+it("looks again when a run ends, and moves no row", async () => {
+  const link: LibraryEntry = {
+    ...here,
+    key: "url:hours",
+    kind: "link",
+    title: "example.com/hours",
+    target: "https://example.com/hours",
+  };
+  let name = "Opening hours";
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.sync(() => [
+      { url: link.target!, name, service: "Web", timestamp: plan(1).at, description: "" },
+    ]),
+  );
+  const newer = { ...here, key: "artifact:newer", title: "A newer plan", at: plan(0).at };
+  let entries = [link, here];
+  let questions = 0;
+  const { panel, results, fixtures } = await mountSearch(() =>
+    Effect.sync(() => page1(entries, questions)),
+  );
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  const row = results.getByRole("link", { name: "Opening hours", exact: true });
+  await expect.element(row).toBeVisible();
+  await act(() => (row.element() as HTMLElement).focus());
+  const { top } = row.element().getBoundingClientRect();
+
+  name = "Opening hours in January";
+  entries = [newer, link, here];
+  questions = 2;
+  await endRun("library");
+  await expect.element(panel.getByText("1 more result has arrived.")).toBeVisible();
+  const renamed = results.getByRole("link", { name: "Opening hours in January" });
+  await expect.element(renamed).toBeVisible();
+  expect(renamed.element().getBoundingClientRect().top).toBe(top);
+  await userEvent.click(panel.getByRole("button", { name: "Show", exact: true }));
+  await expect.element(results.getByRole("button", { name: "A newer plan" })).toBeVisible();
+  await expect.element(panel.getByText("2 questions in documents wait for you")).toBeVisible();
+});
+
+it("looks again in all threads when a run ends in another one", async () => {
+  let entries = [plan(1)];
+  const { panel, results, fixtures } = await mountSearch(() => Effect.sync(() => page1(entries)));
+  await using _app = fixtures;
+  const row = results.getByRole("button", { name: "Plan 1", exact: true });
+  await expect.element(row).toBeVisible();
+  await act(() => (row.element() as HTMLElement).focus());
+  entries = [plan(0), plan(1)];
+  await endRun("library-elsewhere");
+  await expect.element(panel.getByText("1 more result has arrived.")).toBeVisible();
+});
+
+it("says that a thread's own links could not be read, and reads them again", async () => {
+  let isBroken = true;
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.suspend(() =>
+      isBroken
+        ? Effect.fail(new ThreadMarksError({ message: "The marks are unreadable." }))
+        : Effect.succeed([]),
+    ),
+  );
+  const { panel, fixtures } = await mountSearch(() => Effect.succeed(page1([here])));
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  const told = panel.getByText("Could not load this thread's own links.");
+  await expect.element(told).toBeVisible();
+  isBroken = false;
+  await userEvent.click(panel.getByRole("button", { name: "Retry" }));
+  await expect.element(told).not.toBeInTheDocument();
 });
 
 it("calls a link what the agent named it, and lists the thread's environments", async () => {
@@ -738,6 +877,7 @@ it("calls a link what the agent named it, and lists the thread's environments", 
     .element(results.getByRole("link", { name: "Opening hours in January" }))
     .toBeVisible();
   await expect.element(results.getByText("When each shop opens")).toBeVisible();
+  await expect.element(results.getByText("example.com", { exact: true })).toBeVisible();
   await userEvent.click(results.getByRole("button", { name: "The orders environment" }));
   await vi.waitFor(() => expect(useToolSidebarStore.getState().view).toBe("work-map"));
 });

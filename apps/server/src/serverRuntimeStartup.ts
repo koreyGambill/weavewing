@@ -28,6 +28,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
@@ -524,9 +525,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ),
     );
 
-    yield* serverSettings.getSettings.pipe(
-      Effect.flatMap((settings) => GitStarter.configure(settings.gitStarter)),
-      Effect.ignore({ log: "Warn" }),
+    const settingsChanges = yield* serverSettings.subscribeChanges;
+    yield* Stream.fromEffect(serverSettings.getSettings).pipe(
+      // Changes must still apply when this first read fails.
+      Stream.catchCause((cause) =>
+        Stream.fromEffectDrain(
+          Effect.logWarning("failed to read the gitStarter setting", { cause }),
+        ),
+      ),
+      Stream.concat(settingsChanges),
+      Stream.map(({ gitStarter }) => gitStarter),
+      Stream.changes,
+      Stream.runForEach(GitStarter.configure),
+      Effect.forkScoped,
     );
 
     const welcomeBase = yield* resolveWelcomeBase;

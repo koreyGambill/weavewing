@@ -73,6 +73,8 @@ export interface SettingsSearchItem {
   readonly wslAvailableOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  /** Only where a machine offers it, and shown only while every chosen one does. */
+  readonly capability?: "gitStarter";
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -87,6 +89,7 @@ export interface SettingsSearchAvailability {
   readonly hasThreadAutoSettlement: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasGitStarterEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -595,6 +598,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
     searchTerms: ["beta fast worktree checkout clone apfs copy-on-write cache macos speed"],
+  },
+  {
+    id: "git-starter",
+    title: "Faster Git start (trial)",
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    capability: "gitStarter",
+    searchTerms: ["beta trial git speed compare pause"],
   },
   {
     id: "voice-transcription-destination",
@@ -1654,6 +1665,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
+        ...(item.capability ? { capability: item.capability } : {}),
       }
     : null;
 }
@@ -1661,18 +1673,26 @@ export function getSettingsSearchTargetScope(targetId: string) {
 interface AutoSettlementSearchEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
-  readonly serverConfig: object | null;
+  readonly serverConfig: {
+    readonly environment: { readonly capabilities: { readonly gitStarter?: boolean | undefined } };
+  } | null;
 }
 
 export function getThreadAutoSettlementSearchAvailability(
   environments: readonly AutoSettlementSearchEnvironment[],
   scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+  capability?: "gitStarter",
 ) {
   const connected = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
-  const eligibleEnvironmentIds = connected.map((environment) => environment.environmentId);
+  const eligibleEnvironmentIds = connected
+    .filter(
+      ({ serverConfig }) =>
+        capability === undefined || serverConfig?.environment.capabilities[capability] === true,
+    )
+    .map((environment) => environment.environmentId);
   const selected = connected.filter((environment) =>
     scope?.environmentIds.includes(environment.environmentId),
   );
@@ -1735,6 +1755,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.capability || availability.hasGitStarterEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),
   );
 }

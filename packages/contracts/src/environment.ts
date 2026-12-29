@@ -202,6 +202,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * fields they do not know, so a search of one thread would answer with all of them.
    */
   libraryFilters: Schema.optionalKey(Schema.Boolean),
+  /** Serves `libraryPins.list` and `libraryPins.update`. */
+  libraryPins: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
@@ -223,6 +225,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   feedWriting: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  /** Sent by servers that honor the gitStarter setting. */
+  gitStarter: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),

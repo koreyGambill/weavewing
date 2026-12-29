@@ -679,6 +679,10 @@
       "types": "./src/feedAddress.ts",
       "import": "./src/feedAddress.ts"
     },
+    "./feedPageHtml": {
+      "types": "./src/feedPageHtml.ts",
+      "import": "./src/feedPageHtml.ts"
+    },
     "./feedListening": {
       "types": "./src/feedListening.ts",
       "import": "./src/feedListening.ts"
@@ -718,6 +722,7 @@
     "micromark-extension-directive": "catalog:",
     "micromark-util-character": "catalog:",
     "micromark-util-decode-string": "catalog:",
+    "parse5": "^7.3.0",
     "property-information": "^7.2.0",
     "rehype-raw": "catalog:",
     "rehype-sanitize": "catalog:",

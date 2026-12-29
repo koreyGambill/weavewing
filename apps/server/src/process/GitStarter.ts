@@ -61,6 +61,11 @@ const hearErrors = (output: NodeStream.Readable | null) => {
 export const onInHour = (now: number) =>
   (Math.floor(now / 3_600_000) + Math.floor(now / 86_400_000)) % 2 === 0;
 
+export interface GitRoute {
+  readonly side: "on" | "off" | undefined;
+  readonly since: number;
+}
+
 /**
  * Starts Git through a small helper process. On Linux a start copies the caller's memory tables,
  * which stops a large server for about 50 ms and the helper for 1.
@@ -74,8 +79,11 @@ export class GitStarter implements SpawnWorker.SpawnPool {
   readonly now: () => number;
   helper: NodeChildProcess.ChildProcess | undefined;
   #mode: GitStarterMode = "off";
-  #ready: SpawnWorker.SpawnWorker | undefined;
-  #route: "on" | "off" = "off";
+  /** The current helper. One that was switched off is no longer it, and ends after its last command. */
+  #worker: SpawnWorker.SpawnWorker | undefined;
+  #ready = false;
+  /** When Git last began to go another way, or may have. */
+  #since = 0;
   #failures = 0;
   #nextId = 0;
   #onGiveUp: () => void = () => {};
@@ -99,12 +107,30 @@ export class GitStarter implements SpawnWorker.SpawnPool {
   configure(mode: GitStarterMode, onGiveUp: () => void): void {
     this.#mode = mode;
     this.#onGiveUp = onGiveUp;
-    if (mode !== "off") this.#start();
+    this.#failures = 0;
+    this.#since = this.now();
+    if (mode !== "off") {
+      if (this.#worker === undefined) this.#start();
+      return;
+    }
+    const last = this.#worker;
+    this.#worker = undefined;
+    if (last !== undefined) this.release(last);
   }
 
-  /** Which way the last Git command went, or undefined when the setting is off or it gave up. */
-  get state(): "on" | "off" | undefined {
-    return this.#mode === "off" || this.#failures >= MAX_FAILURES ? undefined : this.#route;
+  get #inUse(): SpawnWorker.SpawnWorker | undefined {
+    const wanted = this.#mode === "on" || (this.#mode === "compare" && onInHour(this.now()));
+    return wanted && this.#ready ? this.#worker : undefined;
+  }
+
+  /** Which way Git goes now, undefined when the setting is off or it gave up, and since when. */
+  get state(): GitRoute {
+    const off = this.#mode === "off" || this.#failures >= MAX_FAILURES;
+    const hour = this.#mode === "compare" ? Math.floor(this.now() / 3_600_000) * 3_600_000 : 0;
+    return {
+      side: off ? undefined : this.#inUse === undefined ? "off" : "on",
+      since: Math.max(this.#since, hour),
+    };
   }
 
   readonly spawn = (
@@ -115,9 +141,7 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     if (!startsGit({ command, args, options })) {
       return NodeChildProcess.spawn(command, [...args], options);
     }
-    const wanted = this.#mode === "on" || (this.#mode === "compare" && onInHour(this.now()));
-    const helper = wanted ? this.#ready : undefined;
-    this.#route = helper === undefined ? "off" : "on";
+    const helper = this.#inUse;
     if (helper === undefined) return NodeChildProcess.spawn(command, [...args], options);
     const child = helper.spawn(++this.#nextId, command, args, options);
     hearErrors(child.stdout);
@@ -163,27 +187,36 @@ export class GitStarter implements SpawnWorker.SpawnPool {
       terminate: async () => helper.kill("SIGKILL"),
     });
     this.workers.add(worker);
+    this.#worker = worker;
+    this.#ready = false;
     helper.once("message", () => {
-      if (!worker.closed) this.#ready = worker;
+      if (this.#worker !== worker) return;
+      this.#ready = true;
+      this.#since = this.now();
     });
     after(this.readyMs, () => {
-      if (this.#ready !== worker) worker.fail(new Error("The Git starter did not get ready."));
+      if (this.#worker === worker && !this.#ready)
+        worker.fail(new Error("The Git starter did not get ready."));
     });
   }
 
-  release(): void {}
+  release(worker: SpawnWorker.SpawnWorker): void {
+    if (worker !== this.#worker && worker.children.size === 0) worker.close();
+  }
 
   failed(worker: SpawnWorker.SpawnWorker): void {
-    this.#ready = undefined;
-    this.#failures += 1;
     for (const child of worker.children.values()) lose(child);
+    if (worker !== this.#worker) return;
+    this.#worker = undefined;
+    this.#failures += 1;
+    this.#since = this.now();
     if (this.#failures < MAX_FAILURES) this.#start();
     else this.#onGiveUp();
   }
 
   close(): void {
-    this.#failures = MAX_FAILURES;
-    this.#ready = undefined;
+    this.#mode = "off";
+    this.#worker = undefined;
     for (const worker of this.workers) worker.close();
   }
 }
@@ -191,13 +224,15 @@ export class GitStarter implements SpawnWorker.SpawnPool {
 const server = new GitStarter();
 let supported = false;
 
-/** "on" or "off" while the setting is on, for telling times with and without the helper apart. */
+export const isSupported = () => supported;
+
+/** For telling times with and without the helper apart. */
 export const state = () => server.state;
 
-/** Applies the setting, once at startup. */
+/** Applies the setting, at startup and at each change. */
 export const configure = Effect.fn("GitStarter.configure")(function* (mode: GitStarterMode) {
-  if (mode === "off") return;
   if (!supported) {
+    if (mode === "off") return;
     yield* Effect.logWarning(
       "The gitStarter setting does nothing here. It needs Linux with GNU env.",
     );
@@ -207,7 +242,7 @@ export const configure = Effect.fn("GitStarter.configure")(function* (mode: GitS
   server.configure(mode, () => {
     run(Effect.logWarning("The Git starter failed too often. Weavewing starts Git itself again."));
   });
-  yield* Effect.logInfo("Git starts through a helper process.", { mode });
+  yield* Effect.logInfo("The Git starter setting applies.", { mode });
 });
 
 /** The server's spawner: `GitStarter` where it works, the one it had elsewhere. */

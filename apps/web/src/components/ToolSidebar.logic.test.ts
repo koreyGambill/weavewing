@@ -464,7 +464,7 @@ describe("side area", () => {
       revealSection: null,
       arrival: null,
       workTab: "work-map:map",
-      libraryTab: "links:links",
+      libraryTab: "links:everything",
       contextTab: "details:thread",
       arc: null,
     });
@@ -599,6 +599,7 @@ describe("side area", () => {
         view: "links",
         threadView: "links",
         threadSection: "links:threads",
+        libraryTab: "links:links",
         revealSection: "links:threads",
       },
     ],
@@ -793,8 +794,13 @@ describe("Artifacts inside Library", () => {
     const picked = run(artifacts, { type: "selectLibraryTab", tab: "links:links" });
     expect(picked).toMatchObject({ libraryTab: "links:links", revealSection: null });
     expect(
-      restoreSideArea({ ...stored, view: "links", libraryTab: "links:artifacts" }),
+      restoreSideArea({ ...stored, view: "links", libraryView: "links:artifacts" }),
     ).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
+    // An older build stored Links whether or not anyone had picked it.
+    expect(restoreSideArea({ ...stored, view: "links", libraryTab: "links:links" })).toMatchObject({
+      view: "links",
+      libraryTab: "links:everything",
+    });
   });
 
   it("opens Context on a revealed tab, keeps a picked tab, and reopens on the remembered one", () => {

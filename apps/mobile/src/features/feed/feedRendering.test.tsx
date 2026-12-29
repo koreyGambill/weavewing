@@ -29,6 +29,11 @@ const failedQueries = vi.hoisted(() => new Set<number | undefined>());
 const menus = vi.hoisted(
   () => new Map<string | undefined, (event: { nativeEvent: { event: string } }) => void>(),
 );
+/** What reading a page has led to, by its file. */
+const pages = vi.hoisted(() => new Map<string, { html: string; links: boolean } | null>());
+/** Tells the timeline which posts are on screen, as the list does while it scrolls. */
+const list = vi.hoisted(() => ({ shows: (_ids: readonly number[]) => {} }));
+const phone = vi.hoisted(() => ({ os: "ios" }));
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -154,8 +159,10 @@ vi.mock("@legendapp/list/react-native", () => ({
     ListHeaderComponent,
     ListFooterComponent,
     ListEmptyComponent,
+    onViewableItemsChanged,
   }: {
     data: readonly ChannelPost[];
+    onViewableItemsChanged?: (info: { viewableItems: { item: ChannelPost }[] }) => void;
     ListHeaderComponent?: ReactNode;
     ListFooterComponent?: ReactNode;
     ListEmptyComponent?: ReactNode;
@@ -167,31 +174,37 @@ vi.mock("@legendapp/list/react-native", () => ({
         contentOffset: { y: number };
       };
     }) => void;
-  }) => (
-    <section data-scroll>
-      {ListHeaderComponent}
-      <button
-        onClick={() =>
-          onScroll({
-            nativeEvent: {
-              contentSize: { height: 1000 },
-              layoutMeasurement: { height: 100 },
-              contentOffset: { y: 0 },
-            },
-          })
-        }
-      >
-        Scroll to history
-      </button>
-      {data.map((item, index) => (
-        <div key={item.id} data-post={item.id}>
-          {renderItem({ item, index })}
-        </div>
-      ))}
-      {data.length === 0 ? ListEmptyComponent : null}
-      {ListFooterComponent}
-    </section>
-  ),
+  }) => {
+    list.shows = (ids) =>
+      onViewableItemsChanged?.({
+        viewableItems: data.flatMap((item) => (ids.includes(item.id) ? [{ item }] : [])),
+      });
+    return (
+      <section data-scroll>
+        {ListHeaderComponent}
+        <button
+          onClick={() =>
+            onScroll({
+              nativeEvent: {
+                contentSize: { height: 1000 },
+                layoutMeasurement: { height: 100 },
+                contentOffset: { y: 0 },
+              },
+            })
+          }
+        >
+          Scroll to history
+        </button>
+        {data.map((item, index) => (
+          <div key={item.id} data-post={item.id}>
+            {renderItem({ item, index })}
+          </div>
+        ))}
+        {data.length === 0 ? ListEmptyComponent : null}
+        {ListFooterComponent}
+      </section>
+    );
+  },
 }));
 vi.mock("../../components/ui/Sheet", () => ({
   Sheet: ({
@@ -286,6 +299,33 @@ vi.mock("./FeedReachLine", () => ({ FeedReachLine: () => null }));
 vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@weave/client-runtime/state/runtime")>()),
   runAtomCommand: vi.fn(),
+}));
+// The build writes the platform into the code, so a test for Android sets it here.
+vi.mock("./feed.logic", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./feed.logic")>();
+  return { ...real, showsFeedPages: () => real.showsFeedPages(phone.os) };
+});
+vi.mock("./FeedPageView", () => ({
+  FeedPageView: ({
+    cleaned,
+    open,
+    body,
+    onFailed,
+  }: {
+    cleaned?: { html: string } | null;
+    open: boolean;
+    body: string;
+    onFailed: () => void;
+  }) =>
+    cleaned && open ? (
+      <button data-page={cleaned.html} onClick={onFailed} />
+    ) : (
+      <div data-frame={body} />
+    ),
+}));
+vi.mock("./useFeedPage", () => ({
+  useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
+    page === undefined ? null : pages.get(page.attachmentId),
 }));
 vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
@@ -1389,4 +1429,171 @@ it("keeps asking for the computer while one comes and goes, and creates the chan
   });
   expect(asks()).toBe(false);
   await act(async () => root.unmount());
+});
+
+it("shows a post's page once it is ready, and its text until then", () => {
+  pages.set("ready", { html: "<p>Page</p>", links: false }).set("unreadable", null);
+  const timeline = (attachmentId: string) => {
+    server.set(undefined, {
+      posts: [{ ...post, body: "The text", page: { attachmentId, height: 300 } }],
+      nextCursor: null,
+    });
+    const registry = AtomRegistry.make();
+    const html = renderToStaticMarkup(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
+          channel={channel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    );
+    registry.dispose();
+    return html;
+  };
+  // While the page loads, the text stands in its frame, so the list does not move when it comes.
+  expect(timeline("loading")).toContain('data-frame="The text"');
+  // One that cannot be shown leaves a post like any other.
+  expect(timeline("unreadable")).not.toContain("data-frame");
+  expect(timeline("unreadable")).toContain('data-markdown="The text"');
+  expect(timeline("ready")).toContain("data-page");
+  expect(timeline("ready")).not.toContain("The text");
+  phone.os = "android";
+  try {
+    for (const page of ["loading", "ready"]) {
+      expect(timeline(page)).not.toMatch(/data-page|data-frame/);
+      expect(timeline(page)).toContain('data-markdown="The text"');
+    }
+  } finally {
+    phone.os = "ios";
+  }
+});
+
+it("gives up two pages that break down at the same moment", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const shown = ["first", "second"];
+  for (const id of shown) pages.set(id, { html: `<p>${id}</p>`, links: false });
+  server.set(undefined, {
+    posts: shown.map((attachmentId, index) => ({
+      ...post,
+      id: post.id + index,
+      body: `Text of ${attachmentId}`,
+      page: { attachmentId, height: 300 },
+    })),
+    nextCursor: null,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
+          channel={channel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const views = [...container.querySelectorAll<HTMLElement>("[data-page]")];
+  expect(views).toHaveLength(2);
+  // The system can end the web process of both views at once.
+  await act(async () => views.forEach((view) => view.click()));
+  expect(container.querySelector("[data-page]")).toBeNull();
+  for (const id of shown) expect(container.innerHTML).toContain(`data-markdown="Text of ${id}"`);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("opens only the pages near the screen, and keeps the frames of the rest", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  // Newest first, as the server sends them: 6 stands at the end of the list.
+  const ids = [6, 5, 4, 3, 2, 1];
+  for (const id of ids) pages.set(`page-${id}`, { html: String(id), links: false });
+  server.set(undefined, {
+    posts: ids.map((id) => ({
+      ...post,
+      id,
+      body: `Text ${id}`,
+      page: { attachmentId: `page-${id}`, height: 300 },
+    })),
+    nextCursor: null,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <FeedTimeline
+          connected
+          gone={false}
+          page={null}
+          onPage={() => {}}
+          channel={channel}
+          environmentId={EnvironmentId.make("test-environment")}
+          canManage={false}
+          onThread={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const open = () =>
+    [...container.querySelectorAll("[data-page]")].map((page) => page.getAttribute("data-page"));
+  expect(open()).toEqual(["5", "6"]);
+  await act(async () => list.shows([2, 3]));
+  expect(open()).toEqual(["1", "2", "3", "4"]);
+  expect(container.querySelectorAll("[data-frame]")).toHaveLength(2);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("starts the list again at its end when a page fails there, and once only", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  pages.delete("failing");
+  server.set(undefined, {
+    posts: [{ ...post, body: "The text", page: { attachmentId: "failing", height: 300 } }],
+    nextCursor: null,
+  });
+  const scroller = () => container.querySelector("[data-scroll]");
+  const render = (revision: number) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={() => {}}
+            channel={{ ...channel, postsRevision: revision }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage={false}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await render(1);
+  const first = scroller();
+  expect(container.innerHTML).toContain("data-frame");
+  pages.set("failing", null);
+  await render(2);
+  const second = scroller();
+  expect(second).not.toBe(first);
+  expect(container.innerHTML).not.toContain("data-frame");
+  await render(3);
+  expect(scroller()).toBe(second);
+  await act(async () => root.unmount());
+  registry.dispose();
 });
