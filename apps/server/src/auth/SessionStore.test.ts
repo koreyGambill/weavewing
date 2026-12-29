@@ -779,6 +779,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect((yield* Effect.flip(sessions.verifyWebSocketToken(token)))._tag).toBe(
         "InvalidWebSocketTokenSignatureError",
       );
+      // The cookie's own signature fits its signed text, so only the form tells the two apart.
+      const rewrapped = `browser-session:v1:${sessionId}.${signature}`;
+      expect((yield* Effect.flip(sessions.verify(rewrapped)))._tag).toBe(
+        "MalformedSessionTokenError",
+      );
+      expect((yield* Effect.flip(sessions.verifyWebSocketToken(rewrapped)))._tag).toBe(
+        "MalformedWebSocketTokenError",
+      );
     }).pipe(Effect.provide(layerSessionStoreWithSecrets)),
   );
 

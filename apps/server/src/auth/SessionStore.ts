@@ -536,7 +536,10 @@ type WebSocketClaims = typeof WebSocketClaims.Type;
  * says the rest, and only a session this server issued to a browser may be named by one.
  */
 const SHORT_COOKIE = /^b1\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([\w-]+)$/;
-/** All other tokens of this key sign base64url, which has no colon, so no signature fits both. */
+/**
+ * The purpose is signed along, so no other signature of this key fits. This one does fit its own
+ * text as a long token or socket ticket; those sign base64url and refuse any colon first.
+ */
 const shortCookiePayload = (sessionId: AuthSessionId) => `browser-session:v1:${sessionId}`;
 
 const decodeSessionClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionClaims));
@@ -936,7 +939,7 @@ const make = Effect.gen(function* () {
         return yield* verifyBrowserSessionRow(sessionId, token);
       }
       const [encodedPayload, signature] = token.split(".");
-      if (!encodedPayload || !signature) {
+      if (!encodedPayload || !signature || encodedPayload.includes(":")) {
         return yield* new MalformedSessionTokenError({});
       }
 
@@ -1106,7 +1109,7 @@ const make = Effect.gen(function* () {
     "SessionStore.verifyWebSocketToken",
   )(function* (token) {
     const [encodedPayload, signature] = token.split(".");
-    if (!encodedPayload || !signature) {
+    if (!encodedPayload || !signature || encodedPayload.includes(":")) {
       return yield* new MalformedWebSocketTokenError({});
     }
 
