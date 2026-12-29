@@ -55,6 +55,6 @@ it("offers the Git trial only where every chosen machine can run it", async () =
   await using _shown = await render(<LabsSettingsPanel />);
   await expect.element(row).toBeVisible();
   await userEvent.click(page.getByRole("combobox", { name: "Faster Git start" }));
-  await userEvent.click(page.getByRole("option", { name: "Compare for a week" }));
+  await userEvent.click(page.getByRole("option", { name: "Compare" }));
   expect(state.updateSettings.mock.calls).toEqual([[{ gitStarter: "compare" }]]);
 });

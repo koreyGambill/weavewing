@@ -8,6 +8,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import type { GitRoute } from "../process/GitStarter.ts";
+
 const KEEP_DAYS = 90;
 /** A version has up to three entries: without the Git starter, and with it on and off. */
 const MAX_ENTRIES_PER_DAY = 20;
@@ -103,7 +105,7 @@ export const make = Effect.fn("ActionTimes.make")(function* (options: {
   readonly directory: string;
   readonly version: string;
   /** Splits a version's times, asked at each record. */
-  readonly gitStarter?: () => "on" | "off" | undefined;
+  readonly gitStarter?: () => GitRoute;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -126,8 +128,8 @@ export const make = Effect.fn("ActionTimes.make")(function* (options: {
     return { day, versions: [...versions], changed: false };
   });
   const own = (): VersionTimes => {
-    const state = options.gitStarter?.();
-    const version = options.version + (state === undefined ? "" : ` | git starter ${state}`);
+    const side = options.gitStarter?.().side;
+    const version = options.version + (side === undefined ? "" : ` | git starter ${side}`);
     const { versions } = current;
     if (versions.at(-1)?.version !== version) {
       const at = versions.findIndex((entry) => entry.version === version);
@@ -172,6 +174,8 @@ export const make = Effect.fn("ActionTimes.make")(function* (options: {
       const ms = Math.min(Math.max(record.durationMs, 0.1), 600_000);
       const bucket = Math.round(Math.log(ms) / Math.log(1.1));
       if (Number.isNaN(bucket)) return;
+      // Git went both ways during it, so it says nothing about either.
+      if (Number(record.startTimeUnixNano) / 1e6 < (options.gitStarter?.().since ?? 0)) return;
       const counts = (own().actions[action] ??= {});
       counts[bucket] = (counts[bucket] ?? 0) + 1;
       current.changed = true;

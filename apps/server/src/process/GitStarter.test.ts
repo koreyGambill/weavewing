@@ -41,6 +41,10 @@ const folder = () => {
   return path;
 };
 
+/** Shell: waits for a file, or for the end of the test, which removes its folder. */
+const waitsFor = (file: string) =>
+  `until [ -e ${file} ] || [ ! -d ${NodePath.dirname(file)} ]; do sleep 0.02; done`;
+
 /** A program named git, which the tests can hold at any point. */
 const fakeGit = (script: string) => {
   const path = NodePath.join(folder(), "git");
@@ -226,11 +230,38 @@ describe.runIf(linux)("GitStarter", () => {
   const heldGit = () => {
     const go = NodePath.join(folder(), "go");
     return {
-      git: fakeGit(`until [ -e ${go} ]; do sleep 0.02; done; echo $PPID; exit 4`),
+      git: fakeGit(`${waitsFor(go)}; echo $PPID; exit 4`),
       finish: () => NodeFS.writeFileSync(go, ""),
     };
   };
   const ignore = () => {};
+
+  it("leaves no held Git behind when a test ends without letting it go", async () => {
+    const path = folder();
+    const held = NodeChildProcess.spawn(fakeGit(waitsFor(`${path}/go`)), []);
+    await once(held, "spawn");
+    NodeFS.rmSync(path, { recursive: true });
+    expect((await once(held, "exit"))[0]).toBe(0);
+  });
+
+  it("knows since when Git has gone the same way", async () => {
+    const hour = 3_600_000;
+    let now = 48 * hour + 5;
+    const { starter, helper } = await start({ now: () => now });
+    now += 10;
+    starter.configure("compare", ignore);
+    expect(starter.state).toEqual({ side: "on", since: now });
+    now = 49 * hour + 7;
+    expect(starter.state).toEqual({ side: "off", since: 49 * hour });
+    now = 50 * hour + 7;
+    helper.kill("SIGKILL");
+    await expect.poll(() => starter.state).toEqual({ side: "off", since: now });
+    now += 3;
+    await expect.poll(() => starter.state).toEqual({ side: "on", since: now });
+    now += 4;
+    starter.configure("off", ignore);
+    expect(starter.state).toEqual({ side: undefined, since: now });
+  });
 
   it("goes the old way at once when switched off, and ends the helper after its last command", async () => {
     const { starter, helper } = await start({ readyMs: 1_500 });
@@ -242,7 +273,7 @@ describe.runIf(linux)("GitStarter", () => {
     starter.configure("off", ignore);
     const next = await result(starter.spawn(fakeGit("echo $PPID"), [], { stdio: pipes }));
     expect(next.stdout).toBe(`${process.pid}\n`);
-    expect(starter.state).toBeUndefined();
+    expect(starter.state.side).toBeUndefined();
     expect(helper.exitCode ?? helper.signalCode).toBeNull();
     expect(await result(running)).toMatchObject({ stdout: `${helper.pid}\n`, code: 4 });
     await ended;
@@ -286,7 +317,7 @@ describe.runIf(linux)("GitStarter", () => {
     starter.configure("off", ignore);
     starter.configure("on", ignore);
     await replaced(starter, dead);
-    expect(starter.state).toBe("on");
+    expect(starter.state.side).toBe("on");
   });
 
   it("carries 10 MB unchanged", async () => {
@@ -338,7 +369,7 @@ describe.runIf(linux)("GitStarter", () => {
   it("ends every running command at once when the helper dies, and repeats none", async () => {
     const { starter, helper } = await start();
     const path = folder();
-    const git = fakeGit(`echo run >> ${path}/runs; until [ -e ${path}/go ]; do sleep 0.02; done`);
+    const git = fakeGit(`echo run >> ${path}/runs; ${waitsFor(`${path}/go`)}`);
     const lost = ["commit", "status"].map((name) =>
       starter.spawn(git, [name], { stdio: pipes, detached: true }),
     );
@@ -392,13 +423,13 @@ describe.runIf(linux)("GitStarter", () => {
     const gaveUp = new Promise<void>((resolve) => starter.configure("on", resolve));
     const own = await result(starter.spawn(fakeGit("echo $PPID"), [], { stdio: pipes }));
     expect(own.stdout).toBe(`${process.pid}\n`);
-    expect(starter.state).toBe("off");
+    expect(starter.state.side).toBe("off");
     await gaveUp;
-    expect(starter.state).toBeUndefined();
+    expect(starter.state.side).toBeUndefined();
 
     const { starter: working } = await start();
     await result(working.spawn(fakeGit("echo"), [], { stdio: pipes }));
-    expect(working.state).toBe("on");
+    expect(working.state.side).toBe("on");
   });
 
   it("gives up a helper that does not answer, and after three starts Git itself for good", async () => {
@@ -415,7 +446,7 @@ describe.runIf(linux)("GitStarter", () => {
       if (failure < 3) await once(starter.helper!, "message");
     }
     expect(gaveUp()).toBe(true);
-    expect(starter.state).toBeUndefined();
+    expect(starter.state.side).toBeUndefined();
     expect(NodeFS.existsSync(`${path}/runs`)).toBe(false);
     const own = await result(starter.spawn(git, ["commit"], { stdio: pipes }));
     expect(own.stdout).toBe(`${process.pid}\n`);
@@ -424,7 +455,7 @@ describe.runIf(linux)("GitStarter", () => {
   it("ends with a killed server, while Git finishes what it writes", async () => {
     const path = folder();
     const git = fakeGit(
-      `echo $PPID > ${path}/helper; until [ -e ${path}/go ]; do sleep 0.02; done; echo $$ > ${path}/written`,
+      `echo $PPID > ${path}/helper; ${waitsFor(`${path}/go`)}; echo $$ > ${path}/written`,
     );
     const server = NodeChildProcess.spawn(
       process.execPath,
@@ -488,7 +519,7 @@ describe.runIf(linux)("GitStarter", () => {
     const path = folder();
     const failure = failureOf(
       starter,
-      `trap 'echo stopped >> ${path}/runs; exit 1' TERM; echo run >> ${path}/runs; until [ -e ${path}/go ]; do sleep 0.02; done; echo written >> ${path}/runs; touch ${path}/end`,
+      `trap 'echo stopped >> ${path}/runs; exit 1' TERM; echo run >> ${path}/runs; ${waitsFor(`${path}/go`)}; echo written >> ${path}/runs; touch ${path}/end`,
     );
     await appears(`${path}/runs`);
     // The start is confirmed once a later command is through.
@@ -503,7 +534,7 @@ describe.runIf(linux)("GitStarter", () => {
   it("is an error when the helper dies between a good exit and the end of the output", async () => {
     const { starter, helper } = await start();
     const path = folder();
-    const git = `echo part; (until [ -e ${path}/go ]; do sleep 0.02; done) & touch ${path}/ended`;
+    const git = `echo part; (${waitsFor(`${path}/go`)}) & touch ${path}/ended`;
     let code: number | null = null;
     const spawn: typeof starter.spawn = (...input) => {
       const child = starter.spawn(...input);
@@ -536,7 +567,7 @@ it("does nothing and says so where it is not supported", async () => {
       Effect.provide(Logger.layer([Logger.make(({ message }) => logged.push(message))])),
       Effect.runPromise,
     );
-    expect(GitStarterModule.state()).toBeUndefined();
+    expect(GitStarterModule.state().side).toBeUndefined();
   }
   expect(logged.map(String)).toEqual(
     Array(2).fill("The gitStarter setting does nothing here. It needs Linux with GNU env."),

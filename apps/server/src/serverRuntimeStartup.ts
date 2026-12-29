@@ -526,11 +526,17 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     );
 
     const settingsChanges = yield* serverSettings.subscribeChanges;
-    yield* Stream.concat(Stream.fromEffect(serverSettings.getSettings), settingsChanges).pipe(
+    yield* Stream.fromEffect(serverSettings.getSettings).pipe(
+      // Changes must still apply when this first read fails.
+      Stream.catchCause((cause) =>
+        Stream.fromEffectDrain(
+          Effect.logWarning("failed to read the gitStarter setting", { cause }),
+        ),
+      ),
+      Stream.concat(settingsChanges),
       Stream.map(({ gitStarter }) => gitStarter),
       Stream.changes,
       Stream.runForEach(GitStarter.configure),
-      Effect.ignore({ log: "Warn" }),
       Effect.forkScoped,
     );
 

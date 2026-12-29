@@ -61,6 +61,11 @@ const hearErrors = (output: NodeStream.Readable | null) => {
 export const onInHour = (now: number) =>
   (Math.floor(now / 3_600_000) + Math.floor(now / 86_400_000)) % 2 === 0;
 
+export interface GitRoute {
+  readonly side: "on" | "off" | undefined;
+  readonly since: number;
+}
+
 /**
  * Starts Git through a small helper process. On Linux a start copies the caller's memory tables,
  * which stops a large server for about 50 ms and the helper for 1.
@@ -77,7 +82,8 @@ export class GitStarter implements SpawnWorker.SpawnPool {
   /** The current helper. One that was switched off is no longer it, and ends after its last command. */
   #worker: SpawnWorker.SpawnWorker | undefined;
   #ready = false;
-  #route: "on" | "off" = "off";
+  /** When Git last began to go another way, or may have. */
+  #since = 0;
   #failures = 0;
   #nextId = 0;
   #onGiveUp: () => void = () => {};
@@ -102,6 +108,7 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     this.#mode = mode;
     this.#onGiveUp = onGiveUp;
     this.#failures = 0;
+    this.#since = this.now();
     if (mode !== "off") {
       if (this.#worker === undefined) this.#start();
       return;
@@ -111,9 +118,19 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     if (last !== undefined) this.release(last);
   }
 
-  /** Which way the last Git command went, or undefined when the setting is off or it gave up. */
-  get state(): "on" | "off" | undefined {
-    return this.#mode === "off" || this.#failures >= MAX_FAILURES ? undefined : this.#route;
+  get #inUse(): SpawnWorker.SpawnWorker | undefined {
+    const wanted = this.#mode === "on" || (this.#mode === "compare" && onInHour(this.now()));
+    return wanted && this.#ready ? this.#worker : undefined;
+  }
+
+  /** Which way Git goes now, undefined when the setting is off or it gave up, and since when. */
+  get state(): GitRoute {
+    const off = this.#mode === "off" || this.#failures >= MAX_FAILURES;
+    const hour = this.#mode === "compare" ? Math.floor(this.now() / 3_600_000) * 3_600_000 : 0;
+    return {
+      side: off ? undefined : this.#inUse === undefined ? "off" : "on",
+      since: Math.max(this.#since, hour),
+    };
   }
 
   readonly spawn = (
@@ -124,9 +141,7 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     if (!startsGit({ command, args, options })) {
       return NodeChildProcess.spawn(command, [...args], options);
     }
-    const wanted = this.#mode === "on" || (this.#mode === "compare" && onInHour(this.now()));
-    const helper = wanted && this.#ready ? this.#worker : undefined;
-    this.#route = helper === undefined ? "off" : "on";
+    const helper = this.#inUse;
     if (helper === undefined) return NodeChildProcess.spawn(command, [...args], options);
     const child = helper.spawn(++this.#nextId, command, args, options);
     hearErrors(child.stdout);
@@ -175,7 +190,9 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     this.#worker = worker;
     this.#ready = false;
     helper.once("message", () => {
-      if (this.#worker === worker) this.#ready = true;
+      if (this.#worker !== worker) return;
+      this.#ready = true;
+      this.#since = this.now();
     });
     after(this.readyMs, () => {
       if (this.#worker === worker && !this.#ready)
@@ -192,6 +209,7 @@ export class GitStarter implements SpawnWorker.SpawnPool {
     if (worker !== this.#worker) return;
     this.#worker = undefined;
     this.#failures += 1;
+    this.#since = this.now();
     if (this.#failures < MAX_FAILURES) this.#start();
     else this.#onGiveUp();
   }
@@ -208,7 +226,7 @@ let supported = false;
 
 export const isSupported = () => supported;
 
-/** "on" or "off" while the setting is on, for telling times with and without the helper apart. */
+/** For telling times with and without the helper apart. */
 export const state = () => server.state;
 
 /** Applies the setting, at startup and at each change. */

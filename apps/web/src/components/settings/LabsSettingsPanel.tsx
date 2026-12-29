@@ -164,7 +164,7 @@ function useMachinesOffer(capability: "fastWorktreeCheckout" | "gitStarter") {
 const GIT_STARTER_MODES = {
   off: "Off",
   on: "On",
-  compare: "Compare for a week",
+  compare: "Compare",
 } satisfies Record<GitStarterMode, string>;
 
 function GitStarterRow() {
@@ -177,7 +177,7 @@ function GitStarterRow() {
       serverScoped
       {...searchableSetting("git-starter")}
       settingKeys={["gitStarter"]}
-      description="A trial that should spare the app short pauses when it uses Git. Compare measures the gain."
+      description="Lets a small helper start Git, to spare the app short pauses. Compare switches it on and off every hour and measures the gain."
       control={
         <Select
           value={mixed ? null : settings.gitStarter}
