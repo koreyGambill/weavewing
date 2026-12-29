@@ -1103,9 +1103,13 @@ and prevents automatic settlement until new activity resumes the usual rules.
 On web and desktop, settling or snoozing the open thread opens the one below it in the list, or else
 the one above. With no other thread to go to, it stays open.
 Manually settling an idle thread dismisses unanswered async questions without
-sending an answer or restarting the agent. Settling also closes the thread's
-terminals that wait at an idle prompt, and keeps their output. A terminal that
-runs a command, such as a dev server, stays open unless its action has **Stop this action
+sending an answer or restarting the agent. Settling, by hand or automatically, also stops
+what the thread's terminals are running, such as a dev server, and keeps each terminal with
+its output so you can read it or restart it. A terminal waiting at a prompt is left alone.
+
+Turn off **Keep terminals when a thread settles** in **Settings → Threads** for the older
+behavior: terminals that wait at an idle prompt close, and their output is kept. A terminal
+that runs a command then stays open unless its action has **Stop this action
 when the thread settles** enabled in Settings > Projects > Actions. You can also set
 `"stopOnSettle": true` on a `weave.json` action and import it there. Start the command through
 that action so Weave can stop its terminal and child processes. Commands started through an
