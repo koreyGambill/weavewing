@@ -20,7 +20,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
 import { formatElapsedDurationLabel, formatShortTimestamp } from "../../timestampFormat";
-import { formatSideToolDay, SideToolEmpty } from "../SideToolFrame";
+import { sideToolDayHeading, SideToolEmpty } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { revealAnsweredApprovalInChat } from "./questionReveal";
@@ -38,15 +38,6 @@ const OUTCOME: Record<
   cancelled: { label: "Cancelled", variant: "secondary" },
   expired: { label: "Expired", variant: "secondary" },
 };
-
-const DAY_MS = 86_400_000;
-const dayOf = (at: string) => new Date(at).toDateString();
-
-function dayLabel(at: string, now: number) {
-  const day = formatSideToolDay(new Date(at), false);
-  if (dayOf(at) === new Date(now).toDateString()) return `Today, ${day}`;
-  return dayOf(at) === new Date(now - DAY_MS).toDateString() ? `Yesterday, ${day}` : day;
-}
 
 /**
  * Approvals that no longer wait: those of `thread` and its helpers, or of every thread. A row holds
@@ -192,17 +183,18 @@ function ApprovalPage(props: PageProps) {
             : "No approvals have been answered in this thread or its helpers."}
       </SideToolEmpty>
     );
-  const lastDay = approvals.at(-1);
+  const days = approvals.map(({ endedAt }) => sideToolDayHeading(endedAt, now, false));
+  const lastDay = days.at(-1)?.key;
   return (
     <>
       <ul className="divide-y divide-border">
         {approvals.map((approval, index) => {
-          const above = index === 0 ? dayAbove : dayOf(approvals[index - 1]!.endedAt);
+          const { key, label } = days[index]!;
           return (
             <li key={approval.requestId}>
-              {dayOf(approval.endedAt) === above ? null : (
+              {key === (days[index - 1]?.key ?? dayAbove) ? null : (
                 <h4 className="bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">
-                  {dayLabel(approval.endedAt, now)}
+                  {label}
                 </h4>
               )}
               <ApprovalRow
@@ -221,7 +213,7 @@ function ApprovalPage(props: PageProps) {
         <ApprovalPage
           {...props}
           cursor={nextCursor}
-          {...(lastDay === undefined ? {} : { dayAbove: dayOf(lastDay.endedAt) })}
+          {...(lastDay === undefined ? {} : { dayAbove: lastDay })}
         />
       ) : (
         <div className="border-t border-border p-2 text-center">
