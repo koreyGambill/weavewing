@@ -507,7 +507,7 @@ missing; when the project has a setup action configured, you can also run it aga
 ## Fast worktree checkout on macOS
 
 Fast worktree checkout is a beta. Turn it on for each Mac in **Settings → Labs → Fast worktree
-checkout**. Weavewing then keeps a few recent checkouts of each repository in the `caches` folder of
+checkout**. While the page applies to a project or another computer, the row offers a Mac to switch to. Weavewing then keeps a few recent checkouts of each repository in the `caches` folder of
 the Weave home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
 about twice as fast as writing every file and makes the first `git status` in it fast as well.
 Turning it off deletes the cache.
