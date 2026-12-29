@@ -16,7 +16,7 @@ import {
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import {
@@ -280,6 +280,34 @@ it("opens another thread's artifact over the list and comes back to the same pla
   await expect.element(later).toHaveFocus();
   await expect.element(later).toBeInViewport();
   expect(results.element().scrollTop).toBeCloseTo(place, -1);
+});
+
+it("loads the next page when a busy browser reports the places before and after a scroll at once", async () => {
+  const Actual = window.IntersectionObserver;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class extends Actual {
+      constructor(report: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        const waiting: IntersectionObserverEntry[] = [];
+        super((entries, observer) => {
+          waiting.push(...entries);
+          if (entries.some((entry) => entry.isIntersecting)) report(waiting.splice(0), observer);
+        }, options);
+      }
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const { results, fixtures } = await mountSearch((input) => Effect.succeed(answer(input)));
+  await using _app = fixtures;
+  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
+  // The place before the scroll has been reported by then.
+  await new Promise((resolve) => new Actual(resolve).observe(results.element()));
+
+  const list = results.element();
+  list.scrollTop = list.scrollHeight;
+  await expect
+    .element(results.getByRole("button", { name: "Plan 70", exact: true }))
+    .toBeInTheDocument();
 });
 
 it("shows only the answer to the text in the field, whichever arrives last", async () => {

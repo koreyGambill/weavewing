@@ -1106,8 +1106,9 @@ function MoreResults({ onMore }: { readonly onMore: () => void }) {
       ref={(row) => {
         if (!row) return;
         const observer = new IntersectionObserver(
-          ([entry]) => {
-            if (entry?.isIntersecting) requestMore();
+          // A busy browser reports several places at once, the latest last.
+          (places) => {
+            if (places.at(-1)?.isIntersecting) requestMore();
           },
           { root: row.parentElement, rootMargin: "600px 0px" },
         );
