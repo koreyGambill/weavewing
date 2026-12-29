@@ -1,4 +1,7 @@
+const STALLED_MS = 30_000;
+
 const operationsByDraftKey = new Map<string, Set<AbortController>>();
+const startedAt = new WeakMap<AbortController, number>();
 
 /**
  * Async work that writes into one draft (a context import, a picker) starts
@@ -12,6 +15,7 @@ export function startComposerDraftOperation(draftKey: string): {
   const controller = new AbortController();
   const operations = operationsByDraftKey.get(draftKey) ?? new Set();
   operations.add(controller);
+  startedAt.set(controller, Date.now());
   operationsByDraftKey.set(draftKey, operations);
   return {
     signal: controller.signal,
@@ -24,8 +28,11 @@ export function startComposerDraftOperation(draftKey: string): {
   };
 }
 
+/** Work that has shown no result for 30 seconds counts as failed, so that nobody waits for it. */
 export const hasComposerDraftOperations = (draftKey: string): boolean =>
-  operationsByDraftKey.has(draftKey);
+  [...(operationsByDraftKey.get(draftKey) ?? [])].some(
+    (controller) => Date.now() - (startedAt.get(controller) ?? 0) < STALLED_MS,
+  );
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);

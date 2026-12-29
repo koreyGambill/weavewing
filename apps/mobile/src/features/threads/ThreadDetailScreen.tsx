@@ -2354,8 +2354,9 @@ function ThreadDetailBody(
                       threadBusy={props.activeThreadBusy}
                       onReview={() => void composerSendRef.current?.send()}
                     />
-                    {props.draftMode ? null : (
+                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
                       <SetAsideEditRow
+                        threadRef={props.selectedThreadDetailRef}
                         threadKey={selectedThreadKey}
                         composerBusy={props.queuedRunEdit !== null}
                       />

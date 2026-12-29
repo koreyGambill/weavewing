@@ -494,12 +494,12 @@ describe("an unsaved edit that something interrupts", () => {
     leave({ status: "running" });
     vi.advanceTimersByTime(2_000);
     const [kept] = setAside();
-    deleteSetAsideEdit(kept!.key);
+    deleteSetAsideEdit(threadKey, kept!.key);
     vi.advanceTimersByTime(4_000);
     undoDeleteSetAsideEdit(kept!.key);
     vi.advanceTimersByTime(10_000);
     expect(waitingTexts()).toEqual(["changed"]);
-    deleteSetAsideEdit(kept!.key);
+    deleteSetAsideEdit(threadKey, kept!.key);
     vi.advanceTimersByTime(5_000);
     expect(waitingTexts()).toEqual([]);
   });

@@ -2,6 +2,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
 import { showThreadUndoNotice, snoozedNoticeMessage } from "./thread-undo-notice";
+import { forgetThreadEdits } from "../../state/queued-run-edit";
 import { canSnooze } from "@weave/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import * as Cause from "effect/Cause";
@@ -186,7 +187,10 @@ function useThreadActionExecutor(
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      if (action === "delete") {
+        clearComposerDraft(key);
+        forgetThreadEdits(key);
+      }
       onCompleted?.(action, thread);
       return true;
     })();

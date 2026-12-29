@@ -1,5 +1,6 @@
 import type {
   ChatAttachment,
+  ComposerContextRecord,
   MessageId,
   OrchestrationMessageContext,
   RunId,
@@ -29,13 +30,16 @@ import { setThreadComposerError } from "./thread-composer-error";
 import {
   clearComposerDraft,
   getComposerDraftSnapshot,
+  deleteStoredComposerDraft,
+  moveInterruptedEdit,
+  noteRemovedMessageAttachment,
   readQueuedEditTypedAt,
+  setAsideEditsAtom,
   setComposerDraftContext,
-  setQueuedEditAside,
   startQueuedEditDraft,
-  takeBackSetAsideEdit,
   updateComposerDraftContent,
   type InterruptedEditCause,
+  type SetAsideEdit,
 } from "./use-composer-drafts";
 
 export interface QueuedRunEdit {
@@ -82,20 +86,23 @@ export const interruptedEditMessage: Record<InterruptedEditCause, string> = {
   removed: "Your message was removed before you saved your edit.",
   unknown: "Your message left the queue before you saved your edit.",
   replaced: "You opened another message before you saved your edit.",
-  restarted: "The app closed before you saved your edit.",
+  restarted: "You left before you saved your edit.",
 };
 
-/** Answers the agent surely has are not kept for a second time. */
-function dropAnswersOf(edit: QueuedRunEdit, draftKey: string): void {
-  const given = new Map(edit.context?.records.map((record) => [record.contextId, record]));
+type ThreadProjection = Parameters<typeof howQueuedMessageLeft>[0];
+
+/** Answers the agent got with the message, as it holds them, are not kept for a second time. */
+function dropDeliveredAnswers(
+  projection: ThreadProjection,
+  edit: QueuedRunEdit,
+  draftKey: string,
+): void {
+  const message = projection?.messages.find(({ id }) => id === edit.messageId);
+  const given = new Map(message?.context?.records.map((record) => [record.contextId, record]));
   updateComposerDraftContent(draftKey, ({ text, context }) => {
     const gone = new Set(
       (context?.records ?? [])
-        .filter(
-          (record) =>
-            (record.kind === "page-answer" || record.kind === "artifact-answer") &&
-            Equal.equals(given.get(record.contextId), record),
-        )
+        .filter((record) => isAnswer(record) && Equal.equals(given.get(record.contextId), record))
         .map(({ contextId }) => contextId),
     );
     return {
@@ -107,47 +114,98 @@ function dropAnswersOf(edit: QueuedRunEdit, draftKey: string): void {
   });
 }
 
+const isAnswer = ({ kind }: ComposerContextRecord) =>
+  kind === "page-answer" || kind === "artifact-answer";
+
+/** Whether the message says all of this already, such as after a save the app did not see finish. */
+export function isAlreadyInMessage(edit: SetAsideEdit, projection: ThreadProjection): boolean {
+  const run = projection?.runs.find(({ id }) => edit.key.endsWith(`~${id}`));
+  const message = projection?.messages.find(({ id }) => id === run?.userMessageId);
+  if (message === undefined) return false;
+  const { text, attachments, context, messageEdit } = edit.draft;
+  const given = new Map(message.context?.records.map((record) => [record.contextId, record]));
+  const words = (value: string) =>
+    replaceComposerContextReferences(value, ({ kind, label, source }) =>
+      kind === "image" || kind === "file" ? label : source,
+    ).trim();
+  return (
+    words(text) === words(stripAttachmentOnlyBootstrapPrompt(message.text)) &&
+    (context?.records ?? []).every(
+      (record) => !isAnswer(record) || Equal.equals(given.get(record.contextId), record),
+    ) &&
+    attachments.every(({ name, mimeType, sizeBytes }) =>
+      message.attachments.some(
+        (sent) => sent.name === name && sent.mimeType === mimeType && sent.sizeBytes === sizeBytes,
+      ),
+    ) &&
+    !message.attachments.some(({ id }) => messageEdit?.removedAttachmentIds?.includes(id))
+  );
+}
+
+const hasContent = (key: string) => {
+  const { text, attachments } = getComposerDraftSnapshot(key);
+  return text.trim().length > 0 || attachments.length > 0;
+};
+
 /**
- * Ends an unsaved edit. A changed one goes back into the thread's composer when that is empty, and
- * waits above it otherwise. Another message being opened leaves the composer to that one.
+ * Keeps what an unsaved edit changed: in the thread's composer when that is empty, above it
+ * otherwise. Another message being opened leaves the composer to that one. False when storage
+ * refuses, which leaves the edit as it is.
  */
-function interruptQueuedRunEdit(
+async function keepInterruptedEdit(
   threadKey: string,
   edit: QueuedRunEdit,
-  cause: InterruptedEditCause,
-): void {
+  projection: ThreadProjection,
+  replaced: boolean,
+): Promise<boolean> {
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const hasContent = (key: string) => {
-    const { text, attachments } = getComposerDraftSnapshot(key);
-    return text.trim().length > 0 || attachments.length > 0;
-  };
-  const { text, attachments } = getComposerDraftSnapshot(draftKey);
-  const changed =
-    text !== edit.originalText || attachments.length > 0 || edit.removedExistingAttachment === true;
-  if (changed && cause === "sent") dropAnswersOf(edit, draftKey);
-  if (!changed || !hasContent(draftKey)) {
+  const how = howQueuedMessageLeft(projection, edit);
+  const cause = replaced && how === "unknown" ? "replaced" : how;
+  if (how === "sent") dropDeliveredAnswers(projection, edit, draftKey);
+  if (!hasContent(draftKey)) {
     clearComposerDraft(draftKey);
-    if (changed && cause !== "replaced")
+    if (!replaced)
       setThreadComposerError(
         threadKey,
         `${interruptedEditMessage[cause]} Your changes were discarded.`,
       );
-    return;
+    return true;
   }
-  const editKey = setQueuedEditAside(draftKey, cause);
-  if (cause === "replaced" || hasContent(threadKey)) return;
-  if (takeBackSetAsideEdit(threadKey, editKey))
+  const to = replaced || hasContent(threadKey) ? "row" : "message-box";
+  const kept = await moveInterruptedEdit({ draftKey, threadKey, to, cause });
+  if (!kept)
+    setThreadComposerError(
+      threadKey,
+      "Your edit could not be stored, so it stays open. Free up space on this device.",
+    );
+  else if (to === "message-box")
     setThreadComposerError(
       threadKey,
       `${interruptedEditMessage[cause]} Your changes are in the message box.`,
     );
+  return kept;
+}
+
+function isChanged(threadKey: string, edit: QueuedRunEdit): boolean {
+  const { text, attachments } = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, edit.runId));
+  return (
+    text !== edit.originalText || attachments.length > 0 || edit.removedExistingAttachment === true
+  );
 }
 
 const TYPING_PAUSE_MS = 1_000;
 const BUSY_RETRY_MS = 200;
 
-/** Waits until nobody types in the open edit, its pictures are ready and no save is under way. */
-function whenEditRests(threadKey: string, draftKey: string, run: () => void): void {
+const STORAGE_RETRY_MS = 5_000;
+
+/**
+ * Runs `then` once nobody types in the open edit, its pictures are ready and no save is under way.
+ * The wait belongs to that edit, so it ends with it.
+ */
+function whenEditRests(threadKey: string, runId: RunId, then: (edit: QueuedRunEdit) => void): void {
+  const edit = getQueuedRunEdit(threadKey);
+  if (edit?.runId !== runId) return;
+  const draftKey = queuedEditDraftKey(threadKey, runId);
   const busy =
     hasComposerDraftOperations(draftKey) ||
     threadKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
@@ -155,8 +213,8 @@ function whenEditRests(threadKey: string, draftKey: string, run: () => void): vo
     readQueuedEditTypedAt(draftKey) + TYPING_PAUSE_MS - Date.now(),
     busy ? BUSY_RETRY_MS : 0,
   );
-  if (wait <= 0) return run();
-  setTimeout(() => whenEditRests(threadKey, draftKey, run), wait);
+  if (wait <= 0) return then(edit);
+  setTimeout(() => whenEditRests(threadKey, runId, then), wait);
 }
 
 /** The message whose pencil was pressed last in each thread, which alone counts after a wait. */
@@ -167,19 +225,18 @@ export function beginQueuedRunEdit(
   threadKey: string,
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
-  readProjection: () => Parameters<typeof howQueuedMessageLeft>[0] = () => null,
+  readProjection: () => ThreadProjection = () => null,
 ): void {
   lastPencil.set(threadKey, edit);
   const previous = getQueuedRunEdit(threadKey);
   // Its pencil was pressed again, so the open edit goes on.
   if (previous?.runId === edit.runId) return;
+  const { runId } = edit;
   const open = () => {
     const waits = appAtomRegistry
       .get(runs)
       ?.some(({ id, status }) => id === edit.runId && status === "queued");
     if (lastPencil.get(threadKey) !== edit || waits === false) return;
-    const replaced = getQueuedRunEdit(threadKey);
-    if (replaced !== null) interruptQueuedRunEdit(threadKey, replaced, "replaced");
     // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
     abortComposerDraftOperations(threadKey);
     const draftKey = queuedEditDraftKey(threadKey, edit.runId);
@@ -192,14 +249,31 @@ export function beginQueuedRunEdit(
       { ...edit, originalText },
       {
         runs,
-        delayExit: (exit) => whenEditRests(threadKey, draftKey, exit),
-        onRunLeftQueue: (_, left) =>
-          interruptQueuedRunEdit(threadKey, left, howQueuedMessageLeft(readProjection(), left)),
+        delayExit: (exit) => {
+          const leave = () =>
+            whenEditRests(threadKey, runId, (open) => {
+              if (!isChanged(threadKey, open)) return exit();
+              void keepInterruptedEdit(threadKey, open, readProjection(), false).then((kept) =>
+                kept ? exit() : setTimeout(leave, STORAGE_RETRY_MS),
+              );
+            });
+          leave();
+        },
+        onRunLeftQueue: () => clearComposerDraft(draftKey),
       },
     );
   };
-  if (previous === null) open();
-  else whenEditRests(threadKey, queuedEditDraftKey(threadKey, previous.runId), open);
+  if (previous === null) return open();
+  whenEditRests(threadKey, previous.runId, (replaced) => {
+    if (lastPencil.get(threadKey) !== edit) return;
+    if (!isChanged(threadKey, replaced)) {
+      clearComposerDraft(queuedEditDraftKey(threadKey, replaced.runId));
+      return open();
+    }
+    void keepInterruptedEdit(threadKey, replaced, readProjection(), true).then((kept) => {
+      if (kept) open();
+    });
+  });
 }
 
 const UNDO_MS = 5_000;
@@ -214,19 +288,36 @@ export function undoDeleteSetAsideEdit(editKey: string): void {
   appAtomRegistry.set(deletedEditsAtom, others);
 }
 
-export function finishDeleteSetAsideEdit(editKey: string): void {
-  clearComposerDraft(editKey);
+/** The row stays hidden until the deletion is stored, and comes back when storage refuses it. */
+export async function finishDeleteSetAsideEdit(threadKey: string, editKey: string): Promise<void> {
+  if (!(await deleteStoredComposerDraft(editKey)))
+    setThreadComposerError(
+      threadKey,
+      "Your edit could not be deleted. Free up space on this device.",
+    );
   undoDeleteSetAsideEdit(editKey);
 }
 
-export function deleteSetAsideEdit(editKey: string): void {
+export function deleteSetAsideEdit(threadKey: string, editKey: string): void {
   appAtomRegistry.set(deletedEditsAtom, {
     ...appAtomRegistry.get(deletedEditsAtom),
-    [editKey]: setTimeout(() => finishDeleteSetAsideEdit(editKey), UNDO_MS),
+    [editKey]: setTimeout(() => void finishDeleteSetAsideEdit(threadKey, editKey), UNDO_MS),
   });
 }
 
+/** A deleted thread takes its open and interrupted edits along, and whatever still waits for them. */
+export function forgetThreadEdits(threadKey: string): void {
+  endQueuedRunEdit(threadKey);
+  for (const { key } of appAtomRegistry.get(setAsideEditsAtom(threadKey))) {
+    undoDeleteSetAsideEdit(key);
+    clearComposerDraft(key);
+  }
+}
+
 export function removeQueuedRunEditAttachment(threadKey: string, attachmentId: string): void {
+  const open = getQueuedRunEdit(threadKey);
+  if (open !== null)
+    noteRemovedMessageAttachment(queuedEditDraftKey(threadKey, open.runId), attachmentId);
   queuedRunEdits.update(threadKey, (edit) => ({
     ...edit,
     removedExistingAttachment: true,
@@ -242,6 +333,7 @@ export function endQueuedRunEdit(
 ): void {
   const edit = getQueuedRunEdit(threadKey);
   if (edit === null) return;
+  lastPencil.delete(threadKey);
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);
   queuedRunEdits.end(threadKey);
 }

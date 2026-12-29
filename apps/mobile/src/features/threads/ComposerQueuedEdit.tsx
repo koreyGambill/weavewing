@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
-import type { ChatAttachment, EnvironmentId } from "@weave/contracts";
+import type { ChatAttachment, EnvironmentId, ScopedThreadRef } from "@weave/contracts";
+import { useEffect } from "react";
 import { Image } from "expo-image";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -16,17 +17,39 @@ import {
   deleteSetAsideEdit,
   finishDeleteSetAsideEdit,
   interruptedEditMessage,
+  isAlreadyInMessage,
   undoDeleteSetAsideEdit,
 } from "../../state/queued-run-edit";
-import { setAsideEditsAtom, takeBackSetAsideEdit } from "../../state/use-composer-drafts";
+import {
+  clearComposerDraft,
+  setAsideEditsAtom,
+  takeBackSetAsideEdit,
+  type SetAsideEdit,
+} from "../../state/use-composer-drafts";
+import { environmentThreadDetails } from "../../state/threads";
 
 /** The newest edit that something interrupted, until the user takes it back or deletes it. */
 export function SetAsideEditRow(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
   /** The composer holds something else, such as another edit. */
   readonly composerBusy: boolean;
 }) {
   const edits = useAtomValue(setAsideEditsAtom(props.threadKey));
+  return edits.length === 0 ? null : <SetAsideEdits {...props} stored={edits} />;
+}
+
+function SetAsideEdits(
+  props: Parameters<typeof SetAsideEditRow>[0] & { readonly stored: ReadonlyArray<SetAsideEdit> },
+) {
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
+  const saved = props.stored.filter((edit) => isAlreadyInMessage(edit, thread?.projection));
+  const edits = props.stored.filter((edit) => !saved.includes(edit));
+  const savedKeys = saved.map(({ key }) => key).join("\n");
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes stored edits that turn out to be in their message once the thread has loaded from the server
+  useEffect(() => {
+    for (const key of savedKeys.split("\n")) if (key) clearComposerDraft(key);
+  }, [savedKeys]);
   const deleted = useAtomValue(deletedEditsAtom);
   const undoable = edits.find(({ key }) => key in deleted);
   if (undoable !== undefined)
@@ -35,7 +58,7 @@ export function SetAsideEditRow(props: {
         <Toast
           message="Edit deleted"
           action={{ label: "Undo", onPress: () => undoDeleteSetAsideEdit(undoable.key) }}
-          onDismiss={() => finishDeleteSetAsideEdit(undoable.key)}
+          onDismiss={() => void finishDeleteSetAsideEdit(props.threadKey, undoable.key)}
         />
       </View>
     );
@@ -65,7 +88,7 @@ export function SetAsideEditRow(props: {
             label="Delete"
             tone="text"
             accessibilityLabel="Delete unsaved edit"
-            onPress={() => deleteSetAsideEdit(edit.key)}
+            onPress={() => deleteSetAsideEdit(props.threadKey, edit.key)}
           />
           <Button
             label="Take back"
