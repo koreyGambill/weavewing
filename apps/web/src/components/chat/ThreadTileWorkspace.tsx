@@ -214,6 +214,8 @@ import {
 } from "./threadContextDrag";
 import { placeThreadInWorkspace, workspaceTabOf } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
+import { tileLabelPlace } from "../channels/incidentLabelHost";
+import { useDockedToolClearanceRef } from "../dockedToolClearance";
 
 const TAB_DRAG_TYPE = "application/x-weavewing-tab";
 const GROUP_DRAG_TYPE = "application/x-weavewing-group";
@@ -430,6 +432,18 @@ function TileContent({
   return (
     <div {...props} style={chipVariables ? { ...style, ...chipVariables } : style}>
       <TileAppearanceContext value={value}>{children}</TileAppearanceContext>
+    </div>
+  );
+}
+
+/** Holds the label of an open alert beside the tile's controls, and clear of a side panel over them. */
+function IncidentLabelPlace() {
+  const clearanceRef = useDockedToolClearanceRef();
+  return (
+    <div data-fit-fixed className="shrink-0">
+      <div ref={clearanceRef} className="docked-tool-clearance">
+        <div ref={tileLabelPlace} className="flex items-center [&_[data-incident-label]]:h-5" />
+      </div>
     </div>
   );
 }
@@ -2729,6 +2743,9 @@ export function ThreadTileWorkspace(props: {
                             />
                           )}
                         </div>
+                        {sharedTitlebar && topEdgeTile && isTopRightTile(rect) ? (
+                          <IncidentLabelPlace />
+                        ) : null}
                         {compact && groups.length > 1 ? (
                           <div data-fit-fixed className="flex shrink-0 items-center">
                             <span className="max-[501px]:hidden">
@@ -3279,8 +3296,8 @@ export function ThreadTileWorkspace(props: {
                     : undefined,
                   left: `calc(${rect.x * 100}% + var(--tile-inset) + var(--tile-border-width))`,
                   width: `calc(${rect.width * 100}% - 2 * (var(--tile-inset) + var(--tile-border-width)))`,
-                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height) + var(--tile-titlebar-gap, 0px))`,
-                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-titlebar-gap, 0px) - var(--tile-border-width))`,
+                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height))`,
+                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-border-width))`,
                   display: visible ? undefined : "none",
                   ...appearance?.style,
                 }}
@@ -3776,8 +3793,8 @@ function FittedTileBar(props: {
     };
     update();
     // Only boxes a fit cannot resize, so applying one inside the callback never loops: the bar
-    // for its width, and each title's off-flow copy for its natural width.
-    return observeResize([bar, ...titles.filter((title) => title !== null)], update);
+    // for its width, what keeps its place there, and each title's off-flow copy for its natural width.
+    return observeResize([bar, ...[fixed, ...titles].filter((node) => node !== null)], update);
   }, [area, tabKey, activeTabId, controlKey, windowDrag]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a fit can hide the focused tab or control; focus stays in the header so the workspace keeps its keys
   useLayoutEffect(() => {

@@ -34,7 +34,7 @@ export function PostIncident({
     );
   if (found === null)
     return post.incidentOpen === true ? (
-      <section aria-label="Incident" className={CARD}>
+      <section aria-label="Alert" className={CARD}>
         <p className="text-foreground">Still open</p>
         {end}
       </section>
@@ -43,7 +43,7 @@ export function PostIncident({
   const news = view.summary !== "" && view.summary !== post.body.trim() ? view.summary : null;
   const over = view.state === "recovered";
   return (
-    <section aria-label="Incident" className={CARD}>
+    <section aria-label="Alert" className={CARD}>
       <p className={over ? "text-success-foreground" : "text-foreground"}>
         {over ? `Over: ${view.title}` : view.duration} · {view.updated}
       </p>

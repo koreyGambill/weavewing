@@ -18,6 +18,8 @@ export interface IncidentView {
   readonly state: "ongoing" | "recovered";
   /** Such as "Failing for 4 min". */
   readonly duration: string;
+  /** How long it has been open, such as "4 min"; empty when unknown. */
+  readonly age: string;
   readonly updated: string;
   /** Who wrote the title and summary, such as "a script on this computer". */
   readonly author: string;
@@ -151,6 +153,7 @@ export function standing(
       duration: over
         ? `Failed for ${span(Date.parse(incident.endedAt) - Date.parse(incident.openedAt))}`
         : `Failing for ${span(now - Date.parse(incident.openedAt))}`,
+      age: span(now - Date.parse(incident.openedAt)),
       updated: over
         ? `recovered ${since(incident.endedAt, now)}, reported by ${endedBy}`
         : `updated ${since(incident.updatedAt, now)} by ${author}`,
@@ -201,6 +204,7 @@ function fromOlderServer({ channel, key }: ChannelOfMachine): StandingIncident |
       summary: "",
       state: "ongoing",
       duration: "",
+      age: "",
       updated: "",
       author: "",
       endedBy: null,

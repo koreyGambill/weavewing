@@ -1,4 +1,5 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
+import { barLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
 import { useLibraryFileHistory } from "./library/libraryFileHistory";
@@ -312,6 +313,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(dispose);
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
+  const beside = isWide && open && !floating && !maximized;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -460,6 +462,14 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
+      {beside ? (
+        <div
+          ref={barLabelPlace}
+          data-incident-label-beside
+          className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
+          style={{ right: stripWidth + panelWidth }}
+        />
+      ) : null}
       <div
         data-workspace-global-controls=""
         className={cn(
@@ -468,6 +478,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           mobileSidebarSheetMounted && "hidden",
         )}
       >
+        {beside ? null : (
+          <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -794,14 +807,12 @@ function SideArea({
       className={cn(
         "workspace-tools-panel absolute flex min-h-0 min-w-0 flex-col",
         floating
-          ? "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
+          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
           : // Above a tile's browser page, which paints at z-30 from the app root.
             "right-0 bottom-0 z-[31]",
         !floating && wide && motion.active && "workspace-tools-slide",
         !floating &&
-          (wide
-            ? "top-0 wco:top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"
-            : "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"),
+          (wide ? "top-0 wco:top-(--workspace-topbar-height)" : "top-(--workspace-topbar-height)"),
         wide && !maximized && "popover-elevation",
         !floating && besideStrip && "right-[var(--side-area-strip-width)]",
         // The tiles under the panel take a view dragged from its grip.

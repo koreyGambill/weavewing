@@ -1,5 +1,5 @@
 import { BotIcon, CircleCheckIcon, SirenIcon, UserRoundIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { ThreadOpenLink } from "../ThreadOpenLink";
@@ -115,10 +115,10 @@ function incidentAnnouncement(
     view.worker === null ? whoIsOnIt(view) : `${view.worker.name} ${whoIsOnIt(view)}`,
     whatIsNeeded(view),
     count === 0
-      ? "No other incident is open"
+      ? "No other alert is open"
       : count === 1
-        ? "1 more incident is open"
-        : `${count} more incidents are open`,
+        ? "1 more alert is open"
+        : `${count} more alerts are open`,
   ];
   const now = facts(incident, others);
   const same = previous?.incident.id === incident.id;
@@ -131,8 +131,8 @@ function incidentAnnouncement(
     ? incident.state === "recovered"
       ? "Recovered."
       : incident.color === "red"
-        ? "Urgent incident."
-        : "Incident."
+        ? "Urgent alert."
+        : "Alert."
     : incident.state === "recovered" && previous.incident.state !== "recovered"
       ? "Recovered."
       : null;
@@ -167,8 +167,7 @@ export function IncidentAnnouncer({
 }
 
 /**
- * The banner of the most urgent open incident. Its height depends only on its size and the window,
- * so the page moves when a banner comes or goes and never when one changes.
+ * The banner of the most urgent open incident. It floats over the page.
  */
 export function IncidentBanner({
   incident,
@@ -182,7 +181,7 @@ export function IncidentBanner({
   others: number;
   onOpen: () => void;
   onShowAll: () => void;
-  onHide: () => void;
+  onHide: (byKeyboard: boolean) => void;
 }) {
   const { worker, need } = incident;
   const recovered = incident.state === "recovered";
@@ -190,15 +189,19 @@ export function IncidentBanner({
   const large = incident.size === "large";
   const who = whoIsOnIt(incident);
   const todo = whatIsNeeded(incident);
+  // The second press of a double click must not act on the incident that comes next.
+  const once =
+    (act: (byKeyboard: boolean) => void) =>
+    ({ detail }: { detail: number }) =>
+      detail > 1 ? undefined : act(detail === 0);
   return (
     <section
-      aria-label="Incident"
+      aria-label="Alert"
+      tabIndex={-1}
       data-incident-size={incident.size}
       className={cn(
-        "pointer-events-auto grid w-full max-w-4xl grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
-        large
-          ? "h-48 grid-rows-[auto_minmax(0,1fr)_auto] gap-y-1 py-2.5 sm:h-32"
-          : "h-16 items-center sm:h-12",
+        "popover-elevation pointer-events-auto grid w-full max-w-4xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
+        large ? "gap-y-2 py-2.5" : "h-16 items-center sm:h-12",
         SURFACE[tone],
       )}
     >
@@ -295,11 +298,11 @@ export function IncidentBanner({
         )}
       >
         {others > 0 ? (
-          <Button size="xs" variant="ghost" onClick={onShowAll}>
+          <Button size="xs" variant="ghost" onClick={once(onShowAll)}>
             {others} more
           </Button>
         ) : null}
-        <Button size="xs" variant={need === null ? "outline" : "default"} onClick={onOpen}>
+        <Button size="xs" variant={need === null ? "outline" : "default"} onClick={once(onOpen)}>
           Open
         </Button>
       </div>
@@ -311,15 +314,14 @@ export function IncidentBanner({
                 size="icon-xs"
                 variant="ghost"
                 aria-label="Hide banner"
-                // The second press of a double click must not hide the incident that comes next.
-                onClick={({ detail }) => (detail > 1 ? undefined : onHide())}
+                onClick={once(onHide)}
               />
             }
           >
             <XIcon aria-hidden />
           </TooltipTrigger>
           <TooltipPopup side="bottom">
-            {recovered ? "Hide" : "Hide the banner. The problem stays open."}
+            {recovered ? "Hide" : "Shrink to a label. The problem stays open."}
           </TooltipPopup>
         </Tooltip>
       </div>
@@ -327,36 +329,52 @@ export function IncidentBanner({
   );
 }
 
-/** What stays of a hidden banner: the way back to it. */
-export function IncidentChip({
+/** What stays of a banner that was seen: a label in the title bar, and the way back to it. */
+export function IncidentLabel({
   incident,
   count,
+  urgent,
+  buttonRef,
   onShow,
 }: {
   incident: IncidentView;
   count: number;
+  /** Whether every one of them is from a feed that marks its alerts red. */
+  urgent: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
   onShow: () => void;
 }) {
-  const label = `${count === 1 ? "1 incident is" : `${count} incidents are`} still open. Show the banner`;
+  const kind = urgent ? "urgent alert" : "alert";
+  const label = `${incident.title}. ${count === 1 ? `1 ${kind} is` : `${count} ${kind}s are`} still open. Show the banner`;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
+            ref={buttonRef}
+            data-incident-label=""
             type="button"
             aria-label={label}
             onClick={onShow}
             className={cn(
-              "pointer-events-auto flex h-7 min-w-7 items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-4",
+              "pointer-events-auto me-2 flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0",
               MARK[toneOf(incident)],
             )}
           />
         }
       >
         <SirenIcon aria-hidden />
-        {count > 1 ? count : null}
+        {count > 1 ? <span>{count}</span> : null}
+        <span className="flex min-w-0 gap-1 max-md:hidden">
+          <span className="max-w-36 truncate">
+            {count > 1 ? `${kind}s` : `${incident.title}${incident.age && " ·"}`}
+          </span>
+          {count > 1 ? null : <span className="shrink-0 tabular-nums">{incident.age}</span>}
+        </span>
       </TooltipTrigger>
-      <TooltipPopup side="bottom">{label}</TooltipPopup>
+      <TooltipPopup side="bottom">
+        <span className="line-clamp-12 wrap-anywhere">{label}</span>
+      </TooltipPopup>
     </Tooltip>
   );
 }

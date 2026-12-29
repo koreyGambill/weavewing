@@ -50,7 +50,7 @@ export function WorkspaceTitlebar({ children }: { children: ReactNode }) {
         id={sourceId}
         ref={measure}
         data-workspace-titlebar-placeholder
-        className="mb-(--urgent-alert-row) h-[var(--workspace-topbar-height)] shrink-0"
+        className="h-[var(--workspace-topbar-height)] shrink-0"
       />
       {createPortal(
         <div
