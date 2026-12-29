@@ -115,7 +115,7 @@ it("shows the post's text when cleaning breaks, instead of ending the app", asyn
 
 it("lets go of the oldest pages when the kept ones grow large", async () => {
   // A picture of 30 by 20.
-  const header = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAU";
+  const header = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAAAAAAfwAAAElEQVQA";
   const picture = `<img src="data:image/png;base64,${header}${"A".repeat(7_000_000)}">`;
   fetched.mockImplementation(async () => new Response(picture));
   const only = await reader();
@@ -148,6 +148,7 @@ it("closes the view off, as a private one only on iOS", async () => {
     javaScriptEnabled: false,
     cacheEnabled: false,
   });
+  expect((view.props.source as { html: string }).html).toContain("font-src 'none'");
   await act(async () => root.unmount());
   // The build writes the platform into the view, so Android's answer is asked for here.
   expect(feedPageViewIsPrivate("android")).toBe(false);

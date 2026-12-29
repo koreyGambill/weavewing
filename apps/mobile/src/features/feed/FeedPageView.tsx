@@ -62,6 +62,7 @@ export function FeedPageView({
             source={{
               html: artifactHtmlDocument(cleaned.html, theme.appearance, {
                 stylesheet: `${htmlRenderStylesheet(theme)}${PAGE_CSS}`,
+                allowEmbeddedFonts: false,
               }),
               baseUrl: "about:blank",
             }}
