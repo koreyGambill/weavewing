@@ -207,7 +207,7 @@ const SCHEMA: Schema = {
 };
 
 /** Characters of markup, embedded files not counted, up to which cleaning does not hold up a phone. */
-export const FEED_PAGE_MAX_MARKUP = 100_000;
+export const FEED_PAGE_MAX_MARKUP = 50_000;
 /** The same with embedded files, which never reach the parser. */
 const FEED_PAGE_MAX_LENGTH = 8_000_000;
 /** Open tags inside each other. The parser's helpers call themselves once per level. */

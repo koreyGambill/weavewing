@@ -288,11 +288,16 @@ vi.mock("@weave/client-runtime/state/runtime", async (importOriginal) => ({
   runAtomCommand: vi.fn(),
 }));
 vi.mock("./FeedPageView", () => ({
-  FeedPageView: ({ html }: { html: string }) => <div data-page={html} />,
+  FeedPageView: ({ cleaned, body }: { cleaned?: { html: string } | null; body: string }) =>
+    cleaned ? <div data-page={cleaned.html} /> : <div data-frame={body} />,
 }));
 vi.mock("./useFeedPage", () => ({
   useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
-    page?.attachmentId === "ready" ? { html: "<p>Page</p>", links: false } : null,
+    page?.attachmentId === "ready"
+      ? { html: "<p>Page</p>", links: false }
+      : page?.attachmentId === "loading"
+        ? undefined
+        : null,
 }));
 vi.mock("./useFeedWriting", () => ({ useFeedWriting: () => true }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "request-1" }));
@@ -1422,7 +1427,9 @@ it("shows a post's page once it is ready, and its text until then", () => {
     registry.dispose();
     return html;
   };
-  expect(timeline("loading")).toContain('data-markdown="The text"');
+  // The text stands in the page's frame, so the list does not move when the page comes, or never does.
+  for (const state of ["loading", "unreadable"])
+    expect(timeline(state)).toContain('data-frame="The text"');
   expect(timeline("ready")).toContain("data-page");
   expect(timeline("ready")).not.toContain("The text");
 });

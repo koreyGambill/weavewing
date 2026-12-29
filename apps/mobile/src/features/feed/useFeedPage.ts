@@ -17,16 +17,17 @@ function keep(attachmentId: string, page: CleanPage | null) {
 }
 
 /**
- * A post's page, ready to show, or null while there is none: it still loads, or it cannot be read.
- * The post shows its text for as long.
+ * A post's page, ready to show: undefined while it loads and is cleaned, null when there is none or
+ * it cannot be shown.
  */
 export function useFeedPage(
   environmentId: EnvironmentId,
   page: ChannelPostPage | undefined,
-): CleanPage | null {
+): CleanPage | null | undefined {
   const id = page?.attachmentId;
-  const [, setReady] = useState(0);
-  const known = id === undefined ? null : cleaned.get(id);
+  // The cache is no React state, so what this view cleaned itself is kept in some.
+  const [own, setOwn] = useState<{ readonly id: string; readonly page: CleanPage | null }>();
+  const known = id === undefined ? null : own?.id === id ? own.page : cleaned.get(id);
   const asset = useAssetUrlState(
     known === undefined ? environmentId : null,
     id === undefined
@@ -34,6 +35,7 @@ export function useFeedPage(
       : { _tag: "attachment", attachmentId: id, mimeType: "text/html", disposition: "inline" },
   );
   const url = known === undefined && asset._tag === "Success" ? asset.url : null;
+  const missing = known === undefined && asset._tag === "Failure";
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the page's file from the environment
   useEffect(() => {
     if (id === undefined || url === null) return;
@@ -43,11 +45,16 @@ export function useFeedPage(
       .then((response) => (response.ok ? response.text() : null))
       .catch(() => null)
       .then((html) => {
-        if (request.signal.aborted || html === null) return;
+        if (request.signal.aborted) return;
+        if (html === null) {
+          setOwn({ id, page: null });
+          return;
+        }
         // The text is on screen by then, and a tap in between goes first.
         cleaning = setTimeout(() => {
-          keep(id, cleanFeedPage(html));
-          setReady((count) => count + 1);
+          const result = cleanFeedPage(html);
+          keep(id, result);
+          setOwn({ id, page: result });
         }, 50);
       });
     return () => {
@@ -55,5 +62,5 @@ export function useFeedPage(
       clearTimeout(cleaning);
     };
   }, [id, url]);
-  return known ?? null;
+  return missing ? null : known;
 }

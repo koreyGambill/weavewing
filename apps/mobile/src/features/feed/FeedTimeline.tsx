@@ -659,7 +659,8 @@ function PostCard({
   const [choosingSnooze, setChoosingSnooze] = useState(false);
   const [pageFailed, setPageFailed] = useState(false);
   const page = useFeedPage(environmentId, pageFailed ? undefined : post.page);
-  const long = page === null && (post.body.length > 800 || post.body.split("\n").length > 12);
+  const longText = post.body.length > 800 || post.body.split("\n").length > 12;
+  const long = !post.page && longText;
   const destination = parseFeedDestination(post.link);
   const linkLabel = post.linkLabel ?? "Open link";
   const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
@@ -694,12 +695,13 @@ function PostCard({
           excerpt={post.reminder.excerpt}
         />
       ) : null}
-      {post.page && page ? (
+      {post.page ? (
         <FeedPageView
           page={post.page}
-          html={page.html}
-          links={page.links}
+          cleaned={page}
           title={post.title}
+          body={post.body}
+          longBody={longText}
           onFailed={() => setPageFailed(true)}
         />
       ) : post.body ? (
