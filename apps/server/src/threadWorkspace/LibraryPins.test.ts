@@ -227,4 +227,71 @@ describe("LibraryPins", () => {
       assert.deepEqual(yield* names(alpha), []);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("holds 200 pins in a place and refuses more, but still moves one of them", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* addThread("beta");
+      yield* Effect.forEach(Array.from({ length: 200 }), (_, n) => pin(thing(`${n}.ts`), alpha));
+      const refused = yield* Effect.flip(pin(thing("one more.ts"), alpha));
+      assert.equal(refused.reason, "too-many");
+      assert.include(refused.message, "200");
+      // Each place counts for itself, and a thing already there does not count twice.
+      yield* pin(thing("one more.ts"), beta);
+      yield* pin(thing("one more.ts"), null);
+      yield* pin(thing("0.ts"), alpha);
+      assert.lengthOf(yield* listed(alpha), 201);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reads only the documents that are pinned", () =>
+    Effect.gen(function* () {
+      const opened: string[] = [];
+      const layerCounting = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fs) => ({
+          ...fs,
+          readFileString: (path: string, encoding?: string) => {
+            opened.push(path);
+            return fs.readFileString(path, encoding);
+          },
+        })),
+      ).pipe(Layer.provide(NodeServices.layer));
+      const layer = LibraryPins.layer.pipe(
+        Layer.provideMerge(LibrarySearch.layer),
+        Layer.provideMerge(LinkIndex.layer),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pins-" })),
+        Layer.provideMerge(layerCounting),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      yield* Effect.gen(function* () {
+        yield* addThread("alpha");
+        yield* addThread("beta");
+        yield* writeDocuments("alpha", ["Plan"]);
+        yield* writeDocuments("beta", ["Not pinned"]);
+        yield* pin(thing("artifact:alpha:plan", { kind: "artifact", artifactId: "plan" }), null);
+        opened.length = 0;
+        assert.equal((yield* listed())[0]!.title, "Plan");
+        assert.lengthOf(
+          opened.filter((path) => path.includes("thread-workspaces")),
+          1,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not call a document gone that it could not read", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* writeDocuments("alpha", ["Plan"]);
+      yield* pin(thing("artifact:alpha:plan", { kind: "artifact", artifactId: "plan" }), null);
+      const fs = yield* FileSystem.FileSystem;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const name = NodeCrypto.createHash("sha256").update("alpha").digest("hex");
+      yield* fs.writeFileString(`${stateDir}/thread-workspaces/${name}.json`, "{ broken");
+      const [plan] = yield* listed();
+      assert.isUndefined(plan!.gone);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

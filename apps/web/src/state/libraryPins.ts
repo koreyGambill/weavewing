@@ -4,7 +4,9 @@ import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   runAtomCommand,
 } from "@weave/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import {
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   type LibraryPin,
   type LibraryPinsUpdateInput,
@@ -21,6 +23,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { subscribeDocumentReturn } from "../lib/documentActivity";
 import { resolveStorage } from "../lib/storage";
 import { debouncedReturnSignal } from "./messageFollowUps";
+import { environmentSession } from "./session";
 
 const localChanges = Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel("libraryPins:local-changes"));
 // Pins set on another device have no stream, so a return to the window refetches instead.
@@ -63,7 +66,10 @@ const listKey = (environmentId: EnvironmentId, threadId: ThreadId | undefined) =
 
 const MAX_KEPT_LISTS = 40;
 
-/** The last lists read, which stand in for a computer that is offline. */
+/**
+ * The last lists read, which stand in for a computer that does not answer. They follow the threads
+ * saved from it: a refused sign-in takes neither away, but deleting its saved data or removing it does.
+ */
 export const keptPins = createStore(
   persist<{ readonly lists: Readonly<Record<string, ReadonlyArray<LibraryPin>>> }>(
     () => ({ lists: {} }),
@@ -88,6 +94,10 @@ const answeredPinsAtom = Atom.family((key: string) => {
       return {
         environmentId,
         threadId,
+        refused: sessionDeniesScope(
+          get(environmentSession.sessionStateAtom(environmentId)),
+          AuthOrchestrationReadScope,
+        ),
         pins: AsyncResult.getOrElse(
           get(
             libraryPinsList({ environmentId, input: threadId === undefined ? {} : { threadId } }),

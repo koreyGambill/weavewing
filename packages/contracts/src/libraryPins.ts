@@ -9,6 +9,9 @@ export type LibraryPinKind = typeof LibraryPinKind.Type;
 
 const Address = Schema.String.check(Schema.isMaxLength(8_192));
 
+/** The most pins one thread holds, and the most there are everywhere. */
+export const LIBRARY_PINS_LIMIT = 200;
+
 /** What a pin keeps of a thing, enough to name and open it when no search lists it. */
 export const LibraryPinnedThing = Schema.Struct({
   /** The thing's key in the Library, by which it is pinned only once in a place. */
@@ -33,6 +36,7 @@ export const LibraryPin = Schema.Struct({
   pinId: Schema.String,
   /** The thread it is pinned in; null everywhere. */
   pinnedIn: Schema.NullOr(ThreadId),
+  pinnedAt: IsoDateTime,
   /** Why it cannot be opened: its thread was deleted, or the document itself is no longer there. */
   gone: Schema.optional(Schema.Literals(["thread", "thing"])),
 });
@@ -56,12 +60,17 @@ export const LibraryPinsUpdateInput = Schema.Union([
 export type LibraryPinsUpdateInput = typeof LibraryPinsUpdateInput.Type;
 
 export class LibraryPinError extends Schema.TaggedError<LibraryPinError>()("LibraryPinError", {
-  reason: Schema.Literals(["thread-not-found", "storage"]),
+  reason: Schema.Literals(["thread-not-found", "too-many", "storage"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return this.reason === "thread-not-found"
-      ? "This thread was not found or was deleted."
-      : "Could not read or change the pins.";
+    switch (this.reason) {
+      case "thread-not-found":
+        return "This thread was not found or was deleted.";
+      case "too-many":
+        return `At most ${LIBRARY_PINS_LIMIT} things can be pinned in a thread, and as many everywhere. Unpin one first.`;
+      case "storage":
+        return "Could not read or change the pins.";
+    }
   }
 }

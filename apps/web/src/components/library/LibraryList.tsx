@@ -68,7 +68,7 @@ import {
   type ShownKind,
 } from "./libraryItems.logic";
 import { PinButton, PinnedThings, usePins } from "./LibraryPins";
-import { pinnable, pinnedName, shownPins } from "./libraryPins.logic";
+import { pinnable, pinnedName, type ShownPin, shownPins } from "./libraryPins.logic";
 import { LibraryRow } from "./LibraryRow";
 import {
   copyValueOf,
@@ -147,6 +147,9 @@ const RANGES: ReadonlyArray<{ readonly value: RangeChoice; readonly label: strin
 ];
 
 const NO_ROWS: ReadonlyArray<LinkRow> = [];
+/** What a pin and the row of the same thing have in common. */
+const nameOfPin = ({ environmentId, pin }: ShownPin) => pinnedName(environmentId, pin.key);
+
 const NO_ENTRIES: ReadonlyArray<ScopedLibraryEntry> = [];
 
 /** What the thread itself lists: its tickets, pull requests, environments and related threads. */
@@ -213,6 +216,7 @@ function LibraryBody({
     oldest,
     range: chosen,
     days,
+    showsEveryPin,
     opened,
     answered,
     answeredIn,
@@ -276,6 +280,14 @@ function LibraryBody({
     if (openedFrom.current !== null) button?.focus();
   });
 
+  const focusOpenedFrom = useStableCallback((list: HTMLElement | null) => {
+    if (openedFrom.current === null) return;
+    const row = list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(openedFrom.current)}"]`);
+    if (!row) return;
+    openedFrom.current = null;
+    row.focus({ preventScroll: true });
+  });
+
   if (opened !== null) {
     const thread = scopeThreadRef(opened.environmentId, ThreadId.make(opened.threadId));
     return (
@@ -335,10 +347,9 @@ function LibraryBody({
         source.looking || (source.status === "waiting" && rows.length < LIBRARY_PAGE_ROWS),
     );
   const pinned = shownPins(pins, { text: query, kinds, unanswered, range });
-  const pinnedNames = new Set(
-    pins.map(({ environmentId, pin }) => pinnedName(environmentId, pin.key)),
-  );
-  const pinOf = (item: LibraryThing) => {
+  const pinByName = new Map(pins.map((shown) => [nameOfPin(shown), shown.pin]));
+  const pinnedNames = new Set(pinned.map(nameOfPin));
+  const nameOfItem = (item: LibraryThing) => {
     const { environmentId, thing } = pinnable(item, threadRef, titleOf(item), pullRequestKey);
     return pinnedName(environmentId, thing.key);
   };
@@ -352,8 +363,9 @@ function LibraryBody({
     // With no server to search, this is all there is to list.
     complete: (settled && !more && !looking) || computers.searched.length === 0,
   });
-  // A pinned thing stands at the top, so it is not listed again below.
-  const items = listedItems.filter((item) => !pinnedNames.has(pinOf(item)));
+  // A thing whose pin shows at the top is not listed again below. The search may leave the pin out
+  // and still find the thing, by a document's text or its thread's name.
+  const items = listedItems.filter((item) => !pinnedNames.has(nameOfItem(item)));
   const shown = pinned.length + items.length;
   const questions = [...sources.values()].reduce(
     (total, source) => total + (source.unanswered?.questions ?? 0),
@@ -556,6 +568,9 @@ function LibraryBody({
           pins={pinned}
           threadRef={threadRef}
           saysWhere={inThread}
+          every={showsEveryPin}
+          onEvery={(showsEveryPin) => store.setState({ showsEveryPin })}
+          listRef={focusOpenedFrom}
           onView={setViewed}
           onOpenArtifact={({ environmentId, pin }) => {
             openedFrom.current = `pin:${pin.pinId}`;
@@ -565,7 +580,7 @@ function LibraryBody({
           }}
         />
       ) : null}
-      {items.length > 0 ? (
+      {items.length > 0 || more ? (
         <ul
           aria-label="Results"
           aria-busy={!settled || undefined}
@@ -573,11 +588,7 @@ function LibraryBody({
           ref={(list) => {
             if (!list) return;
             list.scrollTop = store.getState().scrollTop;
-            if (openedFrom.current === null) return;
-            list
-              .querySelector<HTMLElement>(`[data-row="${CSS.escape(openedFrom.current)}"]`)
-              ?.focus({ preventScroll: true });
-            openedFrom.current = null;
+            focusOpenedFrom(list);
           }}
           onPointerDown={search.hold}
           onFocus={search.hold}
@@ -607,7 +618,7 @@ function LibraryBody({
                 keepsPins.has(item.entry?.environmentId ?? threadRef.environmentId) ? (
                   <PinButton
                     {...pinnable(item, threadRef, titleOf(item), pullRequestKey)}
-                    pin={undefined}
+                    pin={pinByName.get(nameOfItem(item))}
                     threadRef={threadRef}
                   />
                 ) : null

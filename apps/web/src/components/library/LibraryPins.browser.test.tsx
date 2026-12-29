@@ -3,6 +3,7 @@ import {
   type AuthEnvironmentScope,
   type LibraryEntry,
   type LibraryPin,
+  LibraryPinError,
   type LibraryPinsListInput,
   type LibraryPinsUpdateInput,
   type LibrarySearchInput,
@@ -22,7 +23,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
-import { mountApp } from "../ToolSidebar.testkit";
+import { emptyWorkspace, mountApp } from "../ToolSidebar.testkit";
 import {
   librarySearchOf,
   openLibrarySearch,
@@ -49,19 +50,21 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 // A thread of its own for each test, as an answer is kept for a while by its thread.
 let mounted = 0;
 let thread = threadWithHistory("pins", 1);
+const address = (name: string) => `https://example.com/${name.replaceAll(" ", "-")}`;
 const link = (name: string): LibraryEntry => ({
-  key: `url:${name}`,
+  key: `url:${address(name)}`,
   kind: "link",
   title: name,
   at: "2026-11-02T10:00:00.000Z",
   threadId: thread.id,
   threadTitle: thread.title,
-  target: `https://example.com/${name}`,
+  target: address(name),
 });
 const pinned = (name: string, more: Partial<LibraryPin> = {}): LibraryPin => ({
   ...link(name),
   pinId: name,
   pinnedIn: null,
+  pinnedAt: "2026-11-02T10:00:00.000Z",
   ...more,
 });
 
@@ -70,6 +73,8 @@ async function mountPins(
   entries: ReadonlyArray<LibraryEntry>,
   start: ReadonlyArray<LibraryPin> = [],
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
+  /** What the server finds after `entries`. */
+  secondPage: ReadonlyArray<LibraryEntry> = [],
 ) {
   await using fixtures = new AsyncDisposableStack();
   const clean = () => {
@@ -83,9 +88,12 @@ async function mountPins(
   fixtures.use(
     answerRpc(WS_METHODS.librarySearch, (input: LibrarySearchInput) =>
       Effect.succeed({
-        entries: entries.filter(({ title }) => title.includes(input.query ?? "")),
-        nextCursor: null,
-        reached: null,
+        entries: (input.cursor === undefined ? entries : secondPage).filter(
+          ({ title, threadTitle }) => `${title} ${threadTitle}`.includes(input.query ?? ""),
+        ),
+        ...(input.cursor === undefined && secondPage.length > 0
+          ? { nextCursor: "second", reached: entries.at(-1)!.at }
+          : { nextCursor: null, reached: null }),
         looking: false,
       }),
     ),
@@ -166,14 +174,14 @@ it("shows four pins at first, filters them with the search, and counts a documen
   const { panel, top, fixtures } = await mountPins(
     [link("hours")],
     [
-      ...["one", "two", "three", "four"].map((name) => pinned(name)),
+      ...["one", "two", "three", "four", "five"].map((name) => pinned(name)),
       pinned("the plan", { kind: "artifact", unansweredQuestions: NonNegativeInt.make(2) }),
     ],
   );
   await using _app = fixtures;
   await expect.element(top.getByRole("listitem").nth(3)).toBeVisible();
   expect(top.getByRole("listitem").elements()).toHaveLength(4);
-  await userEvent.click(top.getByRole("button", { name: "Show all 5" }));
+  await userEvent.click(top.getByRole("button", { name: "Show all 6" }));
   await expect.element(top.getByText("2 questions to answer")).toBeInTheDocument();
   await panel.getByRole("searchbox", { name: "Search the Library" }).fill("plan");
   await expect.element(top.getByRole("button", { name: "the plan", exact: true })).toBeVisible();
@@ -224,4 +232,74 @@ it("shows pins to a connection that may only read, without a way to change them"
   await expect.element(top.getByRole("link", { name: "prices" })).toBeVisible();
   await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Pin(ned|:)/ })).not.toBeInTheDocument();
+});
+
+it("shows a fifth pin rather than a line that says there is one more", async () => {
+  const names = ["one", "two", "three", "four", "five"];
+  const { top, fixtures } = await mountPins(
+    [],
+    names.map((name) => pinned(name)),
+  );
+  await using _app = fixtures;
+  await expect.element(top.getByRole("link", { name: "five" })).toBeVisible();
+  await expect.element(top.getByRole("button", { name: /^Show all/ })).not.toBeInTheDocument();
+});
+
+it("lists a pinned thing below when its pin does not match the search", async () => {
+  // The search finds it by its thread's name, which the pin was not given.
+  const { panel, top, results, fixtures } = await mountPins(
+    [{ ...link("hours"), threadTitle: "Where shops are planned" }],
+    [pinned("hours", { threadTitle: "" })],
+  );
+  await using _app = fixtures;
+  await expect.element(top.getByRole("link", { name: "hours" })).toBeVisible();
+  await expect.element(results.getByRole("link", { name: "hours" })).not.toBeInTheDocument();
+  await panel.getByRole("searchbox", { name: "Search the Library" }).fill("planned");
+  await expect.element(top).not.toBeInTheDocument();
+  await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
+  // It still says that it is pinned.
+  await expect
+    .element(page.getByRole("button", { name: "Pinned everywhere: hours" }))
+    .toBeInTheDocument();
+});
+
+it("goes on to the next page though everything on the first is pinned", async () => {
+  const older = { ...link("prices"), at: "2026-11-01T10:00:00.000Z" };
+  // A full page, after which the list waits to be asked.
+  const names = Array.from({ length: 50 }, (_, n) => `hours ${n}`);
+  const { top, results, fixtures } = await mountPins(
+    names.map(link),
+    names.map((name) => pinned(name)),
+    undefined,
+    [older],
+  );
+  await using _app = fixtures;
+  await expect.element(top.getByRole("button", { name: "Show all 50" })).toBeVisible();
+  await expect.element(results.getByRole("link", { name: "prices" })).toBeVisible();
+});
+
+it("returns the focus to the pinned document it was opened from", async () => {
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(emptyWorkspace));
+  const plan = pinned("the plan", { kind: "artifact", artifactId: "plan", target: undefined });
+  const { panel, top, fixtures } = await mountPins([link("hours")], [plan]);
+  await using _app = fixtures;
+  const row = top.getByRole("button", { name: "the plan", exact: true });
+  await act(() => (row.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  const back = panel.getByRole("button", { name: "Back to results" });
+  await expect.element(back).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(row).toHaveFocus();
+});
+
+it("says why a thing could not be pinned", async () => {
+  const { results, fixtures } = await mountPins([link("hours")]);
+  await using _app = fixtures;
+  using _full = answerRpc(WS_METHODS.libraryPinsUpdate, () =>
+    Effect.fail(new LibraryPinError({ reason: "too-many" })),
+  );
+  await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
+  await press("Pin: hours");
+  await page.getByRole("menuitemradio", { name: "Everywhere" }).click();
+  await expect.element(page.getByText(/200 things/)).toBeVisible();
 });

@@ -58,6 +58,7 @@ interface LibrarySearchState {
   readonly range: ChosenRange;
   /** The days of a custom range, as their fields hold them. */
   readonly days: { readonly from: string; readonly until: string };
+  readonly showsEveryPin: boolean;
   /** The artifact open over the list, whose place in it is kept. */
   readonly opened: OpenedArtifact | null;
   readonly scrollTop: number;
@@ -87,6 +88,7 @@ const EMPTY: LibrarySearchState = {
   scope: "thread",
   focusField: false,
   oldest: false,
+  showsEveryPin: false,
   opened: null,
   scrollTop: 0,
   answered: null,

@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId, LibraryPinnedThing, ScopedThreadRef } from "@weave/contracts";
 import { GlobeIcon, PinIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -30,10 +34,10 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type LibraryViewed, ThingIcon, ThingTitle } from "./LibraryThing";
-import { entryOfPin, pinKind, type ShownPin } from "./libraryPins.logic";
+import { entryOfPin, pinKind, pinsNow, type ShownPin } from "./libraryPins.logic";
 
 const EVERYWHERE = "everywhere";
 const HERE = "here";
@@ -64,8 +68,8 @@ export function usePins(
     const answer = answers.find((one) => one.environmentId === environmentId);
     if (!answer && environmentConnected(computer)) return [];
     const threadId = here?.environmentId === environmentId ? here.threadId : undefined;
-    const pins = answer?.pins ?? readKeptPins(lists, environmentId, threadId);
-    return pins.map((pin) => ({ environmentId, pin, offline: answer ? null : label }));
+    const { pins, away } = pinsNow(answer, readKeptPins(lists, environmentId, threadId), label);
+    return pins.map((pin) => ({ environmentId, pin, away }));
   });
 }
 
@@ -94,13 +98,23 @@ export function PinButton({
       : pin.pinnedIn === null
         ? "Pinned everywhere"
         : "Pinned in this thread";
-  const pinTo = (pinnedIn: LibraryPinnedThing["threadId"] | null) =>
-    update(environmentId, {
+  const pinTo = async (pinnedIn: LibraryPinnedThing["threadId"] | null) => {
+    const result = await update(environmentId, {
       _tag: "pin",
       // Something the thread lists without a time is dated by its pin.
       thing: { ...thing, at: thing.at || new Date().toISOString() },
       pinnedIn,
     });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: "Could not pin it",
+        description: error instanceof Error ? error.message : "Reconnect and try again.",
+      }),
+    );
+  };
   const unpin = async () => {
     if (pin === undefined) return;
     const result = await update(environmentId, { _tag: "unpin", pinId: pin.pinId });
@@ -163,11 +177,11 @@ export function PinButton({
 const GONE = { thread: "Its thread was deleted", thing: "Document is gone" } as const;
 
 /** Why a pin cannot be opened now, in a few words and in full; null while it can. */
-function useMissing({ environmentId, pin, offline }: ShownPin) {
+function useMissing({ environmentId, pin, away }: ShownPin) {
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const { target, threadId } = pin;
   const path =
-    offline === null && pin.gone === undefined && (pin.kind === "file" || pin.kind === "picture")
+    away === null && pin.gone === undefined && (pin.kind === "file" || pin.kind === "picture")
       ? target
       : undefined;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the file's computer whether it is still there, once per file
@@ -188,7 +202,7 @@ function useMissing({ environmentId, pin, offline }: ShownPin) {
       asked.current = false;
     };
   }, [environmentId, threadId, path]);
-  if (offline !== null) return { short: `${offline} is offline`, full: null };
+  if (away !== null) return { short: away, full: null };
   if (pin.gone !== undefined) return { short: GONE[pin.gone], full: null };
   if (path === undefined || unavailable === null) return null;
   return unavailable.startsWith("The file is no longer available")
@@ -200,6 +214,9 @@ export function PinnedThings({
   pins,
   threadRef,
   saysWhere,
+  every,
+  onEvery,
+  listRef,
   onView,
   onOpenArtifact,
 }: {
@@ -207,17 +224,22 @@ export function PinnedThings({
   readonly threadRef: ScopedThreadRef;
   /** While both sorts are listed, a globe marks those that are everywhere. */
   readonly saysWhere: boolean;
+  /** Whether all are shown, which a document opened over the list must not undo. */
+  readonly every: boolean;
+  readonly onEvery: (every: boolean) => void;
+  readonly listRef: (list: HTMLUListElement | null) => void;
   readonly onView: (viewed: LibraryViewed) => void;
   readonly onOpenArtifact: (pin: ShownPin) => void;
 }) {
-  const [every, setEvery] = useState(false);
+  // A line that says there is one more takes the room of that one.
+  const isLong = pins.length > PINS_AT_FIRST + 1;
   return (
     <section aria-label="Pinned" className="mx-auto w-full max-w-4xl shrink-0 border-b px-1 py-1">
       <h3 className="flex h-6 items-center px-2 text-xs font-medium text-muted-foreground">
         Pinned
       </h3>
-      <ul className={every ? "max-h-[40vh] overflow-y-auto" : undefined}>
-        {(every ? pins : pins.slice(0, PINS_AT_FIRST)).map((shown) => (
+      <ul ref={listRef} className={every ? "max-h-[40vh] overflow-y-auto" : undefined}>
+        {(every || !isLong ? pins : pins.slice(0, PINS_AT_FIRST)).map((shown) => (
           <PinnedRow
             key={`${shown.environmentId} ${shown.pin.pinId}`}
             shown={shown}
@@ -228,12 +250,12 @@ export function PinnedThings({
           />
         ))}
       </ul>
-      {pins.length > PINS_AT_FIRST && (
+      {isLong && (
         <Button
           size="xs"
           variant="ghost-muted"
           aria-expanded={every}
-          onClick={() => setEvery(!every)}
+          onClick={() => onEvery(!every)}
         >
           {every ? "Show fewer" : `Show all ${pins.length}`}
         </Button>
@@ -255,7 +277,7 @@ function PinnedRow({
   readonly onView: (viewed: LibraryViewed) => void;
   readonly onOpenArtifact: () => void;
 }) {
-  const { environmentId, pin, offline } = shown;
+  const { environmentId, pin, away } = shown;
   const missing = useMissing(shown);
   const entry = entryOfPin(shown);
   const kind = pinKind(pin);
@@ -328,7 +350,7 @@ function PinnedRow({
           <TooltipPopup>Pinned everywhere</TooltipPopup>
         </Tooltip>
       ) : null}
-      {offline === null && (
+      {away === null && (
         <PinButton
           thing={{
             key,

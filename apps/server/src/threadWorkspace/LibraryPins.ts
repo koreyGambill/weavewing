@@ -1,5 +1,6 @@
 import {
-  type LibraryPin,
+  LIBRARY_PINS_LIMIT,
+  LibraryPin,
   LibraryPinError,
   LibraryPinnedThing,
   type LibraryPinsListInput,
@@ -34,6 +35,7 @@ export class LibraryPins extends Context.Service<
 const PinRow = Schema.Struct({
   pinId: Schema.String,
   pinnedIn: Schema.String,
+  pinnedAt: LibraryPin.fields.pinnedAt,
   key: Schema.String,
   kind: LibraryPinnedThing.fields.kind,
   title: Schema.String,
@@ -60,7 +62,7 @@ const make = Effect.gen(function* () {
     // A deleted thread's own pins go with it. Nothing else can show them.
     const places = threadId === undefined ? [EVERYWHERE] : [threadId, EVERYWHERE];
     const rows = yield* sql`
-      SELECT pin_id AS "pinId", pinned_in AS "pinnedIn", item_key AS key, kind, title,
+      SELECT pin_id AS "pinId", pinned_in AS "pinnedIn", pinned_at AS "pinnedAt", item_key AS key, kind, title,
         item_at AS at, thread_id AS "threadId", message_id AS "messageId",
         artifact_id AS "artifactId", attachment_id AS "attachmentId", target, line,
         end_line AS "endLine"
@@ -74,16 +76,17 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.flatMap(decodeRows));
     const things = yield* Effect.forEach(
       rows,
-      ({ pinId: _, pinnedIn: __, line, endLine, ...row }) =>
+      ({ pinId: _, pinnedIn: __, pinnedAt: ___, line, endLine, ...row }) =>
         decodeThing({
           ...Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)),
           ...(line === null ? {} : { range: { line, ...(endLine === null ? {} : { endLine }) } }),
         }),
     );
     const current = yield* library.current(things);
-    return rows.map(({ pinId, pinnedIn }, index): LibraryPin => ({
+    return rows.map(({ pinId, pinnedIn, pinnedAt }, index): LibraryPin => ({
       ...current[index]!,
       pinId,
+      pinnedAt,
       pinnedIn: pinnedIn === EVERYWHERE ? null : ThreadId.make(pinnedIn),
     }));
   }, Effect.mapError(storageError));
@@ -110,6 +113,11 @@ const make = Effect.gen(function* () {
             DELETE FROM library_pins WHERE item_key = ${thing.key}
               ${pinnedIn === null ? sql`` : sql`AND pinned_in IN ${sql.in([pinnedIn, EVERYWHERE])}`}
           `;
+          const [held] = yield* sql<{ readonly pins: number }>`
+            SELECT COUNT(*) AS pins FROM library_pins WHERE pinned_in = ${pinnedIn ?? EVERYWHERE}
+          `;
+          if ((held?.pins ?? 0) >= LIBRARY_PINS_LIMIT)
+            return yield* new LibraryPinError({ reason: "too-many" });
           yield* sql`INSERT INTO library_pins ${sql.insert({
             pin_id: pinId,
             pinned_in: pinnedIn ?? EVERYWHERE,
