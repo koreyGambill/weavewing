@@ -693,7 +693,7 @@ function ChannelFeed({
             {soleEntry?.channel.unreadAnswers ? (
               // Floats, so an answer that arrives moves nothing, and waits while one on screen settles.
               <div className="relative z-10 h-0 shrink-0">
-                <div className="absolute start-1/2 top-2 -translate-x-1/2 transition-opacity delay-500 duration-150 starting:opacity-0">
+                <div className="absolute start-1/2 top-2 -translate-x-1/2 rounded-full bg-popover transition-opacity delay-500 duration-150 starting:opacity-0">
                   <Button
                     size="sm-pill"
                     variant="outline"
