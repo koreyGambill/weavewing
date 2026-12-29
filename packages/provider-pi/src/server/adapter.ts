@@ -1825,6 +1825,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestRef: providerRef(nativeRequestId),
           kind: method === "confirm" ? "command" : "user_input",
           status: "pending",
+          // An extension's dialog is for the user, and often guards a tool call.
+          ...(method === "confirm" ? {} : { onlyUser: true }),
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
           resolvedAt: null,

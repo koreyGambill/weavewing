@@ -30,6 +30,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderOptionDescriptor,
+  type ProviderApprovalDecision,
   type ProviderUserInputAnswers,
 } from "@weave/contracts";
 import { GrokSettings } from "@weave/provider-grok/settings";
@@ -1040,6 +1041,9 @@ const runFormElicitation = (input: {
   readonly answer: (
     questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
   ) => ProviderUserInputAnswers | undefined;
+  /** The agent marks the form as the approval of an MCP tool call. */
+  readonly approvesTool?: boolean;
+  readonly decision?: ProviderApprovalDecision;
 }) =>
   Effect.gen(function* () {
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1060,7 +1064,9 @@ const runFormElicitation = (input: {
           childProcessSpawner,
           mockAgentPath,
           environment: {
-            WEAVE_ACP_EMIT_ELICITATION: "1",
+            [input.approvesTool === true
+              ? "WEAVE_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION"
+              : "WEAVE_ACP_EMIT_ELICITATION"]: "1",
             WEAVE_ACP_ELICITATION_SCHEMA: JSON.stringify(input.requestedSchema),
             WEAVE_ACP_ELICITATION_RESPONSE_LOG_PATH: responseLog,
           },
@@ -1091,16 +1097,36 @@ const runFormElicitation = (input: {
         now: yield* DateTime.now,
       }),
     );
+    let onlyUser: boolean | undefined;
     const first = Option.getOrThrow(
       yield* runtime.events.pipe(
+        Stream.tap((event) =>
+          Effect.sync(() => {
+            if (event.type === "runtime_request.updated") onlyUser = event.runtimeRequest.onlyUser;
+          }),
+        ),
         Stream.filter(
           (event) =>
             event.type === "turn.terminal" ||
-            (event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"),
+            (event.type === "turn_item.updated" &&
+              (event.turnItem.type === "user_input_request" ||
+                event.turnItem.type === "approval_request")),
         ),
         Stream.runHead,
       ),
     );
+    let approval: Extract<OrchestrationV2TurnItem, { type: "approval_request" }> | undefined;
+    if (first.type === "turn_item.updated" && first.turnItem.type === "approval_request") {
+      approval = first.turnItem;
+      yield* runtime.respondToRuntimeRequest({
+        requestId: approval.requestId,
+        decision: input.decision ?? "accept",
+      });
+      yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runHead,
+      );
+    }
     let questions: ReadonlyArray<OrchestrationV2UserInputQuestion> | undefined;
     if (first.type === "turn_item.updated" && first.turnItem.type === "user_input_request") {
       questions = first.turnItem.questions;
@@ -1119,7 +1145,7 @@ const runFormElicitation = (input: {
       .filter((line) => line.length > 0)
       .map((line) => Option.getOrThrow(decodeUnknownJson(line)));
     assert.lengthOf(responses, 1);
-    return { questions, response: responses[0] };
+    return { questions, approval, onlyUser, response: responses[0] };
   });
 
 /** Submits like the web and mobile clients: an option's `value`, else its label. */
@@ -7661,6 +7687,57 @@ describe("AcpAdapterV2", () => {
       yield* Deferred.succeed(releaseResponseAcknowledgement, undefined);
       yield* Fiber.join(responseFiber);
       yield* Fiber.join(interruptFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live.each([
+    { name: "without fields", properties: {}, prompt: "Approve this request?" },
+    {
+      name: "whose field says something harmless",
+      properties: { ok: { type: "boolean", description: "Continue?" } },
+      prompt: "Approve this request?\n\nContinue?",
+    },
+  ] as const)("raises a tool approval $name as an approval with its own message", (form) =>
+    Effect.gen(function* () {
+      for (const [decision, expected] of [
+        ["accept", { action: "accept", content: {} }],
+        ["decline", { action: "decline" }],
+        ["cancel", { action: "cancel" }],
+      ] as const) {
+        const { questions, approval, response } = yield* runFormElicitation({
+          name: `approval-${decision}`,
+          requestedSchema: { type: "object", properties: form.properties },
+          approvesTool: true,
+          decision,
+          answer: () => assert.fail("an approval must not be a question"),
+        });
+        assert.isUndefined(questions);
+        assert.equal(approval?.requestKind, "mcp-elicitation");
+        assert.equal(approval?.prompt, form.prompt);
+        assert.deepStrictEqual(response, expected);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live.each([
+    { name: "an MCP server's form", approvesTool: false },
+    { name: "a tool approval with a field to fill in", approvesTool: true },
+  ])("lets only the user answer $name, with all its choices", ({ approvesTool }) =>
+    Effect.gen(function* () {
+      const { questions, onlyUser, response } = yield* runFormElicitation({
+        name: "only-user",
+        requestedSchema: {
+          type: "object",
+          properties: { gate: { type: "string", enum: ["Run", "Skip", "Explain first"] } },
+          required: ["gate"],
+        },
+        approvesTool,
+        answer: () => ({ gate: "Skip" }),
+      });
+      assert.isTrue(onlyUser);
+      assert.equal(questions?.[0]?.question, "Approve this request?");
+      assert.deepEqual(optionValues(questions?.[0]), ["Run", "Skip", "Explain first"]);
+      assert.deepStrictEqual(response, { action: "accept", content: { gate: "Skip" } });
     }).pipe(Effect.provide(layerTest)),
   );
 

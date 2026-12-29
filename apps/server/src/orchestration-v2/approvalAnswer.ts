@@ -24,3 +24,7 @@ export function approvalAnswerRefusal(
     ? undefined
     : "This approval did not offer that choice.";
 }
+
+/** Why this question refuses the answer: it may allow something, so only the user answers it. */
+export const ONLY_USER_ANSWERS =
+  "Only the user can answer this question, in their own app. Tell them it is waiting.";

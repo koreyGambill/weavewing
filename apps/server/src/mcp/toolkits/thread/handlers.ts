@@ -1,3 +1,4 @@
+import { ONLY_USER_ANSWERS } from "../../../orchestration-v2/approvalAnswer.ts";
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -837,10 +838,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, request } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+        if (request.onlyUser === true)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: ONLY_USER_ANSWERS,
+          });
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",

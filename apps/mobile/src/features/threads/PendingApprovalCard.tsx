@@ -16,6 +16,10 @@ import {
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { useState } from "react";
 import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
@@ -112,8 +116,18 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const form = useChatFormField(answerable && discussNote !== null);
   const measureAnswers = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
     props.onAnswersLayout?.(layout.y + layout.height);
-  const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
-    if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const respond = async (decision: ProviderApprovalDecision, feedback?: string) => {
+    if (blocked) return;
+    setRefusal(null);
+    const result = await props.onRespond(approval.requestId, decision, feedback);
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setRefusal(
+        failure instanceof Error ? failure.message : "Failed to submit approval decision.",
+      );
+    }
+    return result;
   };
   const optionButton = (option: ProviderApprovalOption, primary = false) => (
     <Button
@@ -124,7 +138,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       tone={primary ? "primary" : "secondary"}
       size="compact"
       disabled={blocked}
-      onPress={() => respond(option.decision)}
+      onPress={() => void respond(option.decision)}
     />
   );
 
@@ -238,11 +252,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               onPress={async () => {
                 if (blocked) return;
                 const note = discussNote.trim();
-                const result = await props.onRespond(
-                  approval.requestId,
-                  "discuss",
-                  note === "" ? undefined : note,
-                );
+                const result = await respond("discuss", note === "" ? undefined : note);
                 if (result?._tag !== "Failure") setDiscussNote(null);
               }}
             />
@@ -280,7 +290,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               }))}
               onPressAction={({ nativeEvent }) => {
                 const option = menu.find((candidate) => candidate.decision === nativeEvent.event);
-                if (option) respond(option.decision);
+                if (option) void respond(option.decision);
               }}
             >
               <ControlPill
@@ -291,6 +301,15 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             </Menu>
           ) : null}
         </View>
+      ) : null}
+      {refusal !== null ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="font-sans text-sm text-danger-foreground"
+        >
+          {refusal}
+        </Text>
       ) : null}
       {waiting && !props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

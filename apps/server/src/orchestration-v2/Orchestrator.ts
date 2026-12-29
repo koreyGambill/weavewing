@@ -105,7 +105,7 @@ import { claudeMcpServerRule } from "@weave/shared/mcpApp";
 import { hasUnattachedComposerFileReference } from "@weave/shared/composerContextReferences";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { modelSelectionsEqual } from "@weave/shared/model";
-import { approvalAnswerRefusal } from "./approvalAnswer.ts";
+import { approvalAnswerRefusal, ONLY_USER_ANSWERS } from "./approvalAnswer.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -14065,8 +14065,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeRequest.responseCapability.type === "live" && runtimeRequest.kind !== "user_input"
           ? runtimeRequest.responseCapability
           : undefined;
-      if (runtimeRequest.kind !== "user_input" && !byServer) {
-        const refusal = approvalAnswerRefusal(command, context.item);
+      if (!byServer) {
+        const refusal =
+          runtimeRequest.kind !== "user_input"
+            ? approvalAnswerRefusal(command, context.item)
+            : runtimeRequest.onlyUser === true && command.byUser !== true
+              ? ONLY_USER_ANSWERS
+              : undefined;
         if (refusal !== undefined) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,

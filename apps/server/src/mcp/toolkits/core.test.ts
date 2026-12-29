@@ -1,3 +1,4 @@
+import { ONLY_USER_ANSWERS } from "../../orchestration-v2/approvalAnswer.ts";
 import * as ContextRecords from "../../threadInsights/ContextRecords.ts";
 import * as DevelopmentEnvironmentLifecycle from "../../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -274,6 +275,19 @@ it.effect("a pending question read keeps option previews", () => {
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(result.structuredContent).toEqual({ requestId, questions });
+    const refused = yield* server
+      .callTool({
+        name: "weave_pending_request",
+        arguments: { action: "respond", requestId, answers: { size: "large" } },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(refused)).toMatchObject({
+      code: "invalid_request",
+      message: ONLY_USER_ANSWERS,
+    });
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
@@ -292,6 +306,7 @@ it.effect("a pending question read keeps option previews", () => {
                     providerTurnId: null,
                     nativeRequestRef: null,
                     kind: "user_input",
+                    onlyUser: true,
                     status: "pending",
                     responseCapability: { type: "message" },
                     createdAt: shell.createdAt,

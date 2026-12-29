@@ -218,10 +218,18 @@ export function parseElicitationForm(
   for (const { id, property, options } of parsedFields) {
     if (folded.has(id)) continue;
     const kind = fields.get(id)?.kind;
+    const description = text(property.description);
+    // The request's own message always shows, or a field could ask something harmless instead.
+    const shown =
+      description === undefined || description === message
+        ? message
+        : questions.length === 0
+          ? `${message}\n\n${description}`
+          : description;
     questions.push({
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
-      question: text(property.description) ?? message,
+      question: shown,
       options,
       ...(kind === "text" || kind === "number" || companions.has(id)
         ? {}
