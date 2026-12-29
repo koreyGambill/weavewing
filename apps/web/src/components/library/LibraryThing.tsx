@@ -148,16 +148,20 @@ const TITLE =
 
 function WebTitle({
   href,
+  source,
   threadRef,
   rowId,
   children,
 }: {
   readonly href: string;
+  /** Where it was found, whose computer knows its project. */
+  readonly source: ScopedThreadRef;
+  /** The thread it opens beside. */
   readonly threadRef: ScopedThreadRef;
   readonly rowId: string;
   readonly children: string;
 }) {
-  const openPrLink = useOpenPrLink(threadRef);
+  const openPrLink = useOpenPrLink(source, threadRef);
   return (
     <a
       href={href}
@@ -262,7 +266,12 @@ export function ThingTitle({
     );
   if ((entry === undefined || kind === "link" || kind === "pull-request") && isWebUrl(address))
     return (
-      <WebTitle href={address} threadRef={threadRef} rowId={id}>
+      <WebTitle
+        href={address}
+        source={entry ? threadOf(entry) : threadRef}
+        threadRef={threadRef}
+        rowId={id}
+      >
         {title}
       </WebTitle>
     );

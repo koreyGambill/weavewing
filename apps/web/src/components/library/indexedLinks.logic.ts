@@ -10,14 +10,16 @@ export interface ChosenRange {
 
 export const ALL_TIME: ChosenRange = { choice: "all", bounds: {} };
 
-/** A day picked in a date field, as the instant it starts, or nothing if unset. */
+/**
+ * A day picked in a date field, or one some days after it, as the instant it starts; nothing if
+ * unset. The calendar moves first: a day can start at one o'clock where the clocks change, and the
+ * day after it still starts at midnight.
+ */
 function dayStart(day: string, utc: boolean, offsetDays = 0): string | undefined {
-  if (!day) return undefined;
-  const date = new Date(`${day}T00:00:00${utc ? "Z" : ""}`);
-  if (Number.isNaN(date.getTime())) return undefined;
-  if (utc) date.setUTCDate(date.getUTCDate() + offsetDays);
-  else date.setDate(date.getDate() + offsetDays);
-  return date.toISOString();
+  const [, year, month, date] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) ?? [];
+  if (year === undefined) return undefined;
+  const parts = [Number(year), Number(month) - 1, Number(date) + offsetDays] as const;
+  return (utc ? new Date(Date.UTC(...parts)) : new Date(...parts)).toISOString();
 }
 
 /**

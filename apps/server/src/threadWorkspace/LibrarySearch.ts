@@ -22,6 +22,7 @@ import {
   isPictureLinkPath,
   PICTURE_LINK_EXTENSIONS,
 } from "@weave/shared/messageLinks";
+import { changeRequestIdentity } from "@weave/source-control-definitions/registry";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +39,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import { readPageText } from "../htmlRender/pageText.ts";
 import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearchIndex.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as LinkIndex from "./LinkIndex.ts";
 
 const DEFAULT_LIMIT = 50;
@@ -73,7 +73,7 @@ const OLDER_CLIENT_KINDS: ReadonlyArray<LibraryKind> = [
 ];
 const ALL_KINDS: ReadonlyArray<LibraryKind> = [...OLDER_CLIENT_KINDS, "pull-request", "ticket"];
 
-/** What an address of a pull request holds on any host; `pullRequestOf` decides. */
+/** What an address of a pull request holds on any host; `changeRequestIdentity` decides. */
 const PULL_REQUEST_PATHS = [
   "%/pull/%",
   "%/pulls/%",
@@ -81,23 +81,6 @@ const PULL_REQUEST_PATHS = [
   "%/pull-requests/%",
   "%/pullrequest/%",
 ];
-/** Up to the number, as a message can run its own punctuation or a deeper page on after it. */
-const PULL_REQUEST_ADDRESS =
-  /^https?:\/\/\S+?\/(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+/i;
-
-/** The pull request an address belongs to, so all addresses of one are one thing. */
-function pullRequestOf(target: string) {
-  const url = PULL_REQUEST_ADDRESS.exec(target)?.[0];
-  if (url === undefined) return null;
-  const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-  if (!parsed) return null;
-  const { host, repository, number } = parsed;
-  return { url, host, repository, number };
-}
-
-const pullRequestKey = (found: NonNullable<ReturnType<typeof pullRequestOf>>) =>
-  `${found.host}/${found.repository}#${found.number}`.toLowerCase();
-
 /** What a search is limited to, beside its words and kinds. */
 interface Within {
   readonly threadId: string | null;
@@ -239,7 +222,7 @@ interface ThreadRow {
 
 /** A pull request as `thread` last saw it, where that thread linked it. */
 const pullRequestSeen = (
-  { host, repository, number }: NonNullable<ReturnType<typeof pullRequestOf>>,
+  { host, repository, number }: NonNullable<ReturnType<typeof changeRequestIdentity>>,
   thread: ThreadRow,
 ): NonNullable<LibraryEntry["pullRequest"]> => {
   const seen = Option.getOrElse(decodePullRequests(thread.pullRequests), () => []).find(
@@ -270,14 +253,14 @@ const mentionKind = (mention: Mention): LibraryKind =>
 const pullRequestEntry = (
   mention: Mention,
   thread: ThreadRow,
-  found: NonNullable<ReturnType<typeof pullRequestOf>>,
+  found: NonNullable<ReturnType<typeof changeRequestIdentity>>,
 ): LibraryEntry => {
   const pullRequest = pullRequestSeen(found, thread);
   const { repository, number } = pullRequest;
   const name = pullRequest.title ?? mention.label;
   return {
     ...mentionEntry({ ...mention, target: found.url }, thread),
-    key: `pull-request:${pullRequestKey(found)}`,
+    key: `pull-request:${found.key}`,
     kind: "pull-request",
     title:
       name === null
@@ -612,29 +595,39 @@ const make = Effect.gen(function* () {
     entries: ReadonlyArray<LibraryEntry>,
     within: Within,
   ) {
-    const keys = entries.flatMap(({ linkKeys }) => linkKeys ?? []);
-    if (keys.length === 0) return entries;
-    // The other addresses of a pull request go on from its own, as do those of number 58 from 5.
-    const addresses = entries.flatMap(({ kind, target }) =>
-      kind === "pull-request" && target !== undefined ? [`url:${target}`] : [],
+    const requests = new Set(
+      entries.flatMap(({ kind, key }) => (kind === "pull-request" ? [key] : [])),
     );
+    // Any of a request's addresses may name it, in any case, so the web addresses are read and told
+    // apart by its identity. They are few beside the files and tickets.
+    const addresses =
+      requests.size === 0
+        ? []
+        : yield* sql<{ readonly key: string; readonly target: string }>`
+            SELECT DISTINCT link_key AS key, target FROM link_mentions
+            WHERE link_key >= 'url:' AND link_key < 'url;' AND ${mayBePullRequest}
+          `.pipe(NodeSqliteClient.readOnly);
+    const requestOfKey = new Map(
+      addresses.flatMap(({ key, target }) => {
+        const found = changeRequestIdentity(target);
+        const request = found && `pull-request:${found.key}`;
+        return request && requests.has(request) ? [[key, request] as const] : [];
+      }),
+    );
+    const keys = [
+      ...new Set([...entries.flatMap(({ linkKeys }) => linkKeys ?? []), ...requestOfKey.keys()]),
+    ];
+    if (keys.length === 0) return entries;
     const rows = yield* sql<{
       readonly key: string;
-      readonly target: string;
       readonly mentions: number;
     }>`
-      SELECT mentions.link_key AS key, mentions.target, COUNT(*) AS mentions
+      SELECT mentions.link_key AS key, COUNT(*) AS mentions
       FROM link_mentions AS mentions
       JOIN orchestration_v2_projection_threads AS threads ON threads.thread_id = mentions.thread_id
       JOIN projection_projects AS projects ON projects.project_id = threads.project_id
       WHERE ${sql.and([
-        sql.or([
-          sql.in("mentions.link_key", keys),
-          ...addresses.map(
-            (address) =>
-              sql`(mentions.link_key >= ${address} AND mentions.link_key < ${`${address}\u{10ffff}`})`,
-          ),
-        ]),
+        sql.in("mentions.link_key", keys),
         sql`threads.deleted_at IS NULL AND projects.deleted_at IS NULL`,
         within.threadId === null
           ? sql`json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -646,10 +639,7 @@ const make = Effect.gen(function* () {
       ])}
       GROUP BY mentions.link_key
     `.pipe(NodeSqliteClient.readOnly);
-    const byThing = Map.groupBy(rows, ({ key, target }) => {
-      const found = addresses.length > 0 && key.startsWith("url:") ? pullRequestOf(target) : null;
-      return found ? `pull-request:${pullRequestKey(found)}` : key;
-    });
+    const byThing = Map.groupBy(rows, ({ key }) => requestOfKey.get(key) ?? key);
     return entries.map((entry) => {
       const mentioned =
         byThing.get(entry.kind === "pull-request" ? entry.key : (entry.linkKeys?.[0] ?? "")) ?? [];
@@ -738,7 +728,9 @@ const make = Effect.gen(function* () {
       if (row.gone === 1 || thread === undefined) continue;
       if (thread.hidden === 1 && within.threadId === null) continue;
       const pullRequest =
-        within.pullRequestsApart && WEB_KINDS.includes(row.kind) ? pullRequestOf(row.target) : null;
+        within.pullRequestsApart && WEB_KINDS.includes(row.kind)
+          ? changeRequestIdentity(row.target)
+          : null;
       const entry = pullRequest
         ? pullRequestEntry(row, thread, pullRequest)
         : mentionEntry(row, thread);
@@ -880,8 +872,8 @@ const make = Effect.gen(function* () {
         link: new Set<string>(),
       };
       for (const { kind, target } of [...named, ...(input.also ?? [])]) {
-        const found = kind === "ticket" ? null : pullRequestOf(target);
-        if (found) things["pull-request"].add(pullRequestKey(found));
+        const found = kind === "ticket" ? null : changeRequestIdentity(target);
+        if (found) things["pull-request"].add(found.key);
         else things[kind === "ticket" ? "ticket" : "link"].add(target.replace(/\/+$/u, ""));
       }
       for (const kind of ["pull-request", "ticket", "link"] as const)
@@ -907,7 +899,7 @@ const make = Effect.gen(function* () {
         const document = isMade(thing) ? made.get(thing.key) : undefined;
         const found =
           thing.kind === "pull-request" && thing.target !== undefined && thread !== undefined
-            ? pullRequestOf(thing.target)
+            ? changeRequestIdentity(thing.target)
             : null;
         const pullRequest = found && thread ? pullRequestSeen(found, thread) : undefined;
         // An address and a ticket outlive the thread that named them.

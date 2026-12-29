@@ -42,3 +42,26 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     ],
   },
 );
+
+/** Up to the number, as a message can run its own punctuation or a deeper page on after it. */
+const CHANGE_REQUEST_ADDRESS =
+  /^https?:\/\/\S+?\/(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+/i;
+
+/**
+ * The pull or merge request an address belongs to on any known host, whichever of its pages or
+ * spellings it is. `key` is the same for all of them; `url` is the address of the request itself.
+ */
+export function changeRequestIdentity(address: string): {
+  readonly key: string;
+  readonly url: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+} | null {
+  const url = CHANGE_REQUEST_ADDRESS.exec(address)?.[0];
+  if (url === undefined) return null;
+  const link = builtInSourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+  if (!link) return null;
+  const { host, repository, number } = link;
+  return { key: `${host}/${repository}#${number}`.toLowerCase(), url, host, repository, number };
+}

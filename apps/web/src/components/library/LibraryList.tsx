@@ -236,23 +236,27 @@ function LibraryBody({
     chosen.choice === "custom"
       ? { choice: "custom", bounds: customRange(days.from, days.until, preferences.utc) }
       : chosen;
+  // It ends before it starts, so it is not worth asking for.
+  const holdsNothing = isInverted(range);
   const question: LibraryQuestion = {
     text: query,
     kinds: searchedKinds(kinds),
     thread: inThread ? threadRef : null,
     oldest,
     unanswered,
-    bounds: isInverted(range) ? {} : range.bounds,
+    bounds: range.bounds,
   };
   const computers = useLibraryComputers(question);
   const key = questionKey(question);
   // The last answer stays until the next one is here, unless it is another thread's.
-  const rows = answeredIn === placeKey(question.thread) ? found : NO_ENTRIES;
+  const rows = answeredIn === placeKey(question.thread) && !holdsNothing ? found : NO_ENTRIES;
   const searchedIds = computers.searched.map(({ environmentId }) => environmentId).join("\n");
   const olderIds = computers.older.map(({ environmentId }) => environmentId).join("\n");
   const offlineIds = computers.offline.map(({ environmentId }) => environmentId).join("\n");
   const ask = useStableCallback(() =>
-    search.search(question, splitIds(searchedIds), splitIds(offlineIds), splitIds(olderIds)),
+    holdsNothing
+      ? search.search(question, [])
+      : search.search(question, splitIds(searchedIds), splitIds(offlineIds), splitIds(olderIds)),
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks each computer once the typed text settles, and again when another one connects
   useEffect(ask, [ask, key, searchedIds, offlineIds, olderIds]);
@@ -284,7 +288,7 @@ function LibraryBody({
           onClick={() => {
             store.setState({ opened: null });
             // An answer given meanwhile changes what waits.
-            search.refresh();
+            search.askAgain();
           }}
         >
           <ChevronLeftIcon />
@@ -452,9 +456,7 @@ function LibraryBody({
               >
                 Copy the {shown} shown
               </MenuItem>
-              <MenuItem disabled={oldest} onClick={search.refresh}>
-                Look for new things
-              </MenuItem>
+              <MenuItem onClick={search.askAgain}>Look for new things</MenuItem>
               <MenuCheckboxItem checked={preferences.utc} onCheckedChange={preferences.setUtc}>
                 Show times in UTC
               </MenuCheckboxItem>
@@ -627,6 +629,10 @@ function LibraryBody({
           ))}
           {more ? <MoreResults onMore={search.loadMore} /> : null}
         </ul>
+      ) : holdsNothing ? (
+        <SideToolEmpty icon={<SearchIcon />}>
+          Choose an end that comes after the start to see what is in between.
+        </SideToolEmpty>
       ) : !settled || looking ? (
         <SideToolEmpty icon={<SearchIcon />}>
           {computers.searched.length === 0

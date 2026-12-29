@@ -292,7 +292,12 @@ export function createLibrarySearch() {
    * joins them as late rows do. With the oldest first, what is new comes at the end, unasked.
    */
   function refresh() {
-    if (run === null || run.oldest) return;
+    if (run?.oldest !== true) askAgain();
+  }
+
+  /** Asks from the start in either order, so that what is gone goes. The other rows keep their place. */
+  function askAgain() {
+    if (run === null) return;
     for (const [environmentId, source] of store.getState().sources)
       if (
         source.answered &&
@@ -420,6 +425,7 @@ export function createLibrarySearch() {
     search,
     stop,
     refresh,
+    askAgain,
     retry,
     loadMore,
     hold,

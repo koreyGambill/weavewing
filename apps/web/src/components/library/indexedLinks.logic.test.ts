@@ -1,5 +1,5 @@
 import type { LinkEntry } from "@weave/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ALL_TIME, customRange, withinRange, pinnedTicketFilter } from "./indexedLinks.logic";
 
@@ -34,6 +34,20 @@ describe("indexed Links ranges", () => {
       since: "2026-12-14T00:00:00.000Z",
       until: "2026-12-15T00:00:00.000Z",
     });
+  });
+
+  it("ends a range where the next day starts, though the clocks change at midnight", () => {
+    vi.stubEnv("TZ", "America/Havana");
+    try {
+      // On 8 March midnight does not exist there, and the day starts at one.
+      expect(customRange("2026-03-08", "2026-03-08")).toEqual({
+        since: "2026-03-08T05:00:00.000Z",
+        until: "2026-03-09T04:00:00.000Z",
+      });
+      expect(customRange("2026-03-07", "2026-03-07").until).toBe("2026-03-08T05:00:00.000Z");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps every row while a custom range has no day picked", () => {
