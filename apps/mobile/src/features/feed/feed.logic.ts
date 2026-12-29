@@ -22,7 +22,7 @@ export function feedAttention(channels: Iterable<Channel>) {
     // An answer to the user is news to them, also where posts show only in the list.
     unread += channel.unreadAnswers?.count ?? 0;
     if (raiseBell && mustAcknowledge) important += attention;
-    else if (raiseBell || unreadDot === "bell-and-list") unread += channel.unreadCount;
+    if (unreadDot === "bell-and-list") unread += channel.unreadCount;
   }
   return { urgent, important, unread };
 }
