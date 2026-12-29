@@ -886,7 +886,8 @@ Earlier versions are read only.
 **Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
-nothing in this thread matches your words, the list offers what the other threads have.
+nothing in this thread matches your words, the list offers what the other threads have. When something does, a
+line at the end says how many more there are in all threads, and a click shows them.
 
 The menu beside the switch picks kinds and counts them. To see only Slack, Notion, Linear or GitHub links,
 type the name. Documents are also found by their text and their thread's name; the rest by name, path or

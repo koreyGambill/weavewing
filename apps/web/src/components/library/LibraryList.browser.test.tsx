@@ -434,6 +434,56 @@ it("switches between this thread and all, and offers what the others have", asyn
   await expect.element(field).toHaveValue("refund");
 });
 
+it("says at the end of this thread's results how many more the others have", async () => {
+  const everywhere = [{ ...here, threadId: elsewhere.id }, plan(2), plan(3)];
+  let next: string | null = null;
+  const asked: LibrarySearchInput[] = [];
+  const { panel, results, field, fixtures } = await mountSearch((input) =>
+    Effect.sync(() => {
+      asked.push(input);
+      return input.threadId === undefined
+        ? { ...page1(everywhere), nextCursor: next, reached: next && plan(3).at }
+        : page1([here]);
+    }),
+  );
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(results.getByText(here.title)).toBeVisible();
+  asked.length = 0;
+  await field.fill("plan");
+  // The one of this thread is among them.
+  await expect
+    .element(results.getByRole("button", { name: "2 more in all threads" }))
+    .toBeVisible();
+  expect(asked.map(({ threadId }) => threadId)).toEqual([thread.id, undefined]);
+
+  // Counting them all would take a request for each page.
+  next = "second";
+  asked.length = 0;
+  await field.fill("the plan");
+  const more = results.getByRole("button", { name: "2+ more in all threads" });
+  await expect.element(more).toBeVisible();
+  expect(asked).toHaveLength(2);
+  next = null;
+  await userEvent.click(more);
+  await expect.element(results.getByText("Plan 3", { exact: true })).toBeVisible();
+  await expect.element(field).toHaveValue("the plan");
+  await expect.element(results.getByText(/more in all threads/)).not.toBeInTheDocument();
+});
+
+it("says nothing about other threads that have no more, or without words", async () => {
+  const { panel, results, field, fixtures } = await mountSearch((input) =>
+    Effect.succeed(page1(input.query === undefined ? [here, plan(2)] : [here])),
+  );
+  await using _app = fixtures;
+  await userEvent.click(panel.getByRole("button", { name: "This thread", exact: true }));
+  await expect.element(results.getByText("Plan 2", { exact: true })).toBeVisible();
+  await expect.element(results.getByText(/more in all threads/)).not.toBeInTheDocument();
+  await field.fill("plan");
+  await expect.element(results.getByText("Plan 2", { exact: true })).not.toBeInTheDocument();
+  await expect.element(results.getByText(/more in all threads/)).not.toBeInTheDocument();
+});
+
 it("opens on this thread, and leaves its words behind with the thread", async () => {
   const { panel, field, fixtures, router } = await mountSearch(() => Effect.succeed(page1([here])));
   await using _app = fixtures;

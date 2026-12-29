@@ -158,6 +158,24 @@ export function olderInput(question: LibraryQuestion): LibrarySearchInput | null
   return { kinds, ...(text === "" ? {} : { query: text }) };
 }
 
+/** What to ask a current server for. */
+export const searchInput = ({
+  text,
+  kinds,
+  thread,
+  oldest,
+  unanswered,
+  bounds,
+}: LibraryQuestion): LibrarySearchInput => ({
+  kinds,
+  pullRequestsApart: true,
+  ...(text === "" ? {} : { query: text }),
+  ...(thread === null ? {} : { threadId: thread.threadId }),
+  ...(oldest ? { order: "oldest" } : {}),
+  ...(unanswered ? { unanswered } : {}),
+  ...bounds,
+});
+
 /** One view's search. It outlives the view, so coming back finds the same text, rows and place. */
 export type LibrarySearch = ReturnType<typeof createLibrarySearch>;
 
@@ -330,19 +348,11 @@ export function createLibrarySearch() {
         ...(state.answered === key ? {} : { scrollTop: 0 }),
       }));
       const { answered, scrollTop } = store.getState();
-      const { text, kinds, thread, oldest, unanswered, bounds } = question;
+      const { thread, oldest } = question;
       const current: Run = {
         key,
         place: placeKey(thread),
-        input: {
-          kinds,
-          pullRequestsApart: true,
-          ...(text === "" ? {} : { query: text }),
-          ...(thread === null ? {} : { threadId: thread.threadId }),
-          ...(oldest ? { order: "oldest" } : {}),
-          ...(unanswered ? { unanswered } : {}),
-          ...bounds,
-        },
+        input: searchInput(question),
         olderInput: olderInput(question),
         older,
         oldest,
