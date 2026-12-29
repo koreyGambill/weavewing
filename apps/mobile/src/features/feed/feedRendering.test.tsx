@@ -1427,9 +1427,11 @@ it("shows a post's page once it is ready, and its text until then", () => {
     registry.dispose();
     return html;
   };
-  // The text stands in the page's frame, so the list does not move when the page comes, or never does.
-  for (const state of ["loading", "unreadable"])
-    expect(timeline(state)).toContain('data-frame="The text"');
+  // While the page loads, the text stands in its frame, so the list does not move when it comes.
+  expect(timeline("loading")).toContain('data-frame="The text"');
+  // One that cannot be shown leaves a post like any other.
+  expect(timeline("unreadable")).not.toContain("data-frame");
+  expect(timeline("unreadable")).toContain('data-markdown="The text"');
   expect(timeline("ready")).toContain("data-page");
   expect(timeline("ready")).not.toContain("The text");
 });

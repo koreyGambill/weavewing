@@ -24,15 +24,13 @@ export function FeedPageView({
   cleaned,
   title,
   body,
-  longBody,
   onFailed,
 }: {
   readonly page: ChannelPostPage;
-  /** Undefined while it is not ready, and null when it cannot be shown. */
-  readonly cleaned: { readonly html: string; readonly links: boolean } | null | undefined;
-  /** The post's text, which stands in the same frame without a page, so the list never moves. */
+  /** Undefined while it is not ready. */
+  readonly cleaned: { readonly html: string; readonly links: boolean } | undefined;
+  /** The post's text, which stands in the frame until then, so the list does not move. */
   readonly body: string;
-  readonly longBody: boolean;
   readonly title: string;
   /** The view broke down. */
   readonly onFailed: () => void;
@@ -41,22 +39,17 @@ export function FeedPageView({
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState(0);
   const fullHeight = htmlRenderFrameHeight({ ...page, title }, width);
-  const reserved = Math.min(fullHeight, COLLAPSED_HEIGHT);
   const cut = fullHeight > COLLAPSED_HEIGHT + 24;
   return (
     <View className="gap-2">
       <View
         className="overflow-hidden rounded-xl border border-border bg-background"
-        style={
-          cleaned
-            ? { height: cut && !expanded ? COLLAPSED_HEIGHT : fullHeight }
-            : { minHeight: cut ? reserved : fullHeight }
-        }
+        style={{ height: cut && !expanded ? COLLAPSED_HEIGHT : fullHeight }}
         onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
       >
         {!cleaned ? (
           <View className="p-3">
-            <FeedPostBody body={body} collapsed={longBody && !expanded} />
+            <FeedPostBody body={body} collapsed />
           </View>
         ) : width === 0 ? null : (
           <WebView
@@ -95,7 +88,7 @@ export function FeedPageView({
           />
         )}
       </View>
-      {cut || (cleaned === null && longBody) ? (
+      {cut ? (
         <Button
           label={expanded ? "Show less" : "Show all"}
           tone="outline"

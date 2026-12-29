@@ -1,4 +1,4 @@
-import { LegendList } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -159,6 +159,8 @@ function TimelineList({
   const revision = channel.postsRevision ?? channel.latestPostAt;
   const lastRevision = useRef(revision);
   const [atBottom, setAtBottom] = useState(true);
+  const list = useRef<LegendListRef>(null);
+  const contentHeight = useRef(0);
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
@@ -299,6 +301,14 @@ function TimelineList({
       >
         <LegendList
           key={listVersion}
+          ref={list}
+          onContentSizeChange={(_width, height) => {
+            // A page that cannot be shown gives its frame back. The list would keep its place past
+            // its new end and stand empty.
+            if (height < contentHeight.current && atBottom)
+              list.current?.scrollToEnd({ animated: false });
+            contentHeight.current = height;
+          }}
           renderScrollComponent={NativeScrollView}
           initialScrollAtEnd
           maintainScrollAtEnd
@@ -659,8 +669,8 @@ function PostCard({
   const [choosingSnooze, setChoosingSnooze] = useState(false);
   const [pageFailed, setPageFailed] = useState(false);
   const page = useFeedPage(environmentId, pageFailed ? undefined : post.page);
-  const longText = post.body.length > 800 || post.body.split("\n").length > 12;
-  const long = !post.page && longText;
+  const showsPage = post.page !== undefined && page !== null;
+  const long = !showsPage && (post.body.length > 800 || post.body.split("\n").length > 12);
   const destination = parseFeedDestination(post.link);
   const linkLabel = post.linkLabel ?? "Open link";
   const openThread = post.alert?.threadId ? ThreadId.make(post.alert.threadId) : null;
@@ -695,13 +705,12 @@ function PostCard({
           excerpt={post.reminder.excerpt}
         />
       ) : null}
-      {post.page ? (
+      {post.page && page !== null ? (
         <FeedPageView
           page={post.page}
           cleaned={page}
           title={post.title}
           body={post.body}
-          longBody={longText}
           onFailed={() => setPageFailed(true)}
         />
       ) : post.body ? (
