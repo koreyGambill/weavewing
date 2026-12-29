@@ -581,7 +581,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     // Keeps Xwing's holds on the environments threads use, so its automatic cleanup skips them.
     yield* forkParked(developmentEnvironmentHolds.follow(orchestrator.streamDomainEvents));
     yield* forkParked(threadWorkspace.followQuestionDeliveries);
-    yield* forkParked(followIncidentWorkers(orchestrator.streamDomainEvents));
+    yield* forkParked(followIncidentWorkers(orchestrator));
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     yield* runStartupPhase(

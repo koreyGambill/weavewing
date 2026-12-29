@@ -353,6 +353,8 @@ export const ChannelPost = Schema.Struct({
   origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
   refusedBy: Schema.optionalKey(ChannelThreadId),
+  /** Its incident is open, also where the channel had no room to send that incident. */
+  incidentOpen: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 

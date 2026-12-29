@@ -20,6 +20,8 @@ const SUMMARY_LENGTH = 600;
  * for settled, so the next report is a new failure and rings.
  */
 const FORGOTTEN_AFTER_MS = 12 * 60 * 60 * 1000;
+/** After this long it ends by itself. */
+const ABANDONED_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * How many incidents one sender may have open that the user has not seen. Its further urgent alerts
  * still arrive as alerts, within the feed's hourly limit, but stand in no banner.
@@ -224,9 +226,9 @@ export const incidentStore = Effect.gen(function* () {
       WHERE r.ordinal = (SELECT max(ordinal) FROM orchestration_v2_projection_runs
         WHERE thread_id = i.worker_thread_id AND status <> 'queued')`;
 
-  /** Whether the user has seen it, no agent works on it and nobody had news for half a day. */
-  const isForgotten = Effect.fnUntraced(function* (row: IncidentRow, now: string) {
-    if (Date.parse(now) - Date.parse(row.updated_at) < FORGOTTEN_AFTER_MS) return false;
+  /** Whether the user has seen it, no agent works on it and nobody had news for that long. */
+  const isLeftAlone = Effect.fnUntraced(function* (row: IncidentRow, now: string, forMs: number) {
+    if (Date.parse(now) - Date.parse(row.updated_at) < forMs) return false;
     const [waits] = yield* sql`SELECT 1 FROM notifications
       WHERE channel_id = ${row.channel_id} AND channel_sequence = ${row.channel_sequence}
         AND read_at IS NULL AND dismissed_at IS NULL`;
@@ -240,6 +242,12 @@ export const incidentStore = Effect.gen(function* () {
             WHERE p.thread_id = t.thread_id AND CASE WHEN json_valid(p.payload_json)
               THEN json_array_length(p.payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END))`;
     return works === undefined;
+  });
+  const isForgotten = (row: IncidentRow, now: string) => isLeftAlone(row, now, FORGOTTEN_AFTER_MS);
+  const abandoned = Effect.fnUntraced(function* (now: string) {
+    const old = yield* sql<IncidentRow>`SELECT * FROM incidents WHERE ended_at IS NULL
+      AND julianday(updated_at) <= julianday(${now}) - ${ABANDONED_AFTER_MS / 86_400_000}`;
+    return yield* Effect.filter(old, (row) => isLeftAlone(row, now, ABANDONED_AFTER_MS));
   });
 
   const end = Effect.fnUntraced(function* (row: IncidentRow, news: IncidentNews, now: string) {
@@ -312,6 +320,7 @@ export const incidentStore = Effect.gen(function* () {
     workerFailed,
     workerRuns,
     isForgotten,
+    abandoned,
     end,
     forget,
     shown,

@@ -262,7 +262,7 @@ export class NotificationService extends Context.Service<
       runId: string,
       turn: "failed" | "running",
     ) => Effect.Effect<void>;
-    /** Catches up with the turns of agents on incidents, after time in which nobody followed them. */
+    /** Catches up with incidents after time in which nobody followed them, such as a restart. */
     readonly checkIncidentWorkers: () => Effect.Effect<void>;
     readonly taskRunFinished: (taskId: ScheduledTaskId) => Effect.Effect<void>;
     readonly update: (
@@ -321,6 +321,8 @@ interface Row {
   readonly refused_by: string | null;
   readonly need: string | null;
   readonly dedupe_key: string;
+  /** Read with a page of posts, for clients only. */
+  readonly incident_open?: number;
 }
 
 const bannerJson = Schema.fromJsonString(ChannelBanner);
@@ -721,6 +723,19 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * When a loud alert counts as raised. Clients announce only what is newer than all they had, so
+   * two in the same millisecond must differ.
+   */
+  const ringTime = Effect.fnUntraced(function* (now: string) {
+    const [inbox] = yield* sql<{ newest: string | null }>`
+      SELECT max(updated_at) AS newest FROM notifications WHERE channel_id = ${ALERTS_ID}`;
+    const newest = Option.flatMap(Option.fromNullishOr(inbox?.newest), DateTime.make);
+    return Option.isSome(newest) && DateTime.formatIso(newest.value) >= now
+      ? DateTime.formatIso(DateTime.add(newest.value, { milliseconds: 1 }))
+      : now;
+  });
+
+  /**
    * The user or a new failure closed it, or it is over, so nothing waits for the user any more. The
    * next failure gets a post of its own, because no report finds this one by its key again.
    */
@@ -728,6 +743,17 @@ const make = Effect.gen(function* () {
     sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}), need = NULL,
       dedupe_key = dedupe_key || ${`\nover:${postId}`}
       WHERE channel_id = ${channelId} AND channel_sequence = ${postId}`;
+
+  /** Ends an incident that nobody said is over, so it shows no green banner. */
+  const closeIncident = Effect.fnUntraced(function* (open: IncidentRow, now: string) {
+    yield* incidents.forget(open.channel_id, open.channel_sequence);
+    yield* settlePost(open.channel_id, open.channel_sequence, now);
+  });
+
+  /** Incidents that everybody left alone for a week end, so old ones neither show nor pile up. */
+  const closeAbandoned = Effect.fnUntraced(function* (now: string) {
+    for (const open of yield* incidents.abandoned(now)) yield* closeIncident(open, now);
+  });
 
   /** The open incident that a new failure belongs to, unless everybody left that one alone. */
   const incidentOfFailure = Effect.fnUntraced(function* (
@@ -737,8 +763,7 @@ const make = Effect.gen(function* () {
   ) {
     const open = yield* incidents.openByKey(channelId, key);
     if (open === undefined || !(yield* incidents.isForgotten(open, now))) return open;
-    yield* incidents.forget(channelId, open.channel_sequence);
-    yield* settlePost(channelId, open.channel_sequence, now);
+    yield* closeIncident(open, now);
     return undefined;
   });
 
@@ -837,6 +862,7 @@ const make = Effect.gen(function* () {
           : yield* encodeVerification(input.verification).pipe(Effect.mapError(failed("encode")));
       const { notification, displaced, repeated } = yield* sql.withTransaction(
         Effect.gen(function* () {
+          yield* closeAbandoned(nowIso);
           const incident =
             input.severity === "critical" && isDelivered(input.verification)
               ? yield* incidentOfFailure(ALERTS_ID, dedupeKey, nowIso)
@@ -863,9 +889,10 @@ const make = Effect.gen(function* () {
           yield* reservePost(ALERTS_ID, alerts?.posts_per_hour ?? ALERTS_POSTS_PER_HOUR);
           const displaced = yield* displace(victim, nowIso);
           const id = existing?.id ?? `notification:${yield* random.uuidV4()}`;
+          const at = quiet ? nowIso : yield* ringTime(nowIso);
           if (existing === undefined) {
             yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count, need)
-            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0, ${input.need ?? null})`;
+            VALUES (${id}, ${nowIso}, ${at}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0, ${input.need ?? null})`;
           } else if (quiet) {
             yield* sql`UPDATE notifications SET title = ${input.title},
               body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
@@ -873,7 +900,7 @@ const make = Effect.gen(function* () {
               repeat_count = repeat_count + 1 WHERE id = ${id}`;
           } else {
             // New activity resurfaces a dismissed one but keeps a snooze; unread, it keeps its highest severity.
-            yield* sql`UPDATE notifications SET updated_at = ${nowIso},
+            yield* sql`UPDATE notifications SET updated_at = ${at},
             severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
             title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
             thread_id = ${input.threadId}, project_id = ${input.projectId},
@@ -882,7 +909,7 @@ const make = Effect.gen(function* () {
           }
           const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
           if (input.severity === "critical" || incident !== undefined)
-            yield* followIncident(rows[0], incident, input, nowIso);
+            yield* followIncident(rows[0], incident, input, at);
           const [notification] = yield* toNotifications(rows);
           if (notification === undefined)
             return yield* new NotificationError({ operation: "raise" });
@@ -942,7 +969,6 @@ const make = Effect.gen(function* () {
   ) {
     yield* incidents.end(open, news, now);
     yield* settlePost(open.channel_id, open.channel_sequence, now);
-    yield* sql`UPDATE channels SET posts_revision = posts_revision + 1 WHERE id = ${open.channel_id}`;
   });
 
   const resolveAlert = Effect.fn("NotificationService.resolveAlert")(
@@ -1026,10 +1052,11 @@ const make = Effect.gen(function* () {
           };
           const loud =
             input.resolved !== true && isLoudNews(open, news) && (yield* mayRing(open.channel_id));
+          const at = loud ? yield* ringTime(now) : now;
           yield* incidents.change(
             open,
             { ...news, ...(input.takeOn === true ? { workerThreadId: threadId } : {}) },
-            now,
+            at,
             loud,
           );
           if (input.resolved === true) {
@@ -1040,7 +1067,7 @@ const make = Effect.gen(function* () {
             yield* sql`UPDATE notifications SET need = ${input.need}
               WHERE channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
           if (loud)
-            yield* sql`UPDATE notifications SET updated_at = ${now}, read_at = NULL,
+            yield* sql`UPDATE notifications SET updated_at = ${at}, read_at = NULL,
               acknowledged_by = NULL, dismissed_at = NULL
               WHERE channel_id = ${open.channel_id} AND channel_sequence = ${open.channel_sequence}`;
           return open;
@@ -1083,11 +1110,12 @@ const make = Effect.gen(function* () {
         const loud = yield* mayRing(open.channel_id);
         yield* sql.withTransaction(
           Effect.gen(function* () {
-            yield* incidents.workerFailed(open, runId, now, loud);
+            const at = loud ? yield* ringTime(now) : now;
+            yield* incidents.workerFailed(open, runId, at, loud);
             yield* sql`UPDATE notifications SET need = coalesce(need, ${WORKER_FAILED_NEED})
               WHERE ${alert}`;
             if (loud)
-              yield* sql`UPDATE notifications SET updated_at = ${now}, read_at = NULL,
+              yield* sql`UPDATE notifications SET updated_at = ${at}, read_at = NULL,
                 acknowledged_by = NULL, dismissed_at = NULL WHERE ${alert}`;
           }),
         );
@@ -1098,6 +1126,11 @@ const make = Effect.gen(function* () {
 
   const checkIncidentWorkers = Effect.fn("NotificationService.checkIncidentWorkers")(
     function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      if ((yield* incidents.abandoned(now)).length > 0) {
+        yield* sql.withTransaction(closeAbandoned(now));
+        yield* publishChannelSnapshot();
+      }
       for (const { thread_id, run_id, status } of yield* incidents.workerRuns())
         if (status === "failed" || status === "running")
           yield* tellWorkerIncidents(ThreadId.make(thread_id), run_id, status);
@@ -1298,6 +1331,7 @@ const make = Effect.gen(function* () {
       body: channelBody(row.body),
       outcome: row.outcome,
       flagged: row.flagged === 1,
+      ...(row.incident_open === 1 ? { incidentOpen: true } : {}),
       ...(row.channel_notify_suppressed === 1 ? { notificationSuppressed: true } : {}),
       acknowledgedAt: row.read_at,
       acknowledgedBy:
@@ -1487,7 +1521,7 @@ const make = Effect.gen(function* () {
       const notificationMatch =
         input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
       const now = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* sql<Row>`SELECT * FROM notifications
+      const rows = yield* sql<Row>`SELECT *, ${hasOpenIncident} AS incident_open FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
         AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
         AND ${notificationMatch}
@@ -1643,12 +1677,27 @@ const make = Effect.gen(function* () {
           }
           // A feed folds a sender's linked report into its latest one for that link when nothing
           // about it changed, so a report that flips state and back still posts each change.
+          // The incident comes first, because replacing a forgotten one retires the post to fold into.
           const linkedReport = !isAlert && input.link !== undefined;
           const dedupeKey = isAlert
             ? `${identity}\n${input.dedupeKey ?? input.title}`
             : linkedReport
               ? `link\n${identity}\n${authorJson}\n${input.link}`
               : id;
+          // An automation that may not notify and an outside poster's grant open no incident.
+          const mayOpen = feedGrant === undefined && options?.suppressNotification !== true;
+          const incidentKey = isAlert ? dedupeKey : `${identity}\n${input.link ?? input.title}`;
+          const follows =
+            existing !== undefined &&
+            (isAlert ||
+              (mayOpen &&
+                (outcome === "ok" || (outcome === "fail" && (yield* showsBanner(existing.id))))));
+          yield* closeAbandoned(now);
+          const incident = !follows
+            ? undefined
+            : mayOpen && severity === "critical"
+              ? yield* incidentOfFailure(existing.id, incidentKey, now)
+              : yield* incidents.openByKey(existing.id, incidentKey);
           const [latestReport] =
             linkedReport && existing !== undefined
               ? yield* sql<{
@@ -1663,19 +1712,6 @@ const make = Effect.gen(function* () {
                   WHERE channel_id = ${existing.id} AND dedupe_key = ${dedupeKey} AND ${delivered}
                   ORDER BY channel_sequence DESC LIMIT 1`
               : [];
-          // An automation that may not notify and an outside poster's grant open no incident.
-          const mayOpen = feedGrant === undefined && options?.suppressNotification !== true;
-          const incidentKey = isAlert ? dedupeKey : `${identity}\n${input.link ?? input.title}`;
-          const follows =
-            existing !== undefined &&
-            (isAlert ||
-              (mayOpen &&
-                (outcome === "ok" || (outcome === "fail" && (yield* showsBanner(existing.id))))));
-          const incident = !follows
-            ? undefined
-            : mayOpen && severity === "critical"
-              ? yield* incidentOfFailure(existing.id, incidentKey, now)
-              : yield* incidents.openByKey(existing.id, incidentKey);
           const fold =
             latestReport !== undefined &&
             page === undefined &&
@@ -1720,6 +1756,7 @@ const make = Effect.gen(function* () {
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
           }
           const postId = fold ?? repeat?.id ?? id;
+          const at = isAlert && !quiet ? yield* ringTime(now) : now;
           if (fold !== undefined) {
             yield* sql`UPDATE notifications SET updated_at = ${now},
               repeat_count = repeat_count + 1 WHERE id = ${fold}`;
@@ -1729,7 +1766,7 @@ const make = Effect.gen(function* () {
               dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed,
               page_json, need
             ) VALUES (
-              ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
+              ${id}, ${now}, ${at}, ${severity}, ${input.title}, ${input.body ?? null},
               ${sourceJson}, ${dedupeKey}, ${existing?.id ?? channelId},
               ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false},
               ${pageColumn}, ${feedGrant === undefined ? (input.need ?? null) : null}
@@ -1742,7 +1779,7 @@ const make = Effect.gen(function* () {
               repeat_count = repeat_count + 1 WHERE id = ${postId}`;
             yield* sql`UPDATE channels SET posts_revision = posts_revision + 1 WHERE id = ${ALERTS_ID}`;
           } else {
-            yield* sql`UPDATE notifications SET updated_at = ${now},
+            yield* sql`UPDATE notifications SET updated_at = ${at},
               severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[severity]}
                 THEN severity ELSE ${severity} END,
               title = ${input.title}, body = coalesce(${input.body ?? null}, body),
@@ -1764,7 +1801,7 @@ const make = Effect.gen(function* () {
                   now,
                 );
             } else if (severity === "critical" || incident !== undefined)
-              yield* followIncident({ ...row, dedupe_key: incidentKey }, incident, input, now);
+              yield* followIncident({ ...row, dedupe_key: incidentKey }, incident, input, at);
           }
           yield* pruneChannel(row.channel_id, now);
           const post = yield* toPost(row);
