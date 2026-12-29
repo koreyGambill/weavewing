@@ -20,7 +20,7 @@ import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDest
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
@@ -34,10 +34,11 @@ import {
   answerRpc,
   answerStream,
   ENVIRONMENT_ID,
+  goOffline,
   installFakeEnvironment,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -1479,25 +1480,34 @@ describe("answers to the user", () => {
     await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 9)]));
   });
 
+  /** Resolves once the browser has told every earlier observer what is on screen. */
+  const looked = (element: Element) =>
+    new Promise((reported) => new IntersectionObserver(reported).observe(element));
+
   it("waits for a visible window before an answer counts as seen", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    try {
-      const mounted = await mountFeed(
-        [waiting(1, 1)],
-        [question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 })],
-      );
-      await using _app = mounted.stack;
-      await expect.element(mounted.feed.getByText("187.70")).toBeInViewport();
-      // An observer made later reports later, so the list's own has reported by then.
-      const answer = mounted.feed.getByText("187.70").element();
-      await new Promise((reported) => new IntersectionObserver(reported).observe(answer));
-      expect(answersSeen(mounted.dispatched)).toEqual([]);
-      visibility.mockReturnValue("visible");
-      await act(() => document.dispatchEvent(new Event("visibilitychange")));
-      await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
-    } finally {
-      visibility.mockRestore();
-    }
+    onTestFinished(() => visibility.mockRestore());
+    const mounted = await mountFeed(
+      [waiting(1, 1)],
+      [
+        question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 2)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 31" }))
+      .toBeInViewport();
+    using _timers = fakeTimers();
+    const answer = mounted.feed.getByText("187.70").element();
+    await act(() => answer.scrollIntoView({ block: "center" }));
+    await looked(answer);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(answersSeen(mounted.dispatched)).toEqual([]);
+    visibility.mockReturnValue("visible");
+    await act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
   });
 
   it("keeps showing which answer is new until the conversation is folded", async () => {
@@ -1522,9 +1532,7 @@ describe("answers to the user", () => {
     expect(mounted.feed.getByRole("button", { name: /new answer/ }).elements()).toHaveLength(1);
     const marks = article.getByText("New", { exact: true });
     expect(marks.elements()).toHaveLength(1);
-    expect(marks.element().closest("div:has(> [data-answer-end])")?.textContent).toContain(
-      "Until Friday.",
-    );
+    expect(marks.element().closest("[data-answer]")?.textContent).toContain("Until Friday.");
     expect(refreshed.element().getBoundingClientRect().top).toBe(before);
 
     await line.click();
@@ -1554,6 +1562,74 @@ describe("answers to the user", () => {
       expect(answersSeen(mounted.dispatched)).toEqual([
         { type: "channel.mark-answers-read", channelId: feed.id, answerId: 9 },
       ]),
+    );
+  });
+
+  it("counts a long answer once it fills half of the list, and none that only passes by", async () => {
+    const long = Array.from({ length: 90 }, (_, line) => `Line ${line}`).join("\n\n");
+    const mounted = await mountFeed(
+      [waiting(2, 1)],
+      [
+        question(1, { replies: [reply(3, long)], newAnswersFrom: 3 }),
+        question(2, { replies: [reply(4, "Passes by")], newAnswersFrom: 4 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
+      .toBeInViewport();
+    using _timers = fakeTimers();
+    const passing = mounted.feed.getByText("Passes by").element();
+    await act(() => passing.scrollIntoView({ block: "center" }));
+    await looked(passing);
+    const middle = mounted.feed.getByText("Line 45", { exact: true }).element();
+    await act(() => middle.scrollIntoView({ block: "center" }));
+    await looked(middle);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
+  });
+
+  it("waits until all of a short answer is on screen", async () => {
+    const mounted = await mountFeed(
+      [waiting(2, 1)],
+      [
+        question(1, { replies: [reply(3, "First line\n\nLast line")], newAnswersFrom: 3 }),
+        question(2, { replies: [reply(4, "Below it")], newAnswersFrom: 4 }),
+        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
+      ],
+    );
+    await using _app = mounted.stack;
+    await expect
+      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
+      .toBeInViewport();
+    // Its last line shows at the upper edge, and all of the next answer is on screen.
+    const last = mounted.feed.getByText("Last line").element();
+    await act(() => last.scrollIntoView({ block: "start" }));
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4)]));
+    await act(() => last.scrollIntoView({ block: "center" }));
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4), seen(1, 3)]),
+    );
+  });
+
+  it("reports an answer on screen again when the connection broke before it was saved", async () => {
+    const mounted = await mountFeed(
+      [waiting(1, 1)],
+      [question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 })],
+    );
+    await using _app = mounted.stack;
+    const saving = mounted.holdDispatches();
+    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
+    const offline = await goOffline();
+    await expect.element(mounted.feed.getByText("187.70")).not.toBeInTheDocument();
+    saving[Symbol.dispose]();
+    offline[Symbol.dispose]();
+    // A server sends its channels to every new connection.
+    await mounted.emitChannels([waiting(1, 1)]);
+    await expect.element(mounted.feed.getByText("187.70")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3), seen(1, 3)]),
     );
   });
 

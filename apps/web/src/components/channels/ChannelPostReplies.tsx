@@ -147,7 +147,7 @@ export function ChannelPostReplies({
       {open ? (
         <div ref={list} className="mt-2 grid gap-3 border-s ps-3">
           {rows.map(({ reply, name, outside, thread, Icon, time }) => (
-            <div key={reply.id} className="min-w-0">
+            <div key={reply.id} data-answer={reply.id} className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                 <span aria-hidden className="grid size-4 shrink-0 place-items-center">
                   <ThreadSymbol
@@ -177,7 +177,6 @@ export function ChannelPostReplies({
               {reply.refusedBy === undefined ? null : (
                 <p className="mt-0.5 text-xs text-muted-foreground">{refusal(reply.refusedBy)}</p>
               )}
-              <div aria-hidden data-answer-end={reply.id} className="h-px" />
             </div>
           ))}
           {canWrite ? (
