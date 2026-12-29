@@ -2770,6 +2770,11 @@ code {
       --thread-header-controls-inset: calc(var(--spacing) * 72);
     }
   }
+  [data-tool-sidebar-layout]:has(> [data-incident-label-beside] [data-incident-label])
+    .thread-header-controls-clearance {
+    --thread-header-controls-inset: calc(var(--spacing) * 62);
+    --docked-tool-gap: calc(var(--spacing) * 62);
+  }
   /* The overlap the composer must clear: the panel's cover plus a gap, or zero when it covers nothing. */
   .docked-tool-composer-clearance {
     --docked-tool-composer-overlap: min(

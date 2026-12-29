@@ -1166,7 +1166,7 @@ it("closes an incident from its post, also one that the channel had no room to s
     mounted.feed
       .getByRole("article")
       .filter({ hasText: `Backup report ${id}` })
-      .getByRole("region", { name: "Incident" });
+      .getByRole("region", { name: "Alert", exact: true });
   // The threads are loaded, so the card knows that the one on it does not work.
   await expect.element(card(2).getByText(/stopped, nobody is on it/)).toBeVisible();
   await expect.element(card(1).getByText("Still open")).toBeVisible();

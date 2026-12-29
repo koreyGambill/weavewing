@@ -1,5 +1,5 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
-import { setIncidentLabelHost } from "./channels/incidentLabelHost";
+import { barLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
 import { useLibraryFileHistory } from "./library/libraryFileHistory";
@@ -312,6 +312,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(dispose);
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
+  const beside = isWide && open && !floating && !maximized;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -460,6 +461,14 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
+      {beside ? (
+        <div
+          ref={barLabelPlace}
+          data-incident-label-beside
+          className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
+          style={{ right: stripWidth + panelWidth }}
+        />
+      ) : null}
       <div
         data-workspace-global-controls=""
         className={cn(
@@ -468,7 +477,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           mobileSidebarSheetMounted && "hidden",
         )}
       >
-        <div ref={setIncidentLabelHost} className="contents" />
+        {beside ? null : (
+          <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
+        )}
         <Tooltip>
           <TooltipTrigger
             render={

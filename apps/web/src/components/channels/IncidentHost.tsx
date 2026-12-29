@@ -133,11 +133,12 @@ export function IncidentHost() {
     labelRef.current?.focus();
   };
   useSeenElsewhere(shown && `${shown.view.id} ${shown.view.state} ${shown.loudMark}`, shrink);
-  const labelHost = useIncidentLabelHost((state) => state.node);
+  const labelHost = useIncidentLabelHost();
   const label = away ? (
     <IncidentLabel
       incident={away.view}
       count={open.length + leftOut}
+      urgent={open.every(({ view }) => view.color === "red")}
       buttonRef={labelRef}
       onShow={() => {
         flushSync(() => setBroughtBack(away.view.id));

@@ -123,7 +123,7 @@ async function setEntries(entries: readonly Entry[]) {
   await act(() => appAtomRegistry.set(channelsAtom, entries));
 }
 
-const banner = () => page.getByRole("region", { name: "Incident" });
+const banner = () => page.getByRole("region", { name: "Alert", exact: true });
 
 async function mount(entries: readonly Entry[], beside?: ReactNode) {
   appAtomRegistry.set(channelsAtom, entries);
@@ -155,7 +155,7 @@ it("opens the post of the incident it shows, and says how many more are open", a
 
 it("leaves a chip when it is put away, and comes back when the user is newly needed", async () => {
   await using _screen = await mount([alertsOn("first", [incident("shop")])]);
-  const chip = page.getByRole("button", { name: /1 incident is still open/ });
+  const chip = page.getByRole("button", { name: /1 urgent alert is still open/ });
   await banner().getByRole("button", { name: "Hide banner" }).click();
   await expect.element(banner()).not.toBeInTheDocument();
   await expect.element(chip).toBeVisible();
@@ -293,7 +293,7 @@ it("stays hidden for one computer's incident while another computer reports its 
   await setEntries([alertsOn("second", [shop, incident("mail")])]);
   await setEntries([alertsOn("first", [shop]), alertsOn("second", [shop, incident("mail")])]);
   await expect
-    .element(page.getByRole("button", { name: /3 incidents are still open/ }))
+    .element(page.getByRole("button", { name: /3 urgent alerts are still open/ }))
     .toBeVisible();
   await expect.element(banner()).not.toBeInTheDocument();
 });
@@ -434,12 +434,21 @@ it.each([
   expect(tabTop()).toBe(before);
   await vi.waitFor(() => expect(covered()).toEqual([]));
 
-  await act(() => {
-    const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
-    // Beside the thread list, a panel at its usual width stands clear of the banner anyway.
-    if (size.width > 1000) panel.dispatch({ type: "maximize" });
-  });
+  const panel = (action: { type: "show"; view: "links" } | { type: "maximize" }) =>
+    act(() => useToolSidebarStore.getState().dispatch(action));
+  await panel({ type: "show", view: "links" });
   await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+  const close = () =>
+    page.getByRole("button", { name: "Close side panel" }).element().getBoundingClientRect().left;
+  const withLabel = close();
+  await setEntries([]);
+  await expect.element(label()).not.toBeInTheDocument();
+  expect(close()).toBe(withLabel);
+  if (size.width < 1000) return;
+
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+  await panel({ type: "maximize" });
+  await expect.element(label()).toBeVisible();
   await vi.waitFor(() => expect(covered()).toEqual([]));
 });

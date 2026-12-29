@@ -454,14 +454,14 @@ raises one alert.
 
 An urgent alert comes up as a large banner that floats over the app and moves nothing. The banner
 says what happened, for how long, who wrote it, which agent is on it and what you have to do. A
-repeat from the same sender updates the banner instead of adding another. When several incidents are
+repeat from the same sender updates the banner instead of adding another. When several alerts are
 open, the one that needs you stands in front, and **1 more** opens the list.
 
 Once you have seen the banner, it shrinks to a small label in the title bar, such as **A deploy
 failed · 6 min**. That happens when you close or open it, acknowledge the alert, or click or type
 elsewhere after the banner has been in view for two seconds. It never shrinks by itself. The label
 stays until the problem is over; click it to see the banner again. In a narrow window it shows only
-a siren, and several open incidents share one label with their number. A new alert comes up large,
+a siren, and several open alerts share one label with their number. A new alert comes up large,
 and so does an old one when you are newly needed or the agent on it stops. A pop-up and a desktop
 notification come only when the alert opens, when somebody says that you have to do something, or
 when the agent on it fails, and only within the feed's hourly limit.
@@ -476,13 +476,13 @@ after you were first there.
 
 Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
 **Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
-from what it says. One sender can have ten incidents open that you have not acknowledged; its
+from what it says. One sender can have ten alerts open that you have not acknowledged; its
 further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
-keeps the post of an incident for as long as it is open.
+keeps the post of an alert until it is over.
 
 Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
 before other feeds. Alerts starts with a large red one and every other feed with none. In another
-feed with a banner, a post with the outcome `fail` opens an incident, and the next `ok` post from the
+feed with a banner, a post with the outcome `fail` opens an alert, and the next `ok` post from the
 same sender about the same link, or with the same title, ends it.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads

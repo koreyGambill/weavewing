@@ -115,10 +115,10 @@ function incidentAnnouncement(
     view.worker === null ? whoIsOnIt(view) : `${view.worker.name} ${whoIsOnIt(view)}`,
     whatIsNeeded(view),
     count === 0
-      ? "No other incident is open"
+      ? "No other alert is open"
       : count === 1
-        ? "1 more incident is open"
-        : `${count} more incidents are open`,
+        ? "1 more alert is open"
+        : `${count} more alerts are open`,
   ];
   const now = facts(incident, others);
   const same = previous?.incident.id === incident.id;
@@ -131,8 +131,8 @@ function incidentAnnouncement(
     ? incident.state === "recovered"
       ? "Recovered."
       : incident.color === "red"
-        ? "Urgent incident."
-        : "Incident."
+        ? "Urgent alert."
+        : "Alert."
     : incident.state === "recovered" && previous.incident.state !== "recovered"
       ? "Recovered."
       : null;
@@ -167,8 +167,7 @@ export function IncidentAnnouncer({
 }
 
 /**
- * The banner of the most urgent open incident. It floats over the page, and its height depends only
- * on its size and the window.
+ * The banner of the most urgent open incident. It floats over the page.
  */
 export function IncidentBanner({
   incident,
@@ -197,14 +196,12 @@ export function IncidentBanner({
       detail > 1 ? undefined : act(detail === 0);
   return (
     <section
-      aria-label="Incident"
+      aria-label="Alert"
       tabIndex={-1}
       data-incident-size={incident.size}
       className={cn(
         "popover-elevation pointer-events-auto grid w-full max-w-4xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
-        large
-          ? "h-48 grid-rows-[auto_minmax(0,1fr)_auto] gap-y-1 py-2.5 sm:h-32"
-          : "h-16 items-center sm:h-12",
+        large ? "gap-y-2 py-2.5" : "h-16 items-center sm:h-12",
         SURFACE[tone],
       )}
     >
@@ -336,15 +333,19 @@ export function IncidentBanner({
 export function IncidentLabel({
   incident,
   count,
+  urgent,
   buttonRef,
   onShow,
 }: {
   incident: IncidentView;
   count: number;
+  /** Whether every one of them is from a feed that marks its alerts red. */
+  urgent: boolean;
   buttonRef: Ref<HTMLButtonElement>;
   onShow: () => void;
 }) {
-  const label = `${incident.title}. ${count === 1 ? "1 incident is" : `${count} incidents are`} still open. Show the banner`;
+  const kind = urgent ? "urgent alert" : "alert";
+  const label = `${incident.title}. ${count === 1 ? `1 ${kind} is` : `${count} ${kind}s are`} still open. Show the banner`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -365,9 +366,8 @@ export function IncidentLabel({
         <SirenIcon aria-hidden />
         {count > 1 ? <span>{count}</span> : null}
         <span className="flex min-w-0 gap-1 max-md:hidden">
-          {/* A docked side panel shares the title bar, and its own title needs the room. */}
-          <span className="max-w-36 truncate [[data-tool-sidebar-layout]:has(>.workspace-tools-panel:not([data-side-area-floating]))_&]:hidden">
-            {count > 1 ? "incidents" : `${incident.title}${incident.age && " ·"}`}
+          <span className="max-w-36 truncate">
+            {count > 1 ? `${kind}s` : `${incident.title}${incident.age && " ·"}`}
           </span>
           {count > 1 ? null : <span className="shrink-0 tabular-nums">{incident.age}</span>}
         </span>
