@@ -26,8 +26,8 @@ export interface IncidentView {
   readonly worker: {
     readonly thread: ScopedThreadRef;
     readonly name: string;
-    /** From the thread's own state, never from what a message claims. */
-    readonly working: boolean;
+    /** From the thread's own state, never from what a message claims. Null until that is loaded. */
+    readonly working: boolean | null;
   } | null;
   /** What the user has to do; null when nothing is needed. */
   readonly need: string | null;
@@ -56,8 +56,9 @@ export interface StandingIncident {
 export type IncidentWorkers = ReadonlyMap<string, WorkerThread>;
 
 export interface WorkerThread {
-  readonly title: string;
-  readonly working: boolean;
+  /** Null until its computer's threads are loaded. */
+  readonly title: string | null;
+  readonly working: boolean | null;
   /** When its last turn ended. */
   readonly stoppedAt: string | null;
 }
@@ -94,7 +95,7 @@ function nameOf(
       return "you";
     case "agent": {
       const thread = agentThread(author.threadId);
-      return `the agent of “${thread === undefined ? "another thread" : titleOf(thread)}”`;
+      return `the agent of “${titleOf(thread) ?? "another thread"}”`;
     }
     case "program":
       return author.name === null ? "a script on this computer" : `the program “${author.name}”`;
@@ -102,7 +103,10 @@ function nameOf(
 }
 
 /** An agent can name its own thread, so the name follows the rules for texts of others. */
-const titleOf = ({ title }: WorkerThread) => plainLine(title) || "Untitled thread";
+const titleOf = (thread: WorkerThread | undefined) =>
+  thread === undefined || thread.title === null
+    ? null
+    : plainLine(thread.title) || "Untitled thread";
 
 const later = (left: string, right: string | null) =>
   right !== null && Date.parse(right) > Date.parse(left) ? right : left;
@@ -119,7 +123,9 @@ export function standing(
   const thread = incident.workerThreadId === null ? null : refOf(incident.workerThreadId);
   const worker = incident.workerThreadId === null ? undefined : threadOf(incident.workerThreadId);
   const over = incident.endedAt !== null;
-  const stopped = !over && thread !== null && worker?.working !== true;
+  // A thread that is gone works on nothing; one that is not loaded yet may.
+  const working = worker === undefined ? false : worker.working;
+  const stopped = !over && thread !== null && working === false;
   const need = over
     ? null
     : (incident.need ??
@@ -155,8 +161,8 @@ export function standing(
           ? null
           : {
               thread,
-              name: worker === undefined ? "An agent" : titleOf(worker),
-              working: worker?.working === true,
+              name: titleOf(worker) ?? "An agent",
+              working,
             },
       need,
       needBy: needBy === author ? null : needBy,

@@ -75,15 +75,19 @@ function Fact({
 export const whoIsOnIt = ({ worker, state }: IncidentView) => {
   if (state === "recovered") return worker === null ? "No agent worked on it" : "worked on it";
   if (worker === null) return "Nobody is on it yet";
+  if (worker.working === null) return "took it on";
   return worker.working ? "is on it" : "stopped, nobody is on it";
 };
 
-export const whatIsNeeded = ({ need, needBy, state }: IncidentView) =>
+/** Empty until it is known whether the agent on it still works, because then the user is needed. */
+export const whatIsNeeded = ({ need, needBy, state, worker }: IncidentView) =>
   need !== null
     ? `Your turn${needBy === null ? "" : `, says ${needBy}`}: ${need}`
     : state === "recovered"
       ? "Nothing left for you to do"
-      : "Nothing needed from you";
+      : worker?.working === null
+        ? ""
+        : "Nothing needed from you";
 
 const SPOKEN_LENGTH = 200;
 const spoken = (text: string) => {
@@ -271,9 +275,14 @@ export function IncidentBanner({
                 <span className="shrink-0">{who}</span>
               </span>
             </Fact>
-            <Fact icon={<UserRoundIcon aria-hidden />} strong={need !== null}>
-              <Clamped text={todo} className="line-clamp-2 min-w-0 sm:line-clamp-1 sm:break-all" />
-            </Fact>
+            {todo === "" ? null : (
+              <Fact icon={<UserRoundIcon aria-hidden />} strong={need !== null}>
+                <Clamped
+                  text={todo}
+                  className="line-clamp-2 min-w-0 sm:line-clamp-1 sm:break-all"
+                />
+              </Fact>
+            )}
           </div>
         </>
       ) : null}

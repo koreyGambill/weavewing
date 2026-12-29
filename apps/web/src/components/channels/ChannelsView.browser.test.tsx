@@ -1136,6 +1136,47 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
   );
 });
 
+it("closes an incident from its post, also one that the channel had no room to send", async () => {
+  const sent = {
+    id: "sent",
+    postId: 2,
+    title: "Deploy failed",
+    summary: "",
+    saidBy: { kind: "program", name: null },
+    need: null,
+    needBy: null,
+    workerThreadId: "feed-host",
+    openedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    loudAt: "2026-01-01T00:00:00.000Z",
+    seenAt: null,
+    endedAt: null,
+    endedBy: null,
+  } as unknown as NonNullable<Channel["incidents"]>[number];
+  const banner = { size: "compact", color: "neutral", priority: "normal" } as const;
+  const crowded = { ...feed, settings: { ...feed.settings, banner }, incidents: [sent] };
+  const mounted = await mountFeed(
+    [crowded],
+    [post(1, { incidentOpen: true }), post(2, { incidentOpen: true }), post(3)],
+  );
+  await using _app = mounted.stack;
+  const card = (id: number) =>
+    mounted.feed
+      .getByRole("article")
+      .filter({ hasText: `Backup report ${id}` })
+      .getByRole("region", { name: "Incident" });
+  // The threads are loaded, so the card knows that the one on it does not work.
+  await expect.element(card(2).getByText(/stopped, nobody is on it/)).toBeVisible();
+  await expect.element(card(1).getByText("Still open")).toBeVisible();
+  expect(card(3).query()).toBeNull();
+  await card(1).getByRole("button", { name: "Mark as over" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched.filter(({ type }) => type === "channel.post-action")).toMatchObject([
+      { postId: 1, action: { type: "end-incident" } },
+    ]),
+  );
+});
+
 it("names an event post's kind and thread, and narrows the channel to the thread beside it", async () => {
   const goal = post(1, {
     title: "Benchmark baseline recorded",

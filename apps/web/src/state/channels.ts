@@ -18,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { IncidentWorkers, WorkerThread } from "../components/channels/incidentView";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
+import { environmentShell } from "./shell";
 import { environmentSession, sessionHasScope } from "./session";
 import { environmentThreadShells } from "./threads";
 
@@ -92,11 +93,13 @@ export const incidentWorkersAtom = Atom.make((get): IncidentWorkers => {
         if (threadId === null) continue;
         const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
         const shell = get(environmentThreadShells.threadShellAtom(ref));
-        if (shell === null) continue;
+        const loaded = get(environmentShell.statusAtom(environmentId)) === "live";
+        if (shell === null && loaded) continue;
+        // What was kept from an earlier visit can be older than the agent's present turn.
         workers.set(scopedThreadKey(ref), {
-          title: shell.title,
-          working: isThreadWorking(shell),
-          stoppedAt: shell.latestRun?.completedAt ?? null,
+          title: shell?.title ?? null,
+          working: loaded && shell !== null ? isThreadWorking(shell) : null,
+          stoppedAt: shell?.latestRun?.completedAt ?? null,
         });
       }
   return workers;

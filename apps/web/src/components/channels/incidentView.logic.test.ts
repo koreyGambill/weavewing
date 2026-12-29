@@ -1,7 +1,7 @@
 import type { Channel, ChannelIncident, EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { whatIsNeeded } from "./IncidentBanner";
+import { whatIsNeeded, whoIsOnIt } from "./IncidentBanner";
 import {
   incidentsLeftOut,
   isOldNews,
@@ -140,6 +140,20 @@ it("says who wrote it, so no text passes for the app's own or the user's", () =>
   expect(updated({ kind: "agent", threadId: "helper" })).toMatch(/by the agent of “Night build”$/);
   expect(updated({ kind: "agent", threadId: "gone" })).toMatch(/“another thread”$/);
   expect(updated({ kind: "user" })).toMatch(/by you$/);
+});
+
+it("calls nobody for an agent whose thread is not loaded yet", () => {
+  const loading: IncidentWorkers = new Map([
+    ["here:helper", { title: null, working: null, stoppedAt: null }],
+  ]);
+  const taken = first(
+    [channel("a", [incident("deploy", { workerThreadId: "helper" })])],
+    loading,
+    NOW,
+  );
+  expect(taken.view).toMatchObject({ worker: { name: "An agent", working: null }, need: null });
+  expect(`${whoIsOnIt(taken.view)}|${whatIsNeeded(taken.view)}`).toBe("took it on|");
+  expect(taken.loudMark).toBe(at(4));
 });
 
 it("names who asks for something and who said that it is over, where another wrote the text", () => {

@@ -94,12 +94,11 @@ export function IncidentHost() {
       (incident.view.id === broughtBack || !isPutAway(incident, hidden)),
   );
   // The one a keyboard user is in stays too, for as long as the focus shows on one of its controls.
-  const [focused, setFocused] = useState<{ readonly id: string | null } | null>(null);
-  const stays = held ?? focused?.id;
+  const [focused, setFocused] = useState<string | null>(null);
+  const stays = held ?? focused;
   const shown = inView.find(({ view }) => view.id === stays) ?? inView[0] ?? null;
-  // Another banner takes over the same controls, and with them the focus.
-  if (focused !== null && focused.id !== (shown?.view.id ?? null))
-    setFocused(shown === null ? null : { id: shown.view.id });
+  // Its controls went away with it, and the focus with them.
+  if (focused !== null && focused !== shown?.view.id) setFocused(null);
   const over = shown?.endedAt != null ? shown.view.id : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the first sign that a person is at this device while a banner says that an incident is over; a window left open overnight must not use up that news
   useEffect(() => {
@@ -136,12 +135,14 @@ export function IncidentHost() {
           onPointerMove={() => hold(shown.view.id)}
           onPointerLeave={() => hold(null)}
           onFocus={({ target }) =>
-            setFocused(target.matches(":focus-visible") ? { id: shown.view.id } : null)
+            setFocused(target.matches(":focus-visible") ? shown.view.id : null)
           }
           onBlur={() => setFocused(null)}
           className="pointer-events-none fixed inset-x-0 top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 sm:px-4"
         >
           <IncidentBanner
+            // New controls for each incident, so a key pressed for one never acts on the next.
+            key={shown.view.id}
             incident={shown.view}
             others={others}
             onOpen={() => openChannels(shown.channelKey, null, null, shown.postId)}

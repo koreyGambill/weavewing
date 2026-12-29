@@ -442,7 +442,8 @@ you have to do something, or when the agent on it fails, and only within the fee
 
 Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
 hours, the next report counts as a new failure: it gets its own post and calls you again. The same
-goes for a failure that comes back after the last one was over.
+goes for a failure that comes back after the last one was over. After a week without news such an
+alert ends by itself, without a green banner.
 
 A green banner says that it is over; it goes when you hide it, or an hour after you were first there
 to see it.

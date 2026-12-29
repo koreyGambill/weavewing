@@ -194,18 +194,19 @@ it("stays while the keyboard is on one of its controls, and moves on once it lea
   await setEntries([alertsOn("first", [incident("shop"), incident("mail", { loudAt: later })])]);
   await expect.element(banner().getByRole("button", { name: "1 more" })).toBeVisible();
   await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
-  // Hiding it leaves the keyboard on the next one, which stays from then on.
-  await act(() => banner().getByRole("button", { name: "Hide banner" }).element().focus());
-  await userEvent.keyboard("{Enter}");
-  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
-  const newest = incident("blog", { loudAt: "2099-01-02T00:00:00.000Z" });
-  await setEntries([
-    alertsOn("first", [incident("shop"), incident("mail", { loudAt: later }), newest]),
-  ]);
-  await expect.element(banner().getByRole("button", { name: "2 more" })).toBeVisible();
-  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
   await act(() => (document.activeElement as HTMLElement).blur());
-  await expect.element(banner().getByText("Deploy of blog failed")).toBeVisible();
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
+});
+
+it("does nothing with a key pressed for an incident that another one replaced", async () => {
+  await using _screen = await mount([alertsOn("first", [incident("shop")])]);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(banner().getByRole("button", { name: "Open" })).toHaveFocus();
+  await setEntries([alertsOn("first", [incident("mail")])]);
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(useChannelSelection.getState().key).toBeNull();
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
 });
 
 it("stays hidden for one computer's incident while another computer reports its own", async () => {

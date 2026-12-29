@@ -9,6 +9,9 @@ import { Button } from "../ui/button";
 import { whatIsNeeded, whoIsOnIt } from "./IncidentBanner";
 import { standing } from "./incidentView";
 
+const CARD =
+  "mt-1.5 grid gap-1 rounded-md border bg-card px-2.5 py-2 text-xs text-muted-foreground";
+
 /** How the incident of a post stands, with the user's own way to say that it is over. */
 export function PostIncident({
   environmentId,
@@ -23,15 +26,24 @@ export function PostIncident({
   const found = useAtomValue(postIncidentAtom(`${environmentId}:${post.channelId}:${post.id}`));
   const workers = useAtomValue(incidentWorkersAtom);
   const now = minuteTickMs(useNowMinute());
-  if (found === null) return null;
+  const end =
+    onEnd === undefined ? null : (
+      <Button size="xs" variant="outline" className="justify-self-start" onClick={onEnd}>
+        Mark as over
+      </Button>
+    );
+  if (found === null)
+    return post.incidentOpen === true ? (
+      <section aria-label="Incident" className={CARD}>
+        <p className="text-foreground">Still open</p>
+        {end}
+      </section>
+    ) : null;
   const { view } = standing(found.incident, found.entry, workers, now);
   const news = view.summary !== "" && view.summary !== post.body.trim() ? view.summary : null;
   const over = view.state === "recovered";
   return (
-    <section
-      aria-label="Incident"
-      className="mt-1.5 grid gap-1 rounded-md border bg-card px-2.5 py-2 text-xs text-muted-foreground"
-    >
+    <section aria-label="Incident" className={CARD}>
       <p className={over ? "text-success-foreground" : "text-foreground"}>
         {over ? `Over: ${view.title}` : view.duration} · {view.updated}
       </p>
@@ -50,16 +62,12 @@ export function PostIncident({
         ) : null}
         {whoIsOnIt(view)}
       </p>
-      {over ? null : (
+      {over || whatIsNeeded(view) === "" ? null : (
         <p className={view.need === null ? undefined : "font-medium text-foreground"}>
           {whatIsNeeded(view)}
         </p>
       )}
-      {over || onEnd === undefined ? null : (
-        <Button size="xs" variant="outline" className="justify-self-start" onClick={onEnd}>
-          Mark as over
-        </Button>
-      )}
+      {over ? null : end}
     </section>
   );
 }
