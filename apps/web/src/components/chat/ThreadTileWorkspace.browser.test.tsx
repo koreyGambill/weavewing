@@ -297,8 +297,8 @@ async function setup(
           .getByRole("toolbar", { name: /^Move tile:/ }),
         { button: "right" },
       );
-      await userEvent.hover(screen.getByRole("menuitem", { name: "Switch tab", exact: true }));
-      await userEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(name + "$") }));
+      await userEvent.hover(page.getByRole("menuitem", { name: "Switch tab", exact: true }));
+      await userEvent.click(page.getByRole("menuitemradio", { name: new RegExp(name + "$") }));
     } else {
       await userEvent.click(screen.getByRole("tab", { name, exact: true }));
     }
@@ -310,7 +310,7 @@ async function setup(
       button: "right",
     });
     await userEvent.click(
-      screen.getByRole("menuitem", {
+      page.getByRole("menuitem", {
         name: where === "right" ? /New tile to the right/ : /New tile below/,
       }),
     );
@@ -605,7 +605,7 @@ it("maximizes a tile, shows another beside it and restores the layout", async ()
   expect(layout().maximizedGroupId).toBe(notesGroupId);
   expect(document.querySelectorAll("section.workspace-tile-frame")).toHaveLength(1);
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
-  await userEvent.click(screen.getByRole("menuitem", { name: /terminal$/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: /terminal$/ }));
   expect(layout().besideGroupId).toBe("terminal-group");
   expect(document.querySelectorAll("section.workspace-tile-frame")).toHaveLength(2);
   // Nothing in the pair lies left of notes, so the move restores the layout to reach the chat.
@@ -618,7 +618,7 @@ it("maximizes a tile, shows another beside it and restores the layout", async ()
   store.applyTileAction(threadRef, { type: "focus", groupId: notesGroupId });
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
-  await userEvent.click(screen.getByRole("menuitem", { name: /terminal$/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: /terminal$/ }));
   expect(layout().besideGroupId).toBe("terminal-group");
   await userEvent.keyboard("{Control>}{Alt>}s{/Alt}{/Control}");
   expect([layout().maximizedGroupId, layout().besideGroupId]).toEqual([
@@ -673,7 +673,7 @@ it("resizes from the menu command and opens independent views of one area", asyn
   );
   store.applyTileAction(threadRef, { type: "focus", groupId: secondNotesGroup.id });
   await userEvent.keyboard("{Control>}{Alt>}.{/Alt}{/Control}");
-  await userEvent.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: /^Close tab/ }));
   expect(
     selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
@@ -720,7 +720,7 @@ it("moves and resizes floating tiles without docking", async () => {
       .getByRole("toolbar", { name: /^Move tile:/ }),
     { button: "right" },
   );
-  await userEvent.click(screen.getByRole("menuitem", { name: /Dock tile/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: /Dock tile/ }));
   await vi.waitFor(() =>
     expect(
       getTileGroups(layout()).find((group) => group.id === "terminal-group")?.lastFloating,
@@ -829,7 +829,7 @@ it("closes a tile with all its tabs without asking", async () => {
       .getByRole("region", { name: "Tile: terminal", exact: true })
       .getByRole("button", { name: "Close tile", exact: true }),
   );
-  await expect.element(screen.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   expect(getTileGroups(layout()).some((group) => group.tabs.includes("conversation"))).toBe(false);
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces.map(
@@ -1259,7 +1259,7 @@ it("minimizes multiple tiles into one stack and restores their contents", async 
   const stack = (count: number) =>
     screen.getByRole("button", { name: `Minimized tiles (${count})` });
   await userEvent.click(stack(2));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Restore tile: terminal" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Restore tile: terminal" }));
   await expect.element(terminal).toHaveValue("unfinished terminal input");
   expect(animate.mock.results.some((result) => result.value?.id === "tile-restore-motion")).toBe(
     true,
@@ -1268,7 +1268,7 @@ it("minimizes multiple tiles into one stack and restores their contents", async 
 
   await minimize("terminal");
   await userEvent.click(stack(2));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Restore all tiles" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Restore all tiles" }));
   await expect.element(tile("New tab")).toBeVisible();
   await expect.element(terminal).toHaveValue("unfinished terminal input");
   await expect.element(stack(2)).not.toBeInTheDocument();
@@ -1299,15 +1299,13 @@ it("keeps the focused tile and its editors when the window becomes narrow", asyn
   const actions = page.getByRole("menu");
   await expect.element(actions).toBeVisible();
   await expect
-    .element(screen.getByRole("menuitem", { name: /Maximize tile/ }))
+    .element(page.getByRole("menuitem", { name: /Maximize tile/ }))
     .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("menuitem", { name: /Float tile/ }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("menuitem", { name: /Float tile/ })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await expect.element(actions).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Switch tile", exact: true }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "1: Main chat", exact: true }));
+  await userEvent.click(page.getByRole("menuitem", { name: "1: Main chat", exact: true }));
   await expect
     .element(screen.getByRole("textbox", { name: "Conversation draft" }))
     .toHaveValue("chat draft");
@@ -1473,8 +1471,8 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(tileRect.right);
 
   await userEvent.click(menu);
-  await screen.getByRole("menuitem", { name: "Switch tab" }).click();
-  await screen.getByRole("menuitemradio", { name: /diff$/ }).click();
+  await page.getByRole("menuitem", { name: "Switch tab" }).click();
+  await page.getByRole("menuitemradio", { name: /diff$/ }).click();
   expect(
     getTileGroups(layout()).find((group) => group.id === "conversation-group")?.activeTabId,
   ).toBe("diff");
@@ -1488,7 +1486,7 @@ it("keeps the active tab through overflow and leaves only the menu at the narrow
   const foldedMenu = page.elementLocator(tile().querySelector("[data-fit-menu]")!);
   await expect.element(foldedMenu).toBeVisible();
   await foldedMenu.click();
-  await screen.getByRole("menuitem", { name: "Switch tab" }).click();
+  await page.getByRole("menuitem", { name: "Switch tab" }).click();
   await vi.waitFor(() =>
     expect(
       [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent),
@@ -1753,10 +1751,10 @@ it("refuses a side-by-side split of a tile narrower than two minimum widths", as
   const terminalTile = screen.getByRole("region", { name: "Tile: terminal", exact: true });
   await terminalTile.getByRole("button", { name: "Tile actions" }).click();
   await expect
-    .element(screen.getByRole("menuitem", { name: /New tile to the right/ }))
+    .element(page.getByRole("menuitem", { name: /New tile to the right/ }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(screen.getByRole("menuitem", { name: /New tile below/ }))
+    .element(page.getByRole("menuitem", { name: /New tile below/ }))
     .not.toHaveAttribute("aria-disabled");
   await userEvent.keyboard("{Escape}");
   store.applyTileAction(threadRef, { type: "focus", groupId: "terminal-group" });
@@ -1802,12 +1800,12 @@ it("keeps layout actions in the palette and out of the title bar", async () => {
   const run = (title: string) => items.find((item) => item.title === title)!.run();
   await run("Save Tile Layout As…");
   await expect
-    .element(screen.getByRole("dialog", { name: "Save layout", exact: true }))
+    .element(page.getByRole("dialog", { name: "Save layout", exact: true }))
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
   const replaceLayout = () => run(`Replace Tile Layout: ${target.name}`);
   await replaceLayout();
-  const confirmation = screen.getByRole("dialog", { name: "Replace layout", exact: true });
+  const confirmation = page.getByRole("dialog", { name: "Replace layout", exact: true });
   await expect
     .element(confirmation.getByText(`Replace “${target.name}”`, { exact: false }))
     .toBeVisible();
@@ -1835,7 +1833,7 @@ it("offers layouts and link placement from the side panel strip's workspace menu
   const comfy = canvas.getBoundingClientRect();
   expect(canvas.style.getPropertyValue("--tile-inset")).toBe("5px");
   await openMenu();
-  const spacing = screen.getByRole("menuitemcheckbox", { name: "Comfy tile spacing" });
+  const spacing = page.getByRole("menuitemcheckbox", { name: "Comfy tile spacing" });
   await expect.element(spacing).toHaveAttribute("aria-checked", "true");
   await userEvent.click(spacing);
   await vi.waitFor(() => {
@@ -1849,17 +1847,17 @@ it("offers layouts and link placement from the side panel strip's workspace menu
   await userEvent.keyboard("{Escape}");
 
   await openMenu();
-  await userEvent.click(screen.getByRole("menuitem", { name: "Save layout as…", exact: true }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Save layout as…", exact: true }));
   await expect
-    .element(screen.getByRole("dialog", { name: "Save layout", exact: true }))
+    .element(page.getByRole("dialog", { name: "Save layout", exact: true }))
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
 
   await openMenu();
   await expect
-    .element(screen.getByRole("menuitemradio", { name: "Tile 2", exact: true }))
+    .element(page.getByRole("menuitemradio", { name: "Tile 2", exact: true }))
     .toHaveAttribute("aria-checked", "true");
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Tile 1", exact: true }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Tile 1", exact: true }));
   await expect.poll(() => getClientSettings().linkTileDestination).toBe("tile-1");
   await updateClientSettings({ linkTileDestination: "tile-2" });
 });
@@ -2043,7 +2041,7 @@ it("sends tile keys and menu actions only to the workspace that owns focus, else
         runningTerminalIds={[]}
         onCloseTileSurfaces={noop}
         conversation={<textarea aria-label="Thread composer" defaultValue="" />}
-        {...(props.overlay ? { terminalsOnly: true, overlay: true } : {})}
+        {...(props.overlay ? { areas: [], overlay: true } : {})}
         panels={{
           surfaces: panel.surfaces,
           activeSurfaceId: panel.activeSurfaceId,
@@ -2174,13 +2172,13 @@ it("sends tile keys and menu actions only to the workspace that owns focus, else
         .first(),
       { button: "right" },
     );
-    await expect.element(screen.getByRole("menu")).toBeVisible();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull());
   };
   const closeTileMenu = async () => {
     await userEvent.keyboard("{Escape}");
-    await expect.element(screen.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   };
   await openTileMenu("Overlay");
   dispatchMenuAction("workspace.tile.splitDown");
