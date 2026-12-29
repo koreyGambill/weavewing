@@ -1815,8 +1815,6 @@ const make = Effect.gen(function* () {
               AND answers_seen_through < latest.id
             RETURNING notifications.id`;
           if (seen.length === 0) return;
-          yield* sql`UPDATE channels SET posts_revision = posts_revision + 1
-            WHERE id = ${input.channelId}`;
           break;
         }
         case "channel.post-action": {

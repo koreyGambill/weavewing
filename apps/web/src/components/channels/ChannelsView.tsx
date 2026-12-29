@@ -725,6 +725,7 @@ function ChannelFeed({
             ) : null}
             <div
               ref={viewport}
+              data-feed-scroller
               aria-label="Channel scrollback"
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
               onScroll={(event) => onScroll(event.currentTarget)}
@@ -1057,6 +1058,7 @@ function ChannelPostTarget({
   const now = minuteTickMs(useNowMinute());
   return (
     <div
+      data-feed-scroller
       className="min-h-0 flex-1 overflow-auto"
       ref={(node) => {
         if (node && entry.channel.kind === "feed") markRead(post?.id);
