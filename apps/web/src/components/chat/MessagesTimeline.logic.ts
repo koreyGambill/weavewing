@@ -3010,10 +3010,6 @@ interface MessagesTimelineRowsProjection {
 }
 
 /**
- * Runless (imported V1) turns and work after a steer fold under synthetic
- * keys, so the entry's own run id is not enough to open them.
- */
-/**
  * The loaded stand-in for a run's folded work, while a match may lie in that work. It stays until
  * every page is in, since a group is known by its first step and pages add earlier ones.
  */
@@ -3040,6 +3036,10 @@ export function timelineRowShowsEntry(row: MessagesTimelineRow, entryId: string)
   );
 }
 
+/**
+ * Runless (imported V1) turns and work after a steer fold under synthetic
+ * keys, so the entry's own run id is not enough to open them.
+ */
 export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
     MessagesTimelineRowsInput,
