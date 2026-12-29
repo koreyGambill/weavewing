@@ -247,6 +247,7 @@ import {
   waitForComposerDraftsLoaded,
   setStickyComposerModelSelection,
   stickyComposerModelSelectionAtom,
+  takeBackSetAsideEdit,
   undoComposerDraftMergeState,
   updateComposerDraftContent,
   updateComposerDraftSettings,
@@ -700,7 +701,10 @@ describe("mobile composer drafts", () => {
     const texts = (drafts: Record<string, ComposerDraft>) =>
       Object.entries(drafts)
         .filter(([key]) => key.startsWith(threadKey))
-        .map(([key, draft]) => [key === editKey ? "open" : "waits", draft.text]);
+        .map(([key, draft]) => [
+          key === editKey ? "open" : key === threadKey ? "box" : "waits",
+          draft.text,
+        ]);
 
     /** What the app holds after it closed and started again. */
     async function restart() {
@@ -745,6 +749,30 @@ describe("mobile composer drafts", () => {
       expect(await restart()).toEqual([]);
       await restoreCloudComposerDrafts("account");
       expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["waits", "changed"]]);
+    });
+
+    it.each([
+      { when: "at once", stored: false, after: [["waits", "changed"]] },
+      { when: "after a few seconds", stored: true, after: [["box", "changed"]] },
+    ])("is in one place only when the app restarts $when after Take back", async (restarted) => {
+      await waitForComposerDraftsLoaded();
+      startQueuedEditDraft(editKey, "original", undefined);
+      setComposerDraftText(editKey, "changed");
+      expect(await restart()).toEqual([["waits", "changed"]]);
+      const [key] = Object.keys(appAtomRegistry.get(composerDraftsAtom));
+      const before = composerDraftFileMocks.getDocument();
+      const writes = composerDraftFileMocks.getWrites().length;
+
+      expect(takeBackSetAsideEdit(threadKey, key!)).toBe(true);
+      expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual([["box", "changed"]]);
+      await flushComposerDrafts();
+      // One write moves it, so no stored state holds it twice or not at all.
+      expect(composerDraftFileMocks.getWrites().length - writes).toBe(1);
+      if (!restarted.stored) composerDraftFileMocks.setDocument(JSON.parse(before));
+      appAtomRegistry.set(composerDraftsAtom, {});
+      resetComposerDraftsLoadState();
+      await waitForComposerDraftsLoaded();
+      expect(texts(appAtomRegistry.get(composerDraftsAtom))).toEqual(restarted.after);
     });
 
     it("is stored once more when someone types while it is being written", async () => {
