@@ -90,7 +90,7 @@ it.effect("says what was asked, the outcome, when, for whom and why, never the f
       "helper",
       "a",
       5,
-      { runtimeMode: "full-access", answeredBy: "app" },
+      { runtimeMode: "full-access" },
       { prompt: command, reason: `Could not rule out a dangerous removal in ${command}` },
     );
     const page = yield* list();
@@ -109,13 +109,28 @@ it.effect("says what was asked, the outcome, when, for whom and why, never the f
         endedAt: at(5),
         reason: "Could not rule out a dangerous removal in the command",
         runtimeMode: "full-access",
-        answeredBy: "app",
       },
     ] as never);
     assert.match(page.approvals[0]!.action!, /^API_TOKEN=•••• rm -rf build/);
     const sent = JSON.stringify(page);
     assert.notInclude(sent, "hunter2Zq9");
     assert.notInclude(sent, "end-of-command");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("shows the agent's words when the provider gave no reason, and that more follows", () =>
+  Effect.gen(function* () {
+    yield* addThread("lead");
+    yield* addRequest("lead", "a", 5, {}, { prompt: "TOKEN=x; ls", purpose: "TOKEN=y is needed" });
+    yield* addRequest("lead", "b", 4, {}, { prompt: "ls; ls", reason: "why", purpose: "words" });
+    const { approvals } = yield* list();
+    assert.deepEqual(
+      approvals.map(({ action, moreCommands, reason }) => [action, moreCommands, reason]),
+      [
+        ["TOKEN=••••; ls", true, "TOKEN=•••• is needed"],
+        ["ls; ls", undefined, "why"],
+      ],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

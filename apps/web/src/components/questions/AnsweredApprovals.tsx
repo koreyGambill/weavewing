@@ -75,8 +75,8 @@ export function AnsweredApprovals({
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-medium">Answered approvals</h3>
           <p className="text-xs text-muted-foreground">
-            Only the start of a command shows here. Values that look like secrets are hidden, but
-            this does not catch everything.
+            Only the start of a command shows here. Values that look like passwords are hidden, but
+            not every kind is recognized.
           </p>
         </div>
         <Button size="xs" variant="outline" onClick={onClose}>
@@ -236,16 +236,6 @@ function ApprovalRow({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const { label, variant } = OUTCOME[approval.outcome];
   const waited = formatElapsedDurationLabel(approval.askedAt, Date.parse(approval.endedAt));
-  const kept = [
-    approval.runtimeMode === undefined
-      ? null
-      : `${RUNTIME_MODE_LABELS[approval.runtimeMode]} at the time`,
-    approval.answeredBy === undefined
-      ? null
-      : approval.answeredBy === "app"
-        ? "Answered in the app"
-        : "Answered by a program",
-  ].filter((part) => part !== null);
   return (
     <button
       type="button"
@@ -263,7 +253,10 @@ function ApprovalRow({
         </span>
       </span>
       {approval.action === undefined ? null : (
-        <code className="font-mono text-foreground wrap-anywhere">{approval.action}</code>
+        <span className="wrap-anywhere">
+          <code className="font-mono text-foreground">{approval.action}</code>
+          {approval.moreCommands ? " and more" : null}
+        </span>
       )}
       <span className="wrap-anywhere">
         {approval.lead === undefined
@@ -273,7 +266,9 @@ function ApprovalRow({
       <span className="wrap-anywhere">
         {approval.reason === undefined ? "The provider gave no reason." : `Why: ${approval.reason}`}
       </span>
-      {kept.length === 0 ? null : <span>{kept.join(" · ")}</span>}
+      {approval.runtimeMode === undefined ? null : (
+        <span>Thread set to {RUNTIME_MODE_LABELS[approval.runtimeMode]}</span>
+      )}
     </button>
   );
 }

@@ -298,11 +298,11 @@ export const layer: Layer.Layer<
       });
 
     /**
-     * An approval with the mode its thread had when it first asked, and with who answered it, which
-     * an adapter's later updates do not know. The list of answered approvals shows both. Failing to
-     * read them must not hold up the approval.
+     * An approval with the mode its thread was set to when it first asked, and with the answer the
+     * user gave. Some adapters report the end without either, and their report replaces the record.
+     * Failing to read it must not hold up the approval.
      */
-    const withAskedMode = Effect.fn("ProviderEventIngestor.withAskedMode")(
+    const withStoredAnswer = Effect.fn("ProviderEventIngestor.withStoredAnswer")(
       function* (threadId: ThreadId, request: OrchestrationV2RuntimeRequest) {
         if (request.kind === "user_input") return request;
         const stored = yield* projections.getRuntimeRequest(threadId, request.id);
@@ -313,7 +313,9 @@ export const layer: Layer.Layer<
         return compactUndefined({
           ...request,
           runtimeMode,
-          answeredBy: request.answeredBy ?? stored?.answeredBy,
+          ...(request.decision === undefined
+            ? { decision: stored?.decision, discussed: stored?.discussed }
+            : {}),
         });
       },
       (effect, _threadId, request) => Effect.orElseSucceed(effect, () => request),
@@ -619,7 +621,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "runtime-request.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: yield* withAskedMode(
+                  payload: yield* withStoredAnswer(
                     input.event.threadId ?? input.threadId,
                     input.event.runtimeRequest,
                   ),

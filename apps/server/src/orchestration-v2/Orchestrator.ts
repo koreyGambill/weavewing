@@ -14197,9 +14197,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
-        ...(runtimeRequest.kind === "user_input"
-          ? {}
-          : { answeredBy: command.byUser === true ? ("app" as const) : ("program" as const) }),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;

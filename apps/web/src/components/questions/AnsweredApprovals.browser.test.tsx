@@ -126,7 +126,7 @@ it("lists what was asked, how it ended, for whom and why, by day", async () => {
       threadTitle: "Review the price fix",
       reason: "Claude could not rule out a dangerous removal",
       runtimeMode: "full-access",
-      answeredBy: "app",
+      moreCommands: true,
     }),
     row(thread, { action: "one", outcome: "cancelled" }),
     row(thread, { action: "two", outcome: "expired", endedAt: "2026-11-01T14:02:00.000Z" }),
@@ -140,14 +140,15 @@ it("lists what was asked, how it ended, for whom and why, by day", async () => {
     ", waited 3m",
     "Helper “Review the price fix”, for “Shop release”",
     "Why: Claude could not rule out a dangerous removal",
-    "Full access at the time · Answered in the app",
+    "rm -rf build and more",
+    "Thread set to Full access",
   ])
     expect(first.element().textContent).toContain(part);
   const cancelled = list.getByRole("button", { name: /Cancelled/ });
   expect(cancelled.element().textContent).toContain("The provider gave no reason.");
   await expect.element(list.getByRole("button", { name: /Expired/ })).toBeVisible();
   expect(list.getByRole("heading", { level: 4 }).elements()).toHaveLength(2);
-  await expect.element(list.getByText(/this does not catch everything/)).toBeVisible();
+  await expect.element(list.getByText(/not every kind is recognized/)).toBeVisible();
   expect(asked.at(-1)).toEqual({ threadId: thread.id });
 });
 

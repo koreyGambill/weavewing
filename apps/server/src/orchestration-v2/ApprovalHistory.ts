@@ -37,7 +37,6 @@ type Row = Pick<AnsweredApproval, "requestId" | "threadId" | "threadTitle" | "ki
   readonly decision: string | null;
   readonly discussed: number | null;
   readonly runtimeMode: AnsweredApproval["runtimeMode"] | null;
-  readonly answeredBy: AnsweredApproval["answeredBy"] | null;
   readonly leadId: AnsweredApproval["threadId"] | null;
   readonly leadTitle: string | null;
 };
@@ -101,7 +100,6 @@ const make = Effect.gen(function* () {
           json_extract(r.payload_json, '$.decision') AS decision,
           json_extract(r.payload_json, '$.discussed') AS discussed,
           json_extract(r.payload_json, '$.runtimeMode') AS "runtimeMode",
-          json_extract(r.payload_json, '$.answeredBy') AS "answeredBy",
           lead.thread_id AS "leadId", lead.title AS "leadTitle"
         FROM orchestration_v2_projection_runtime_requests r
         JOIN orchestration_v2_projection_threads t
@@ -140,7 +138,7 @@ const make = Effect.gen(function* () {
               SELECT json_extract(payload_json, '$.requestId') AS "requestId", run_id AS "runId",
                 turn_item_id AS "itemId",
                 json_extract(payload_json, '$.prompt') AS prompt,
-                json_extract(payload_json, '$.reason') AS reason
+                COALESCE(json_extract(payload_json, '$.reason'), json_extract(payload_json, '$.purpose')) AS reason
               FROM orchestration_v2_projection_turn_items
               WHERE ${sql.in(
                 "node_id",
@@ -151,7 +149,7 @@ const make = Effect.gen(function* () {
       return {
         approvals: page.map((row): AnsweredApproval => {
           const item = asked.get(row.requestId);
-          const action = approvalAction(item?.prompt ?? null);
+          const asking = approvalAction(item?.prompt ?? null);
           const reason = approvalReason(item?.reason ?? null, item?.prompt ?? null);
           return {
             requestId: row.requestId,
@@ -163,13 +161,13 @@ const make = Effect.gen(function* () {
             runId: item?.runId ?? null,
             itemId: item?.itemId ?? null,
             kind: row.kind,
-            ...(action === undefined ? {} : { action }),
+            ...(asking === undefined ? {} : { action: asking.action }),
+            ...(asking?.more ? { moreCommands: true } : {}),
             outcome: outcomeOf(row),
             askedAt: row.askedAt,
             endedAt: row.endedAt,
             ...(reason === undefined ? {} : { reason }),
             ...(row.runtimeMode === null ? {} : { runtimeMode: row.runtimeMode }),
-            ...(row.answeredBy === null ? {} : { answeredBy: row.answeredBy }),
           };
         }),
         nextCursor:

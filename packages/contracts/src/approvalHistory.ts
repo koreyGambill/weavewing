@@ -3,10 +3,6 @@ import * as Schema from "effect/Schema";
 import { RunId, RuntimeRequestId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 import { ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 
-/** Who gave an approval its answer: the user in a Weavewing app, or a program. */
-export const ApprovalAnsweredBy = Schema.Literals(["app", "program"]);
-export type ApprovalAnsweredBy = typeof ApprovalAnsweredBy.Type;
-
 /** How an approval ended. `answered` is one whose decision the provider kept to itself. */
 export const ApprovalOutcome = Schema.Literals([
   "approved",
@@ -35,14 +31,15 @@ export const AnsweredApproval = Schema.Struct({
   itemId: Schema.NullOr(TurnItemId),
   kind: ProviderRequestKind,
   action: Schema.optional(Schema.String),
+  /** A hidden value in `action` is followed by another command, which `action` may not show. */
+  moreCommands: Schema.optional(Schema.Boolean),
   outcome: ApprovalOutcome,
   askedAt: Schema.String,
   endedAt: Schema.String,
-  /** The provider's own reason for asking, when it gave one. */
+  /** Why it was asked, by the provider or else in the agent's words, when either was given. */
   reason: Schema.optional(Schema.String),
-  /** The thread's permission mode when it asked. Absent on older requests, like `answeredBy`. */
+  /** The mode the thread was set to when it asked. Absent on older requests. */
   runtimeMode: Schema.optional(RuntimeMode),
-  answeredBy: Schema.optional(ApprovalAnsweredBy),
 });
 export type AnsweredApproval = typeof AnsweredApproval.Type;
 
