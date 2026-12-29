@@ -261,8 +261,8 @@ import type { ManagedServerProvider } from "@weave/provider-core/server/snapshot
 import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   WEAVE_ORCHESTRATION_INSTRUCTIONS,
-  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
-  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+  type PromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import {
@@ -2396,21 +2396,24 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
-const CLAUDE_KNOWN_APPEND_ENTRIES = [
+const claudeKnownAppendEntries = (sections: PromptSections) => [
   { key: "weave_runtime", text: buildRuntimeInstructions({ harness: "Claude Code" }) },
   { key: "weave_orchestration", text: WEAVE_ORCHESTRATION_INSTRUCTIONS },
   { key: "weave_background", text: CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS },
   { key: "weave_send_to_user", text: CLAUDE_SEND_TO_USER_INSTRUCTIONS },
   { key: "weave_devices", text: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH },
-  { key: "weave_questions", text: WEAVE_QUESTION_TOOL_INSTRUCTIONS },
-  { key: "weave_tracked_answers", text: WEAVE_TRACKED_ANSWER_INSTRUCTIONS },
+  ...(sections.questions === null ? [] : [{ key: "weave_questions", text: sections.questions }]),
+  ...(sections.trackedAnswers === null
+    ? []
+    : [{ key: "weave_tracked_answers", text: sections.trackedAnswers }]),
 ];
 
 /** Partitions the actual SDK append into generated and custom text without changing its total byte count. */
 export function claudePreparedContextEntries(
   append: string,
+  promptSections: PromptSections = SUGGESTED_PROMPT_SECTIONS,
 ): ReadonlyArray<{ readonly key: string; readonly text: string }> {
-  const known = CLAUDE_KNOWN_APPEND_ENTRIES;
+  const known = claudeKnownAppendEntries(promptSections);
   let remainder = append;
   const entries: { key: string; text: string }[] = [];
   for (const entry of known) {
@@ -2427,6 +2430,7 @@ export function claudePreparedContextEntries(
 }
 
 interface ClaudeWeaveAppendInput {
+  readonly promptSections?: PromptSections | undefined;
   readonly hasWeaveMcp: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
@@ -2435,6 +2439,8 @@ interface ClaudeWeaveAppendInput {
 
 function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
   const onRequest = input.onRequestMcpServers ?? [];
+  const { questions, trackedAnswers } = input.promptSections ?? SUGGESTED_PROMPT_SECTIONS;
+  const questionSections = [questions, trackedAnswers].filter((text) => text !== null);
   return (
     buildRuntimeInstructions({ harness: "Claude Code" }) +
     (input.hasWeaveMcp
@@ -2442,8 +2448,8 @@ function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
         CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
         CLAUDE_SEND_TO_USER_INSTRUCTIONS +
         (input.deviceTools ? `\n${WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : "") +
-        (input.questionTools
-          ? `\n${WEAVE_QUESTION_TOOL_INSTRUCTIONS}\n\n${WEAVE_TRACKED_ANSWER_INSTRUCTIONS}\n`
+        (input.questionTools && questionSections.length > 0
+          ? `\n${questionSections.join("\n\n")}\n`
           : "") +
         (onRequest.length === 0 ? "" : `\n${onRequestMcpServerInstructions(onRequest)}\n`)
       : "")
@@ -2461,7 +2467,11 @@ export function claudeSystemPromptAppend(
 export function claudeSystemPromptSections(
   input: ClaudeWeaveAppendInput & { readonly append: string },
 ): ReadonlyArray<ClaudeAppendSection> {
-  return claudeAppendSections(input.append, claudeWeaveAppend(input));
+  return claudeAppendSections(
+    input.append,
+    claudeWeaveAppend(input),
+    Object.values(input.promptSections ?? {}).filter((text) => text !== null),
+  );
 }
 
 /**
@@ -2473,6 +2483,7 @@ function claudeResumedPreparedContext(input: {
   readonly record: ClaudeInstructionRecord | undefined;
   readonly sections: ReadonlyArray<ClaudeAppendSection>;
   readonly notice: string | null;
+  readonly promptSections: PromptSections | undefined;
 }): {
   readonly source: string;
   readonly entries: ReadonlyArray<{ readonly key: string; readonly text: string }>;
@@ -2489,6 +2500,7 @@ function claudeResumedPreparedContext(input: {
     ]),
   );
   const start = input.record?.start ?? null;
+  const knownEntries = claudeKnownAppendEntries(input.promptSections ?? SUGGESTED_PROMPT_SECTIONS);
   // A start section is known when its current copy matches it to the byte.
   const knownText = (section: NonNullable<typeof start>[number]) => {
     const match = current.get(section.name);
@@ -2505,8 +2517,7 @@ function claudeResumedPreparedContext(input: {
     const key =
       section.name === CLAUDE_CUSTOM_APPEND_SECTION
         ? "custom_claude_append"
-        : (CLAUDE_KNOWN_APPEND_ENTRIES.find((entry) => entry.text.includes(body))?.key ??
-          "weave_orchestration");
+        : (knownEntries.find((entry) => entry.text.includes(body))?.key ?? "weave_orchestration");
     return [{ key, text }];
   });
   return {
@@ -2547,6 +2558,7 @@ export function makeClaudeQueryOptions(input: {
   readonly deviceToolsAvailable?: boolean;
   /** The thread's Weave MCP session holds the `questions` capability. */
   readonly questionToolsAvailable?: boolean;
+  readonly promptSections?: PromptSections | undefined;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2762,6 +2774,7 @@ export function makeClaudeQueryOptions(input: {
         hasWeaveMcp: input.mcpServers?.["weave"] !== undefined,
         deviceTools: deviceInstructions,
         questionTools,
+        promptSections: input.promptSections,
         ...(input.onRequestMcpServers === undefined
           ? {}
           : { onRequestMcpServers: input.onRequestMcpServers }),
@@ -13773,6 +13786,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             questionToolsAvailable: mcpSession?.capabilities?.has("questions") === true,
+            promptSections: mcpSession?.promptSections,
             ...(launchArgSdkSettings === undefined && mcpOverrides.sdkSettings === undefined
               ? {}
               : {
@@ -13895,6 +13909,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             hasWeaveMcp,
             deviceTools: hasWeaveMcp && mcpSession?.capabilities?.has("device") === true,
             questionTools: hasWeaveMcp && mcpSession?.capabilities?.has("questions") === true,
+            promptSections: mcpSession?.promptSections,
             ...(mcpSession?.tools?.onRequestMcpServers === undefined
               ? {}
               : { onRequestMcpServers: mcpSession.tools.onRequestMcpServers }),
@@ -13926,18 +13941,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     record: instructionUpdate.next,
                     sections: appendSections,
                     notice,
+                    promptSections: mcpSession?.promptSections,
                   }),
                   ...(injectedTools === undefined ? {} : { injectedTools }),
                 }
               : injectedTools === undefined
                 ? {
                     source: "Claude SDK systemPrompt.append; preset harness text unavailable",
-                    entries: claudePreparedContextEntries(append),
+                    entries: claudePreparedContextEntries(append, mcpSession?.promptSections),
                   }
                 : {
                     source:
                       "Claude SDK systemPrompt.append and init.tools; preset harness text unavailable",
-                    entries: claudePreparedContextEntries(append),
+                    entries: claudePreparedContextEntries(append, mcpSession?.promptSections),
                     injectedTools,
                   };
           if (turnInput.onContextPrepared) {

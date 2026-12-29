@@ -42,6 +42,7 @@ import { TestClock } from "effect/testing";
 
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import { weaveOrchestrationSystemPrompt } from "@weave/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import { htmlRenderFromToolItem } from "@weave/shared/toolOutput";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -160,6 +161,7 @@ const noOpenRequests: ReadonlyArray<ProviderReplayEntry> = [
 
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
+  value = "<any>",
 ): ReadonlyArray<ProviderReplayEntry> => {
   const first = entries.findIndex(
     (entry) =>
@@ -193,7 +195,7 @@ const withInstructions = (
         out("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "weave",
-          value: "<any>",
+          value,
         }),
         reply("session.instructions.entry.put", null),
         ...entries.slice(at),
@@ -341,6 +343,7 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly instructions?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -361,17 +364,20 @@ const resumed = (
                   ? [out("job.list", { kind: "shell" }), reply("job.list", { data: [] })]
                   : emptyShellInventory),
               ])),
-        ...withInstructions([
-          ...(options?.supervised === true
-            ? [
-                out("agent.list", "<any>"),
-                reply("agent.list", agentList),
-                out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-                reply("session.update", null),
-              ]
-            : []),
-          ...entries,
-        ]),
+        ...withInstructions(
+          [
+            ...(options?.supervised === true
+              ? [
+                  out("agent.list", "<any>"),
+                  reply("agent.list", agentList),
+                  out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+                  reply("session.update", null),
+                ]
+              : []),
+            ...entries,
+          ],
+          options?.instructions,
+        ),
       ],
       {
         ...(options?.version === undefined ? {} : { version: options.version }),
@@ -5441,6 +5447,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   it.effect("re-registers Weave MCP each turn and drops its instructions when adding fails", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const promptSections = {
+        questions: "## Weavewing questions\n\n- Ask me twice.",
+        trackedAnswers: null,
+      };
       yield* mcpSessions.set({
         environmentId: EnvironmentId.make("environment:opencode2-adapter"),
         threadId,
@@ -5449,6 +5459,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer thread-credential",
         browserToolsAvailable: false,
+        capabilities: new Set(["questions"]),
+        promptSections,
       });
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
       const server = "weave-thread_opencode2-adapter";
@@ -5486,7 +5498,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("mcp.remove", { server, "location[directory]": WORK }),
           reply("mcp.remove", null),
         ],
-        { onPrompt: (input) => prompts.push(input) },
+        {
+          onPrompt: (input) => prompts.push(input),
+          instructions: [
+            buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+            weaveOrchestrationSystemPrompt(true, false, true, promptSections),
+            "To wait for a background shell you started (tests, a build), call `weave_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs.",
+          ].join("\n\n"),
+        },
       );
       for (let index = 0; index < 2; index++) {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);

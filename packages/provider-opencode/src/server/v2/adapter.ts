@@ -4519,6 +4519,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("questions") === true,
+          mcpSession?.promptSections,
         ),
         mcpAvailable
           ? "To wait for a background shell you started (tests, a build), call `weave_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."

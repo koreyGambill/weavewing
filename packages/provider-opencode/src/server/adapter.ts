@@ -1090,6 +1090,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasWeaveMcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("questions") === true,
+          mcpSession?.promptSections,
         );
         if (hasWeaveMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>

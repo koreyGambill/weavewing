@@ -3942,6 +3942,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const notes = yield* Ref.make<ReadonlyArray<{ slug: string; guidance: string }>>([]);
       const reads = yield* Ref.make(0);
       const captured: unknown[] = [];
+      const promptSections = {
+        questions: "## Weavewing questions\n\n- Ask me twice.",
+        trackedAnswers: null,
+      };
       const notesByTurn = ["", "Post builds.", "Post failures.", "Do not publish."];
       const turnEntries = yield* Effect.forEach(notesByTurn, (guidance, i) =>
         Effect.gen(function* () {
@@ -3954,6 +3958,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             hasWeaveMcp: true,
+            questionToolsAvailable: true,
+            promptSections,
             channelGuidance:
               i === 0 || i === 3 ? "" : renderChannelGuidance([{ slug: "builds", guidance }]),
           });
@@ -4008,6 +4014,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer fixture-token",
         browserToolsAvailable: true,
+        capabilities: new Set(["questions"]),
+        promptSections,
       });
       const parent = ThreadId.make("guidance-parent");
       for (const [index, guidance] of [

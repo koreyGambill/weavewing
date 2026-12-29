@@ -48,6 +48,7 @@ export async function loadMcpBridge(
     readonly toolSearchDisabled?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
+    readonly questionInstructions?: string;
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
@@ -75,6 +76,9 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.questionInstructions === undefined
+      ? []
+      : [{ name: "question_ask", description: "Ask the user." }]),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
@@ -93,6 +97,7 @@ export async function loadMcpBridge(
         WEAVE_MCP_BEARER_TOKEN: "fixture-token",
         WEAVE_PI_MCP_EXTENSION_PATH: "/fixture/pi-weave-extension.ts",
         WEAVE_PI_RUNTIME_MODE: options.runtimeMode,
+        WEAVE_PI_QUESTION_INSTRUCTIONS: options.questionInstructions,
       },
     },
     AbortSignal,

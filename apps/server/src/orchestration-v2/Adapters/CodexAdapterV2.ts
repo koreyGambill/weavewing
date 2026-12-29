@@ -128,6 +128,7 @@ import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@weave/provider-core/server/pathExpansion";
+import type { PromptSections } from "@weave/provider-core/server/orchestrationInstructions";
 import { withTurnOriginPrefix } from "@weave/provider-core/server/turnOriginText";
 import {
   CONTEXT_REWIND_MIN_REMOVED_CHARS,
@@ -922,6 +923,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
     readonly questionToolsAvailable?: boolean;
+    readonly promptSections?: PromptSections | undefined;
     readonly opensTask?: boolean;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
@@ -989,6 +991,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               questions: input.questionToolsAvailable ?? false,
             },
             input.opensTask,
+            input.promptSections,
           )
         : undefined;
     const additionalContext =
@@ -8487,6 +8490,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               questionToolsAvailable: mcpSession?.capabilities?.has("questions") ?? false,
+              promptSections: mcpSession?.promptSections,
               opensTask: isDelegatedAppThread(turnInput.appThread) && turnInput.runOrdinal === 1,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),

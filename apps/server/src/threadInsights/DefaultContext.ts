@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import {
   type DefaultContextGetInput,
   type DefaultContextItem,
@@ -10,9 +12,15 @@ import {
   type OrchestrationV2ProviderTurn,
   type ProviderInstanceId,
   type ProviderThreadId,
+  PromptSectionId,
   ThreadInsightsError,
 } from "@weave/contracts";
 import { McpProviderSessions } from "@weave/provider-core/server/McpProviderSessions";
+import {
+  resolvePromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
+  suggestedPromptSectionBody,
+} from "@weave/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@weave/shared/model";
 import { resolveProjectSettings, resolveThreadAgentTools } from "@weave/shared/projectSettings";
@@ -43,6 +51,7 @@ import { providerConfigDir } from "./InstructionFileAllowlist.ts";
 import { notVisibleFor, weaveContextParts, toolExposure } from "./defaultContextParts.ts";
 import {
   InstructionFootprints,
+  PROMPT_SECTION_PARTS,
   type PreparedContextPart,
   splitPreparedContext,
 } from "./InstructionFootprints.ts";
@@ -69,6 +78,12 @@ export class DefaultContext extends Context.Service<
 >()("weave/threadInsights/DefaultContext") {}
 
 const DIRECT_TOOLS = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+const PROMPT_SECTION_IDS = PromptSectionId.literals;
+const SUGGESTIONS = PROMPT_SECTION_IDS.map((id) => {
+  const suggestion = suggestedPromptSectionBody(id);
+  const revision = NodeCrypto.createHash("sha256").update(suggestion).digest("hex").slice(0, 12);
+  return { id, suggestion, revision };
+});
 const CODEX_PROJECT_DOC_MAX_BYTES = 32 * 1024;
 const FILE_SCOPE_LABELS: Record<ResolvedFile["scope"], string> = {
   global: "User or managed file",
@@ -286,6 +301,12 @@ const make = Effect.gen(function* () {
     const footprint = lastFootprint?.driver === driver ? lastFootprint : undefined;
 
     const session = draft === undefined ? yield* mcpSessions.read(input.threadId) : undefined;
+    const promptSections =
+      session?.promptSections ??
+      (yield* settings.getSettings.pipe(
+        Effect.map((value) => resolvePromptSections(value.promptSectionEdits)),
+        Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
+      ));
     const waitingCardsEnabled =
       session === undefined
         ? yield* settings.getSettings.pipe(
@@ -311,13 +332,14 @@ const make = Effect.gen(function* () {
       browserTools: session?.browserToolsAvailable ?? true,
       deviceTools: session?.capabilities?.has("device") ?? false,
       questionTools: session?.capabilities?.has("questions") ?? waitingCardsEnabled,
+      promptSections,
     });
     const addParts = (
       group: { delivery: DefaultContextItem["delivery"]; source: string },
       entries: ReadonlyArray<{ key: string; text: string }>,
       idPrefix: string,
     ) => {
-      for (const part of foldSeparators(splitPreparedContext(entries))) {
+      for (const part of foldSeparators(splitPreparedContext(entries, promptSections))) {
         push(
           {
             id: `${idPrefix}:${part.category}:${part.key}:${part.label}`,
@@ -329,6 +351,9 @@ const make = Effect.gen(function* () {
             estimatedTokens: part.estimatedTokens,
             counted: true,
             readable: true,
+            promptSection: PROMPT_SECTION_IDS.find(
+              (id) => PROMPT_SECTION_PARTS[id].key === part.key,
+            ),
           },
           Effect.succeed(part.text),
         );
@@ -547,6 +572,7 @@ const make = Effect.gen(function* () {
         notes,
         items,
         notVisible: notVisibleFor(driver, skills.support !== "unsupported"),
+        promptSections: SUGGESTIONS,
         lastTurn:
           lastFootprint === undefined
             ? null

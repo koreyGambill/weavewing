@@ -8768,6 +8768,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             origin: turnInput.message.origin,
             prompt: messageText,
             state: instructionState,
+            promptSections: mcpSession?.promptSections,
             ...(previousInstructionState === undefined || compactionMarker !== undefined
               ? {}
               : { previousState: previousInstructionState }),
