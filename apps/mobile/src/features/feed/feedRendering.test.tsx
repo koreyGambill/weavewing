@@ -167,7 +167,9 @@ vi.mock("@legendapp/list/react-native", () => ({
   }: {
     data: readonly ChannelPost[];
     viewabilityConfigCallbackPairs?: readonly {
-      onViewableItemsChanged: (info: { viewableItems: { item: ChannelPost }[] }) => void;
+      onViewableItemsChanged: (info: {
+        viewableItems: { key: string; item: ChannelPost }[];
+      }) => void;
     }[];
     initialScrollIndex?: { index: number };
     ListHeaderComponent?: ReactNode;
@@ -185,7 +187,10 @@ vi.mock("@legendapp/list/react-native", () => ({
     list.shows = (ids) =>
       viewabilityConfigCallbackPairs.forEach(({ onViewableItemsChanged }) =>
         onViewableItemsChanged({
-          viewableItems: data.flatMap((item) => (ids.includes(item.id) ? [{ item }] : [])),
+          // The real list gives a wrong item for a moment when older posts load above.
+          viewableItems: data.flatMap(({ id }) =>
+            ids.includes(id) ? [{ key: String(id), item: data.at(-1)! }] : [],
+          ),
         }),
       );
     // Like the real one, it takes its first position when it is made.

@@ -123,7 +123,9 @@ const pagesAtom = Atom.family((key: string) =>
   }),
 );
 
-type Viewable = { readonly viewableItems: ReadonlyArray<{ readonly item: ChannelPost }> };
+/** While older posts load, the list can give another post's `item`; its `key` is always right. */
+type Viewable = { readonly viewableItems: ReadonlyArray<{ readonly key: string }> };
+const postIds = ({ viewableItems }: Viewable) => viewableItems.map(({ key }) => Number(key));
 
 export function FeedTimeline(props: TimelineProps) {
   const [filter, setFilter] = useState<FeedFilter>("all");
@@ -327,13 +329,12 @@ function TimelineList({
   const [viewability] = useState(() => [
     {
       viewabilityConfig: { id: "open", ...ANY_PART },
-      onViewableItemsChanged: ({ viewableItems }: Viewable) =>
-        setOnScreen(viewableItems.map(({ item }) => item.id)),
+      onViewableItemsChanged: (info: Viewable) => setOnScreen(postIds(info)),
     },
     {
       viewabilityConfig: { id: "seen", ...SEEN },
-      onViewableItemsChanged: ({ viewableItems }: Viewable) => {
-        const ids = viewableItems.map(({ item }) => item.id);
+      onViewableItemsChanged: (info: Viewable) => {
+        const ids = postIds(info);
         if (ids.length > 0)
           setSeen((previous) => ({
             first: Math.min(previous?.first ?? Infinity, ...ids),
