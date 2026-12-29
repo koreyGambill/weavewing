@@ -53,6 +53,9 @@ export type SettingsSearchScope =
   | "checkout"
   | "connections";
 
+/** What only some machines can do, so its setting asks for one of them. */
+export type MachineCapability = "fastWorktreeCheckout" | "gitStarter";
+
 export interface SettingsSearchItem {
   readonly id: string;
   readonly title: string;
@@ -72,9 +75,8 @@ export interface SettingsSearchItem {
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly peerLinksOnly?: boolean;
-  readonly fastWorktreeCheckoutOnly?: boolean;
-  /** Only where a machine offers it, and shown only while every chosen one does. */
-  readonly capability?: "gitStarter";
+  /** Only where a connected machine offers it. Its row then shows in every scope. */
+  readonly capability?: MachineCapability;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -595,15 +597,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "worktree-fast-checkout",
     title: "Fast worktree checkout",
     to: "/settings/labs",
-    scope: "environment",
-    fastWorktreeCheckoutOnly: true,
+    capability: "fastWorktreeCheckout",
     searchTerms: ["beta fast worktree checkout clone apfs copy-on-write cache macos speed"],
   },
   {
     id: "git-starter",
     title: "Faster Git start (trial)",
     to: "/settings/labs",
-    scope: "environment-defaults",
     capability: "gitStarter",
     searchTerms: ["beta trial git speed compare pause"],
   },
@@ -1663,9 +1663,8 @@ export function getSettingsSearchTargetScope(targetId: string) {
   return item
     ? {
         title: item.title,
-        scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
+        scope: item.capability ? null : (item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to]),
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
-        ...(item.capability ? { capability: item.capability } : {}),
       }
     : null;
 }
@@ -1673,26 +1672,18 @@ export function getSettingsSearchTargetScope(targetId: string) {
 interface AutoSettlementSearchEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
-  readonly serverConfig: {
-    readonly environment: { readonly capabilities: { readonly gitStarter?: boolean | undefined } };
-  } | null;
+  readonly serverConfig: object | null;
 }
 
 export function getThreadAutoSettlementSearchAvailability(
   environments: readonly AutoSettlementSearchEnvironment[],
   scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
-  capability?: "gitStarter",
 ) {
   const connected = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
-  const eligibleEnvironmentIds = connected
-    .filter(
-      ({ serverConfig }) =>
-        capability === undefined || serverConfig?.environment.capabilities[capability] === true,
-    )
-    .map((environment) => environment.environmentId);
+  const eligibleEnvironmentIds = connected.map((environment) => environment.environmentId);
   const selected = connected.filter((environment) =>
     scope?.environmentIds.includes(environment.environmentId),
   );
@@ -1753,9 +1744,9 @@ export function filterAvailableSettingsSearchItems(
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
-      (!item.fastWorktreeCheckoutOnly ||
+      (item.capability !== "fastWorktreeCheckout" ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
-      (!item.capability || availability.hasGitStarterEnvironment === true) &&
+      (item.capability !== "gitStarter" || availability.hasGitStarterEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),
   );
 }

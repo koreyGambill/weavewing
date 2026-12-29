@@ -278,10 +278,8 @@ to set it.
 
 ## Links and related threads
 
-Links in **Library** collects links from chat, keeping each URL's first appearance. Search,
-filter, sort, and choose columns before copying. **Copy all** produces plain-text
-rows using your visible columns and current results. The agent can add a link
-description when useful.
+**Library** collects links from chat beside everything else agents made or pointed to. The agent can name
+a link and describe it when useful. See [Library](thread-sidebar.md#library).
 
 Threads shows related conversations and why they matter. The clock in the chat
 header opens **Recent Threads**. Back and Forward follow your navigation path.

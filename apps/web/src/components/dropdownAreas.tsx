@@ -23,7 +23,7 @@ interface DropdownArea {
   readonly view: ViewId;
   readonly tab?: ViewTab;
   /** It shows one thread, so it asks which one. */
-  readonly ofThread?: true;
+  readonly ofThread?: string;
 }
 
 const AREAS: ReadonlyArray<DropdownArea> = [
@@ -35,9 +35,15 @@ const AREAS: ReadonlyArray<DropdownArea> = [
   { label: "Automations", key: "a", view: "automations" },
   { label: "Usage", key: "u", view: "usage" },
   { label: "Throughput", key: "p", view: "throughput" },
-  { label: "Links", key: "k", view: "links", tab: "links:links", ofThread: true },
-  { label: "Context", key: "x", view: "details", ofThread: true },
-  { label: "Marks", key: "m", view: "checklist", ofThread: true },
+  {
+    label: "Library of a thread",
+    key: "k",
+    view: "links",
+    tab: "links:everything",
+    ofThread: "Library of which thread?",
+  },
+  { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
+  { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
 ];
 
 const UNAVAILABLE = "Not available on this computer";
@@ -101,7 +107,7 @@ function ThreadQuestion({
     <div
       ref={focusFirstField}
       role="group"
-      aria-label={`${area.label} of which thread?`}
+      aria-label={area.ofThread}
       className="mx-auto flex min-h-0 w-full max-w-sm flex-col gap-1"
       onKeyDownCapture={(event) => {
         if (event.key !== "Escape") return;
@@ -114,7 +120,7 @@ function ThreadQuestion({
         <Button size="icon-xs" variant="ghost" aria-label="Back to the areas" onClick={onBack}>
           <ChevronLeftIcon />
         </Button>
-        <p className="text-sm font-medium">{area.label} of which thread?</p>
+        <p className="text-sm font-medium">{area.ofThread}</p>
       </div>
       <ThreadPicker
         environmentId={owner.environmentId}

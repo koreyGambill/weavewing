@@ -37,7 +37,7 @@ import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useClosedViewStore } from "~/closedViewStore";
 import { arcSection } from "../initiative/arcSection";
-import { placeDroppedView } from "./viewTileActions";
+import { placeDroppedView, viewTileId } from "./viewTileActions";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
 import {
@@ -236,7 +236,7 @@ it("keeps a view promoted from a panel locked elsewhere on that thread, then mov
   );
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   await expect.element(panel).not.toBeInTheDocument();
-  const tabName = `Links · ${elsewhere.title}`;
+  const tabName = `Library · ${elsewhere.title}`;
   await expect.element(screen.getByRole("tab", { name: tabName, exact: true })).toBeVisible();
   const tile = screen.getByRole("region", { name: `Tile: ${tabName}`, exact: true });
   await expect
@@ -543,34 +543,19 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
   }
 });
 
-it("keeps Library's Links and Artifacts as separate tiles, opening the side panel's tab", async () => {
-  const { stack, screen } = await mountApp(THREADS, () => {
-    useRightPanelStore.getState().openView(refOf(here), "links", null, "tile-2", "links:links");
-  });
+it("opens a second Library tile for the documents beside one for everything", async () => {
+  const { stack, screen } = await mountApp(THREADS);
   await using _app = stack;
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
-  const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
-  await expect.element(tileTabs.getByRole("tab", { name: "Links", exact: true })).toBeVisible();
-  const state = () =>
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(here));
-  const libraryTabsIn = (id: string) =>
-    page.elementLocator(
-      document.querySelector<HTMLElement>(
-        `[data-tile-content="${id}"] [aria-label="Library tabs"]`,
-      )!,
-    );
-
-  await userEvent.click(libraryTabsIn("view:links").getByRole("tab", { name: "Artifacts" }));
-  expect(state().surfaces.map((surface) => surface.id)).toEqual(["view:artifacts"]);
-  await expect.element(tileTabs.getByRole("tab", { name: "Artifacts", exact: true })).toBeVisible();
-  await expect
-    .element(libraryTabsIn("view:artifacts").getByRole("tab", { name: "Artifacts" }))
-    .toHaveFocus();
-
-  // The side panel on Links opens its own Links tile beside the Artifacts one.
+  resetLibrarySearchForTests();
+  stack.defer(resetLibrarySearchForTests);
+  const surfaces = () =>
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refOf(here),
+    ).surfaces.map(({ id }) => id);
+  const side = useToolSidebarStore.getState();
   await act(() => {
-    const side = useToolSidebarStore.getState();
-    side.dispatch({ type: "show", view: "links", section: "links:links" });
+    side.dispatch({ type: "show", view: "links" });
     side.dispatch({ type: "pin" });
     useToolSidebarStore.setState({ takesRoom: true });
   });
@@ -579,16 +564,58 @@ it("keeps Library's Links and Artifacts as separate tiles, opening the side pane
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  expect(state().surfaces.map((surface) => surface.id)).toEqual(["view:artifacts", "view:links"]);
-  await act(() =>
-    useToolSidebarStore.getState().dispatch({ type: "selectLibraryTab", tab: "links:artifacts" }),
-  );
+  expect(surfaces()).toEqual(["view:library-everything"]);
+  await act(() => side.dispatch({ type: "show", view: "links", section: "links:artifacts" }));
+  await expect.element(panel.getByRole("button", { name: "Kinds: Documents" })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  expect(state().surfaces).toHaveLength(2);
-  expect(state().activeSurfaceId).toBe("view:artifacts");
+  expect(surfaces()).toEqual(["view:library-everything", "view:artifacts"]);
+  await expect
+    .element(
+      page
+        .elementLocator(document.querySelector('[data-tile-content="view:artifacts"]')!)
+        .getByRole("button", { name: "Kinds: Documents" }),
+    )
+    .toBeVisible();
 });
 
-it("takes the Library's search along to a tile and back to the side panel", async () => {
+it("gives each search of the Library its own tile, and goes to the one that has it", async () => {
+  const { stack, screen } = await mountApp(THREADS);
+  await using _app = stack;
+  resetLibrarySearchForTests();
+  stack.defer(resetLibrarySearchForTests);
+  const promote = async (kind: "ticket" | "file") => {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect.element(panel.getByRole("button", { name: /^Kinds:/ })).toBeVisible();
+    await act(() => librarySearchOf(null).store.setState({ kinds: [kind] }));
+    await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+    await expect.element(panel).not.toBeInTheDocument();
+  };
+  const tiles = () =>
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refOf(here),
+    ).surfaces.map(({ id }) => [
+      id,
+      librarySearchOf(viewTileId(refOf(here), id))
+        .store.getState()
+        .kinds.join(),
+    ]);
+  await promote("ticket");
+  await promote("file");
+  const both = [
+    ["view:library-everything", "ticket"],
+    ["view:links", "file"],
+  ];
+  expect(tiles()).toEqual(both);
+  await promote("ticket");
+  expect(tiles()).toEqual(both);
+});
+
+it.each([
+  ["everything", "ticket", "Tickets"],
+  ["documents", "document", "Documents"],
+] as const)("takes the Library's search of %s along to a tile and back", async (_, kind, label) => {
   const { stack, screen } = await mountApp(THREADS);
   await using _app = stack;
   resetLibrarySearchForTests();
@@ -602,7 +629,7 @@ it("takes the Library's search along to a tile and back to the side panel", asyn
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(panel.getByRole("button", { name: "All threads", exact: true }));
   await panel.getByRole("searchbox", { name: "Search the Library" }).fill("late orders");
-  await act(() => librarySearchOf(null).store.setState({ kinds: ["ticket"], range }));
+  await act(() => librarySearchOf(null).store.setState({ kinds: [kind], range }));
 
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   await expect.element(panel).not.toBeInTheDocument();
@@ -610,19 +637,19 @@ it("takes the Library's search along to a tile and back to the side panel", asyn
     within.getByRole("searchbox", { name: "Search the Library" });
   const tile = screen.getByRole("region", { name: "Library", exact: true });
   await expect.element(search(tile)).toHaveValue("late orders");
-  await expect.element(tile.getByRole("button", { name: "Kinds: Tickets" })).toBeVisible();
+  await expect.element(tile.getByRole("button", { name: `Kinds: ${label}` })).toBeVisible();
   await expect
     .element(tile.getByRole("button", { name: "All threads", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(tile.getByText("Last 7 days")).toBeVisible();
 
   await search(tile).fill("refunds");
-  await userEvent.click(screen.getByRole("toolbar", { name: /^Move tile: Everything/ }), {
+  await userEvent.click(screen.getByRole("toolbar", { name: /^Move tile: Library/ }), {
     button: "right",
   });
   await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
   await expect.element(search(panel)).toHaveValue("refunds");
-  await expect.element(panel.getByRole("button", { name: "Kinds: Tickets" })).toBeVisible();
+  await expect.element(panel.getByRole("button", { name: `Kinds: ${label}` })).toBeVisible();
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {

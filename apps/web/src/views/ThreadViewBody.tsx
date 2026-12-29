@@ -5,12 +5,12 @@ import { ThreadInspect } from "../components/ThreadToolViews";
 import type {
   ContextTab,
   DetailsHostKind,
-  LibraryTab,
+  LibraryTile,
   ThreadViewId,
 } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { ContextView, useConsumeContextReveal } from "./ContextView";
-import { LibraryView } from "./LibraryView";
+import { LibraryList } from "../components/library/LibraryList";
 import type { ViewTarget } from "./viewRegistry";
 
 /**
@@ -24,8 +24,7 @@ export function ThreadViewBody({
   host,
   tileId,
   threadless = false,
-  libraryTab,
-  onLibraryTabChange,
+  libraryTile,
   contextTab,
   onContextTabChange,
 }: {
@@ -35,8 +34,7 @@ export function ThreadViewBody({
   host: DetailsHostKind;
   tileId?: string | undefined;
   threadless?: boolean | undefined;
-  libraryTab?: LibraryTab | undefined;
-  onLibraryTabChange?: ((tab: LibraryTab) => void) | undefined;
+  libraryTile?: LibraryTile | undefined;
   contextTab?: ContextTab | undefined;
   onContextTabChange?: ((tab: ContextTab) => void) | undefined;
 }) {
@@ -50,8 +48,7 @@ export function ThreadViewBody({
           host={host}
           tileId={tileId}
           threadless={threadless}
-          libraryTab={libraryTab}
-          onLibraryTabChange={onLibraryTabChange}
+          libraryTile={libraryTile}
           contextTab={contextTab}
           onContextTabChange={onContextTabChange}
         />
@@ -86,8 +83,7 @@ function ThreadViewContent({
   host,
   tileId,
   threadless,
-  libraryTab,
-  onLibraryTabChange,
+  libraryTile,
   contextTab,
   onContextTabChange,
 }: {
@@ -96,8 +92,7 @@ function ThreadViewContent({
   host: DetailsHostKind;
   tileId: string | undefined;
   threadless: boolean;
-  libraryTab: LibraryTab | undefined;
-  onLibraryTabChange: ((tab: LibraryTab) => void) | undefined;
+  libraryTile: LibraryTile | undefined;
   contextTab: ContextTab | undefined;
   onContextTabChange: ((tab: ContextTab) => void) | undefined;
 }) {
@@ -106,13 +101,11 @@ function ThreadViewContent({
       return <ThreadTodosView threadRef={threadRef} />;
     case "links":
       return (
-        <LibraryView
+        <LibraryList
           threadRef={threadRef}
-          host={host}
-          tileId={tileId}
-          threadless={threadless}
-          tab={libraryTab}
-          onTabChange={onLibraryTabChange}
+          tile={tileId ?? null}
+          startsAt={libraryTile}
+          everyThread={threadless}
         />
       );
     case "details":

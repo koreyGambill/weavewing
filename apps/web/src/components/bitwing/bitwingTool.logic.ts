@@ -9,7 +9,7 @@ function isClosedStatus(status: string): boolean {
   return CLOSED.has(status);
 }
 
-/** One badge color per Bitwing status, matching the Links view's open and closed colors. */
+/** One badge color per Bitwing status, blue while open and green once closed. */
 export function statusBadge(status: string) {
   const label = status.replaceAll("_", " ");
   switch (status) {

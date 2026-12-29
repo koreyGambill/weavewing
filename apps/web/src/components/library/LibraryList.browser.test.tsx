@@ -377,7 +377,7 @@ it("goes on through empty pages until it finds something, and stops when replace
 
   await userEvent.fill(field, "endless");
   await vi.waitFor(() => expect(started).toBe(2));
-  await userEvent.click(panel.getByRole("tab", { name: "Links", exact: true }).first());
+  await userEvent.click(panel.getByRole("button", { name: "Close side panel" }));
   await vi.waitFor(() => expect(stopped).toBe(2));
 });
 

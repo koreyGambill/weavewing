@@ -2315,7 +2315,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:reviews",
-      title: "Open artifacts",
+      title: "Open documents",
       searchTerms: ["artifacts", "library", "workspace", "reviews", "questions", "reminders"],
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {

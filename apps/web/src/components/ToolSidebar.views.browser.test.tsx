@@ -1,4 +1,3 @@
-import { useSideToolPreferences } from "./SideToolFrame";
 import {
   MessageId,
   ThreadId,
@@ -326,99 +325,6 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
   expect(requested).not.toContain(other.id);
 });
 
-it("searches and sorts a thread's artifacts in Library, naming a way out of an empty filter", async () => {
-  const thread = threadWithHistory("library-artifacts", 1);
-  const artifact = (id: string, title: string, createdAt: string, questions = 0) => ({
-    id,
-    title,
-    format: "markdown" as const,
-    versions: [
-      {
-        version: 1,
-        title,
-        format: "markdown" as const,
-        content: `${title} body\n\n`.repeat(id === "review" ? 100 : 1),
-        createdAt,
-        answers: {},
-        questions: Array.from({ length: questions }, (_, index) => ({
-          id: `q${index}`,
-          prompt: "Which?",
-          options: [],
-          recommendedOptionIds: [],
-          multiSelect: false,
-        })),
-      },
-    ],
-  });
-  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
-    Effect.succeed({
-      ...emptyWorkspace,
-      threadId: input.threadId,
-      artifacts: [
-        artifact("plan", "Rollout plan", "2026-12-01T00:00:00.000Z"),
-        artifact("review", "API review", "2026-12-03T00:00:00.000Z"),
-        artifact("asks", "Open questions", "2026-11-20T00:00:00.000Z", 1),
-      ],
-    } satisfies ThreadWorkspace),
-  );
-  const { stack, screen } = await mountApp([thread], 1280);
-  await using _app = stack;
-  await act(() =>
-    useToolSidebarStore
-      .getState()
-      .dispatch({ type: "show", view: "links", section: "links:artifacts" }),
-  );
-  const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect
-    .element(panel.getByRole("tab", { name: /^Artifacts/ }))
-    .toHaveAttribute("aria-selected", "true");
-  const list = panel.getByRole("list", { name: "Thread artifacts" });
-  const titles = () =>
-    [...list.element().querySelectorAll("li > button > span:first-child")].map(
-      (node) => node.textContent,
-    );
-  await vi.waitFor(() =>
-    expect(titles()).toEqual(["Open questions", "API review", "Rollout plan"]),
-  );
-  await expect.element(panel.getByText("3 artifacts")).toBeVisible();
-
-  // The magnifier opens the search field, or focuses it where the strip has room for it.
-  await userEvent.click(panel.getByRole("button", { name: "Search artifacts" }));
-  const search = panel.getByRole("searchbox", { name: "Search artifacts" });
-  await userEvent.fill(search, "roll");
-  await vi.waitFor(() => expect(titles()).toEqual(["Rollout plan"]));
-  // The search reads each artifact's latest body too.
-  await userEvent.fill(search, "review body");
-  await vi.waitFor(() => expect(titles()).toEqual(["API review"]));
-  await userEvent.fill(search, "nothing here");
-  await expect.element(panel.getByText("No artifacts match “nothing here”.")).toBeVisible();
-  await userEvent.click(panel.getByRole("button", { name: "Show all artifacts" }));
-  await vi.waitFor(() => expect(titles()).toHaveLength(3));
-
-  await userEvent.click(panel.getByRole("button", { name: "Artifact filters" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "By title" }));
-  stack.defer(() => useSideToolPreferences.getState().setArtifactSort("attention"));
-  await vi.waitFor(() =>
-    expect(titles()).toEqual(["API review", "Open questions", "Rollout plan"]),
-  );
-  await userEvent.keyboard("{Escape}");
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "By title" }))
-    .not.toBeInTheDocument();
-  await userEvent.click(list.getByText("API review", { exact: true }));
-  const back = panel.getByRole("button", { name: "All artifacts" });
-  await expect.element(back).toBeVisible();
-  const picker = panel.getByRole("combobox", { name: "Artifact", exact: true });
-  await expect.element(picker).toBeVisible();
-  const documentArea = picker.element().closest("header")!.parentElement!;
-  expect(documentArea.scrollHeight).toBeGreaterThan(documentArea.clientHeight);
-  const top = picker.element().getBoundingClientRect().top;
-  documentArea.scrollTop = documentArea.scrollHeight;
-  expect(documentArea.scrollTop).toBeGreaterThan(0);
-  expect(picker.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
-  await expect.element(back).toBeInViewport();
-});
-
 it.each(["panel", "rail", "shortcut"] as const)(
   "reveals Context's Usage tab from a legacy %s snapshot",
   async (source) => {
@@ -603,14 +509,11 @@ it("says linked tickets could not be checked when only the saved todos load", as
 });
 
 it("lists a thread's tickets in Library while the tracker is still being asked about them", async () => {
-  const history = threadWithHistory("library-links-pending", 1);
-  const thread = {
-    ...history,
-    items: history.items.map((item) =>
-      item.type === "assistant_message" ? { ...item, text: "BW-77 is related." } : item,
-    ),
-  };
+  const thread = threadWithHistory("library-links-pending", 1);
   const release = Deferred.makeUnsafe<void>();
+  using _search = answerRpc(WS_METHODS.librarySearch, () =>
+    Effect.succeed({ entries: [], nextCursor: null, reached: null, looking: false }),
+  );
   using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
     Effect.succeed({
       ...emptyWorkspace,
@@ -648,12 +551,7 @@ it("lists a thread's tickets in Library while the tracker is still being asked a
   );
   const library = screen.getByRole("region", { name: "Library", exact: true });
   await expect.element(library.getByText("BW-1", { exact: true })).toBeVisible();
-  await expect.element(library.getByText("BW-77", { exact: true })).toBeVisible();
-  // Only the checklist's own ticket is looked up; a mentioned one never gets a state.
-  const row = (key: string) => library.getByRole("row", { name: new RegExp(`^${key}\\b`) });
-  await expect.element(row("BW-1").getByText("Checking…")).toBeVisible();
-  await expect.element(row("BW-1").getByText("Remembered title")).toBeVisible();
-  await expect.element(row("BW-77").getByText("Unavailable")).toBeVisible();
+  await expect.element(library.getByText("Remembered title")).toBeVisible();
   Deferred.doneUnsafe(release, Effect.void);
   await expect.element(library.getByText("Shipped")).toBeVisible();
   await expect.element(library.getByText("Sample ticket")).toBeVisible();

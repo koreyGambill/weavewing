@@ -75,7 +75,9 @@ export const useToolSidebarStore = create<SideAreaStore>()(
     (set, get) => ({
       ...INITIAL_SIDE_AREA,
       consumeRevealSection: (section) =>
-        set((state) => (state.revealSection === section ? { revealSection: null } : state)),
+        set((state) =>
+          state.revealSection === section ? { revealSection: null, revealDocument: null } : state,
+        ),
       dispatch: (request) => {
         const action: SideAreaAction =
           request.type === "show" && request.thread !== undefined && request.context === undefined
@@ -148,18 +150,13 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         threadSection,
         revealSection,
         workTab,
-        libraryTab,
         contextTab,
         arc,
       }) => ({
         open,
         stripVisible,
         stripExpanded,
-        // Older builds open Artifacts for the Library showing it.
-        ...storedSideAreaView(
-          view,
-          view === "links" && libraryTab === "links:artifacts" ? libraryTab : revealSection,
-        ),
+        ...storedSideAreaView(view, revealSection),
         width,
         pinned,
         takesRoom,
@@ -169,8 +166,6 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         toolOrder: toolOrderOf(toolGroups),
         locked,
         workTab,
-        libraryTab,
-        libraryView: libraryTab,
         contextTab,
         arc,
         threadView: storedViewId(threadView, threadSection),

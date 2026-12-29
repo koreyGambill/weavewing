@@ -253,9 +253,8 @@ The thread's views open in the side panel on the right:
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** opens on **Everything**: all that agents made or pointed to in one list, for this
-  thread or for every thread. **Links** and **Artifacts** beside it show only the thread's links, and only
-  the documents agents publish with the questions attached to them.
+- **Library** holds all that agents made or pointed to in one list, for this thread or for every
+  thread: documents with the questions attached to them, files, links, tickets and more.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -396,6 +395,14 @@ Select a post's sender to open the thread that posted it. **Answer** writes unde
 post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
 none. An answer reaches an agent only through a thread that listens to the feed.
 
+When someone else answers under a post you wrote or answered, the channel's number and the Feed
+button show it as new, also when the channel's posts show only in the list. A muted channel stays
+silent. The line **1 new answer** at the top of the channel, or at its bottom on the phone, opens
+the post. The answer stops being new, on all your devices, once it was on your screen or you chose
+**Mark all read**. In the open conversation it stays marked **New** until you fold it or leave the
+channel. On desktop you also get a notification if the channel notifies for every post and the
+answered post is among its ten newest.
+
 To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
 has at most one, on the same machine. Then choose what it hears:
 
@@ -442,9 +449,36 @@ Android app show. A page in a post runs no script and loads nothing from the int
 they open, and parts that unfold still do. An interactive page belongs in a thread.
 
 Automations alert after two consecutive failed runs. Each failure episode
-raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
-the headline takes you to the alert. Dismissing the headline leaves the alert
-unacknowledged. The headline returns if the number awaiting acknowledgment rises.
+raises one alert.
+
+An urgent alert shows as a large banner across the app until it is over. The banner says what
+happened, for how long, who wrote it, which agent is on it and what you have to do. A repeat from
+the same sender updates the banner instead of adding another. When several incidents are open, the
+one that needs you stands in front, and **1 more** opens the list.
+
+Hiding the banner, or acknowledging the alert, leaves a small siren in the top bar, because the
+problem is still open. The banner comes back when you are newly needed, or when the agent on it
+stops. A pop-up and a desktop notification come only when the alert opens, when somebody says that
+you have to do something, or when the agent on it fails, and only within the feed's hourly limit.
+
+Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
+hours, the next report counts as a new failure: it gets its own post and calls you again. The same
+goes for a failure that comes back after the last one was over. After a week without news such an
+alert ends by itself, without a green banner.
+
+A green banner says that it is over; it goes when you hide it, or an hour after you were first there
+to see it.
+
+Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
+**Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
+from what it says. One sender can have ten incidents open that you have not acknowledged; its
+further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
+keeps the post of an incident for as long as it is open.
+
+Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
+before other feeds. Alerts starts with a large red one and every other feed with none. In another
+feed with a banner, a post with the outcome `fail` opens an incident, and the next `ok` post from the
+same sender about the same link, or with the same title, ends it.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
@@ -829,7 +863,7 @@ feature branches when Xwing is not installed). Stages (**Briefed**, **Implementi
 derived deterministically on each server from Xwing state and events, Git status, command
 executions, and active or finished delegates, and refresh every 30 seconds while visible.
 Pull requests and tickets attached to touched Xwing environments also appear on each
-piece and in the **Links** tab of the thread's **Library**.
+piece and in the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
 delegated to, forked from or opened as side chats. While Arc, Environments, Activity or
@@ -880,20 +914,7 @@ alarm…**. Start, change and stop the check on web or desktop.
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
-You can open **Everything**, **Links** and **Artifacts** in separate tiles and search each one. **Open as
-tile** takes the search of **Everything** along, and **Move to side panel** brings it back.
-In **Artifacts**, choose **With questions to answer** to find documents awaiting
-your input. In **Links**, copy one link, ticket ID or thread link, or copy all
-the results that match your filters. Select **Thread** in the service filter
-to find related threads, or use the **UTC** toggle to switch the list's time zone.
-A web or desktop link's **Copy with details** uses the selected time zone.
-On mobile, **Tickets** in the service menu shows only checklist tickets.
-An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
-to navigate its versions. Answer the questions in a Markdown artifact's latest
-version, tap **Save answers**, then **Add to composer** and send your message.
-Earlier versions are read only.
-
-**Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
+It is one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
 nothing in this thread matches your words, the list offers what the other threads have. When something does, a
@@ -919,6 +940,19 @@ moves it between the two or unpins it. A globe marks what is pinned everywhere, 
 only those. Four pins show at first, and **Show all** opens the rest. A pin stays when its file is gone, its
 thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
 your other devices show them too. Agents cannot see or change them.
+
+**Open as tile** gives the Library a tile of its own, and a second one while the panel shows only
+**Documents**. The tile takes the panel's search along, and **Move to side panel** brings it back. Each
+keeps its own search. Tiles saved from the earlier **Links** and **Artifacts** tabs still
+open, the latter on documents.
+
+A document opens on its latest version, and its version menu shows the others, which are read only. Answer
+the questions in a Markdown document's latest version, choose **Queue answers**, send them to the composer
+and then send your message.
+
+On mobile, the Library still has separate lists for links and artifacts. **Tickets** in the service menu there
+shows only checklist tickets. Use **Older**, **Newer** and **Latest** to go through an artifact's versions,
+and **Save answers**, then **Add to composer**, to answer its questions.
 
 A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
 Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
@@ -1268,7 +1302,7 @@ thread, select it to expand its notes.
 **Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
-a small label in its parent's rows, in **Links**, and in its own header.
+a small label in its parent's rows, in **Library** under **Related threads**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.

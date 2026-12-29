@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { channelReportJson } from "../mcp/toolkits/thread/channelReportFrame.ts";
+import { IgnoredAlert } from "../mcp/toolkits/thread/tools.ts";
 import { projectLocationFlags } from "./config.ts";
 import { reportThreadErrors, ThreadUsageError, withThreadTools } from "./thread.ts";
 
@@ -177,12 +178,22 @@ const post = Command.make("post", {
     Flag.optional,
   ),
   dedupeKey: Flag.String("dedupe-key").pipe(
-    Flag.withDescription("Update a matching alert from this author within a day."),
+    Flag.withDescription("Update this author's matching alert from the last day, or its open P0."),
     Flag.optional,
   ),
   priority: Flag.Literals("priority", ["P0", "P1"]).pipe(
     Flag.withDescription("Set the urgency when posting to Alerts."),
     Flag.optional,
+  ),
+  need: Flag.String("need").pipe(
+    Flag.withDescription("Say in a few words what the user has to do about the alert."),
+    Flag.optional,
+  ),
+  resolved: Flag.Boolean("resolved").pipe(
+    Flag.withDescription(
+      "Say that the P0 with this dedupe key is over. Does nothing when none is open.",
+    ),
+    Flag.withDefault(false),
   ),
   link: Flag.String("link").pipe(
     Flag.withDescription("Attach an HTTP or HTTPS source link."),
@@ -212,6 +223,14 @@ const post = Command.make("post", {
       if (Option.isSome(flags.dedupeKey) && Option.isNone(flags.priority)) {
         return yield* new ThreadUsageError({ detail: "--dedupe-key requires an alert priority." });
       }
+      if (Option.isSome(flags.need) && Option.isNone(flags.priority)) {
+        return yield* new ThreadUsageError({ detail: "--need requires an alert priority." });
+      }
+      if (flags.resolved && (Option.isNone(flags.priority) || Option.isNone(flags.dedupeKey))) {
+        return yield* new ThreadUsageError({
+          detail: "--resolved requires an alert priority and --dedupe-key.",
+        });
+      }
       const body = Option.isSome(flags.body)
         ? flags.body.value
         : Option.isSome(flags.bodyFile)
@@ -230,6 +249,7 @@ const post = Command.make("post", {
           ? { importance: flags.priority.value === "P0" ? "urgent" : "important" }
           : {}),
         ...(Option.isSome(flags.dedupeKey) ? { dedupeKey: flags.dedupeKey.value } : {}),
+        ...(Option.isSome(flags.need) ? { need: flags.need.value } : {}),
         ...(Option.isSome(flags.link) ? { link: flags.link.value } : {}),
         ...(Option.isSome(flags.linkLabel) ? { linkLabel: flags.linkLabel.value } : {}),
       }).pipe(
@@ -246,11 +266,19 @@ const post = Command.make("post", {
           const { name, outcome: _outcome, ...alert } = input;
           const result = yield* input.importance === undefined
             ? tools.call("weave_channel_post", input, ChannelPost)
-            : tools.call("weave_channel_alert", alert, ChannelPost);
+            : tools.call(
+                "weave_channel_alert",
+                flags.resolved ? { ...alert, resolved: true } : alert,
+                Schema.Union([ChannelPost, IgnoredAlert]),
+              );
+          if ("ignored" in result) {
+            yield* print(currentOutput(flags.output), result, "No open alert has that key.", "");
+            return;
+          }
           yield* print(
             currentOutput(flags.output),
             result,
-            `Posted ${result.id} to ${name}.`,
+            flags.resolved ? `Alert ${result.id} is over.` : `Posted ${result.id} to ${name}.`,
             String(result.id),
           );
         }),

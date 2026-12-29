@@ -140,11 +140,11 @@ import {
   type RailItem,
   resolveSideAreaWidth,
   resolveViewLayout,
-  sideAreaTab,
   viewFollowsThread,
   workTabFollowsThread,
   type LockedThreadState,
   type ViewId,
+  type ViewTab,
   type WorkTab,
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
@@ -172,6 +172,7 @@ import {
 } from "./ui/menu";
 import { Switch } from "./ui/switch";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
+import { libraryTileOfPanel } from "./library/librarySearchStore";
 import { isSendingWaitingAnswer } from "./questions/waitingToolState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
@@ -541,7 +542,6 @@ function SideArea({
 }) {
   const storedView = useToolSidebarStore((state) => state.view);
   const locked = useToolSidebarStore((state) => state.locked);
-  const libraryTab = useToolSidebarStore((state) => state.libraryTab);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const takesRoom = useToolSidebarStore((state) => state.takesRoom);
   const threadRef = useSideAreaThreadRef();
@@ -919,7 +919,7 @@ function SideArea({
                         tileOwner,
                         view,
                         viewThread,
-                        sideAreaTab({ workTab, libraryTab }, view),
+                        tileTabOf(view, workTab),
                         motion.active && panel
                           ? { from: panel.getBoundingClientRect(), duration: motion.durationMs }
                           : undefined,
@@ -1127,6 +1127,10 @@ function SideAreaBody({
   );
 }
 
+/** Which tile the side panel's view opens as, for the views that have several. */
+const tileTabOf = (view: ViewId, workTab: WorkTab): ViewTab | undefined =>
+  view === "work-map" ? workTab : view === "links" ? libraryTileOfPanel() : undefined;
+
 /** `workTab` is the Work tab the side panel shows for `thread`, which a Work tile opens on. */
 function toolTileDragProps(
   entry: ViewDefinition,
@@ -1142,7 +1146,7 @@ function toolTileDragProps(
       event.dataTransfer.effectAllowed = "move";
       const state = { ...useToolSidebarStore.getState(), ...(workTab ? { workTab } : {}) };
       const target = viewFollowsThread(entry.id, state.workTab, state.locked) ? thread : null;
-      const tab = sideAreaTab(state, entry.id);
+      const tab = tileTabOf(entry.id, state.workTab);
       useViewDragStore.setState({
         drag: { viewId: entry.id, thread: target, ...(tab ? { tab } : {}) },
       });

@@ -46,8 +46,9 @@ leader key (Ctrl+A) and then `a`: a new tile lists the areas, and one more lette
 drag it to where you want it.
 
 Calendar, Library, Feed, Collaboration, Workmap, Automations, Usage and Throughput belong to no
-thread. Links, Context and Marks show one thread, so they ask which one, among the threads of the
-session's computer. An area opens once in a tab; choosing it again leads to it.
+thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
+they ask which one, among the threads of the session's computer. An area opens once in a tab;
+choosing it again leads to it.
 
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of

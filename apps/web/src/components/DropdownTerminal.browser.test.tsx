@@ -25,6 +25,8 @@ import {
 import type { EnvironmentPresentation } from "../state/environments";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
+import { librarySearchOf, resetLibrarySearchForTests } from "./library/librarySearchStore";
+import { useToolSidebarStore } from "../toolSidebarStore";
 import "../index.css";
 
 const fixture = vi.hoisted(() => {
@@ -1011,7 +1013,7 @@ it("gives the focus back to the area or chooser in use, after the session list a
   await vi.waitFor(() => expect(keyboardIn()).toBe("chooser"));
 });
 
-it("asks which thread Links shows, and Escape leads back to the areas", async () => {
+it("asks whose Library to show, and Escape leads back to the areas", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();
   fixture.threads = [
@@ -1022,7 +1024,7 @@ it("asks which thread Links shows, and Escape leads back to the areas", async ()
   await using _terminal = await renderOpenTerminal();
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await chooseArea("k");
-  const question = dropdownTerminal().getByRole("group", { name: "Links of which thread?" });
+  const question = dropdownTerminal().getByRole("group", { name: "Library of which thread?" });
   const field = question.getByRole("combobox");
   await expect.element(field).toHaveFocus();
   await userEvent.keyboard("{Escape}");
@@ -1033,7 +1035,7 @@ it("asks which thread Links shows, and Escape leads back to the areas", async ()
   await userEvent.keyboard("kprice");
   await expect.element(field).toHaveValue("price");
   await question.getByRole("option", { name: /Price check/ }).click();
-  const tab = `view:links:${scopedThreadKey({ environmentId: local, threadId: ThreadId.make("price") })}`;
+  const tab = `view:library-everything:${scopedThreadKey({ environmentId: local, threadId: ThreadId.make("price") })}`;
   await vi.waitFor(() => expect(keyboardIn()).toBe(tab));
   expect(tabsIn(ref)).toEqual(["terminal:term-1", tab]);
 });
@@ -1155,6 +1157,41 @@ it("opens an area from the Areas menu beside the tile in use, or where it is dro
   // The shell went on running, and a click there types into it again.
   await shell().click({ position: { x: 40, y: 40 } });
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+});
+
+it("drops the Library from the Areas menu without the side panel's search", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const side = useToolSidebarStore.getState();
+  stack.defer(() => {
+    useToolSidebarStore.setState(side, true);
+  });
+  stack.defer(() => resetLibrarySearchForTests());
+  useToolSidebarStore.setState({ open: true, view: "links" });
+  librarySearchOf(null).store.setState({ text: "release", kinds: ["document"] });
+  stack.use(await renderOpenTerminal());
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+
+  await dropdownTerminal().getByRole("button", { name: "Areas", exact: true }).click();
+  await userEvent.dragAndDrop(
+    page
+      .getByRole("dialog", { name: "Areas" })
+      .getByRole("button", { name: "Library", exact: true }),
+    page.elementLocator(areaTile("terminal:term-1")!),
+    { targetPosition: { x: 8, y: 120 } },
+  );
+  await vi.waitFor(() => expect(keyboardIn()).toBe("view:library-everything"));
+  expect(tabsIn(dropdownTerminalRef(local))).toEqual([
+    "view:library-everything",
+    "terminal:term-1",
+  ]);
+  await expect
+    .element(dropdownTerminal().getByRole("searchbox", { name: "Search the Library" }))
+    .toHaveValue("");
 });
 
 it("says what a computer does not offer, and keeps such a tile in its place", async () => {

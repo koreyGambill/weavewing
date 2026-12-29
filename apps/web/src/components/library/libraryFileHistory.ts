@@ -4,14 +4,12 @@ import { useEffect } from "react";
 import { flushSync } from "react-dom";
 
 import { readSideAreaContext, useToolSidebarStore } from "~/toolSidebarStore";
-import { type LibraryTab, SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
-import type { LibraryLinksPosition } from "./IndexedThreadLinks";
+import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
     libraryFileReturn?: {
-      readonly panel?: { readonly thread: ScopedThreadRef; readonly tab: LibraryTab } | undefined;
-      readonly links?: LibraryLinksPosition | undefined;
+      readonly panel?: { readonly thread: ScopedThreadRef } | undefined;
     };
   }
 }
@@ -28,12 +26,11 @@ function makeRoomBeside(panel: ReturnType<typeof useToolSidebarStore.getState>) 
  * Clears the side panel's Library out of a file's way. A pinned one stays, beside the file; any
  * other closes, and Back opens it again. Says whether it closed.
  */
-export function leaveLibraryForFile(router: AnyRouter, links?: LibraryLinksPosition): boolean {
+export function leaveLibraryForFile(router: AnyRouter): boolean {
   const panel = useToolSidebarStore.getState();
   const thread = readSideAreaContext().route;
-  const isInPanel = panel.open && panel.view === "links" && thread !== null;
-  const shown = isInPanel && !makeRoomBeside(panel) ? { thread, tab: panel.libraryTab } : undefined;
-  if (!shown && !links) return false;
+  if (!panel.open || panel.view !== "links" || thread === null || makeRoomBeside(panel))
+    return false;
   const { history } = router;
   const { __TSR_key, __TSR_index: _index, key: _key, ...state } = history.location.state;
   history.replace(history.location.href, {
@@ -41,30 +38,28 @@ export function leaveLibraryForFile(router: AnyRouter, links?: LibraryLinksPosit
     ...(history.location.hash && __TSR_key
       ? { assistantCitationActivation: state.assistantCitationActivation ?? __TSR_key }
       : {}),
-    libraryFileReturn: { panel: shown, links },
+    libraryFileReturn: { panel: { thread } },
   });
   history.flush();
-  if (shown) panel.dispatch({ type: "close" });
-  return shown !== undefined;
+  panel.dispatch({ type: "close" });
+  return true;
 }
 
 export function useLibraryFileHistory() {
   const router = useRouter();
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reopens the saved Library tab when browser history returns to it
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reopens the Library when browser history returns to it
   useEffect(
     () =>
       router.history.subscribe(({ location, action }) => {
         const saved = location.state.libraryFileReturn?.panel;
         if (!saved || action.type === "PUSH" || action.type === "REPLACE") return;
         flushSync(() => {
-          const { dispatch } = useToolSidebarStore.getState();
-          dispatch({
+          useToolSidebarStore.getState().dispatch({
             type: "show",
             view: "links",
             thread: saved.thread,
             arriving: true,
           });
-          dispatch({ type: "selectLibraryTab", tab: saved.tab });
         });
       }),
     [router],

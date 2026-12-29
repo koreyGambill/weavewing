@@ -1,4 +1,4 @@
-import type { ChannelPost, ChannelPostsPage } from "@weave/contracts";
+import type { ChannelPost, ChannelPostsPage, ChannelReply } from "@weave/contracts";
 
 /** Checks whether the post's snooze ends after the given instant. */
 export function isChannelPostSnoozed(post: ChannelPost, nowMs: number): boolean {
@@ -17,9 +17,15 @@ export function alertReadThrough(
   let next: number | undefined;
   for (const post of [...page.posts].reverse()) {
     if (post.id <= readThrough) continue;
-    // A dismissed one is dealt with, and no list shows it. If it repeats, it waits for the user anew.
+    // A dismissed one is dealt with, and no list shows it. If it calls the user again, it waits anew.
     if (isChannelPostSnoozed(post, nowMs) || !(post.alert?.dismissedAt || seen(post))) break;
     next = post.id;
   }
   return next;
 }
+
+/** The answers under a post that the user has not seen, from its `newAnswersFrom` on. */
+export const newAnswers = (replies: readonly ChannelReply[] = [], from = Infinity) =>
+  replies.filter(({ id, author }) => id >= from && author.kind !== "user");
+
+export const newAnswersText = (count: number) => `${count} new answer${count === 1 ? "" : "s"}`;

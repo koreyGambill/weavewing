@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { neutralizeUntrustedMarkdown, parseMarkdownDocument } from "../../lib/markdownDocument";
 import {
+  channelNeed,
   feedAttention,
   feedCount,
   feedFilterOptions,
@@ -83,6 +84,40 @@ it("keeps urgent and important counts distinct and excludes muted or quiet chann
       { ...base, settings: { ...base.settings, mustAcknowledge: false } },
     ]),
   ).toEqual({ urgent: 2, important: 16, unread: 12 });
+});
+
+it("counts new answers to the user, but not as something to acknowledge", () => {
+  const settings = {
+    unreadDot: "list-only" as "list-only" | "muted",
+    notify: "never" as const,
+    historyDays: 30,
+    raiseBell: false,
+    mustAcknowledge: false,
+  };
+  const channel = {
+    id: channelId,
+    slug: "budget",
+    name: "budget",
+    kind: "feed",
+    settings,
+    unreadHasIssues: false,
+    unreadCount: 3,
+    unacknowledgedCount: 0,
+    latestPostAt: null,
+    unreadAnswers: { count: 2, postId: 1, answerId: 9 },
+  } satisfies Channel;
+  const muted = { ...channel, settings: { ...settings, unreadDot: "muted" as const } };
+  const strict = { ...channel, settings: { ...settings, mustAcknowledge: true } };
+  expect(feedAttention([channel])).toEqual({ urgent: 0, important: 0, unread: 2 });
+  expect(feedAttention([muted])).toEqual({ urgent: 0, important: 0, unread: 0 });
+  expect(channelNeed(channel)).toMatchObject({ section: "unread", count: 5, acknowledges: false });
+  expect(channelNeed(muted)).toMatchObject({ section: "quiet", count: 0 });
+  expect(channelNeed(strict)).toMatchObject({ section: "unread", count: 2, acknowledges: false });
+  expect(channelNeed({ ...strict, unacknowledgedCount: 4 })).toMatchObject({
+    section: "acknowledge",
+    count: 4,
+    acknowledges: true,
+  });
 });
 
 it("moves snoozed and dismissed alerts out of the active timeline", () => {

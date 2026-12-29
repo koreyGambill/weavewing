@@ -110,6 +110,8 @@ export const Notification = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   verification: Schema.optional(NotificationVerification),
   repeatCount: NonNegativeInt,
+  /** What the user has to do about it, said by its sender or by the agent that took it on. */
+  need: Schema.optional(Schema.String),
 });
 export type Notification = typeof Notification.Type;
 

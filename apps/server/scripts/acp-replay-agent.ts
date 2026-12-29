@@ -159,7 +159,16 @@ function stopWithFailure(detail: string, actual?: unknown): void {
   writeStatus(failure);
   process.stderr.write(`ACP replay mismatch: ${JSON.stringify(failure)}\n`);
   process.exitCode = 1;
-  process.stdin.pause();
+}
+
+/** Refuses a request the recording cannot answer; left open, it would hold the test's teardown. */
+function refuse(message: JsonRpcMessage): void {
+  if (typeof message.method !== "string" || message.id === undefined || message.id === null) return;
+  send({
+    jsonrpc: "2.0",
+    id: message.id,
+    error: { code: -32603, message: "ACP replay frame mismatch" },
+  });
 }
 
 function send(message: JsonRpcMessage): void {
@@ -276,7 +285,10 @@ function flushInbound(): void {
 }
 
 function handleMessage(message: JsonRpcMessage): void {
-  if (stopped) return;
+  if (stopped) {
+    refuse(message);
+    return;
+  }
   const actual = logicalIncoming(message);
   if (actual === undefined) {
     stopWithFailure("Could not identify outbound ACP frame", message);
@@ -285,13 +297,7 @@ function handleMessage(message: JsonRpcMessage): void {
   const entry = transcript.entries[cursor];
   if (entry?.type !== "expect_outbound" || !matchesExpected(entry.frame, actual)) {
     stopWithFailure("Unexpected outbound ACP frame", actual);
-    if (actual.kind === "request" && message.id !== undefined && message.id !== null) {
-      send({
-        jsonrpc: "2.0",
-        id: message.id,
-        error: { code: -32603, message: "ACP replay frame mismatch" },
-      });
-    }
+    refuse(message);
     return;
   }
   if (actual.kind === "request" && message.id !== undefined && message.id !== null) {
@@ -307,7 +313,7 @@ flushInbound();
 
 const input = NodeReadline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => {
-  if (stopped || line.trim().length === 0) return;
+  if (line.trim().length === 0) return;
   try {
     handleMessage(JSON.parse(line) as JsonRpcMessage);
   } catch (cause) {
