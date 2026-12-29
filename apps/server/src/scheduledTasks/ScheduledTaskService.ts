@@ -1043,6 +1043,7 @@ export const layer = Layer.effect(
       sql<ScheduledTaskRow>`
       SELECT
         task_id,
+        home_profile_id,
         title,
         prompt,
         enabled,
