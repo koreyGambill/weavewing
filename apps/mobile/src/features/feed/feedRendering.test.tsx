@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Cause, Schema } from "effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,6 +27,12 @@ import { setComposerDraftText } from "../../state/use-composer-drafts";
 import { feedAnswerDraftKey, feedPostDraftKeys } from "./feedSending";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
+/** What the computer has said about reading there. */
+type Rights = "granted" | "unknown" | "refused";
+const access = vi.hoisted(() => ({
+  rights: "granted" as Rights,
+  atom: undefined as Atom.Writable<Rights> | undefined,
+}));
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
 /** Each menu's current handler, by its label: an open native menu answers through it. */
 const menus = vi.hoisted(
@@ -43,6 +49,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server.clear();
   failedQueries.clear();
+  access.rights = "granted";
   clock.minute = 0;
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
@@ -377,10 +384,18 @@ vi.mock("../../state/use-composer-drafts", async () => {
       useAtomValue(composerDraftsAtom, (drafts) => drafts[key ?? ""] ?? { text: "" }),
   };
 });
+vi.mock("../../state/session", () => ({
+  useEnvironmentScopeDenied: () => access.rights === "refused",
+}));
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
+  const rightsAtom = Atom.make<Rights>("granted").pipe(Atom.keepAlive);
+  access.atom = rightsAtom;
   const queries = Atom.family((key: string) =>
-    Atom.make(() => {
+    Atom.make((get): AsyncResult.AsyncResult<ChannelPostsPage, Error> => {
+      const rights = get(rightsAtom);
+      if (rights === "unknown") return AsyncResult.initial(true);
+      if (rights === "refused") return AsyncResult.fail(new Error("Refused"));
       const { channelId, before, postId } = JSON.parse(key) as {
         channelId: Channel["id"];
         before?: number;
@@ -930,6 +945,76 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   await click("Retry loading posts");
   expect(shown()).toEqual([4, 5, 6, 7, 8, 9]);
   expect(element.textContent).not.toContain("Retry loading posts");
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps every loaded page while the rights are unknown, and shows none once refused", async () => {
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const registry = AtomRegistry.make();
+  let postsRevision = 0;
+  const come = (rights: Rights, page: FeedPage | null = null) => {
+    access.rights = rights;
+    postsRevision += 1;
+    return act(async () => {
+      registry.set(access.atom!, rights);
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={page}
+            onPage={() => {}}
+            channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage={false}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      );
+    });
+  };
+  const older = async () => {
+    const target = [...element.querySelectorAll("button")].find(
+      (item) => item.textContent === "Load older posts",
+    );
+    await act(async () => target?.click());
+  };
+  const rows = () => [...element.querySelectorAll("[data-post]")];
+  const page = (ids: readonly number[], nextCursor: number | null): ChannelPostsPage => ({
+    posts: ids.map((id) => ({ ...post, id })),
+    nextCursor,
+  });
+  server.set(undefined, page([8, 7], 7));
+  server.set(7, page([6, 5], 5));
+  server.set(5, page([4, 3], null));
+  await come("granted");
+  await older();
+  // The button above the posts stays, so they do not move.
+  await come("unknown");
+  expect(element.textContent).toContain("Load older posts");
+  await come("granted");
+  await older();
+  const before = rows();
+  expect(before).toHaveLength(6);
+  await come("unknown");
+  // The same rows, so the list has nothing to place anew.
+  expect(rows()).toEqual(before);
+  await come("granted");
+  expect(rows()).toEqual(before);
+  await come("refused");
+  expect(rows()).toEqual([]);
+  expect(element.textContent).toContain("This phone may no longer read posts on this computer.");
+  // A connection that comes back does not bring them back before the computer allows it.
+  await come("unknown");
+  expect(rows()).toEqual([]);
+  await come("granted");
+  expect(rows()).toHaveLength(2);
+  await come("granted", 8);
+  await come("refused", 8);
+  expect(element.innerHTML).not.toContain("Markdown **body**");
+  expect(element.textContent).toContain("Could not load the post.");
   await act(async () => root.unmount());
   registry.dispose();
 });

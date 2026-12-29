@@ -2,6 +2,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  AuthOrchestrationReadScope,
   ThreadId,
   type Channel,
   type ChannelDispatchInput,
@@ -40,6 +41,7 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedAuthorName } from "./FeedAuthorName";
 import { FeedPageView, FeedWholePage } from "./FeedPageView";
@@ -158,9 +160,12 @@ export function FeedTimeline(props: TimelineProps) {
       )}
     </>
   );
+  // Starting anew drops the posts it had, so none show once the computer has refused them.
+  const refused = useEnvironmentScopeDenied(props.environmentId, AuthOrchestrationReadScope);
   return (
     <TimelineList
-      key={filter}
+      key={`${filter}:${refused}`}
+      refused={refused}
       {...props}
       controls={controls}
       guidance={
@@ -188,11 +193,14 @@ function TimelineList({
   onPage,
   onThread,
   filter,
+  refused,
   readThrough,
 }: TimelineProps & {
   controls: ReactNode;
   guidance: ReactNode;
   filter: FeedFilter;
+  /** The computer said that this phone may not read there. */
+  refused: boolean;
   readThrough: number | null | undefined;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
@@ -476,8 +484,15 @@ function TimelineList({
                       for (const { atom } of failed) registry.refresh(atom);
                     }}
                   />
-                ) : cursor != null && !lastPage.result.waiting ? (
-                  <Button label="Load older posts" onPress={loadOlder} />
+                ) : cursor != null || (cursor === undefined && pages.length > 0) ? (
+                  // It keeps its height while it cannot be used, or the posts below would move.
+                  <Button
+                    label="Load older posts"
+                    disabled={lastPage.result.waiting}
+                    onPress={loadOlder}
+                  />
+                ) : olderCursors.length > 0 ? (
+                  <View className="h-12" />
                 ) : null}
               </View>
             }
@@ -571,9 +586,13 @@ function TimelineList({
             onThread={onThread}
           />
           {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
-          {connected ? null : (
+          {connected && !refused ? null : (
             <Text className="text-sm text-foreground-secondary">
-              The computer is not connected. These are the posts from before.
+              {refused
+                ? "This phone may no longer read posts on this computer."
+                : posts.length > 0
+                  ? "The computer is not connected. These are the posts from before."
+                  : "The computer is not connected."}
             </Text>
           )}
           {unsent.map((text) => (
@@ -612,7 +631,11 @@ function TimelineList({
               className="px-4 text-foreground-secondary"
               style={{ paddingTop: barOverlap + 12 }}
             >
-              {openPost.gone ? "This post was deleted." : "Loading the post…"}
+              {openPost.gone
+                ? "This post was deleted."
+                : openPost.failed
+                  ? "Could not load the post."
+                  : "Loading the post…"}
             </Text>
           ) : typeof page === "object" ? (
             <WholePage
@@ -699,6 +722,7 @@ function useOpenPost(input: {
   return {
     post: loaded ?? found ?? (seen?.id === postId ? seen : undefined),
     gone: loaded === undefined && found === undefined && lookup.successResult !== null,
+    failed: lookup.error !== null,
   };
 }
 
