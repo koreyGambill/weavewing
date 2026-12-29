@@ -45,6 +45,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ActsFor } from "../profiles/callerHome.ts";
+import { moveCount } from "../profiles/moves.ts";
 import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -3158,6 +3159,18 @@ it.effect("a task's threads start in the profile it was made in", () =>
           .pipe(by("thread:alex"));
         yield* service.runNow({ id: others.task.id });
         expect(yield* Ref.get(f.launchHomes)).toEqual(["personal", "personal", "personal", null]);
+        // Bound to a thread of another profile it goes there, which counts as a move.
+        const { task: bound } = yield* service.upsert(base);
+        const before = yield* moveCount(sql);
+        yield* service.upsert({ ...base, id: bound.id, title: "Renamed" });
+        expect(yield* moveCount(sql)).toBe(before);
+        yield* service.upsert({
+          ...base,
+          id: bound.id,
+          threadId: ThreadId.make("thread:personal"),
+        });
+        expect(yield* moveCount(sql)).toBe(before + 1);
+        yield* service.delete({ id: bound.id });
 
         // An agent lists, changes, runs and deletes only what belongs to its profile.
         const listed = Effect.map(service.list(), ({ tasks }) =>

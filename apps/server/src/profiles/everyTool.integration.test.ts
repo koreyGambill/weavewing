@@ -448,6 +448,20 @@ const seed = Effect.fnUntraced(function* (root: string) {
       },
     });
   }
+  // It waits behind the first message, so the tool that lists a queue has something to show.
+  yield* threads.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("queue:hidden"),
+    threadId: hidden,
+    messageId: MessageId.make("queued:hidden"),
+    origin: { kind: "user" },
+    text: `Next, ${SECRET}`,
+    attachments: [],
+    modelSelection,
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: "web",
+  });
   const create = (groupId: GroupId, name: string, rest: object) =>
     ({ type: "group.create", groupId, name, ...rest }) as GroupCommand;
   yield* groups.dispatch(
@@ -643,6 +657,8 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         ["weave_thread_search", { query: "lighthouse" }],
         ["weave_thread_list", {}],
         ["thread_record_preview", {}],
+        // It reads in some calls and writes in others.
+        ["weave_queue", { threadId: hidden, action: "list" }],
       ] as const) {
         assert.include(yield* callAs(peer, name, args), SECRET, `${name} shows it before`);
         for (let nth = 1, reached = true; reached; nth += 1) {
