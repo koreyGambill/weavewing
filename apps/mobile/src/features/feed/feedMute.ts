@@ -12,10 +12,7 @@ export function feedMuteItems(
 ): readonly AppBarMenuItem[] {
   const { now, lengths, keepsBanner } = muteMenu([channel], host.hasMuteTimes);
   const mute = (choice: MuteChoice) => () =>
-    void updateFeed(
-      host.environmentId,
-      muteCommand(channel, choice, { hasTimes: host.hasMuteTimes, nowMs: Date.now() }),
-    );
+    void updateFeed(host.environmentId, muteCommand(channel, choice, host.hasMuteTimes));
   return [
     {
       id: now.id,

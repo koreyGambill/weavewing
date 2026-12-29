@@ -637,6 +637,7 @@ export function startThreadNotifications(
                     !item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX),
                 ),
                 Date.now(),
+                inbox.quietThrough,
               )) {
                 presentChannelNotification({
                   title: item.title,

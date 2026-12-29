@@ -258,6 +258,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
     type: "channel.set-settings",
     channelId: channel.id,
     settings: { ...channel.settings, guidance },
+    keepUnreadDot: true,
   });
 });
 
@@ -296,6 +297,7 @@ it("validates the Alerts posting limit and keeps acknowledgment required", async
     type: "channel.set-settings",
     channelId: alertChannel.id,
     settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: true },
+    keepUnreadDot: true,
   });
 });
 

@@ -22,7 +22,7 @@ import {
   MenuSubTrigger,
 } from "../ui/menu";
 
-const STILL_IN_BANNER = "Urgent alerts still show at the top";
+export const STILL_IN_BANNER = "Urgent alerts still show at the top";
 
 const hasMuteTimes = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
@@ -49,11 +49,10 @@ export const readMuteMenu = (entries: readonly ChannelEntry[]) =>
 export function useChannelMute() {
   const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
   return async (entries: readonly ChannelEntry[], choice: MuteChoice) => {
-    const nowMs = Date.now();
     await Promise.all(
       entries.map(async ({ environmentId, channel }) => {
         const hasTimes = appAtomRegistry.get(hasMuteTimes(environmentId));
-        const input = muteCommand(channel, choice, { hasTimes, nowMs });
+        const input = muteCommand(channel, choice, hasTimes);
         reportGroupMutation(
           await dispatch({ environmentId, input }),
           choice === "unmute" ? "Could not unmute channel" : "Could not mute channel",

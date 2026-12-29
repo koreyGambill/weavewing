@@ -12,7 +12,6 @@ const settings = {
 } satisfies Channel["settings"];
 const open = { id: "00000000-0000-4000-8000-000000000002" as Channel["id"], settings };
 const muted = { ...open, settings: { ...settings, unreadDot: "muted" as const } };
-const nowMs = Date.parse("2026-12-01T10:00:00Z");
 
 it("offers to mute at once or for a time, and only to unmute what is muted", () => {
   expect(muteMenu([open], true)).toEqual({
@@ -40,22 +39,21 @@ it("offers to mute at once or for a time, and only to unmute what is muted", () 
   expect(muteMenu([banner("off")], true).keepsBanner).toBe(false);
 });
 
-it("sends the end of a mute, or an older server the setting", () => {
-  const until = (choice: Parameters<typeof muteCommand>[1]) =>
-    muteCommand(open, choice, { hasTimes: true, nowMs });
-  expect(until("8h")).toEqual({
+it("sends how long to mute, or an older server the setting", () => {
+  const sent = (choice: Parameters<typeof muteCommand>[1]) => muteCommand(open, choice, true);
+  expect(sent("8h")).toEqual({
     type: "channel.mute",
     channelId: open.id,
-    until: "2026-12-01T18:00:00.000Z",
+    forMinutes: 480,
   });
-  expect(until("forever")).toMatchObject({ until: "forever" });
-  expect(until("unmute")).toMatchObject({ until: null });
-  expect(muteCommand(open, "forever", { hasTimes: false, nowMs })).toEqual({
+  expect(sent("forever")).toMatchObject({ forMinutes: "forever" });
+  expect(sent("unmute")).toMatchObject({ forMinutes: null });
+  expect(muteCommand(open, "forever", false)).toEqual({
     type: "channel.set-settings",
     channelId: open.id,
     settings: { ...settings, unreadDot: "muted" },
   });
-  expect(muteCommand(muted, "unmute", { hasTimes: false, nowMs })).toMatchObject({
+  expect(muteCommand(muted, "unmute", false)).toMatchObject({
     settings: { unreadDot: "bell-and-list" },
   });
 });

@@ -546,11 +546,14 @@ describe("following the agents", () => {
       const open = yield* incident;
       assert.strictEqual(open?.endedAt, null);
 
-      yield* service.dispatchChannel({ type: "channel.mute", channelId, until: "forever" }, user);
+      yield* service.dispatchChannel(
+        { type: "channel.mute", channelId, forMinutes: "forever" },
+        user,
+      );
       assert.deepStrictEqual(yield* incident, open);
       assert.strictEqual((yield* channel("alerts")).settings.unreadDot, "muted");
       assert.strictEqual(yield* bell, 0);
-      yield* service.dispatchChannel({ type: "channel.mute", channelId, until: null }, user);
+      yield* service.dispatchChannel({ type: "channel.mute", channelId, forMinutes: null }, user);
       assert.strictEqual(yield* bell, 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

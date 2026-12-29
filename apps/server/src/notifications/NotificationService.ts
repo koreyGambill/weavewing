@@ -584,12 +584,15 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** When the last mute of Alerts ended. */
+  let quietThrough: string | undefined;
   const snapshot = Effect.fn("NotificationService.snapshot")(function* () {
     const items = yield* sql<Row>`${recentWindow}`.pipe(Effect.flatMap(toNotifications));
     return {
       type: "snapshot",
       ...(yield* counts()),
       items,
+      ...(quietThrough === undefined ? {} : { quietThrough }),
     } satisfies NotificationStreamEvent;
   });
 
@@ -710,8 +713,12 @@ const make = Effect.gen(function* () {
             const rows = yield* sql<Row>`SELECT * FROM notifications WHERE ${woken}
               ORDER BY updated_at DESC, rowid DESC LIMIT ${SNAPSHOT_LIMIT}`;
             const items = yield* toNotifications(rows);
-            const unmuted = yield* sql`UPDATE channels SET muted_until = NULL
-              WHERE julianday(muted_until) <= julianday(${woke}) RETURNING id`;
+            const ended = sql`julianday(muted_until) <= julianday(${woke})`;
+            const unmuted = yield* sql<{ id: string; muted_until: string }>`
+              SELECT id, muted_until FROM channels WHERE ${ended}`;
+            if (unmuted.length > 0)
+              yield* sql`UPDATE channels SET muted_until = NULL WHERE ${ended}`;
+            quietThrough = unmuted.find(({ id }) => id === ALERTS_ID)?.muted_until ?? quietThrough;
             // Offsets can differ, so the earliest is picked by its instant.
             const next = yield* sql<{ at: string }>`SELECT at FROM (
                 SELECT snoozed_until AS at FROM notifications WHERE ${delivered} AND dismissed_at IS NULL
@@ -2168,8 +2175,8 @@ const make = Effect.gen(function* () {
         yield* publishChannelSnapshot();
         return;
       }
-      const [channel] = yield* sql<{ name: string }>`
-        SELECT name FROM channels WHERE id = ${input.channelId}`;
+      const [channel] = yield* sql<{ name: string; muted: number }>`
+        SELECT name, ${mutedChannel} AS muted FROM channels WHERE id = ${input.channelId}`;
       if (channel === undefined) return yield* new ChannelError({ reason: "channel-not-found" });
       const alerts = input.channelId === ALERTS_ID;
       switch (input.type) {
@@ -2226,14 +2233,15 @@ const make = Effect.gen(function* () {
           }
           const subscriptions = yield* subscriptionsColumn(settings.subscriptions);
           const now = DateTime.formatIso(yield* DateTime.now);
+          const keep = input.keepUnreadDot === true;
+          const muted = settings.unreadDot === "muted";
           yield* sql.withTransaction(
             Effect.gen(function* () {
               // "Muted" keeps what showed before. A client that only saw it saves it back.
               yield* sql`UPDATE channels SET
-          muted_until = CASE WHEN ${settings.unreadDot !== "muted"} THEN NULL
+          muted_until = CASE WHEN ${keep} THEN muted_until WHEN ${!muted} THEN NULL
             WHEN unread_dot = 'muted' THEN muted_until ELSE coalesce(muted_until, 'forever') END,
-          unread_dot = CASE WHEN ${settings.unreadDot !== "muted"}
-            THEN ${settings.unreadDot} ELSE unread_dot END,
+          unread_dot = CASE WHEN ${keep || muted} THEN unread_dot ELSE ${settings.unreadDot} END,
           notify = ${settings.notify}, history_days = ${settings.historyDays},
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
@@ -2250,13 +2258,11 @@ const make = Effect.gen(function* () {
           break;
         }
         case "channel.mute": {
-          const { until } = input;
-          if (
-            until !== null &&
-            until !== "forever" &&
-            Date.parse(until) <= (yield* Clock.currentTimeMillis)
-          )
-            return yield* new ChannelError({ reason: "invalid-input" });
+          const { forMinutes } = input;
+          const until =
+            typeof forMinutes === "number"
+              ? DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: forMinutes }))
+              : forMinutes;
           // Muted before servers kept an end, a channel does not know what showed before.
           yield* sql`UPDATE channels SET muted_until = ${until},
             unread_dot = CASE WHEN unread_dot = 'muted' THEN 'bell-and-list' ELSE unread_dot END
@@ -2386,6 +2392,7 @@ const make = Effect.gen(function* () {
         }
       }
       if (alerts && (input.type === "channel.set-settings" || input.type === "channel.mute")) {
+        if (Number(channel.muted) === 1) quietThrough = DateTime.formatIso(yield* DateTime.now);
         yield* publish([], true, true);
       } else {
         yield* publishChannelSnapshot();

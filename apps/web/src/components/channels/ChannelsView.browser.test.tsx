@@ -1352,6 +1352,7 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
       type: "channel.set-settings",
       channelId: feed.id,
       settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
+      keepUnreadDot: true,
     }),
   );
 });
@@ -1447,18 +1448,14 @@ describe("muting a channel", () => {
     await page.getByRole("menuitem", { name: "Mute channel" }).click();
     await vi.waitFor(() =>
       expect(muteOf(mounted.dispatched)).toEqual([
-        { type: "channel.mute", channelId: other.id, until: "forever" },
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
       ]),
     );
     const more = mounted.feed.getByRole("button", { name: "More for Reports" });
     await more.click();
     await page.getByRole("menuitem", { name: "Mute for…" }).hover();
-    using clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:00:00Z"));
     await page.getByRole("menuitem", { name: "8 hours" }).click();
-    await vi.waitFor(() =>
-      expect(muteOf(mounted.dispatched)[1]?.until).toBe("2026-12-01T18:00:00.000Z"),
-    );
-    clock.mockRestore();
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched)[1]?.forMinutes).toBe(480));
 
     await mounted.emitChannels([feed, muted]);
     await expect.element(row(mounted)).toHaveAccessibleName(/Muted until 12\/1\/2099/);
@@ -1469,7 +1466,7 @@ describe("muting a channel", () => {
       expect(muteOf(mounted.dispatched)[2]).toEqual({
         type: "channel.mute",
         channelId: other.id,
-        until: null,
+        forMinutes: null,
       }),
     );
   });
@@ -1483,7 +1480,7 @@ describe("muting a channel", () => {
     await page.getByRole("menuitem", { name: "Until I turn it back on" }).click();
     await vi.waitFor(() =>
       expect(muteOf(mounted.dispatched)).toEqual([
-        { type: "channel.mute", channelId: other.id, until: "forever" },
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
       ]),
     );
     await mounted.emitChannels([muted]);
@@ -1499,12 +1496,15 @@ describe("muting a channel", () => {
       expect(mounted.dispatched.at(-1)).toMatchObject({
         type: "channel.set-settings",
         settings: { unreadDot: "list-only" },
+        keepUnreadDot: true,
       }),
     );
   });
 
   it("mutes and unmutes from the command palette", async () => {
-    const mounted = await mount([feed, other]);
+    const banner = { size: "large", color: "red", priority: "high" } as const;
+    const loud = { ...other, settings: { ...other.settings, banner } };
+    const mounted = await mount([feed, loud]);
     await using _app = mounted.stack;
     const choose = async (query: string, name: RegExp) => {
       const search = page.getByPlaceholder("Search commands...");

@@ -1806,13 +1806,18 @@ it.effect("mutes a channel for a time, and brings back what showed before", () =
     const shows = channel.pipe(
       Effect.map(({ settings, mutedUntil }) => [settings.unreadDot, mutedUntil]),
     );
-    const mute = (until: string | null) =>
-      service.dispatchChannel({ type: "channel.mute", channelId, until }, owner);
-    const save = (unreadDot: "bell-and-list" | "list-only" | "muted") =>
+    const mute = (forMinutes: number | "forever" | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId, forMinutes }, owner);
+    const save = (unreadDot: "bell-and-list" | "list-only" | "muted", keepUnreadDot = false) =>
       channel.pipe(
         Effect.flatMap(({ settings }) =>
           service.dispatchChannel(
-            { type: "channel.set-settings", channelId, settings: { ...settings, unreadDot } },
+            {
+              type: "channel.set-settings",
+              channelId,
+              settings: { ...settings, unreadDot },
+              keepUnreadDot,
+            },
             owner,
           ),
         ),
@@ -1825,7 +1830,7 @@ it.effect("mutes a channel for a time, and brings back what showed before", () =
     yield* Queue.take(lists);
 
     const hour = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
-    yield* mute(hour);
+    yield* mute(60);
     assert.deepStrictEqual(yield* shows, ["muted", hour]);
     yield* Queue.take(lists);
     // An older app saves the settings it was shown, and must not lose what comes back.
@@ -1847,6 +1852,14 @@ it.effect("mutes a channel for a time, and brings back what showed before", () =
     assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
     yield* mute(null);
     assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    // A form that left "Unread dot" alone may have seen it before another device changed it.
+    yield* save("muted", true);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    yield* mute(60);
+    const { mutedUntil } = yield* channel;
+    yield* save("list-only", true);
+    assert.deepStrictEqual(yield* shows, ["muted", mutedUntil]);
+    yield* mute(null);
     // Muted in the settings, it can be unmuted the same way; another choice there ends the mute.
     yield* save("muted");
     assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
@@ -1862,6 +1875,38 @@ it.effect("mutes a channel for a time, and brings back what showed before", () =
     assert.deepStrictEqual(yield* shows, ["muted", undefined]);
     yield* mute(null);
     assert.deepStrictEqual(yield* shows, ["bell-and-list", undefined]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("says until when Alerts was muted, so what came in then does not pop up", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    yield* service.raise(raiseInput(agent("t1"), "Before"));
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    const mute = (forMinutes: number | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId: alerts.id, forMinutes }, owner);
+    const events = yield* subscribe;
+    assert.notProperty(yield* Queue.take(events), "quietThrough");
+    const end = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    yield* mute(60);
+    yield* Queue.take(events);
+    yield* TestClock.adjust("30 minutes");
+    yield* service.raise(raiseInput(agent("t1"), "During"));
+    yield* TestClock.adjust("30 minutes");
+    let shown = yield* Queue.take(events);
+    // The bell's counts may be sent again in between.
+    while (shown.type !== "snapshot") shown = yield* Queue.take(events);
+    assert.deepInclude(shown, { unreadCount: 2, quietThrough: end });
+    // An app that was away meanwhile is told as well.
+    assert.deepInclude(yield* Queue.take(yield* subscribe), { quietThrough: end });
+
+    yield* mute(60);
+    yield* TestClock.adjust("10 minutes");
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* mute(null);
+    assert.deepInclude(yield* Queue.take(yield* subscribe), { quietThrough: now });
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

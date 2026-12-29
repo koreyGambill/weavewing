@@ -54,6 +54,7 @@ export function FeedSettings({
       const ok = await updateFeed(environmentId, {
         type: "channel.set-settings",
         channelId: channel.id,
+        keepUnreadDot: settings.unreadDot === opened.unreadDot,
         settings: {
           ...remaining,
           unreadDot: savedUnreadDot(

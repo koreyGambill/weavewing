@@ -2037,11 +2037,11 @@ it("mutes a channel from its row and its own menu, and says until when", async (
         .find(({ textContent }) => textContent === label)
         ?.click(),
     );
-  const mute = (until: string | null) =>
+  const mute = (forMinutes: number | "forever" | null) =>
     expect(updateFeed).toHaveBeenLastCalledWith(environmentId, {
       type: "channel.mute",
       channelId: channel.id,
-      until,
+      forMinutes,
     });
   const lengths = ["Mute channel", "1 hour", "8 hours", "24 hours", "Until I turn it back on"];
   await show(channel);
@@ -2049,7 +2049,7 @@ it("mutes a channel from its row and its own menu, and says until when", async (
   await press("data-action", "Mute channel");
   mute("forever");
   await press("data-action", "8 hours");
-  mute("2026-12-01T18:00:00.000Z");
+  mute(480);
 
   const mutedUntil = new Date(2026, 11, 1, 14, 30).toISOString();
   const muted: Channel = {

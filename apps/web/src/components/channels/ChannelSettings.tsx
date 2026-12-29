@@ -258,6 +258,7 @@ export function ChannelSettings({
                   type: "channel.set-settings",
                   channelId: channel.id,
                   settings: next,
+                  keepUnreadDot: settings.unreadDot === opened.unreadDot,
                 })) &&
                 (await listener.save())
               )

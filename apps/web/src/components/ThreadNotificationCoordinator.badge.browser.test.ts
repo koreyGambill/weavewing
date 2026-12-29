@@ -1232,7 +1232,7 @@ it("presents one toast and one desktop notification for an outside alert", async
   });
 
   // As the server sends the same alert on: only a new need moves its time.
-  const send = (more: Partial<InboxNotification>, popUps: number) => {
+  const send = (more: Partial<InboxNotification>, popUps: number, quietThrough = "") => {
     registry.set(
       channelNotifications.legacyInbox,
       AsyncResult.success({
@@ -1240,6 +1240,7 @@ it("presents one toast and one desktop notification for an outside alert", async
         maxUnreadSeverity: "critical",
         items: [{ ...notification, ...more }],
         receivedAt: 2,
+        quietThrough,
       }),
     );
     expect(state.toast).toHaveBeenCalledTimes(popUps);
@@ -1251,6 +1252,8 @@ it("presents one toast and one desktop notification for an outside alert", async
   expect(TestNotification.sent[1]?.options.body).toBe("Your turn: Store the new password");
   send({ updatedAt }, 2);
   send({ updatedAt, readAt: "2026-01-01T00:06:00.000Z" }, 2);
+  // Raised again while Alerts was muted.
+  send({ updatedAt: "2026-01-01T00:07:00.000Z" }, 2, "2026-01-01T00:08:00.000Z");
 });
 
 it("shows one fight for live cache usage and stays quiet across load and reconnect", async () => {

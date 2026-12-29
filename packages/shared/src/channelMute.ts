@@ -1,15 +1,13 @@
 import type { Channel, ChannelDispatchInput } from "@weave/contracts";
-import * as DateTime from "effect/DateTime";
 
-const HOUR_MS = 3_600_000;
 /** "forever" lasts until someone turns the channel back on. */
 export type MuteChoice = "1h" | "8h" | "24h" | "forever" | "unmute";
 
 const LENGTHS = [
-  { id: "1h", label: "1 hour", ms: HOUR_MS },
-  { id: "8h", label: "8 hours", ms: 8 * HOUR_MS },
-  { id: "24h", label: "24 hours", ms: 24 * HOUR_MS },
-  { id: "forever", label: "Until I turn it back on", ms: null },
+  { id: "1h", label: "1 hour", minutes: 60 },
+  { id: "8h", label: "8 hours", minutes: 8 * 60 },
+  { id: "24h", label: "24 hours", minutes: 24 * 60 },
+  { id: "forever", label: "Until I turn it back on", minutes: "forever" },
 ] as const;
 
 type MuteItem = { readonly id: MuteChoice; readonly label: string };
@@ -43,24 +41,18 @@ export function muteMenu(
 export function muteCommand(
   channel: Pick<Channel, "id" | "settings">,
   choice: MuteChoice,
-  options: { readonly hasTimes: boolean; readonly nowMs: number },
+  hasTimes: boolean,
 ): ChannelDispatchInput {
-  if (!options.hasTimes)
+  if (!hasTimes)
     return {
       type: "channel.set-settings",
       channelId: channel.id,
       settings: { ...channel.settings, unreadDot: choice === "unmute" ? "bell-and-list" : "muted" },
     };
-  const ms = LENGTHS.find(({ id }) => id === choice)?.ms ?? null;
   return {
     type: "channel.mute",
     channelId: channel.id,
-    until:
-      choice === "unmute"
-        ? null
-        : ms === null
-          ? "forever"
-          : DateTime.formatIso(DateTime.makeUnsafe(options.nowMs + ms)),
+    forMinutes: LENGTHS.find(({ id }) => id === choice)?.minutes ?? null,
   };
 }
 

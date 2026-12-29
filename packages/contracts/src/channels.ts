@@ -463,12 +463,19 @@ export const ChannelDispatchInput = Schema.Union([
     type: Schema.Literal("channel.set-settings"),
     channelId: ChannelId,
     settings: ChannelSettings,
+    /** The user left "Unread dot" alone, so it and any mute stay whatever `unreadDot` says. */
+    keepUnreadDot: Schema.optionalKey(Schema.Boolean),
   }),
-  /** Mutes the channel until then, or ends its mute with null. Needs `channelMute`. */
+  /** Mutes the channel for that long by the server's clock, or ends its mute with null. Needs `channelMute`. */
   Schema.Struct({
     type: Schema.Literal("channel.mute"),
     channelId: ChannelId,
-    until: Schema.NullOr(ChannelMutedUntil),
+    forMinutes: Schema.NullOr(
+      Schema.Union([
+        Schema.Literal("forever"),
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 525_600 })),
+      ]),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("channel.post-action"),
