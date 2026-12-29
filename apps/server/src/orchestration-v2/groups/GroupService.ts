@@ -95,6 +95,7 @@ import {
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
+import { storedHome, threadHome } from "../../profiles/homes.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
 import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
@@ -970,6 +971,12 @@ const make = Effect.gen(function* () {
               topLevelThreads,
               threadAccess,
               freshId: GroupMembershipId.make(yield* random.uuidV4()),
+              homeProfileId:
+                command.type !== "group.create"
+                  ? undefined
+                  : input.type === "dispatch" && input.actor.kind === "thread"
+                    ? yield* threadHome(sql, input.actor.threadId)
+                    : yield* storedHome(sql, command.homeProfileId),
             });
             if (failure !== undefined) return yield* failure;
           }

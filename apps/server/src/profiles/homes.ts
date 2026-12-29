@@ -1,0 +1,106 @@
+import {
+  GroupId,
+  ProfileId,
+  ThreadId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+} from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+type Homes = Pick<OrchestrationV2AppThread, "homeProfileId" | "shownInProfileIds">;
+
+const decodeProfileIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ProfileId)));
+
+/** A home as it is stored: none for the first profile, and for one that no longer exists. */
+export const storedHome = Effect.fn("profiles.storedHome")(function* (
+  sql: SqlClient.SqlClient,
+  profileId: ProfileId | undefined,
+) {
+  if (profileId === undefined) return undefined;
+  const rows = yield* sql`
+    SELECT 1 FROM profiles WHERE profile_id = ${profileId} AND is_first = 0
+  `;
+  return rows.length === 0 ? undefined : profileId;
+});
+
+/** The profile a thread belongs to; undefined for the first one and for a thread that is unknown. */
+export const threadHome = Effect.fn("profiles.threadHome")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  return (yield* readHomes(sql, threadId))?.homeProfileId;
+});
+
+/** The profile of an arc, goal or folder, which is the one its outermost container belongs to. */
+export const groupHome = Effect.fn("profiles.groupHome")(function* (
+  sql: SqlClient.SqlClient,
+  groupId: GroupId,
+) {
+  const [row] = yield* sql<{ readonly home: ProfileId | null }>`
+    WITH RECURSIVE above(group_id, parent_id, home) AS (
+      SELECT group_id, parent_id, json_extract(payload_json, '$.homeProfileId')
+      FROM orchestration_group_projection WHERE group_id = ${groupId}
+      UNION
+      SELECT parent.group_id, parent.parent_id, json_extract(parent.payload_json, '$.homeProfileId')
+      FROM above JOIN orchestration_group_projection AS parent
+        ON parent.group_id = above.parent_id
+    )
+    SELECT home FROM above WHERE parent_id IS NULL
+  `;
+  return row?.home ?? undefined;
+});
+
+/* Runs for every stored thread event; the enclosing commit owns the span. */
+const readHomes = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
+  const [row] = yield* sql<{ readonly home: ProfileId | null; readonly shown: string | null }>`
+    SELECT json_extract(payload_json, '$.homeProfileId') AS home,
+      json_extract(payload_json, '$.shownInProfileIds') AS shown
+    FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+  `;
+  if (row === undefined) return undefined;
+  const homes: Homes = {
+    ...(row.home === null ? {} : { homeProfileId: row.home }),
+    ...(row.shown === null ? {} : { shownInProfileIds: yield* decodeProfileIds(row.shown) }),
+  };
+  return homes;
+});
+
+/**
+ * The one writer of a thread's home. Many events carry the whole thread as their author read it,
+ * so an event planned before a move would put the thread back. Called in the transaction that
+ * stores the events: a new thread takes the home of its parent, else of the arc or folder it starts
+ * in, else the one it asks for; every other event keeps what is stored.
+ */
+export const settleThreadHomes = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  startedIn?: GroupId,
+) {
+  const settled = new Map<ThreadId, Homes>();
+  const homesOf = (threadId: ThreadId) =>
+    settled.has(threadId) ? Effect.succeed(settled.get(threadId)) : readHomes(sql, threadId);
+  return yield* Effect.forEach(
+    events,
+    Effect.fnUntraced(function* (event) {
+      if (!("lineage" in event.payload)) return event;
+      const { homeProfileId: asked, shownInProfileIds: _shown, ...thread } = event.payload;
+      let homes: Homes | undefined;
+      if (event.type === "thread.created") {
+        const { parentThreadId } = thread.lineage;
+        const parent = parentThreadId === null ? undefined : yield* homesOf(parentThreadId);
+        const home =
+          parent !== undefined
+            ? parent.homeProfileId
+            : startedIn !== undefined
+              ? yield* groupHome(sql, startedIn)
+              : yield* storedHome(sql, asked);
+        homes = home === undefined ? {} : { homeProfileId: home };
+      } else homes = yield* homesOf(thread.id);
+      settled.set(thread.id, homes ?? {});
+      return { ...event, payload: { ...thread, ...homes } } as OrchestrationV2DomainEvent;
+    }),
+    { concurrency: 1 },
+  );
+});

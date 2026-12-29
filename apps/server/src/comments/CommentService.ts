@@ -348,6 +348,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(yield* newId(`server:comment-answerer:${owner.id}`)),
         threadId,
         projectId: owner.projectId,
+        ...(owner.homeProfileId === undefined ? {} : { homeProfileId: owner.homeProfileId }),
         title: `Comment answers for ${owner.title}`,
         modelSelection: answererSelection(instanceId),
         runtimeMode: "approval-required",

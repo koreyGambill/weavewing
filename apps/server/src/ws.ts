@@ -2466,6 +2466,9 @@ export const layerWsRpc = (
                         ...(input.groupSource === undefined
                           ? {}
                           : { groupSource: input.groupSource }),
+                        ...(input.homeProfileId === undefined
+                          ? {}
+                          : { homeProfileId: input.homeProfileId }),
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),

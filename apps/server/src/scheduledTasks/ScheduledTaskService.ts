@@ -17,6 +17,7 @@ import {
   MessageId,
   type OrchestrationV2DomainEvent,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ProfileId,
   type ProjectId,
   ScheduledTask,
   ScheduledTaskAgent,
@@ -94,6 +95,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import { callerHome } from "../profiles/callerHome.ts";
+import { storedHome, threadHome } from "../profiles/homes.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -1169,6 +1172,8 @@ export const layer = Layer.effect(
       },
       detachFromThread: boolean,
       fromOutside: boolean,
+      /** Only a new task takes it. */
+      homeProfileId: ProfileId | undefined,
     ) =>
       sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
@@ -1199,7 +1204,8 @@ export const layer = Layer.effect(
           message_json,
           webhook_token,
           webhook_secret,
-          from_outside
+          from_outside,
+          home_profile_id
         )
         SELECT
           ${task.id},
@@ -1229,7 +1235,8 @@ export const layer = Layer.effect(
           ${task.message === undefined ? null : encodeMessageJson(task.message)},
           ${webhook.token},
           ${webhook.secret},
-          ${fromOutside ? 1 : 0}
+          ${fromOutside ? 1 : 0},
+          ${homeProfileId ?? null}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -2106,9 +2113,10 @@ export const layer = Layer.effect(
             : ThreadId.make(eventFire.subject);
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const [origin] = yield* sql<{ from_outside: number }>`
-          SELECT from_outside FROM scheduled_tasks WHERE task_id = ${active.id}`.pipe(
-          Effect.orElseSucceed(() => [{ from_outside: 1 }]),
+        const [origin] = yield* sql<{ from_outside: number; home: ProfileId | null }>`
+          SELECT from_outside, home_profile_id AS home
+          FROM scheduled_tasks WHERE task_id = ${active.id}`.pipe(
+          Effect.orElseSucceed(() => [{ from_outside: 1, home: null }]),
         );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =
@@ -2157,6 +2165,7 @@ export const layer = Layer.effect(
                         commandId,
                         threadId: AutomationLimits.automationThreadId(fireKey),
                         projectId: active.projectId,
+                        ...(origin?.home == null ? {} : { homeProfileId: origin.home }),
                         title: active.title,
                         modelSelection: active.modelSelection,
                         runtimeMode: active.runtimeMode,
@@ -2824,6 +2833,16 @@ export const layer = Layer.effect(
       },
     );
 
+    /** A task belongs with its thread, else with the agent that writes it, else as the user asks. */
+    const newTaskHome = Effect.fn("ScheduledTaskService.newTaskHome")(function* (
+      threadId: ThreadId | null,
+      asked: ProfileId | undefined,
+    ) {
+      if (threadId !== null) return yield* threadHome(sql, threadId);
+      const caller = yield* callerHome(threadManagement.getThreadShell);
+      return caller === undefined ? yield* storedHome(sql, asked) : caller.homeProfileId;
+    });
+
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input, options) {
@@ -3281,6 +3300,11 @@ export const layer = Layer.effect(
         yield* callerIsOutside(threadManagement.getThreadShell).pipe(
           Effect.mapError((cause) =>
             taskError("Could not read who saves the task.", { taskId: id, cause }),
+          ),
+        ),
+        yield* newTaskHome(task.threadId, input.homeProfileId).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not read the task's profile.", { taskId: id, cause }),
           ),
         ),
       );

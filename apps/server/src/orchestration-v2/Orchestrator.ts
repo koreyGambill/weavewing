@@ -204,6 +204,7 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { callerHome } from "../profiles/callerHome.ts";
 import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -5171,6 +5172,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeProviderThreadId: null,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       pullRequests: [],
+      ...(command.homeProfileId === undefined ? {} : { homeProfileId: command.homeProfileId }),
       ...(command.looksOnly === undefined ? {} : { looksOnly: command.looksOnly }),
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
@@ -19028,6 +19030,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
   });
 
+  /** A thread an agent starts belongs to the agent's profile, whichever one the command names. */
+  const startAtCallersHome = Effect.fn("Orchestrator.startAtCallersHome")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  ) {
+    // The server's own sessions belong with the work they are for, not with whoever caused them.
+    if (command.type === "thread.create" && command.createdBy === "system") return events;
+    const caller = yield* callerHome((threadId) =>
+      projectionStore.getThread(threadId).pipe(
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ),
+    );
+    if (caller === undefined) return events;
+    return events.map((event) => {
+      if (event.type !== "thread.created") return event;
+      const { homeProfileId: _asked, ...thread } = event.payload;
+      const { homeProfileId } = caller;
+      return {
+        ...event,
+        payload: homeProfileId === undefined ? thread : { ...thread, homeProfileId },
+      };
+    });
+  });
+
   /** Marks a thread that work from outside starts, or that comes from a marked one. */
   const markStartedOutside = Effect.fn("Orchestrator.markStartedOutside")(function* (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -20119,7 +20146,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // The one place every new thread passes, whichever tool, task or parent starts it.
     if (plan.events.some((event) => event.type === "thread.created")) {
-      plan = { ...plan, events: yield* markStartedOutside(plan.events) };
+      const events = yield* startAtCallersHome(command, plan.events);
+      plan = { ...plan, events: yield* markStartedOutside(events) };
     }
 
     if (approvedSwitch !== undefined) {

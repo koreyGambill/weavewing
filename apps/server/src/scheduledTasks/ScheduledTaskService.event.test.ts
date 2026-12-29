@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import {
   type ChannelList,
   type FeedMessageOrigin,
+  ProfileId,
   ProjectId,
   EventId,
   MessageId,
@@ -93,6 +94,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
     const tick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     const outsideLaunches = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const launchHomes = yield* Ref.make<ReadonlyArray<string | null>>([]);
     const reviews = yield* Ref.make<ReadonlyArray<string | null>>([]);
     const scheduler: Scheduler.Scheduler["Service"] = {
       register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
@@ -112,6 +114,9 @@ const makeFixture = (options: FixtureOptions = {}) =>
         launch: (request) =>
           StartedOutside.pipe(
             Effect.flatMap((outside) => Ref.update(outsideLaunches, (all) => [...all, outside])),
+            Effect.andThen(
+              Ref.update(launchHomes, (all) => [...all, request.homeProfileId ?? null]),
+            ),
             Effect.andThen(Ref.getAndUpdate(attempts, (n) => n + 1)),
             Effect.flatMap((attempt) =>
               attempt < (options.failLaunches ?? 0)
@@ -142,6 +147,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
             archivedAt: null,
             deletedAt: null,
             ...(id === "thread:marked" ? { startedOutside: true } : {}),
+            ...(id === "thread:personal" ? { homeProfileId: "personal" } : {}),
           } as never),
         commandAccepted: () => Effect.succeed(options.arrived ?? false),
         sendToThread: (send) =>
@@ -180,6 +186,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
       tick: Ref.get(tick).pipe(Effect.flatten),
       launches,
       outsideLaunches,
+      launchHomes,
       reviews,
       sends,
       layer,
@@ -3099,6 +3106,43 @@ it.effect("a task that outside work wrote or changed runs as outside work", () =
         yield* runs({ ...base, id: mine.id }, { client: signIn });
         yield* runs({ ...base, id: mine.id });
         expect(yield* Ref.get(f.outsideLaunches)).toEqual([false, false, true, true, true, true]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task's threads start in the profile it was made in", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const [id, first] of [
+          ["work", 1],
+          ["personal", 0],
+        ] as const)
+          yield* sql`INSERT INTO profiles (profile_id, name, symbol, color, sort_order, is_first,
+              created_at, updated_at)
+            VALUES (${id}, ${id}, 'briefcase', 'blue', 0, ${first}, '2026-01-01', '2026-01-01')`;
+        const base = yield* channelPostTask(yield* createChannel("reports"));
+        const personal = ProfileId.make("personal");
+        const by = (thread: string) =>
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            thread: { threadId: thread },
+          } as never);
+        const { task } = yield* service.upsert({ ...base, homeProfileId: personal });
+        yield* service.runNow({ id: task.id });
+        // An edit from another profile leaves the task where it is.
+        yield* service.upsert({ ...base, id: task.id, homeProfileId: ProfileId.make("work") });
+        yield* service.runNow({ id: task.id });
+        // An agent's task stays with the agent, whatever it asks for.
+        const agents = yield* service.upsert(base).pipe(by("thread:personal"));
+        yield* service.runNow({ id: agents.task.id });
+        const others = yield* service
+          .upsert({ ...base, homeProfileId: personal })
+          .pipe(by("thread:alex"));
+        yield* service.runNow({ id: others.task.id });
+        expect(yield* Ref.get(f.launchHomes)).toEqual(["personal", "personal", "personal", null]);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

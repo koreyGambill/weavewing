@@ -34,6 +34,7 @@ import * as ThreadManagement from "../ThreadManagementService.ts";
 import { opensWeaveData } from "../weaveDataFolders.ts";
 import { goalLookPrompt } from "./goalLookPrompt.ts";
 import { goalLookCommandId, goalLookMessageId, goalLookThreadId } from "./goalLookThread.ts";
+import { groupHome } from "../../profiles/homes.ts";
 import { GroupService } from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
 import { checkingClock, plainLine, planLook, type CheckingNews } from "./keepChecking.ts";
@@ -259,11 +260,13 @@ const make = Effect.gen(function* () {
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);
+    const homeProfileId = yield* groupHome(sql, goalId);
     yield* threads.dispatch({
       type: "thread.create",
       commandId: goalLookCommandId(look.id, "create"),
       threadId,
       projectId,
+      ...(homeProfileId === undefined ? {} : { homeProfileId }),
       title: `A look at “${watch.goalName ?? watch.promise}”`.slice(0, 200),
       modelSelection,
       runtimeMode: "approval-required",

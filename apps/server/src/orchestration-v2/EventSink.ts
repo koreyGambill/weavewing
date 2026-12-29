@@ -4,6 +4,7 @@ import {
   EventId,
   type GroupCommandResult,
   GroupError,
+  type GroupId,
   MessageId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -38,6 +39,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
+import { settleThreadHomes } from "../profiles/homes.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -567,7 +569,10 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+    const normalizeEvents = (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      startedIn?: GroupId,
+    ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -575,7 +580,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      const positioned = Effect.forEach(
         events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
@@ -587,6 +592,9 @@ const layerBase: Layer.Layer<
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
         { concurrency: 1 },
+      );
+      return positioned.pipe(
+        Effect.flatMap((settled) => settleThreadHomes(sql, settled, startedIn)),
       );
     };
 
@@ -1188,6 +1196,9 @@ const layerBase: Layer.Layer<
             runId === undefined
               ? planned
               : yield* updateDelegatedCompletionOnly(planned, (id) => id === runId),
+            input.groupSource !== undefined && "groupId" in input.groupSource
+              ? input.groupSource.groupId
+              : undefined,
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

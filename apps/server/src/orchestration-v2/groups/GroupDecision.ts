@@ -23,6 +23,7 @@ import {
   type GroupMembershipActor,
   type GroupMembershipRelation,
   type GroupProjection,
+  type ProfileId,
   type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -101,6 +102,14 @@ export const refusesProgram = (
   actor: GroupMembershipActor,
   commands: ReadonlyArray<GroupCommand>,
 ) => actor.kind === "system" && !commands.every(({ type }) => PROGRAM_COMMANDS.has(type));
+
+const withoutHome = ({ homeProfileId: _home, ...group }: Group): Group => group;
+
+/** Only what is at the top level names its profile. */
+const placedIn = (parentId: GroupId | null, homeProfileId: ProfileId | undefined) => ({
+  parentId,
+  ...(parentId !== null || homeProfileId === undefined ? {} : { homeProfileId }),
+});
 
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
@@ -310,6 +319,11 @@ export class GroupDecision {
     if (above) return new GroupError({ reason: "reorganize-above-caller" });
   }
 
+  /** A goal, and a folder in a folder, belong to the profile of what they are in. */
+  private homeOf(group: Group) {
+    return this.withAncestors(group.id).at(-1)?.homeProfileId;
+  }
+
   private leadIsAbove(
     access: GroupThreadAccess,
     leadThread: ScopedThreadRef | null,
@@ -453,6 +467,8 @@ export class GroupDecision {
       readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
       /** For the membership, watch or wait a command may add. */
       readonly freshId: MembershipId;
+      /** Where a new arc or folder at the top level belongs. None for the first profile. */
+      readonly homeProfileId?: ProfileId | undefined;
     },
   ): GroupError | undefined {
     const current = this.groups.get(command.groupId);
@@ -486,7 +502,7 @@ export class GroupDecision {
         id: command.groupId,
         name: command.name,
         homeProject: { environmentId: context.environmentId, projectId },
-        parentId,
+        ...placedIn(parentId, context.homeProfileId),
         ...this.kindPatch(kind),
         order: 0,
         notes: "",
@@ -1070,7 +1086,10 @@ export class GroupDecision {
         const moved =
           current.parentId === command.parentId
             ? current
-            : { ...current, parentId: command.parentId };
+            : {
+                ...withoutHome(current),
+                ...placedIn(command.parentId, this.homeOf(current)),
+              };
         const siblings = this.siblings(moved);
         siblings.splice(command.order ?? siblings.length, 0, moved);
         this.placeGroups(siblings);
@@ -1078,6 +1097,7 @@ export class GroupDecision {
       }
       case "group.delete": {
         const children = this.childrenOf(current.id);
+        const place = placedIn(current.parentId, this.homeOf(current));
         this.groups.delete(current.id);
         for (const member of this.members(current.id)) this.memberships.delete(member.id);
         this.placeGroups(this.siblings(current));
@@ -1101,8 +1121,8 @@ export class GroupDecision {
           } = child;
           const promoted =
             child.kind === "goal" && !this.goalParent(current.parentId)
-              ? { ...plain, parentId: current.parentId, ...this.kindPatch("group") }
-              : { ...child, parentId: current.parentId };
+              ? { ...plain, ...place, ...this.kindPatch("group") }
+              : { ...child, ...place };
           if (child.parentId !== current.id) this.placeGroups(this.siblings(child));
           const siblings = this.siblings(promoted);
           const sameContainer =

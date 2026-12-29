@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ProfileId,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -97,6 +98,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly groupSource?: GroupThreadSource;
+  readonly homeProfileId?: ProfileId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -1411,6 +1413,9 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 projectId: input.projectId,
                 ...(input.groupSource === undefined ? {} : { groupSource: input.groupSource }),
+                ...(input.homeProfileId === undefined
+                  ? {}
+                  : { homeProfileId: input.homeProfileId }),
                 title: input.title,
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
