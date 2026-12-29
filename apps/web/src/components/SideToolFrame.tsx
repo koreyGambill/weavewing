@@ -21,7 +21,6 @@ import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { ArtifactSort, LinkSort } from "./threadToolFilters.logic";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Button } from "./ui/button";
@@ -30,25 +29,17 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
-/** Time zone shared by side tools, with the saved Links and Artifacts sorting preferences. */
+/** The time zone side tools share. */
 export const useSideToolPreferences = create(
   persist<{
     utc: boolean;
-    sort: LinkSort;
-    artifactSort: ArtifactSort;
     setUtc: (utc: boolean) => void;
-    setSort: (sort: LinkSort) => void;
-    setArtifactSort: (artifactSort: ArtifactSort) => void;
   }>(
     (set) => ({
       utc: false,
-      sort: "newest",
-      artifactSort: "attention",
       setUtc: (utc) => set({ utc }),
-      setSort: (sort) => set({ sort }),
-      setArtifactSort: (artifactSort) => set({ artifactSort }),
     }),
-    // Preserve the time zone and sort choices from the Marks panel.
+    // Preserve the time zone chosen in the Marks panel.
     { name: "weave-workspace-mark-columns" },
   ),
 );

@@ -230,10 +230,10 @@ export function ComposerWorkQuickLook({
                 onClick={() =>
                   useThreadContextSidebarStore
                     .getState()
-                    .show("links", { thread: threadRef, section: "links:links" })
+                    .show("links", { thread: threadRef, section: "links:pull-requests" })
                 }
               >
-                Browse Links
+                Browse pull requests
               </Button>
             </div>
           ) : null}

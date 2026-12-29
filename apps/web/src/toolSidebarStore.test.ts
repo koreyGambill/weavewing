@@ -97,7 +97,7 @@ describe("upgrading from the left rail", () => {
     const storage = memoryStorage({ [RAIL_KEY]: rail("artifacts", "artifacts") });
     const first = await load(storage);
     expect(first.panel).toMatchObject({ open: true, view: "links" });
-    expect(useToolSidebarStore.getState().libraryTab).toBe("links:artifacts");
+    expect(useToolSidebarStore.getState().revealSection).toBe("links:artifacts");
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
     useToolSidebarStore.getState().dispatch({ type: "close" });
@@ -107,7 +107,6 @@ describe("upgrading from the left rail", () => {
     storage.values.set(RAIL_KEY, rail("links", "links"));
     const second = await load(storage);
     expect(second.panel).toMatchObject({ open: false, view: "links", threadView: "links" });
-    expect(useToolSidebarStore.getState().libraryTab).toBe("links:artifacts");
   });
 
   it("remembers the Work tab and reads back the older Checklist id", async () => {

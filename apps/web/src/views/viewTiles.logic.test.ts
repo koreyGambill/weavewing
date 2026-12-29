@@ -57,7 +57,7 @@ describe("view tiles", () => {
     expect(viewTileTitle("work-map", undefined)).toBe("Environments");
     expect(viewTileTitle("work-map", "work-map:activity")).toBe("Activity");
     expect(viewTileTitle("work-map", "work-map:pull-requests")).toBe("Pull requests");
-    expect(viewTileTitle("links", undefined)).toBe("Links");
+    expect(viewTileTitle("links", undefined)).toBe("Library");
     expect(viewAreaTitle("view:work-map")).toBe("Environments");
     expect(viewAreaTitle("view:timeline")).toBe("Activity");
     expect(viewAreaTitle("view:activity:runs")).toBe("Activity");
@@ -77,7 +77,7 @@ describe("view tiles", () => {
     expect(viewTileTab(viewSurface("checklist", owner, owner))).toBeUndefined();
   });
 
-  it("opens Library's Links and Artifacts as separate tiles, each keeping its thread lock", () => {
+  it("keeps two Library tiles apart, each keeping its thread lock", () => {
     const links = viewSurface("links", owner, other, "links:links");
     const artifacts = viewSurface("links", owner, other, "links:artifacts");
     expect(links).toEqual({
@@ -95,14 +95,14 @@ describe("view tiles", () => {
     expect(viewTileTab(links)).toBe("links:links");
     expect(viewTileTab(artifacts)).toBe("links:artifacts");
     expect(viewTileThread(artifacts, owner)).toEqual(other);
-    expect(viewTileTitle("links", "links:artifacts")).toBe("Artifacts");
-    expect(viewAreaTitle("view:artifacts")).toBe("Artifacts");
-    expect(viewAreaTitle("view:links")).toBe("Links");
-    // A tab that is not Library's leaves the tile's id alone.
+    expect(viewTileTitle("links", "links:artifacts")).toBe("Library");
+    expect(viewAreaTitle("view:artifacts")).toBe("Library");
+    expect(viewAreaTitle("view:links")).toBe("Library");
+    // A name that is not a Library tile's leaves the tile's id alone.
     expect(viewSurface("links", owner, owner, "work-map:activity").id).toBe("view:links");
   });
 
-  it("reopens an Artifacts tile as Library on Artifacts, stored so older builds still read it", () => {
+  it("reopens an Artifacts tile as a Library tile, stored so older builds still read it", () => {
     const stored = {
       id: "view:artifacts:env:other",
       kind: "view",
@@ -128,9 +128,8 @@ describe("view tiles", () => {
     });
   });
 
-  it("reopens an Everything tile as Library on Everything", () => {
+  it("reopens a Library tile saved as Everything under its name", () => {
     const tile = viewSurface("links", owner, owner, "links:everything");
-    expect(viewTileTitle("links", "links:everything")).toBe("Everything");
     const restored = restoreViewSurface(persistViewSurface(tile));
     expect(restored).toEqual(tile);
     expect(restored && viewTileTab(restored)).toBe("links:everything");

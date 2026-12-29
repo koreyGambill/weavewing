@@ -133,7 +133,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
                   ticket.threadLink
                     ? () =>
                         useThreadContextSidebarStore.getState().show("links", {
-                          section: "links:links",
+                          section: "links:tickets",
                           thread: threadRef,
                         })
                     : undefined

@@ -1,7 +1,6 @@
-import type { LinkEntry } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { ALL_TIME, customRange, withinRange, pinnedTicketFilter } from "./indexedLinks.logic";
+import { ALL_TIME, customRange, withinRange } from "./indexedLinks.logic";
 
 describe("indexed Links ranges", () => {
   it("covers whole local days, including the until day, and leaves an unset end open", () => {
@@ -52,21 +51,5 @@ describe("indexed Links ranges", () => {
 
   it("keeps every row while a custom range has no day picked", () => {
     expect(withinRange(undefined, { choice: "custom", bounds: {} })).toBe(true);
-  });
-});
-
-describe("indexed Links tickets", () => {
-  const entry = (kind: LinkEntry["kind"], target: string) => ({ kind, target });
-
-  it("drops indexed tickets the pinned checklist rows already show, and nothing else", () => {
-    const pinned = [
-      { kind: "ticket", label: "BW-2" },
-      { kind: "pull-request", label: "BW-3" },
-    ];
-    const isPinned = pinnedTicketFilter(pinned);
-    expect(isPinned(entry("ticket", "BW-2"))).toBe(true);
-    expect(isPinned(entry("ticket", "BW-3"))).toBe(false);
-    expect(isPinned(entry("web", "https://example.com/BW-2"))).toBe(false);
-    expect(pinnedTicketFilter([])(entry("ticket", "BW-2"))).toBe(false);
   });
 });

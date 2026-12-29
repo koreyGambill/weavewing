@@ -23,7 +23,7 @@ import {
 import { viewTileId } from "./viewTileActions";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
 import {
-  libraryTab,
+  libraryTile,
   resolveViewLayout,
   SIDE_AREA_WIDE_MEDIA_QUERY,
   workTab,
@@ -99,7 +99,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
     });
   };
   const shownWorkTab = workTab(tab);
-  const shownLibraryTab = libraryTab(tab);
+  const shownLibraryTile = libraryTile(tab);
   const narrow = width > 0 && width < definition.minWidthPx;
   const layout = narrow
     ? "compact"
@@ -157,12 +157,11 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             width,
             slots: { actions },
             ...(shownWorkTab ? { workTab: shownWorkTab } : {}),
-            ...(shownLibraryTab ? { libraryTab: shownLibraryTab } : {}),
+            ...(shownLibraryTile ? { libraryTile: shownLibraryTile } : {}),
             onWorkTabChange: selectTab,
             initiative: surface.initiative ?? null,
             onInitiativeChange: (section) =>
               useRightPanelStore.getState().setViewInitiative(owner, surface.id, section),
-            onLibraryTabChange: selectTab,
             ...(surface.contextTab ? { contextTab: surface.contextTab } : {}),
             onContextTabChange: (next) =>
               useRightPanelStore.getState().setViewContextTab(owner, surface.id, next),

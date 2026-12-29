@@ -265,9 +265,8 @@ The thread's views open in the side panel on the right:
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** opens on **Everything**: all that agents made or pointed to in one list, for this
-  thread or for every thread. **Links** and **Artifacts** beside it show only the thread's links, and only
-  the documents agents publish with the questions attached to them.
+- **Library** holds all that agents made or pointed to in one list, for this thread or for every
+  thread: documents with the questions attached to them, files, links, tickets and more.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -876,7 +875,7 @@ feature branches when Xwing is not installed). Stages (**Briefed**, **Implementi
 derived deterministically on each server from Xwing state and events, Git status, command
 executions, and active or finished delegates, and refresh every 30 seconds while visible.
 Pull requests and tickets attached to touched Xwing environments also appear on each
-piece and in the **Links** tab of the thread's **Library**.
+piece and in the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
 delegated to, forked from or opened as side chats. While Arc, Environments, Activity or
@@ -927,20 +926,7 @@ alarm…**. Start, change and stop the check on web or desktop.
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
-You can open **Everything**, **Links** and **Artifacts** in separate tiles and search each one. **Open as
-tile** takes the search of **Everything** along, and **Move to side panel** brings it back.
-In **Artifacts**, choose **With questions to answer** to find documents awaiting
-your input. In **Links**, copy one link, ticket ID or thread link, or copy all
-the results that match your filters. Select **Thread** in the service filter
-to find related threads, or use the **UTC** toggle to switch the list's time zone.
-A web or desktop link's **Copy with details** uses the selected time zone.
-On mobile, **Tickets** in the service menu shows only checklist tickets.
-An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
-to navigate its versions. Answer the questions in a Markdown artifact's latest
-version, tap **Save answers**, then **Add to composer** and send your message.
-Earlier versions are read only.
-
-**Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
+It is one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
 nothing in this thread matches your words, the list offers what the other threads have. When something does, a
@@ -966,6 +952,19 @@ moves it between the two or unpins it. A globe marks what is pinned everywhere, 
 only those. Four pins show at first, and **Show all** opens the rest. A pin stays when its file is gone, its
 thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
 your other devices show them too. Agents cannot see or change them.
+
+**Open as tile** gives the Library a tile of its own, and a second one while the panel shows only
+**Documents**. The tile takes the panel's search along, and **Move to side panel** brings it back. Each
+keeps its own search. Tiles saved from the earlier **Links** and **Artifacts** tabs still
+open, the latter on documents.
+
+A document opens on its latest version, and its version menu shows the others, which are read only. Answer
+the questions in a Markdown document's latest version, choose **Queue answers**, send them to the composer
+and then send your message.
+
+On mobile, the Library still has separate lists for links and artifacts. **Tickets** in the service menu there
+shows only checklist tickets. Use **Older**, **Newer** and **Latest** to go through an artifact's versions,
+and **Save answers**, then **Add to composer**, to answer its questions.
 
 A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
 Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
@@ -1315,7 +1314,7 @@ thread, select it to expand its notes.
 **Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
-a small label in its parent's rows, in **Links**, and in its own header.
+a small label in its parent's rows, in **Library** under **Related threads**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.

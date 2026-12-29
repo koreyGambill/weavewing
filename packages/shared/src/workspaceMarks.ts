@@ -33,7 +33,7 @@ export function messageWebLinks(
 }
 
 /** The service a web URL belongs to, by its host; `Other` for any other host or a malformed URL. */
-export function webLinkService(url: URL | string): WebLinkService {
+function webLinkService(url: URL | string): WebLinkService {
   const host = (typeof url === "string" ? URL.parse(url) : url)?.hostname.toLowerCase() ?? "";
   return /(^|\.)slack\.com$/.test(host)
     ? "Slack"

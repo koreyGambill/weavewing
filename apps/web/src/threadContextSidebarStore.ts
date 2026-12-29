@@ -47,8 +47,6 @@ interface ThreadContextSidebarState {
   /** All lists open follow-ups and your todos across the environment's threads. */
   todoScope: "thread" | "all";
   environmentSelection: { thread: ScopedThreadRef; id: string } | null;
-  /** The artifact the Artifacts view opens on, for its thread only; null lists them all. */
-  artifactSelection: { thread: ScopedThreadRef | null; id: string } | null;
   automationSelection: AutomationSelection | null;
   /** Whether Automations shows its rules or their run history. */
   automationTab: "rules" | "runs";
@@ -59,7 +57,6 @@ interface ThreadContextSidebarState {
   toggleSection: (section: ViewSectionId) => void;
   /** Opens a view in the side panel on the item `target` names. */
   show: (view: ViewId, target?: ShowTarget) => void;
-  selectArtifact: (thread: ScopedThreadRef, id: string | null) => void;
   setTodoFilter: (filter: TodoFilter) => void;
   setTodoShowClosed: (show: boolean) => void;
   setTodoScope: (scope: "thread" | "all") => void;
@@ -87,7 +84,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
       todoShowClosed: false,
       todoScope: "thread",
       environmentSelection: null,
-      artifactSelection: null,
       automationSelection: null,
       automationTab: "rules",
       setAutomationTab: (automationTab) => set({ automationTab }),
@@ -119,16 +115,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "links" && section === "links:artifacts"
-            ? {
-                artifactSelection: target.artifactId
-                  ? {
-                      thread: target.thread ?? target.artifactThread ?? null,
-                      id: target.artifactId,
-                    }
-                  : null,
-              }
-            : {}),
           ...(section === "work-map:map"
             ? {
                 environmentSelection:
@@ -143,6 +129,14 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
           type: "show",
           view,
           ...(section ? { section } : {}),
+          ...(target.artifactId
+            ? {
+                document: {
+                  thread: target.thread ?? target.artifactThread ?? null,
+                  id: target.artifactId,
+                },
+              }
+            : {}),
           ...(target.thread && !viewSpansThreads(view)
             ? {
                 thread: target.thread,
@@ -153,7 +147,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
         if (view === "automations")
           setPanelThreadScope(view, automationsOpenerScope(target, get()));
       },
-      selectArtifact: (thread, id) => set({ artifactSelection: id ? { thread, id } : null }),
       setTodoFilter: (todoFilter) => set({ todoFilter }),
       setTodoShowClosed: (todoShowClosed) => set({ todoShowClosed }),
       setTodoScope: (todoScope) => set({ todoScope }),

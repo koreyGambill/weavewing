@@ -5,12 +5,12 @@ import { ThreadInspect } from "../components/ThreadToolViews";
 import type {
   ContextTab,
   DetailsHostKind,
-  LibraryTab,
+  LibraryTile,
   ThreadViewId,
 } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { ContextView, useConsumeContextReveal } from "./ContextView";
-import { LibraryView } from "./LibraryView";
+import { LibraryList } from "../components/library/LibraryList";
 import type { ViewTarget } from "./viewRegistry";
 
 /**
@@ -23,8 +23,7 @@ export function ThreadViewBody({
   target,
   host,
   tileId,
-  libraryTab,
-  onLibraryTabChange,
+  libraryTile,
   contextTab,
   onContextTabChange,
 }: {
@@ -33,8 +32,7 @@ export function ThreadViewBody({
   target: ViewTarget;
   host: DetailsHostKind;
   tileId?: string | undefined;
-  libraryTab?: LibraryTab | undefined;
-  onLibraryTabChange?: ((tab: LibraryTab) => void) | undefined;
+  libraryTile?: LibraryTile | undefined;
   contextTab?: ContextTab | undefined;
   onContextTabChange?: ((tab: ContextTab) => void) | undefined;
 }) {
@@ -47,8 +45,7 @@ export function ThreadViewBody({
           threadRef={threadRef}
           host={host}
           tileId={tileId}
-          libraryTab={libraryTab}
-          onLibraryTabChange={onLibraryTabChange}
+          libraryTile={libraryTile}
           contextTab={contextTab}
           onContextTabChange={onContextTabChange}
         />
@@ -82,8 +79,7 @@ function ThreadViewContent({
   threadRef,
   host,
   tileId,
-  libraryTab,
-  onLibraryTabChange,
+  libraryTile,
   contextTab,
   onContextTabChange,
 }: {
@@ -91,8 +87,7 @@ function ThreadViewContent({
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
   tileId: string | undefined;
-  libraryTab: LibraryTab | undefined;
-  onLibraryTabChange: ((tab: LibraryTab) => void) | undefined;
+  libraryTile: LibraryTile | undefined;
   contextTab: ContextTab | undefined;
   onContextTabChange: ((tab: ContextTab) => void) | undefined;
 }) {
@@ -100,15 +95,7 @@ function ThreadViewContent({
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
     case "links":
-      return (
-        <LibraryView
-          threadRef={threadRef}
-          host={host}
-          tileId={tileId}
-          tab={libraryTab}
-          onTabChange={onLibraryTabChange}
-        />
-      );
+      return <LibraryList threadRef={threadRef} tile={tileId ?? null} startsAt={libraryTile} />;
     case "details":
       return (
         <ContextView
