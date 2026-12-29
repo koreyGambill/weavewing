@@ -106,7 +106,7 @@ export function ComposerQueuedEditBanner(props: {
   readonly onCancel: () => void;
 }) {
   return (
-    <View className="flex-row items-center gap-2 px-4 pb-2">
+    <View className="mx-4 mb-3 flex-row items-center gap-2 rounded-2xl border border-border bg-card py-1 pl-3">
       <SymbolView name="pencil" size={12} tintColorClassName="accent-foreground-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
         Editing queued message
@@ -114,6 +114,7 @@ export function ComposerQueuedEditBanner(props: {
       <Button
         label="Cancel"
         tone="text"
+        size="compact"
         accessibilityLabel="Cancel editing queued message"
         disabled={props.saving}
         onPress={props.onCancel}
