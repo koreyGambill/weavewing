@@ -38,7 +38,7 @@ have given that environment a [color](./appearance.md#environment-colors). Open 
 and choose a label to see threads with that label. Under
 **Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
 first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
-at them to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+at the thread's title to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
 Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
