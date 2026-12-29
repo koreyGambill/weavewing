@@ -1298,25 +1298,40 @@ export type GroupSearchResult = typeof GroupSearchResult.Type;
 
 const GoalCheckHistoryRef = Schema.Struct({ goalId: GroupId, checkId: GoalCheckId });
 
-export const GroupHistoryInput = Schema.Struct({
+const HistoryFields = {
   checkFor: Schema.optionalKey(GoalCheckHistoryRef),
   evidenceFor: Schema.optionalKey(GoalCompletionRef),
   initiativeId: GroupId,
   beforeSequence: Schema.optionalKey(NonNegativeInt),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-}).check(
-  Schema.makeFilter(
-    ({ checkFor, evidenceFor }) => checkFor === undefined || evidenceFor === undefined,
-    {
-      expected: "at most one history filter",
-    },
-  ),
+};
+const oneHistoryFilter = Schema.makeFilter(
+  (input: {
+    readonly checkFor?: unknown;
+    readonly evidenceFor?: unknown;
+    readonly reportsSince?: unknown;
+  }) =>
+    [input.checkFor, input.evidenceFor, input.reportsSince].filter((filter) => filter !== undefined)
+      .length <= 1,
+  { expected: "at most one history filter" },
 );
+export const AgentGroupHistoryInput = Schema.Struct(HistoryFields).check(oneHistoryFilter);
+export const GroupHistoryInput = Schema.Struct({
+  ...HistoryFields,
+  /**
+   * What agents reported on the arc's goals after this time, at once: of each goal the newest
+   * report of every kind, result and subject, with only what a line about it needs. At most the
+   * newest 100 of the last 90 days. `nextBeforeSequence` then only says that there were more.
+   */
+  reportsSince: Schema.optionalKey(IsoDateTime),
+}).check(oneHistoryFilter);
 export type GroupHistoryInput = typeof GroupHistoryInput.Type;
 
 /** Newest first. Pass nextBeforeSequence as beforeSequence to continue. */
 export const GroupHistoryPage = Schema.Struct({
   evidenceFor: Schema.optionalKey(GoalCompletionRef),
+  /** From when on it holds reports. A server that does not know the filter leaves it out. */
+  reportsSince: Schema.optionalKey(IsoDateTime),
   entries: Schema.Array(GroupHistoryEntry),
   nextBeforeSequence: Schema.NullOr(NonNegativeInt),
   /** As in `GroupProjection`. */

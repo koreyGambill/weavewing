@@ -18,7 +18,7 @@ import {
   LocalGroupDocumentSource,
   GroupHistoryChange,
   GroupHistoryEntry,
-  GroupHistoryInput,
+  AgentGroupHistoryInput,
   GroupHistoryPage,
   GroupId,
   GroupMembership,
@@ -716,7 +716,7 @@ const McpGroupHistoryChange = Schema.Union([
 export const OrchestratorMcpGroupListInput = Schema.Struct({
   groupId: Schema.optionalKey(GroupId),
   goalId: Schema.optionalKey(GroupId),
-  history: Schema.optionalKey(GroupHistoryInput),
+  history: Schema.optionalKey(AgentGroupHistoryInput),
   leadThreadId: Schema.optionalKey(ThreadId),
 });
 export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput.Type;

@@ -58,10 +58,16 @@ export const readArcHistory = Effect.fn("readArcHistory")(function* <E, R>(
 });
 
 /** Says something new when an arc, one of its goals or a thread linked to them has changed. */
-export function arcVersion(projection: GroupProjection | null, arcId: GroupId): string {
+export function arcVersion(
+  projection: GroupProjection | null,
+  arcId: GroupId,
+  /** Whether a report counts, which changes nothing else of its goal. */
+  reports = false,
+): string {
   const arc = projection?.groups.find(({ id }) => id === arcId);
   if (!projection || !arc) return "";
   const groups = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)];
+  if (reports) return groups.map(({ id, reportedSequence }) => `${id} ${reportedSequence}`).join();
   const ids = new Set(groups.map(({ id }) => id));
   const links = projection.memberships.filter(({ groupId }) => ids.has(groupId));
   return [
@@ -78,11 +84,12 @@ export function createArcHistoryAtoms<R, E>(
   ) => Atom.Atom<AsyncResult.AsyncResult<GroupProjection, unknown>>,
 ) {
   const version = Atom.family((key: string) => {
-    const [environmentId, arcId] = JSON.parse(key) as [EnvironmentId, GroupId];
+    const [environmentId, arcId, reports] = JSON.parse(key) as [EnvironmentId, GroupId, boolean];
     return Atom.make((get) =>
       arcVersion(
         AsyncResult.getOrElse(get(projectionAtom(environmentId)), () => null),
         arcId,
+        reports,
       ),
     );
   });
@@ -92,7 +99,9 @@ export function createArcHistoryAtoms<R, E>(
     staleTimeMs: 0,
     idleTtlMs: 0,
     refreshTrigger: ({ environmentId, input }) =>
-      version(JSON.stringify([environmentId, input.initiativeId])),
+      version(
+        JSON.stringify([environmentId, input.initiativeId, input.reportsSince !== undefined]),
+      ),
     execute: readArcHistory,
   });
 }

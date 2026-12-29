@@ -138,6 +138,8 @@ function ArcPanes({
   scope: GoalRequestScope;
 }) {
   const router = useRouter();
+  /** The report that the arc's news opened a goal at. */
+  const [report, setReport] = useState<{ goalId: string; sequence: number } | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InitiativeFilter>("all");
   const [finishedShown, setFinishedShown] = useState<ReadonlySet<string>>(new Set());
@@ -346,9 +348,10 @@ function ArcPanes({
     fold(arc, !open || !shown);
     if (!shown) show(next);
   });
-  const pressGoal = useStableCallback((arc: InitiativeSection, id: string) =>
-    show(arcSection(arc.environmentId, arc.initiative.id, { kind: "goal", id })),
-  );
+  const pressGoal = useStableCallback((arc: InitiativeSection, id: string, sequence?: number) => {
+    setReport(sequence === undefined ? null : { goalId: id, sequence });
+    show(arcSection(arc.environmentId, arc.initiative.id, { kind: "goal", id }));
+  });
   const pressSummary = useStableCallback(({ environmentId, initiative }: InitiativeSection) =>
     show(arcSection(environmentId, initiative.id, { kind: "summary" })),
   );
@@ -569,6 +572,7 @@ function ArcPanes({
           {chosen && chosenGoal ? (
             <GoalRow
               row={chosenGoal}
+              report={report?.goalId === chosenGoal.goal.id ? report.sequence : undefined}
               initiative={chosen.initiative}
               environmentId={chosen.environmentId}
               threads={threads}
@@ -607,7 +611,7 @@ function ArcPanes({
                     ),
                   )
                 }
-                onGoal={(goalId) => pressGoal(chosen, goalId)}
+                onGoal={(goalId, sequence) => pressGoal(chosen, goalId, sequence)}
               />
             </>
           ) : (

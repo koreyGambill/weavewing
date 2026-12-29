@@ -131,6 +131,8 @@ const setup = Effect.fnUntraced(function* (
     completed?: boolean;
     repeated?: boolean | "sparse";
     phases?: readonly GoalPhase[];
+    /** The number of a report on First goal that the arc tells of. */
+    news?: number;
     evidence?: boolean;
     unchangedNote?: boolean;
     /** Adds a second initiative the lead thread leads, with one goal. */
@@ -748,7 +750,25 @@ const setup = Effect.fnUntraced(function* (
       nextBeforeSequence: entries.length > 1 ? entries[0]!.sequence : null,
     };
   }
-  const loadHistory = vi.fn(({ beforeSequence, evidenceFor }: GroupHistoryInput) => {
+  const loadHistory = vi.fn((input: GroupHistoryInput) => {
+    const { beforeSequence, evidenceFor, reportsSince } = input;
+    if (options.news !== undefined && reportsSince)
+      return Effect.succeed<GroupHistoryPage>({
+        reportsSince,
+        entries: [
+          {
+            sequence: options.news,
+            occurredAt: timestamp,
+            actor: { kind: "system" },
+            changes: [],
+            evidence: {
+              goalId: firstId,
+              report: { kind: "implementation", summary: "The old news." },
+            },
+          },
+        ],
+        nextBeforeSequence: null,
+      });
     if (options.evidence && evidenceFor) {
       return Effect.succeed<GroupHistoryPage>({
         evidenceFor,
@@ -884,7 +904,9 @@ const setup = Effect.fnUntraced(function* (
             ...value,
             sequence: value.sequence + 1,
             groups: value.groups.map((group) =>
-              group.id === firstId ? { ...group, reportedSequence: 99 } : group,
+              group.id === firstId
+                ? { ...group, reportedSequence: 99, reportedAt: timestamp }
+                : group,
             ),
           }
         : value,
@@ -2730,6 +2752,7 @@ it.effect(
         await openArcSummary();
         const summary = arcPage().getByRole("article", { name: "Improve navigation" });
         await expect.element(summary.getByText("1 of 2 goals done")).toBeVisible();
+        await userEvent.click(summary.getByRole("button", { name: "Show the last changes" }));
         const changes = summary.getByRole("list", { name: "Latest changes" });
         await expect
           .element(changes.getByText(/^New note: Follow-up note added later/))
@@ -2796,7 +2819,7 @@ it.effect("says first what an arc waits on where its goals are not beside it", (
         locator.element().getBoundingClientRect().top;
       expect(top(needs)).toBeLessThan(top(blocked));
       expect(top(blocked)).toBeLessThan(
-        top(summary.getByRole("heading", { name: "Latest changes" })),
+        top(summary.getByRole("heading", { name: "Nothing has happened in the last 24 hours." })),
       );
       expect(needs.getByRole("listitem").elements()).toHaveLength(3);
       await summary.getByRole("button", { name: /^Show all \d+$/ }).click();
@@ -2934,7 +2957,9 @@ it.effect(
       yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
       yield* Effect.promise(async () => {
         await openArcSummary();
-        await expect.element(page.getByText("Latest changes")).toBeVisible();
+        await expect
+          .element(page.getByText("Nothing has happened in the last 24 hours."))
+          .toBeVisible();
       });
       fixture.doneTickets.add("BW-2");
       yield* fixture.bump;
@@ -4306,26 +4331,51 @@ it.effect("fetches earlier phases on request, from every tab that lists what pha
   }),
 );
 
+const built = (index: number): GoalPhase => ({
+  id: `build-${index}`,
+  kind: "implementation",
+  startedAt: confirmedAt,
+  endedAt: confirmedAt,
+  contributors: [],
+  results: [
+    {
+      sequence: index,
+      at: confirmedAt,
+      thread: null,
+      completion: false,
+      report: { kind: "implementation", summary: `Change ${index}.` },
+    },
+  ],
+  findings: [],
+  answer: null,
+});
+
+it.effect(
+  "opens a report from the arc's news also where it is further down than the first page",
+  () =>
+    Effect.gen(function* () {
+      const phases = Array.from({ length: 65 }, (_, index) => built(100 - index));
+      using fixture = yield* setup({ phases, news: 40 });
+      const key = `weave:arc-visit:${ENVIRONMENT_ID}:${fixture.initiativeId}`;
+      using _visit = { [Symbol.dispose]: () => localStorage.removeItem(key) };
+      const before = Date.parse(timestamp) - 1;
+      localStorage.setItem(key, JSON.stringify({ since: null, until: before, seenAt: before }));
+      yield* fixture.report;
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(fixture.pageUrl);
+        await openArcSummary();
+        await page.getByRole("button", { name: /The old news\./ }).click();
+        const report = page
+          .getByRole("article", { name: "First goal" })
+          .getByRole("button", { name: /Change 40\./ });
+        await expect.element(report).toHaveAttribute("aria-expanded", "true");
+        await expect.element(report).toBeInViewport();
+      });
+    }),
+);
+
 it.effect("keeps the oldest loaded phase open when a newer one arrives", () =>
   Effect.gen(function* () {
-    const built = (index: number): GoalPhase => ({
-      id: `build-${index}`,
-      kind: "implementation",
-      startedAt: confirmedAt,
-      endedAt: confirmedAt,
-      contributors: [],
-      results: [
-        {
-          sequence: index,
-          at: confirmedAt,
-          thread: null,
-          completion: false,
-          report: { kind: "implementation", summary: `Change ${index}.` },
-        },
-      ],
-      findings: [],
-      answer: null,
-    });
     const phases = Array.from({ length: 25 }, (_, index) => built(100 - index));
     using fixture = yield* setup({ phases });
     const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
