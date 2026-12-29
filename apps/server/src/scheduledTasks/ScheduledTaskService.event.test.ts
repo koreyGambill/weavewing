@@ -3161,6 +3161,8 @@ it.effect("a task hears of threads in its own profile only, and its runs act for
   Effect.gen(function* () {
     const f = yield* fixture;
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
     yield* insertThread("thread:work");
     yield* insertThread("thread:private");
     yield* sql`UPDATE orchestration_v2_projection_threads
@@ -3198,6 +3200,8 @@ it.effect("a task hears of threads in its own profile only, and its runs act for
 it.effect("a wake says nothing about a thread that moved to another profile", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
     yield* insertThread("thread:waiting");
     yield* insertThread("thread:awaited");
     yield* sql`INSERT INTO orchestration_v2_projection_runs

@@ -408,8 +408,14 @@ const make = Effect.gen(function* () {
   });
 
   /** The list as the calling agent may see it: the groups and member threads of its profile. */
-  const withinWall = Effect.fn("GroupService.withinWall")(function* (projection: GroupProjection) {
-    const caller = yield* agentHome(sql);
+  const withinWall = Effect.fn("GroupService.withinWall")(function* (
+    projection: GroupProjection,
+    /** The thread the list is for, when it is for one. */
+    receiver?: ThreadId,
+  ) {
+    const caller =
+      (yield* agentHome(sql)) ??
+      (receiver === undefined ? undefined : { homeProfileId: yield* threadHome(sql, receiver) });
     if (caller === undefined) return projection;
     const groups = yield* groupsElsewhere(sql, caller.homeProfileId);
     const threads = yield* threadsElsewhere(
@@ -429,6 +435,11 @@ const make = Effect.gen(function* () {
           !(thread.environmentId === environmentId && threads.has(thread.threadId)),
       ),
     };
+  }, Effect.mapError(storageError));
+
+  /** The groups a thread may be told of are those of its own profile, whoever asks for the text. */
+  const elsewhereFor = Effect.fn("GroupService.elsewhereFor")(function* (threadId: ThreadId) {
+    return yield* groupsElsewhere(sql, yield* threadHome(sql, threadId));
   }, Effect.mapError(storageError));
 
   /** Refuses an agent's change that names an arc, goal, folder or thread of another profile. */
@@ -1206,7 +1217,7 @@ const make = Effect.gen(function* () {
       threadId?: ThreadId,
       includeAncestors?: boolean,
     ) {
-      const projection = yield* withinWall(yield* list(threadId, includeAncestors));
+      const projection = yield* withinWall(yield* list(threadId, includeAncestors), threadId);
       return (yield* outgoing).projection(projection);
     }),
     goal: Effect.fn("GroupService.goal")(function* (goalId: GroupId) {
@@ -1315,9 +1326,10 @@ const make = Effect.gen(function* () {
     openGoals: Effect.fn("GroupService.openGoals")(function* (leadThreadId: ThreadId) {
       const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId });
       const { group } = yield* outgoing;
-      const hidden = yield* behindWall;
+      const hidden = yield* elsewhereFor(leadThreadId);
+      const beyond = yield* behindWall;
       return goals.flatMap(({ goal, memberships }) =>
-        hidden.has(goal.id) ? [] : [{ goal: group(goal), memberships }],
+        hidden.has(goal.id) || beyond.has(goal.id) ? [] : [{ goal: group(goal), memberships }],
       );
     }, Effect.mapError(storageError)),
     goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (
@@ -1327,13 +1339,20 @@ const make = Effect.gen(function* () {
       const goals = yield* readGoalInventory(sql, { environmentId, threadId: leadThreadId }).pipe(
         Effect.mapError(storageError),
       );
+      const hidden = yield* elsewhereFor(leadThreadId);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      return renderGoalCurationContext(goals, { now, userTurn: turn.userTurn });
+      return renderGoalCurationContext(
+        goals.filter(({ goal }) => !hidden.has(goal.id)),
+        { now, userTurn: turn.userTurn },
+      );
     }),
     phaseReportContext: Effect.fn("GroupService.phaseReportContext")(function* (
       threadId: ThreadId,
     ) {
-      const goals = yield* readHelpedGoals(sql, { environmentId, threadId });
+      const hidden = yield* elsewhereFor(threadId);
+      const goals = (yield* readHelpedGoals(sql, { environmentId, threadId })).filter(
+        ({ id }) => !hidden.has(id),
+      );
       const [only] = goals;
       const results =
         only !== undefined && goals.length === 1

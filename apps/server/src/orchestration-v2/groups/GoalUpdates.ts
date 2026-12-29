@@ -392,6 +392,8 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   sql: SqlClient.SqlClient,
   closed: ThreadId,
   after: GroupProjection,
+  /** Only answers on these goals; all without it. */
+  goalIds?: ReadonlySet<GroupId>,
 ) {
   const [thread] = yield* sql<{ readonly title: string }>`
     SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${closed}
@@ -401,12 +403,15 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   for (const { id, update } of yield* readGoalUpdates(sql, closed)) {
     const goal = after.groups.find((group) => group.id === update.goal.id);
     if (update.review === undefined || goal === undefined) continue;
+    if (goalIds !== undefined && !goalIds.has(goal.id)) continue;
     const payload = yield* encodeUpdate({
       ...update,
       review: { offeredBy: thread?.title ?? "A deleted thread", ...update.review },
     });
     const { environmentId } = goal.homeProject;
-    const takers = yield* workingThreads(sql, goal, { after, environmentId });
+    const takers = (yield* workingThreads(sql, goal, { after, environmentId })).filter(
+      (threadId) => threadId !== closed,
+    );
     if (takers.length === 0) waiting.push(id);
     for (const threadId of takers) {
       // Several threads can be owed one answer, and its commit tells it from every other.

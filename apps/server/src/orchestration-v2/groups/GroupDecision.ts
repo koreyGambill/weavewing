@@ -195,7 +195,8 @@ export class GroupDecision {
           sibling.parentId === group.parentId &&
           (group.parentId !== null ||
             (sibling.homeProject.projectId === group.homeProject.projectId &&
-              sibling.homeProject.environmentId === group.homeProject.environmentId)),
+              sibling.homeProject.environmentId === group.homeProject.environmentId &&
+              sibling.homeProfileId === group.homeProfileId)),
       ),
     );
   }

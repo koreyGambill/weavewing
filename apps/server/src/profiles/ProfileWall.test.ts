@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
@@ -10,10 +10,13 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { Quotes, type Quoted } from "./homes.ts";
 import {
   as,
   environmentId,
@@ -230,5 +233,177 @@ it.effect("hides arcs, goals and folders of another profile from an agent", () =
       as({ thread: mine }),
     );
     assert.equal((yield* groups.goal(goal))?.notes, "Mine");
+  }).pipe(Effect.provide(layer)),
+);
+
+/** Two arcs of one project, one in each profile, each with a goal. */
+const twoArcs = Effect.gen(function* () {
+  const groups = yield* Groups.GroupService;
+  const [arc, goal, otherArc, otherGoal] = [1, 2, 3, 4].map((n) =>
+    GroupId.make(`00000000-0000-4000-8000-00000000000${n}`),
+  ) as [GroupId, GroupId, GroupId, GroupId];
+  const create = (groupId: GroupId, name: string, rest: object) =>
+    ({ type: "group.create", groupId, name, ...rest }) as GroupCommand;
+  yield* groups.dispatch(
+    {
+      commandId: CommandId.make("two-arcs"),
+      commands: [
+        create(arc, "Harbour", {
+          kind: "initiative",
+          homeProjectId: projectId,
+          homeProfileId: personal,
+        }),
+        create(goal, "Timetable", { kind: "goal", parentId: arc }),
+        create(otherArc, "Office", { kind: "initiative", homeProjectId: projectId }),
+        create(otherGoal, "Payroll", { kind: "goal", parentId: otherArc }),
+      ],
+    },
+    { kind: "user" },
+  );
+  return { groups, arc, goal, otherArc, otherGoal };
+});
+
+it.effect("tells a new turn nothing about goals the thread left behind in another profile", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const { groups, arc, goal, otherArc } = yield* twoArcs;
+    const lead = yield* start("lead", { homeProfileId: personal });
+    const helper = yield* start("helper", { homeProfileId: personal });
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("members"),
+        commands: [
+          { type: "membership.add", groupId: arc, threadId: lead },
+          { type: "group.set-lead", groupId: arc, threadId: lead },
+          { type: "membership.add", groupId: goal, threadId: helper },
+        ],
+      },
+      { kind: "user" },
+    );
+    const told = Effect.gen(function* () {
+      const curation = yield* groups.goalCurationContext(lead, { userTurn: true });
+      const listed = yield* groups.list(helper, true);
+      return [
+        curation.checkpoint,
+        curation.changes,
+        yield* groups.phaseReportContext(helper),
+        ...(yield* groups.openGoals(lead)).map(({ goal }) => goal.name),
+        ...listed.groups.map(({ name }) => name),
+      ].join("\n");
+    });
+    assert.include(yield* told, "Timetable");
+    yield* move(lead, null);
+    yield* move(helper, null);
+    assert.notInclude(yield* told, "Timetable");
+    assert.notInclude(yield* told, "Harbour");
+    // The home of the thread it is for decides, whoever asks.
+    yield* move(lead, personal);
+    assert.include(
+      (yield* groups.goalCurationContext(lead, { userTurn: true })).checkpoint,
+      "Timetable",
+    );
+    assert.isDefined(otherArc);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("checks again when it writes, so a move just before is not overtaken", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const sink = yield* EventSinkV2;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const beside = yield* start("beside", { homeProfileId: personal });
+    const commit = sink.commitCommand;
+    using _commits = vi
+      .spyOn(sink, "commitCommand")
+      .mockImplementationOnce((input) =>
+        Effect.andThen(Effect.orDie(move(beside, null)), commit(input)),
+      );
+    const sent = yield* engine
+      .dispatch(message(beside, "overtaken"))
+      .pipe(as({ thread: mine }), Effect.exit);
+    assert.equal(sent._tag, "Failure");
+    assert.deepEqual((yield* engine.getThreadRecords(beside, ["messages"])).messages, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("answers a repeated command only while its thread is still within reach", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const beside = yield* start("beside", { homeProfileId: personal });
+    const again = engine.dispatch(message(beside, "repeated")).pipe(as({ thread: mine }));
+    yield* again;
+    assert.isTrue((yield* again).replayed);
+    yield* move(beside, null);
+    assert.equal((yield* Effect.exit(again))._tag, "Failure");
+    // The user's own repeat still gets its receipt.
+    assert.isTrue((yield* engine.dispatch(message(beside, "repeated"))).replayed);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("orders the folders of one profile without touching another's", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const { groups, arc, otherArc } = yield* twoArcs;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const others = Effect.map(groups.list(), (list) =>
+      list.groups
+        .filter(({ id }) => id === otherArc)
+        .map(({ order, updatedAt }) => [order, updatedAt]),
+    );
+    const before = yield* others;
+    assert.equal(before[0]?.[0], 0);
+    yield* TestClock.adjust("1 minute");
+    const folder = GroupId.make("00000000-0000-4000-8000-000000000005");
+    yield* groups
+      .dispatch(
+        {
+          commandId: CommandId.make("first-folder"),
+          commands: [
+            {
+              type: "group.create",
+              groupId: folder,
+              name: "Boats",
+              homeProjectId: projectId,
+              order: 0,
+            },
+          ],
+        },
+        { kind: "thread", environmentId, threadId: mine },
+      )
+      .pipe(as({ thread: mine }));
+    assert.deepEqual(yield* others, before);
+    const own = (yield* groups.list().pipe(as({ thread: mine }))).groups.filter(
+      ({ parentId }) => parentId === null,
+    );
+    assert.deepEqual(
+      own.map(({ id, order }) => [id, order]).toSorted((a, b) => Number(a[1]) - Number(b[1])),
+      [
+        [folder, 0],
+        [arc, 1],
+      ],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses to write words of a thread or goal that no longer shares the profile", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const engine = yield* OrchestratorV2;
+    const { goal, otherGoal } = yield* twoArcs;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const beside = yield* start("beside", { homeProfileId: personal });
+    const other = yield* start("other");
+    const write = (id: string, quoted: Quoted) =>
+      engine.dispatch(message(mine, id)).pipe(
+        Effect.provideService(Quotes, quoted),
+        Effect.exit,
+        Effect.map(({ _tag }) => _tag),
+      );
+    assert.equal(yield* write("own", { threadIds: [beside], groupIds: [goal] }), "Success");
+    assert.equal(yield* write("thread", { threadIds: [beside, other] }), "Failure");
+    assert.equal(yield* write("goal", { groupIds: [goal, otherGoal] }), "Failure");
   }).pipe(Effect.provide(layer)),
 );

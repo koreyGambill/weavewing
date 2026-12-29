@@ -29,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { Quotes } from "../profiles/homes.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -81,6 +82,8 @@ interface World {
   deliveryLimit?: { readonly modes: unknown };
   /** The target thread's runs, where a reply reads them. */
   runs?: readonly OrchestrationV2Run[];
+  /** Runs instead of the first dispatch, which then fails. */
+  refuseFirst?: Effect.Effect<void>;
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -173,6 +176,12 @@ const threadsFor = (
       ),
     dispatch: (command) =>
       Effect.gen(function* () {
+        const refuse = world.refuseFirst;
+        if (refuse !== undefined) {
+          delete world.refuseFirst;
+          yield* refuse;
+          return yield* new Orchestrator.OrchestratorProjectionError({ threadId: sender });
+        }
         if (world.crashAfterReplyCommit !== undefined) {
           yield* sql`INSERT INTO test_reply_deliveries (message_id) VALUES (${(command as Dispatch).messageId}) ON CONFLICT DO NOTHING`.pipe(
             Effect.orDie,
@@ -235,6 +244,12 @@ const admit = Effect.gen(function* () {
   `;
 });
 
+const twoProfiles = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+    ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+});
+
 /** The stored home of a thread. The rest of the row is what the table asks for. */
 const storeHome = Effect.fn("test.storeHome")(function* (threadId: ThreadId, home: string | null) {
   const sql = yield* SqlClient.SqlClient;
@@ -248,6 +263,7 @@ const storeHome = Effect.fn("test.storeHome")(function* (threadId: ThreadId, hom
 describe("ThreadReplies", () => {
   it.effect("tells the asker only that no reply comes once a move put a wall between them", () =>
     Effect.gen(function* () {
+      yield* twoProfiles;
       yield* storeHome(sender, null);
       yield* storeHome(target, "personal");
       yield* admit;
@@ -265,6 +281,35 @@ describe("ThreadReplies", () => {
       const crossed = JSON.stringify(sent);
       expect(crossed).not.toContain("The private answer");
       expect(crossed).not.toContain("Builder");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("sends no words that a move overtook while they were written", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* twoProfiles;
+      yield* storeHome(sender, null);
+      yield* storeHome(target, null);
+      yield* admit;
+      const quoted: Array<unknown> = [];
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        answerText: "The private answer",
+        // The write itself refuses, as the store does once the asked thread has moved.
+        refuseFirst: Effect.gen(function* () {
+          quoted.push(yield* Quotes);
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = ${target}`;
+        }).pipe(Effect.orDie),
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(quoted).toEqual([{ threadIds: [target] }]);
+      expect(sent.text).toContain("No reply will come");
+      expect(JSON.stringify(sent)).not.toContain("The private answer");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

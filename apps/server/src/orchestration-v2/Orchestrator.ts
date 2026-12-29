@@ -1086,6 +1086,10 @@ const MIRROR_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new S
   "thread.pull-request.sync",
 ]);
 
+/** The threads whose profile decides whether the command may run, the one it writes to first. */
+const reachedThreadIds = (command: OrchestrationV2ServerCommand) =>
+  MIRROR_COMMANDS.has(command.type) ? [] : commandThreadIds(command);
+
 // Validate before resolving the request: adapters may otherwise coerce unusable answers.
 const decodeUserInputAnswers = Schema.decodeUnknownEffect(
   Schema.Record(
@@ -18301,11 +18305,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
       )
         return;
-      if (childRun.status === "cancelled") {
-        // The next wake can arrive after the runs were read. Its run then settles the task.
-        const { runs } = yield* projectionStore.getThreadRecords(childThreadId, ["runs"]);
-        if (runs.length > options.childRuns.length) return;
-      }
       if (
         yield* childAwaitsRestartContinuation(
           taskRuns.length === 0 ? childControls.runs : taskRuns,
@@ -19062,21 +19061,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
   });
 
-  const getThreadOrNull = (threadId: ThreadId) =>
-    projectionStore.getThread(threadId).pipe(
-      Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-    );
-  const profileWall = makeProfileWall(getThreadOrNull);
+  const profileWall = makeProfileWall((threadId) =>
+    projectionStore
+      .getThreadHome(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+  const outOfReach = (threadId: ThreadId) =>
+    new OrchestratorProjectionError({
+      threadId,
+      cause: new ProjectionStoreThreadNotFoundError({ threadId }),
+    });
   /** Fails for a thread in another profile than the calling agent's, as for one that is unknown. */
   const refuseBehindWall = Effect.fn("Orchestrator.refuseBehindWall")(function* (
     threadId: ThreadId,
   ) {
-    if (yield* profileWall.admits(threadId)) return;
-    return yield* new OrchestratorProjectionError({
-      threadId,
-      cause: new ProjectionStoreThreadNotFoundError({ threadId }),
-    });
+    if (!(yield* profileWall.admits(threadId))) return yield* outOfReach(threadId);
   });
 
   /** Marks a thread that work from outside starts, or that comes from a marked one. */
@@ -19942,6 +19941,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
   ) {
+    // A receipt tells what became of the thread, and two kinds of command start work again.
+    for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
     if (receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -20025,8 +20026,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
       });
 
-    if (!MIRROR_COMMANDS.has(command.type))
-      for (const threadId of commandThreadIds(command)) yield* refuseBehindWall(threadId);
+    for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
@@ -20384,6 +20384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        reaches: reachedThreadIds(command),
         ...(command.type === "thread.create" && command.groupSource !== undefined
           ? {
               groupSource: {
@@ -20459,24 +20460,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replans < 2 ? Effect.succeed(null) : Effect.fail(cause),
         }),
         Effect.mapError((cause) =>
-          cause._tag === "EventSinkThreadIdConflictError"
-            ? new OrchestratorCommandRejectedError({
-                commandId: command.commandId,
-                commandType: command.type,
-                detail: cause.message,
-                cause,
-              })
-            : cause._tag === "GroupError"
+          cause._tag === "BehindWallError"
+            ? outOfReach(cause.threadId)
+            : cause._tag === "EventSinkThreadIdConflictError"
               ? new OrchestratorCommandRejectedError({
                   commandId: command.commandId,
                   commandType: command.type,
+                  detail: cause.message,
                   cause,
                 })
-              : new OrchestratorDispatchError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  cause,
-                }),
+              : cause._tag === "GroupError"
+                ? new OrchestratorCommandRejectedError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause,
+                  })
+                : new OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause,
+                  }),
         ),
       );
     if (committed === null) {

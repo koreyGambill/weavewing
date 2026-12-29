@@ -1877,6 +1877,8 @@ it.effect("lets an agent change another thread's overrides and lists them for bo
 it.effect("keeps an agent's override in its own profile and brings the user's to every one", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
     const record = yield* ThreadRecord.ThreadRecord;
     const holder = yield* createThread("profile-holder");
     const beside = yield* createThread("profile-beside");

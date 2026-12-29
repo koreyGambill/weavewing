@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { usersWords } from "@weave/provider-core/server/turnOriginText";
 import {
@@ -1538,6 +1538,8 @@ it.effect("tells a thread nothing about a goal it watches once it moved to anoth
       { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
     ]);
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
     yield* sql`UPDATE orchestration_v2_projection_threads
       SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
       WHERE thread_id = ${other}`;
@@ -1549,5 +1551,71 @@ it.effect("tells a thread nothing about a goal it watches once it moved to anoth
       memberships.find(({ thread }) => thread.threadId === other)?.watch,
       "the watch has ended",
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("ends only the watches that cross to another profile, and still tells of the rest", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const elsewhere = GroupId.make("00000000-0000-4000-8000-0000000000e1");
+    const far = GroupId.make("00000000-0000-4000-8000-0000000000e2");
+    yield* change([
+      {
+        type: "group.create",
+        groupId: elsewhere,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name: "Elsewhere",
+      },
+      { type: "group.create", groupId: far, kind: "goal", parentId: elsewhere, name: "Far" },
+      { type: "membership.add", groupId: far, threadId: other, relation: "watches" },
+      { type: "membership.add", groupId: docs, threadId: other, relation: "watches" },
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE group_id = ${elsewhere}`;
+    yield* change([setStatus(far, "done"), setStatus(schema, "done")]);
+    yield* deliver;
+    const [told, ...more] = yield* messages(other);
+    assert.lengthOf(more, 0);
+    assert.include(told, "Schema");
+    assert.notInclude(told, "Far");
+    const { memberships } = yield* (yield* Groups.GroupService).list();
+    assert.deepEqual(
+      memberships
+        .filter(({ thread, watch }) => thread.threadId === other && watch !== undefined)
+        .map(({ groupId }) => groupId)
+        .filter((groupId) => groupId !== schema),
+      [docs],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends no goal news to a thread that moves while the news is written", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* change([setStatus(schema, "done")]);
+    const sink = yield* EventSinkV2;
+    const commit = sink.commitCommand;
+    {
+      using _commits = vi.spyOn(sink, "commitCommand").mockImplementationOnce((input) =>
+        sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+          WHERE thread_id = ${other}`.pipe(Effect.orDie, Effect.andThen(commit(input))),
+      );
+      yield* deliver;
+    }
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
   }).pipe(Effect.provide(layer)),
 );

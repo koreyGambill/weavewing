@@ -46,7 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { Quotes, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
 import { readContinuedRuns } from "./continuedRuns.ts";
@@ -331,6 +331,29 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const sayNoReplyComes = Effect.fn("ThreadReplies.sayNoReplyComes")(function* (
+    request: ThreadReplyRequest,
+  ) {
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
+      onlyIfOpen: true,
+      threadId: request.senderThreadId,
+      messageId: replyMessageId(request.messageId),
+      origin: { kind: "system", event: "no reply" },
+      text: `No reply will come to the message you sent to thread ${request.targetThreadId}. Do not wait or ask again.`,
+      notification: {
+        source: { kind: "thread_reply", threadId: request.targetThreadId },
+        outcome: "failed",
+        summary: "No reply will come",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
   const deliver = Effect.fn("ThreadReplies.deliver")(function* (
     request: ThreadReplyRequest,
     ended: Ended,
@@ -340,27 +363,8 @@ const make = Effect.gen(function* () {
       return yield* markDelivered(request);
     if (yield* answered(request, request.messageId, environmentId))
       return yield* markDelivered(request);
-    if (yield* crossesWall(request)) {
-      yield* threads.dispatch({
-        type: "message.dispatch",
-        commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
-        onlyIfOpen: true,
-        threadId: request.senderThreadId,
-        messageId: replyMessageId(request.messageId),
-        origin: { kind: "system", event: "no reply" },
-        text: `No reply will come to the message you sent to thread ${request.targetThreadId}. Do not wait or ask again.`,
-        notification: {
-          source: { kind: "thread_reply", threadId: request.targetThreadId },
-          outcome: "failed",
-          summary: "No reply will come",
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-      return yield* markDelivered(request);
-    }
+    const refuse = sayNoReplyComes(request).pipe(Effect.andThen(markDelivered(request)));
+    if (yield* crossesWall(request)) return yield* refuse;
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
     let answer = "";
@@ -398,38 +402,50 @@ const make = Effect.gen(function* () {
             ),
           ),
     });
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
-      onlyIfOpen: true,
-      threadId: request.senderThreadId,
-      messageId: replyMessageId(request.messageId),
-      origin: {
-        kind: "thread",
-        event: "reply",
-        title: target.thread.title.trim() || "Untitled",
-        threadId: request.targetThreadId,
-        environmentId,
-        ...(isChildThread(
-          { environmentId, threadId: request.senderThreadId },
-          undefined,
-          target.thread,
-        )
-          ? { relationship: "child" as const }
-          : {}),
-        ...(parent === undefined ? {} : { parent }),
-      },
-      text: answer || `${status}.`,
-      notification: {
-        source: { kind: "thread_reply", threadId: request.targetThreadId },
-        outcome,
-        summary: `Reply from ${target.thread.title.trim() || "a thread"}`,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    const sent = yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
+        onlyIfOpen: true,
+        threadId: request.senderThreadId,
+        messageId: replyMessageId(request.messageId),
+        origin: {
+          kind: "thread",
+          event: "reply",
+          title: target.thread.title.trim() || "Untitled",
+          threadId: request.targetThreadId,
+          environmentId,
+          ...(isChildThread(
+            { environmentId, threadId: request.senderThreadId },
+            undefined,
+            target.thread,
+          )
+            ? { relationship: "child" as const }
+            : {}),
+          ...(parent === undefined ? {} : { parent }),
+        },
+        text: answer || `${status}.`,
+        notification: {
+          source: { kind: "thread_reply", threadId: request.targetThreadId },
+          outcome,
+          summary: `Reply from ${target.thread.title.trim() || "a thread"}`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(
+        // The asked thread can move until this is written, and the write then refuses its words.
+        Effect.provideService(Quotes, { threadIds: [request.targetThreadId] }),
+        Effect.as(true),
+        Effect.catch((cause) =>
+          Effect.flatMap(crossesWall(request), (crossed) =>
+            crossed ? Effect.succeed(false) : Effect.fail(cause),
+          ),
+        ),
+      );
+    if (!sent) return yield* refuse;
     yield* markDelivered(request);
   });
 
@@ -805,36 +821,47 @@ const make = Effect.gen(function* () {
         return { threadId, title: shownTitle(shell?.title) };
       }),
     );
+    // Read again on a retry, so one that moves meanwhile is told of without its words.
+    const quoted = yield* Effect.filter(
+      due.map(({ targetThreadId }) => targetThreadId),
+      (targetThreadId) =>
+        Effect.map(
+          crossesWall({ senderThreadId: collector, targetThreadId }),
+          (crossed) => !crossed,
+        ),
+    );
     const summary = `Replies from ${batch.length} of ${requests.length} threads`;
     const first = batch[0]!.stored.messageId;
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: yield* untriedCommandId(`server:thread-reply:${first}`),
-      // Archived since the check above, it is refused here and waits like any other.
-      onlyIfOpen: true,
-      threadId: collector,
-      messageId: replyMessageId(first),
-      origin: { kind: "system", event: "collected replies" },
-      text: [
-        `${summary} to the message ${askedByUser(collection) ? "the user sent them from this thread" : "this thread sent them"}. The quoted lines are theirs, not the user's.`,
-        ...replies.map(
-          ({ threadId, title, text, ...rest }) =>
-            `${quotedText(title)} (thread ${threadId}) ${"note" in rest ? rest.note : `answered:\n${blockQuote(text)}${"cut" in rest ? "\n\n[Cut off. Read the rest with weave_thread_read.]" : ""}`}`,
-        ),
-        waitingFor.length === 0
-          ? "No other reply is due."
-          : `Not answered yet: ${waitingFor.map(({ title }) => quotedText(title)).join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
-      ].join("\n\n"),
-      notification: {
-        source: { kind: "thread_replies", ask: collection, replies, waitingFor },
-        outcome: "updated",
-        summary,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: yield* untriedCommandId(`server:thread-reply:${first}`),
+        // Archived since the check above, it is refused here and waits like any other.
+        onlyIfOpen: true,
+        threadId: collector,
+        messageId: replyMessageId(first),
+        origin: { kind: "system", event: "collected replies" },
+        text: [
+          `${summary} to the message ${askedByUser(collection) ? "the user sent them from this thread" : "this thread sent them"}. The quoted lines are theirs, not the user's.`,
+          ...replies.map(
+            ({ threadId, title, text, ...rest }) =>
+              `${quotedText(title)} (thread ${threadId}) ${"note" in rest ? rest.note : `answered:\n${blockQuote(text)}${"cut" in rest ? "\n\n[Cut off. Read the rest with weave_thread_read.]" : ""}`}`,
+          ),
+          waitingFor.length === 0
+            ? "No other reply is due."
+            : `Not answered yet: ${waitingFor.map(({ title }) => quotedText(title)).join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
+        ].join("\n\n"),
+        notification: {
+          source: { kind: "thread_replies", ask: collection, replies, waitingFor },
+          outcome: "updated",
+          summary,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(Effect.provideService(Quotes, { threadIds: quoted }));
     yield* showReplied(new Set([...reported, ...batch.map(({ stored }) => stored.targetThreadId)]));
     yield* Effect.forEach(batch, ({ stored }) => markDelivered(stored), { discard: true });
     return "done" as const;

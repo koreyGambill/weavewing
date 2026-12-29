@@ -1,4 +1,5 @@
 import {
+  type GroupId,
   CommandId,
   MessageId,
   type OrchestrationV2Run,
@@ -24,7 +25,7 @@ import { forkParked } from "../../serverActivation.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { isTerminalRunStatus, ThreadManagementService } from "../ThreadManagementService.ts";
-import { groupsElsewhere } from "../../profiles/homes.ts";
+import { groupsElsewhere, Quotes } from "../../profiles/homes.ts";
 import { GroupDecision } from "./GroupDecision.ts";
 import { GroupService } from "./GroupService.ts";
 import { readGroupProjection, recordGroupChange } from "./GroupStore.ts";
@@ -118,15 +119,20 @@ const make = Effect.gen(function* () {
   const claim = Effect.fn("GoalUpdateDelivery.claim")(function* (
     threadId: ThreadId,
     starts: number,
+    elsewhere: ReadonlySet<GroupId>,
   ) {
     const deliveryId = `message:goal-update:${yield* random.uuidV4()}`;
     return yield* sql.withTransaction(
       Effect.gen(function* () {
-        const pending = yield* readGoalUpdates(sql, threadId);
+        const owed = yield* readGoalUpdates(sql, threadId);
+        const pending = owed.filter(({ update }) => !elsewhere.has(update.goal.id));
         const updates = currentUpdates(pending, yield* readGroupProjection(sql));
         const chosen = chooseUpdates(updates);
         const kept = new Set(updates.map(({ id }) => id));
-        const later = new Set(chosen.later.map(({ id }) => id));
+        const later = new Set([
+          ...chosen.later.map(({ id }) => id),
+          ...owed.flatMap(({ id, update }) => (elsewhere.has(update.goal.id) ? [id] : [])),
+        ]);
         const stale = yield* encodeNumbers(pending.flatMap(({ id }) => (kept.has(id) ? [] : [id])));
         yield* sql`DELETE FROM orchestration_goal_updates
           WHERE update_id IN (SELECT value FROM json_each(${stale}))`;
@@ -141,7 +147,11 @@ const make = Effect.gen(function* () {
             ${starts + 1})
         `;
         const slowed = starts === 0 ? undefined : backOff(starts + 1).text;
-        return { deliveryId, ...renderGoalUpdates(chosen, slowed) };
+        return {
+          deliveryId,
+          goalIds: updates.map(({ update }) => update.goal.id),
+          ...renderGoalUpdates(chosen, slowed),
+        };
       }),
     );
   });
@@ -184,19 +194,33 @@ const make = Effect.gen(function* () {
    * A closed or moved thread cannot be told anything, so its watches end where everyone can see it, and what
    * the user answered it goes to whoever works on the goal, or waits until somebody does.
    */
-  const retire = Effect.fn("GoalUpdateDelivery.retire")(function* (threadId: ThreadId) {
+  const retire = Effect.fn("GoalUpdateDelivery.retire")(function* (
+    threadId: ThreadId,
+    /** For a thread that moved: only what concerns these groups ends, and the rest goes on. */
+    elsewhere?: ReadonlySet<GroupId>,
+  ) {
     let passedOn = false;
     yield* endWatches(
       Effect.gen(function* () {
         const projection = yield* readGroupProjection(sql);
-        const answers = yield* passOnAnswers(sql, threadId, projection);
+        const answers = yield* passOnAnswers(sql, threadId, projection, elsewhere);
         passedOn = answers.passedOn;
-        const waiting = yield* encodeNumbers(answers.waiting);
+        const staying =
+          elsewhere === undefined
+            ? []
+            : (yield* readGoalUpdates(sql, threadId)).flatMap(({ id, update }) =>
+                elsewhere.has(update.goal.id) ? [] : [id],
+              );
+        const waiting = yield* encodeNumbers([...answers.waiting, ...staying]);
         yield* sql`DELETE FROM orchestration_goal_updates
           WHERE thread_id = ${threadId} AND delivery_id IS NULL
             AND update_id NOT IN (SELECT value FROM json_each(${waiting}))`;
-        return projection.memberships.flatMap(({ thread, watch }) =>
-          thread.threadId === threadId && watch !== undefined ? [watch.id] : [],
+        return projection.memberships.flatMap(({ thread, watch, groupId }) =>
+          thread.threadId === threadId &&
+          watch !== undefined &&
+          (elsewhere === undefined || elsewhere.has(groupId))
+            ? [watch.id]
+            : [],
         );
       }),
     );
@@ -205,7 +229,10 @@ const make = Effect.gen(function* () {
 
   const send = Effect.fn("GoalUpdateDelivery.send")(function* (
     shell: OrchestrationV2ThreadShell,
-    delivery: { readonly deliveryId: string } & ReturnType<typeof renderGoalUpdates>,
+    delivery: {
+      readonly deliveryId: string;
+      readonly goalIds: ReadonlyArray<GroupId>;
+    } & ReturnType<typeof renderGoalUpdates>,
   ) {
     const failure = yield* threads
       .sendToThread({
@@ -229,6 +256,7 @@ const make = Effect.gen(function* () {
         creationSource: "server",
       })
       .pipe(
+        Effect.provideService(Quotes, { groupIds: delivery.goalIds }),
         Effect.as(undefined),
         Effect.catch((cause) => Effect.succeed({ cause })),
       );
@@ -375,13 +403,10 @@ const make = Effect.gen(function* () {
       }
       // What it watched belongs to the profile it was in, and no news of that crosses to another.
       const elsewhere = yield* groupsElsewhere(sql, shell.homeProfileId);
-      if (
-        elsewhere.size > 0 &&
-        (yield* readGoalUpdates(sql, threadId)).some(({ update }) => elsewhere.has(update.goal.id))
-      ) {
-        if (yield* retire(threadId)) isDue(now + 1);
-        return;
-      }
+      const crossing = (yield* readGoalUpdates(sql, threadId)).some(({ update }) =>
+        elsewhere.has(update.goal.id),
+      );
+      if (crossing && (yield* retire(threadId, elsewhere))) isDue(now + 1);
       const recent = yield* recentStarts(threadId);
       const at = Math.max(
         since + BACK_OFF[0].ms,
@@ -391,7 +416,7 @@ const make = Effect.gen(function* () {
       );
       if (!isDue(at) || (yield* isBusy(threadId)) || running.size >= MAX_RUNNING) return;
       if (!isDue(yield* limitedUntil)) return;
-      const delivery = yield* claim(threadId, recent.starts);
+      const delivery = yield* claim(threadId, recent.starts, elsewhere);
       if (delivery === undefined) return;
       following = new Set([...following, threadId]);
       if (yield* send(shell, delivery)) {

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
 } from "@weave/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -73,7 +74,7 @@ export const groupsElsewhere = Effect.fn("profiles.groupsElsewhere")(function* (
   const rows = yield* sql<{ readonly group_id: GroupId }>`
     WITH RECURSIVE elsewhere(group_id) AS (
       SELECT group_id FROM orchestration_group_projection
-      WHERE parent_id IS NULL
+      WHERE EXISTS (SELECT 1 FROM profiles) AND parent_id IS NULL
         AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
       UNION
       SELECT child.group_id FROM elsewhere JOIN orchestration_group_projection AS child
@@ -93,17 +94,24 @@ export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function*
   if (threadIds.length === 0) return new Set<ThreadId>();
   const rows = yield* sql<{ readonly thread_id: ThreadId }>`
     SELECT thread_id FROM orchestration_v2_projection_threads
-    WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
+    WHERE EXISTS (SELECT 1 FROM profiles) AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
       AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
   `;
   return new Set(rows.map(({ thread_id }) => thread_id));
 });
 
+/** The stored home in `payload`, read only once a second profile exists. */
+const homeIn = (sql: SqlClient.SqlClient, payload: string) =>
+  sql.literal(
+    `CASE WHEN EXISTS (SELECT 1 FROM profiles) THEN json_extract(${payload}, '$.homeProfileId') END`,
+  );
+
 /* Runs for every stored thread event; the enclosing commit owns the span. */
 const readHomes = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
   const [row] = yield* sql<{ readonly home: ProfileId | null; readonly shown: string | null }>`
-    SELECT json_extract(payload_json, '$.homeProfileId') AS home,
-      json_extract(payload_json, '$.shownInProfileIds') AS shown
+    SELECT ${homeIn(sql, "payload_json")} AS home,
+      CASE WHEN EXISTS (SELECT 1 FROM profiles)
+        THEN json_extract(payload_json, '$.shownInProfileIds') END AS shown
     FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
   `;
   if (row === undefined) return undefined;
@@ -112,6 +120,62 @@ const readHomes = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threadI
     ...(row.shown === null ? {} : { shownInProfileIds: yield* decodeProfileIds(row.shown) }),
   };
   return homes;
+});
+
+/** A thread's id and home, for a check that needs nothing else of it; null when it is unknown. */
+export const readThreadHome = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const homes = yield* readHomes(sql, threadId);
+  if (homes === undefined) return null;
+  const { homeProfileId } = homes;
+  return { id: threadId, ...(homeProfileId === undefined ? {} : { homeProfileId }) };
+});
+
+/** What a message about to be written quotes or reports, beside the thread it goes to. */
+export interface Quoted {
+  readonly threadIds?: ReadonlyArray<ThreadId>;
+  readonly groupIds?: ReadonlyArray<GroupId>;
+}
+
+/**
+ * Set around the write of a message the server makes for an agent, with whose words or news it
+ * holds. The write is refused unless all of that shares a profile with the thread it goes to.
+ */
+export const Quotes = Context.Reference<Quoted | undefined>("weave/profiles/Quotes", {
+  defaultValue: () => undefined,
+});
+
+/** What a write names lies in another profile, now that it is written. */
+export class BehindWallError extends Schema.TaggedError<BehindWallError>()("BehindWallError", {
+  threadId: ThreadId,
+}) {}
+
+/**
+ * The check that counts, made in the transaction that writes: whoever acts reaches every thread
+ * the write names, and what it quotes belongs to the profile it goes to. A move commits before or
+ * after it, never in between. `threadIds` begins with the thread written to.
+ */
+export const requireSameProfile = Effect.fn("profiles.requireSameProfile")(function* (
+  sql: SqlClient.SqlClient,
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  const [target] = threadIds;
+  if (target === undefined) return;
+  const caller = yield* agentHome(sql);
+  const [beyond] =
+    caller === undefined ? [] : yield* threadsElsewhere(sql, caller.homeProfileId, threadIds);
+  if (beyond !== undefined) return yield* new BehindWallError({ threadId: beyond });
+  const quoted = yield* Quotes;
+  if (quoted === undefined) return;
+  const home = yield* threadHome(sql, target);
+  const groups = yield* groupsElsewhere(sql, home);
+  if (
+    (yield* threadsElsewhere(sql, home, quoted.threadIds ?? [])).size > 0 ||
+    (quoted.groupIds ?? []).some((id) => groups.has(id))
+  )
+    return yield* new BehindWallError({ threadId: target });
 });
 
 /**
