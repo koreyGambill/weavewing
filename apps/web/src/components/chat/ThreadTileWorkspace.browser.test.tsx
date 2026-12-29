@@ -779,7 +779,7 @@ it("drives the empty chooser by keys", async () => {
 });
 
 it("closes the empty chooser with Escape, and presses the choice that Tab reached", async () => {
-  await using fixture = await setup(true);
+  await using fixture = await setup(true, false, false, [], false, "activate");
   const { screen, store, threadRef, layout } = fixture;
   store.applyTileAction(threadRef, {
     type: "new-group",
@@ -793,7 +793,10 @@ it("closes the empty chooser with Escape, and presses the choice that Tab reache
   await userEvent.click(screen.getByText("Choose an area", { exact: true }));
   await userEvent.keyboard("{Escape}");
   expect(getTileGroups(layout()).some((group) => group.id === "escaped")).toBe(false);
-  await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  // Back where the reader was before, not in the first tile.
+  await expect
+    .element(screen.getByRole("textbox", { name: "Editor terminal:new-terminal" }))
+    .toHaveFocus();
   store.applyTileAction(threadRef, {
     type: "new-group",
     targetGroupId: "terminal-group",
@@ -1776,8 +1779,7 @@ it("leaves Escape in a maximized terminal even when the shortcut context is stal
 
 it("keeps layout actions in the palette and out of the title bar", async () => {
   const target = DEFAULT_TILE_LAYOUTS[0]!;
-  await using fixture = await setup(false, false, false, [target]);
-  const { screen } = fixture;
+  await using _fixture = await setup(false, false, false, [target]);
   const controls = document.querySelector('[aria-label="Title bar controls"]')!;
   expect(controls.querySelector('button[aria-label="Layouts"]')).toBeNull();
   const items = tileLayoutPaletteItems("", [target], true);
@@ -1802,7 +1804,7 @@ it("keeps layout actions in the palette and out of the title bar", async () => {
   await expect
     .element(page.getByRole("dialog", { name: "Save layout", exact: true }))
     .toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
   const replaceLayout = () => run(`Replace Tile Layout: ${target.name}`);
   await replaceLayout();
   const confirmation = page.getByRole("dialog", { name: "Replace layout", exact: true });
@@ -1851,7 +1853,7 @@ it("offers layouts and link placement from the side panel strip's workspace menu
   await expect
     .element(page.getByRole("dialog", { name: "Save layout", exact: true }))
     .toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+  await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
 
   await openMenu();
   await expect
