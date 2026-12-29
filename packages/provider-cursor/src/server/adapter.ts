@@ -58,7 +58,10 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { weaveOrchestrationPrompt } from "@weave/provider-core/server/orchestrationInstructions";
+import {
+  type PromptSections,
+  weaveOrchestrationPrompt,
+} from "@weave/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
@@ -2634,6 +2637,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasQuestionTools: boolean,
+          promptSections: PromptSections | undefined,
           delivered: { readonly orchestration: boolean; readonly device: boolean },
           interrupted: string | undefined,
         ) {
@@ -2655,6 +2659,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             hasWeaveMcp: mcpServers !== undefined,
             hasDeviceTools,
             hasQuestionTools,
+            promptSections,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
           });
@@ -2770,6 +2775,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       hasDeviceTools,
                       mcpServers !== undefined &&
                         mcpSession?.capabilities?.has("questions") === true,
+                      mcpSession?.promptSections,
                       delivered,
                       dropped?.text,
                     );

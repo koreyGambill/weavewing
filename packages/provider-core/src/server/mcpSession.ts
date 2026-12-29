@@ -33,6 +33,7 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 import type * as Effect from "effect/Effect";
+import type { PromptSections } from "./orchestrationInstructions.ts";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. The Weave MCP server then
@@ -41,6 +42,8 @@ import type * as Effect from "effect/Effect";
 export const MCP_TOOL_EXPOSURE_HEADER = "weave-tool-exposure";
 
 export interface McpProviderSessionConfig {
+  /** Fixed while the session is open; absent means Weavewing's suggestions. */
+  readonly promptSections?: PromptSections;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;

@@ -65,6 +65,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { PromptSectionRows } from "./PromptSectionRows";
 import {
   agentContextTotals,
   commitPrompt,
@@ -1383,6 +1384,9 @@ function WeavewingPromptSection({
   };
   const query = useEnvironmentQuery(threadDefaultContextGet({ environmentId, input: request }));
   const items = query.data ? query.data.items.filter(isWeavewingPromptItem) : [];
+  const sections = query.data?.promptSections;
+  const fixedItems =
+    sections === undefined ? items : items.filter((item) => item.promptSection === undefined);
   const totalTokens = items.reduce((sum, item) => sum + item.estimatedTokens, 0);
 
   return (
@@ -1417,7 +1421,10 @@ function WeavewingPromptSection({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-muted-foreground">
         <span>
-          Read-only. Built-in prompt sections Weavewing sends to this provider before your message.
+          Built-in prompt sections Weavewing sends to this provider before your message.
+          {sections === undefined
+            ? " Read-only."
+            : " You can replace two of them; the rest name tools that agents need."}
         </span>
         {items.length > 0 && (
           <span className="shrink-0 tabular-nums">
@@ -1440,7 +1447,7 @@ function WeavewingPromptSection({
         </p>
       ) : (
         <ul className="divide-y divide-border/60">
-          {items.map((item) => {
+          {fixedItems.map((item) => {
             const expanded = expandedId === item.id;
             return (
               <li key={item.id} className="grid gap-1 px-4 py-2">
@@ -1469,6 +1476,13 @@ function WeavewingPromptSection({
             );
           })}
         </ul>
+      )}
+      {sections !== undefined && (
+        <PromptSectionRows
+          environmentId={environmentId}
+          sections={sections}
+          onSaved={query.refresh}
+        />
       )}
       {inspectOpen && (
         <WeavewingFullPromptDialog

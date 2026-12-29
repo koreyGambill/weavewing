@@ -354,6 +354,14 @@ changed since you opened it, the save stops and asks you to reload. Text between
 `npx skills` copies, and project skills that link outside the project, open
 read-only with **View**.
 
+**Weavewing prompt** shows the text Weavewing adds for every agent. You can replace
+two parts of it, **Questions** and **Tracked answers**, on each computer, or save
+one empty to leave it out. Your version applies to new sessions, and a thread that
+is already open takes it when its session next opens; in Cursor, only new threads
+take it. When Weavewing's suggestion changes after your edit, the part says so and
+shows what changed. **Keep mine** hides that until the next change, and **Back to
+the suggestion** removes your version.
+
 **Uncommitted edits** lists each repository with changes, its branch, and any
 untracked files that look like secrets, such as `.env`. **Ask an agent to
 commit** starts a new thread in that repository with the selected provider and

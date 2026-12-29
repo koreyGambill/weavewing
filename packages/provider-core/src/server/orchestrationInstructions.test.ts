@@ -1,13 +1,22 @@
-import { EnvironmentId, ThreadId, type TurnOrigin } from "@weave/contracts";
+import {
+  EnvironmentId,
+  PROMPT_SECTION_MAX_BYTES,
+  type PromptSectionEdits,
+  ThreadId,
+  type TurnOrigin,
+} from "@weave/contracts";
 import { renderTurnOriginText } from "./turnOriginText.ts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  resolvePromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   WEAVE_ORCHESTRATION_INSTRUCTIONS,
   WEAVE_ORCHESTRATION_SECTIONS,
   WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
   weaveAcpPromptWithInstructions,
   weaveWaitingContext,
   weaveOrchestrationPrompt,
@@ -104,6 +113,61 @@ describe("Weave question instructions", () => {
     assert.equal(
       weaveOrchestrationSystemPrompt(true, false),
       weaveOrchestrationSystemPrompt(true, false, false),
+    );
+  });
+
+  it("sends a person's own section to every prompt transport and leaves an emptied one out", () => {
+    const rendered = (edits: PromptSectionEdits) => {
+      const promptSections = resolvePromptSections(edits);
+      return [
+        weaveOrchestrationSystemPrompt(true, false, true, promptSections)!,
+        weaveOrchestrationPrompt({
+          prompt: "Build it.",
+          hasWeaveMcp: true,
+          hasDeviceTools: false,
+          hasQuestionTools: true,
+          orchestrationDelivered: false,
+          deviceInstructionsDelivered: false,
+          promptSections,
+        }),
+        weaveAcpPromptWithInstructions({
+          prompt: "Build it.",
+          state: {
+            interactionMode: "default",
+            hasWeaveMcp: true,
+            hasDeviceTools: false,
+            hasQuestionTools: true,
+          },
+          promptSections,
+        }),
+      ];
+    };
+    for (const text of rendered({ questions: { text: "- Ask me twice." } })) {
+      assert.include(text, "## Weavewing questions\n\n- Ask me twice.\n");
+      assert.notInclude(text, WEAVE_QUESTION_TOOL_INSTRUCTIONS);
+      assert.include(text, WEAVE_TRACKED_ANSWER_INSTRUCTIONS);
+    }
+    for (const text of rendered({ questions: { text: " \n" }, trackedAnswers: { text: "" } })) {
+      assert.notInclude(text, "## Weavewing questions");
+      assert.notInclude(text, "## Weavewing tracked answers");
+      assert.notInclude(text, "null");
+    }
+    assert.deepEqual(resolvePromptSections({}), SUGGESTED_PROMPT_SECTIONS);
+  });
+
+  it("keeps a full-size section under Codex's cap and ignores a longer one", () => {
+    const longest = "é".repeat(PROMPT_SECTION_MAX_BYTES / 2);
+    const fits = resolvePromptSections({
+      questions: { text: longest },
+      trackedAnswers: { text: longest },
+    });
+    for (const text of [fits.questions, fits.trackedAnswers]) {
+      assert.include(text, longest);
+      assert.isAtMost(Buffer.byteLength(text!, "utf8"), 4_000);
+    }
+    assert.deepEqual(
+      resolvePromptSections({ questions: { text: `${longest}é` } }),
+      SUGGESTED_PROMPT_SECTIONS,
     );
   });
 

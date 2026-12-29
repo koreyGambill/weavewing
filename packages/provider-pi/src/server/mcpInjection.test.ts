@@ -33,6 +33,23 @@ const mcpSession = {
 };
 
 describe("pi Weave MCP injection", () => {
+  it.each([
+    [{ questions: "mine", trackedAnswers: null }, "mine"],
+    [{ questions: null, trackedAnswers: null }, ""],
+    [undefined, undefined],
+  ])(
+    "launches with the session's question section %j, never an inherited one",
+    (sections, sent) => {
+      const { env } = buildPiRpcLaunch({
+        launchArgs: [],
+        environment: { WEAVE_PI_QUESTION_INSTRUCTIONS: "inherited" },
+        mcpSession: { ...mcpSession, ...(sections ? { promptSections: sections } : {}) },
+        extensionPath: "/tmp/cache/pi-weave-mcp-extension.ts",
+      });
+      assert.equal(env.WEAVE_PI_QUESTION_INSTRUCTIONS, sent);
+    },
+  );
+
   it("always adds the permission bridge and configures MCP when available", () => {
     const resolvedArgs = resolvePiLaunchArgs(
       "--extension=/home/user/.pi/agent/extensions/demo.ts --session-dir=/tmp/pi-sessions --provider=anthropic --model=claude-sonnet --tools='' --name=-review --extension-flag=kept",
