@@ -56,6 +56,7 @@ import { channelPosts, channelsAtom } from "../state/channels";
 import { openChannels } from "./channels/channelNavigation";
 import {
   channelNotificationLabel,
+  createChannelAnswerObserver,
   createChannelNotificationObserver,
 } from "./channels/channelNotifications";
 import { openInbox } from "./inbox/openInbox";
@@ -408,7 +409,7 @@ export function startThreadNotifications(
     title: string;
     body?: string;
     severity: NotificationSeverity;
-    source: "alert" | "post";
+    source: "alert" | "post" | "answer";
     tag: string;
     open: () => void;
   }) => {
@@ -715,6 +716,7 @@ export function startThreadNotifications(
     for (const { key, environmentId, channel } of eligible) {
       if (watchedChannels.has(key)) continue;
       const observe = createChannelNotificationObserver();
+      const observeAnswers = createChannelAnswerObserver();
       const stop = registry.subscribe(
         channelPosts({ environmentId, input: { channelId: channel.id, limit: 10 } }),
         (result) => {
@@ -730,6 +732,16 @@ export function startThreadNotifications(
               severity,
               source: "post",
               tag: `channel:${key}:${post.id}`,
+              open: () => openChannels(key, null, null, post.id),
+            });
+          }
+          for (const { post, answer } of observeAnswers(current, snapshot.posts)) {
+            presentChannelNotification({
+              title: post.title,
+              body: answer.body,
+              severity: "info",
+              source: "answer",
+              tag: `channel:${key}:${post.id}:${answer.id}`,
               open: () => openChannels(key, null, null, post.id),
             });
           }

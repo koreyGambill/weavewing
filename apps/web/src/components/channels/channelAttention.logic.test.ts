@@ -97,3 +97,21 @@ it("keeps a dismissed headline hidden until a channel's urgent alerts outnumber 
     dismissed: at(["b", 1]),
   });
 });
+
+it("counts new answers to the user in a channel whose posts show only in the list", () => {
+  const quiet = {
+    ...alerts,
+    kind: "feed" as const,
+    unreadAnswers: { count: 2, postId: 7, answerId: 9 },
+    settings: {
+      ...alerts.settings,
+      raiseBell: false,
+      mustAcknowledge: false,
+      unreadDot: "list-only" as const,
+    },
+  };
+  expect(channelBellAttention([quiet])).toEqual({ alerts: 0, pendingPosts: 0, unreadPosts: 2 });
+  // The server leaves the count out for a muted channel; one muted a moment ago stays silent too.
+  const muted = { ...quiet, settings: { ...quiet.settings, unreadDot: "muted" as const } };
+  expect(channelBellAttention([muted])).toEqual({ alerts: 0, pendingPosts: 0, unreadPosts: 0 });
+});

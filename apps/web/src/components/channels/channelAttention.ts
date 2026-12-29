@@ -17,6 +17,8 @@ export function channelBellAttention(channels: Iterable<Channel>) {
     }
     if (channel.settings.unreadDot === "muted") continue;
     if (channel.settings.unreadDot === "bell-and-list") unreadPosts += channel.unreadCount;
+    // An answer to the user is news to them wherever the channel's posts show.
+    unreadPosts += channel.unreadAnswers?.count ?? 0;
     if (channel.settings.raiseBell && channel.settings.mustAcknowledge) {
       pendingPosts += channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
     }

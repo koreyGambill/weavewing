@@ -1,5 +1,7 @@
 import type { Channel, ChannelPost, NotificationSeverity } from "@weave/contracts";
 
+import { newAnswers } from "./channelAnswers";
+
 /** Emits new feed reports after the first page primes the observer. */
 export function createChannelNotificationObserver() {
   let newest: number | null = null;
@@ -19,12 +21,30 @@ export function createChannelNotificationObserver() {
   };
 }
 
+/** Emits answers to the user that arrive after the first page, where every post notifies. */
+export function createChannelAnswerObserver() {
+  let newest: number | null = null;
+  return (channel: Channel, posts: readonly ChannelPost[]) => {
+    const previous = newest;
+    const ids = posts.flatMap((post) => post.replies?.map(({ id }) => id) ?? []);
+    newest = Math.max(newest ?? 0, ...ids);
+    const { notify, unreadDot } = channel.settings;
+    if (previous === null || notify !== "every-post" || unreadDot === "muted") return [];
+    return posts.flatMap((post) =>
+      newAnswers(post.replies, post.newAnswersFrom)
+        .filter(({ id }) => id > previous)
+        .map((answer) => ({ post, answer })),
+    );
+  };
+}
+
 /** Names a toast the way the Feed names its post: P0 and P1 for alerts, the outcome for reports. */
 export function channelNotificationLabel(
-  source: "alert" | "post",
+  source: "alert" | "post" | "answer",
   severity: NotificationSeverity,
 ): string {
   if (source === "alert")
     return severity === "critical" ? "P0" : severity === "warning" ? "P1" : "Alert";
+  if (source === "answer") return "New answer";
   return severity === "critical" ? "Failed" : severity === "warning" ? "Warning" : "Channel post";
 }

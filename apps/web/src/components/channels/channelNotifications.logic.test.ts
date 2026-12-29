@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   channelNotificationLabel,
+  createChannelAnswerObserver,
   createChannelNotificationObserver,
 } from "./channelNotifications";
 
@@ -48,6 +49,36 @@ it("presents feed arrivals once and honors notification suppression", () => {
   ).toEqual([]);
 });
 
+it("presents each new answer to the user once, only where every post notifies", () => {
+  const reply = (id: number, kind: "agent" | "user" = "agent") => ({
+    id,
+    author: { kind, id: "someone" },
+    body: `Answer ${id}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+  const asked = post(1, { replies: [reply(5)], newAnswersFrom: 5 });
+  const answered = post(1, {
+    replies: [reply(5), reply(6, "user"), reply(7)],
+    newAnswersFrom: 5,
+  });
+  const others = post(2, { replies: [reply(8)] });
+  const observe = createChannelAnswerObserver();
+  // What waited before the app started is no news.
+  expect(observe(channel, [asked])).toEqual([]);
+  expect(observe(channel, [others, answered])).toEqual([{ post: answered, answer: reply(7) }]);
+  expect(observe(channel, [others, answered])).toEqual([]);
+  for (const settings of [
+    { notify: "never" as const },
+    { notify: "failures-and-warnings" as const },
+    { unreadDot: "muted" as const },
+  ]) {
+    const quiet = createChannelAnswerObserver();
+    const quietChannel = { ...channel, settings: { ...channel.settings, ...settings } };
+    quiet(quietChannel, []);
+    expect(quiet(quietChannel, [answered])).toEqual([]);
+  }
+});
+
 it("leaves every Alerts post to the legacy notification watcher", () => {
   const observe = createChannelNotificationObserver();
   const alerts = { ...channel, kind: "alerts" as const };
@@ -62,6 +93,7 @@ it.each([
   ["post", "critical", "Failed"],
   ["post", "warning", "Warning"],
   ["post", "info", "Channel post"],
+  ["answer", "info", "New answer"],
 ] as const)("labels a %s toast of %s severity %s", (source, severity, label) => {
   expect(channelNotificationLabel(source, severity)).toBe(label);
 });
