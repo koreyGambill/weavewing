@@ -258,6 +258,43 @@ function useQueuedThreadMessages(threadKey: string | null) {
       );
 }
 
+/**
+ * The messages on their way to the server: those that the queue counts already, and those that the
+ * chat still shows. A hook, because the compiler takes what a hook returns as finished; worked out
+ * inside the composer's state, it made the compiler stop caching the chat's feed.
+ */
+function useMessagesJoiningQueue({
+  acknowledgedMessages,
+  listedRuns,
+  turnActive,
+  connected,
+  ...thread
+}: Parameters<typeof selectPendingAcknowledgedMessages>[1] & {
+  readonly acknowledgedMessages: Parameters<typeof selectPendingAcknowledgedMessages>[0];
+  readonly listedRuns:
+    | ReadonlyArray<{ readonly run: { readonly userMessageId: MessageId } }>
+    | undefined;
+  readonly turnActive: boolean;
+  readonly connected: boolean;
+}) {
+  const retryingMessageIds = useAtomValue(retryingQueuedMessageIdsAtom);
+  const queue = { turnActive, connected, retryingMessageIds };
+  const outbox = splitMessagesJoiningQueue(thread.queuedMessages, queue);
+  const acknowledged = splitMessagesJoiningQueue(
+    selectPendingAcknowledgedMessages(acknowledgedMessages, thread),
+    queue,
+  );
+  // The server can list a message before it has confirmed the send.
+  const listed = new Set(listedRuns?.map(({ run }) => run.userMessageId));
+  return {
+    pendingInChat: outbox.inChat,
+    acknowledgedInChat: acknowledged.inChat,
+    count: [...outbox.joining, ...acknowledged.joining].filter(
+      ({ messageId }) => !listed.has(messageId),
+    ).length,
+  };
+}
+
 export function useThreadComposerState(input: {
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -435,22 +472,21 @@ export function useThreadComposerState(input: {
     ? deriveThreadRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
-  const retryingMessageIds = useAtomValue(retryingQueuedMessageIdsAtom);
-  const queueJoin = {
+  const queueWorkflow = useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_QUEUE_WORKFLOW_ATOM
+      : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
+  );
+  const joining = useMessagesJoiningQueue({
+    threadKey: selectedThreadKey,
+    queuedMessages: selectedThreadQueuedMessages,
+    acknowledgedMessages,
+    sequence: selectedThreadSequence,
+    projectedMessages: selectedThreadMessages,
     turnActive: activeThreadBusy,
     connected: selectedEnvironmentRuntime?.connectionState === "connected",
-    retryingMessageIds,
-  };
-  const outboxMessages = splitMessagesJoiningQueue(selectedThreadQueuedMessages, queueJoin);
-  const acknowledgedPending = splitMessagesJoiningQueue(
-    selectPendingAcknowledgedMessages(acknowledgedMessages, {
-      threadKey: selectedThreadKey,
-      queuedMessages: selectedThreadQueuedMessages,
-      sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
-    }),
-    queueJoin,
-  );
+    listedRuns: queueWorkflow?.queuedRuns,
+  });
   // A thread whose creation has not delivered its turn yet: the prompt only
   // exists in the outbox, so it is appended to whatever the server has. The
   // detail is usually present but empty during a worktree checkout, so this
@@ -470,8 +506,8 @@ export function useThreadComposerState(input: {
       checkpointSummaries,
       cache: feedCache,
     });
-    if (acknowledgedPending.inChat.length === 0) return feed;
-    return appendPendingThreadMessages(feed, feed, acknowledgedPending.inChat).map((entry) =>
+    if (joining.acknowledgedInChat.length === 0) return feed;
+    return appendPendingThreadMessages(feed, feed, joining.acknowledgedInChat).map((entry) =>
       entry.pendingMessage ? { ...entry, acknowledged: true } : entry,
     );
   })();
@@ -483,16 +519,6 @@ export function useThreadComposerState(input: {
   const followUpBehaviorByProvider = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.followUpBehaviorByProvider
     : undefined;
-  const queueWorkflow = useAtomValue(
-    selectedThreadDetailRef === null
-      ? EMPTY_QUEUE_WORKFLOW_ATOM
-      : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
-  );
-  // The server can list a message before it has confirmed the send.
-  const listedMessageIds = new Set(queueWorkflow?.queuedRuns.map(({ run }) => run.userMessageId));
-  const joiningQueueCount = [...outboxMessages.joining, ...acknowledgedPending.joining].filter(
-    ({ messageId }) => !listedMessageIds.has(messageId),
-  ).length;
   const queuedRunEdit = useQueuedRunEdit(selectedThreadKey);
   const composerDraftKey =
     selectedThreadKey === null
@@ -1308,8 +1334,8 @@ export function useThreadComposerState(input: {
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
-    chatPendingMessages: outboxMessages.inChat,
-    joiningQueueCount,
+    chatPendingMessages: joining.pendingInChat,
+    joiningQueueCount: joining.count,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,
