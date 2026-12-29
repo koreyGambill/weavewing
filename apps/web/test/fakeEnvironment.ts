@@ -965,13 +965,28 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
-/** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
-  const previous = handlers[method];
-  handlers[method] = handler;
+type RpcHandler = (input: never) => unknown;
+/** The answers tests gave a method, over the one it had before. The last one counts. */
+const answersByMethod = new Map<string, RpcHandler[]>();
+
+/**
+ * Answers one RPC method with `handler` until disposed. Answers may end in any order: a test that
+ * timed out goes on in the background, and must not take away what the next one answers.
+ */
+export function answerRpc(method: string, handler: RpcHandler): Disposable {
+  const usual = handlers[method];
+  const answers = answersByMethod.get(method) ?? (usual ? [usual] : []);
+  answersByMethod.set(method, answers);
+  // Its own function, as two tests may give the same one.
+  const answer: RpcHandler = (input) => handler(input);
+  answers.push(answer);
+  handlers[method] = answer;
   return {
     [Symbol.dispose]: () => {
-      if (previous) handlers[method] = previous;
+      if (!answers.includes(answer)) return;
+      answers.splice(answers.indexOf(answer), 1);
+      const last = answers.at(-1);
+      if (last) handlers[method] = last;
       else delete handlers[method];
     },
   };
