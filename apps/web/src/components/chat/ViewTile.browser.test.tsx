@@ -584,11 +584,10 @@ it("gives each search of the Library its own tile, and goes to the one that has 
   resetLibrarySearchForTests();
   stack.defer(resetLibrarySearchForTests);
   const promote = async (kind: "ticket" | "file") => {
-    await act(() => {
-      librarySearchOf(null).store.setState({ kinds: [kind] });
-      useToolSidebarStore.getState().dispatch({ type: "show", view: "links" });
-    });
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
     const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect.element(panel.getByRole("button", { name: /^Kinds:/ })).toBeVisible();
+    await act(() => librarySearchOf(null).store.setState({ kinds: [kind] }));
     await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
     await expect.element(panel).not.toBeInTheDocument();
   };
