@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { SidebarFilters } from "@weave/contracts/settings";
-import { EllipsisIcon, ListFilterIcon, XIcon } from "lucide-react";
+import { EllipsisIcon, ListFilterIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -20,7 +20,15 @@ import {
 } from "../ui/combobox";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
-import { type Naming, PanelChoice, PanelPill, SaveCopy, SavedPills } from "./SidebarPanelParts";
+import {
+  type Naming,
+  PanelChoice,
+  PanelControls,
+  PanelPill,
+  SaveCopy,
+  SavedPills,
+  usePanelPin,
+} from "./SidebarPanelParts";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 type Thread = EnvironmentThreadShell;
@@ -211,20 +219,14 @@ export function SidebarFilterPanel(props: {
 }) {
   const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
   const { triggerRef, anchorRef, label, icon, kinds, threads, onClear } = props;
+  const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("filters", setOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
   const copies = useSavedSidebarFilters({ filters, onApply: onFilters });
   // With every filter taken off one by one, nothing of the saved one is left to update.
   const saved = isFiltered ? copies : { ...copies, applied: null, changed: false };
   const [naming, setNaming] = useState<Naming>(null);
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next, details) => {
-        if (next || details.reason === "escape-key" || details.reason === "trigger-press") {
-          setOpen(next);
-        }
-      }}
-    >
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         ref={triggerRef}
         render={
@@ -245,6 +247,7 @@ export function SidebarFilterPanel(props: {
         width="md"
         padding="none"
         aria-label="Filter threads"
+        onPointerDownCapture={onPointerDownCapture}
       >
         <SavedPills
           saved={saved}
@@ -276,15 +279,13 @@ export function SidebarFilterPanel(props: {
               Clear
             </Button>
           ) : null}
-          <Button
-            ref={closeRef}
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label="Close thread filters"
-            onClick={() => setOpen(false)}
-          >
-            <XIcon />
-          </Button>
+          <PanelControls
+            name="thread filters"
+            pinned={pinned}
+            onTogglePin={togglePin}
+            onClose={() => setOpen(false)}
+            closeRef={closeRef}
+          />
         </div>
         <div className="space-y-2.5 border-t border-border/60 px-3 pt-2 pb-3">
           {kinds

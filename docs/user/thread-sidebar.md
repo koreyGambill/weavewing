@@ -40,8 +40,10 @@ label it has.
 
 ## Arrange the thread list
 
-On web and desktop, the eye button above the list opens its options. They stay open beside the
-list while you use it, and your choices are kept on this device.
+On web and desktop, the eye button above the list opens its options, and your choices are
+kept on this device. A click outside the options closes them. Pin them with the pin beside the close
+button to keep them open while you use the list. This device remembers the pin. Escape, the close
+button and the eye button close them either way.
 
 - **Group** lists threads under their arcs, in one list with **None**, or under **More** by
   project, computer, provider, model, or label.
@@ -129,8 +131,9 @@ the edge of the list counts them; choose it to go to the nearest one.
 
 ### Filter the list
 
-The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
-open while you use the list, and says how many of your open threads are shown.
+The filter button, beside the eye, opens a panel that decides which threads the list holds,
+and says how many of your open threads are shown. It closes and pins as the options do, with a pin of
+its own.
 
 - **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
   time. With only one

@@ -21,7 +21,7 @@ import {
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
@@ -906,6 +906,7 @@ describe("sidebar computer filter", () => {
     // The panel covers the button in a window this narrow.
     (screen.getByRole("button", { name: "Show all projects" }).element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
+    await openFilter(screen);
     await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
     await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
   });
@@ -921,7 +922,10 @@ describe("sidebar computer filter", () => {
     await userEvent.click(page.getByRole("button", { name: "Save filter" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Nothing");
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    // The panel covers the button in a window this narrow.
+    (screen.getByRole("button", { name: "Clear filters" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await openFilter(screen);
     await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
     await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
     await expect
@@ -945,6 +949,138 @@ describe("sidebar computer filter", () => {
     await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([desk]);
     expect(getClientSettings().sidebarList?.density).toBe("detailed");
+  });
+
+  describe("the panels beside the list", () => {
+    const panels = [
+      { panel: "Filter threads", button: /^Filter threads/, noun: "thread filters" },
+      {
+        panel: "Thread list options",
+        button: /^Thread list options/,
+        noun: "thread list options",
+      },
+    ] as const;
+    const dialog = (name: string) => page.getByRole("dialog", { name });
+
+    async function tap(element: Element) {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      const frame = window.frameElement?.getBoundingClientRect();
+      const x = left + width / 2 + (frame?.left ?? 0);
+      const y = top + height / 2 + (frame?.top ?? 0);
+      await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await cdp().send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+
+    async function panelFixture(stack: AsyncDisposableStack) {
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      const settings = getClientSettings();
+      stack.defer(() => page.viewport(viewport.width, viewport.height));
+      stack.defer(() => __setClientSettingsForTests(settings));
+      stack.defer(() => localStorage.removeItem("weave:sidebar:filters-pinned"));
+      stack.defer(() => localStorage.removeItem("weave:sidebar:options-pinned"));
+      // Wide enough for the list to stay in view beside the panels.
+      await page.viewport(1280, 800);
+      computerFixture(stack.use(new DisposableStack()));
+    }
+
+    it.each(panels)("closes $panel on a click outside, which still does its work", async (row) => {
+      await using stack = new AsyncDisposableStack();
+      await panelFixture(stack);
+      await using screen = await render(sidebar());
+      await userEvent.click(screen.getByRole("button", { name: row.button }));
+      await expect.element(dialog(row.panel)).toBeVisible();
+      const search = screen.getByRole("combobox", { name: "Search threads" });
+      await userEvent.click(search);
+      await expect.element(dialog(row.panel)).not.toBeInTheDocument();
+      await expect.element(search).toHaveFocus();
+
+      await userEvent.click(screen.getByRole("button", { name: row.button }));
+      await expect.element(dialog(row.panel)).toBeVisible();
+      await tap(search.element());
+      await expect.element(dialog(row.panel)).not.toBeInTheDocument();
+      await expect.element(search).toHaveFocus();
+    });
+
+    it.each(panels)("keeps a pinned $panel open until it is closed itself", async (row) => {
+      await using stack = new AsyncDisposableStack();
+      await panelFixture(stack);
+      const pin = page.getByRole("button", { name: `Pin ${row.noun}` });
+      const unpin = page.getByRole("button", { name: `Unpin ${row.noun}` });
+      const outside = page.getByRole("combobox", { name: "Search threads" });
+      const button = page.getByRole("button", { name: row.button });
+      {
+        await using _screen = await render(sidebar());
+        await userEvent.click(button);
+        await userEvent.click(pin);
+        await expect.element(unpin).toHaveAttribute("aria-pressed", "true");
+      }
+
+      // Mounting again reads what the device kept, as a reload does.
+      await using _screen = await render(sidebar());
+      await expect.element(button).toBeVisible();
+      await expect.element(dialog(row.panel)).not.toBeInTheDocument();
+      const closers = [
+        () => userEvent.keyboard("{Escape}"),
+        () => userEvent.click(page.getByRole("button", { name: `Close ${row.noun}` })),
+        () => userEvent.click(button),
+      ];
+      for (const close of closers) {
+        await userEvent.click(button);
+        await userEvent.click(outside);
+        await expect.element(outside).toHaveFocus();
+        await expect.element(unpin).toBeVisible();
+        await userEvent.click(dialog(row.panel).getByRole("heading").first());
+        await close();
+        await expect.element(dialog(row.panel)).not.toBeInTheDocument();
+      }
+
+      // Each panel has a pin of its own.
+      const other = panels.find(({ panel }) => panel !== row.panel)!;
+      await userEvent.click(page.getByRole("button", { name: other.button }));
+      await expect.element(page.getByRole("button", { name: `Pin ${other.noun}` })).toBeVisible();
+    });
+
+    it("counts its menu, its full list and a drag out of them as inside", async () => {
+      await using stack = new AsyncDisposableStack();
+      await panelFixture(stack);
+      await using screen = await render(sidebar());
+      const outside = screen.getByRole("heading", { name: "Threads" });
+      const options = dialog("Thread list options");
+      await userEvent.click(screen.getByRole("button", { name: "Thread list options" }));
+      await userEvent.click(options.getByRole("button", { name: "More" }));
+      await userEvent.click(page.getByRole("menuitemradio", { name: "Project" }));
+      await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+      await userEvent.dragAndDrop(options.getByRole("heading", { name: "Details" }), outside);
+      await expect.element(options).toBeVisible();
+
+      const filters = dialog("Filter threads");
+      await openFilter(screen);
+      await expect.element(options).not.toBeInTheDocument();
+      await userEvent.click(filterRow("Computers").getByRole("combobox"));
+      await userEvent.click(page.getByRole("option", { name: /^WSL/ }));
+      const search = page.getByRole("combobox", { name: "Search computers" });
+      await expect.element(search).toBeVisible();
+      await userEvent.dragAndDrop(search, outside);
+      await expect.element(filters).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(search).not.toBeInTheDocument();
+      await expect.element(filters).toBeVisible();
+    });
+
+    it("keeps a half-typed name when a click outside closes the panel", async () => {
+      await using stack = new AsyncDisposableStack();
+      await panelFixture(stack);
+      await using screen = await render(sidebar());
+      const options = screen.getByRole("button", { name: "Thread list options" });
+      const name = page.getByRole("textbox", { name: "Name of the view" });
+      await userEvent.click(options);
+      await userEvent.click(page.getByRole("button", { name: "Save view" }));
+      await userEvent.fill(name, "Half a na");
+      await userEvent.click(screen.getByRole("combobox", { name: "Search threads" }));
+      await expect.element(name).not.toBeInTheDocument();
+      await userEvent.click(options);
+      await expect.element(name).toHaveValue("Half a na");
+    });
   });
 
   it("shows the group projection for the chosen server while filtered", async () => {
