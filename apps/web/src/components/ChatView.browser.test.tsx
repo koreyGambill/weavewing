@@ -370,7 +370,8 @@ it.each(["tile", "side area"] as const)(
       .elementLocator(
         await vi.waitFor(() => {
           const element = document.querySelector(tool);
-          expect(element?.querySelector(`a[aria-label="${child.title}"]`)).toBeTruthy();
+          const links = [...(element?.querySelectorAll("a") ?? [])];
+          expect(links.map(({ textContent }) => textContent)).toContain(child.title);
           return element!;
         }),
       )
