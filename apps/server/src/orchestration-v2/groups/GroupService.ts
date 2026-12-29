@@ -95,8 +95,13 @@ import {
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
-import { callerHome } from "../../profiles/callerHome.ts";
-import { groupsElsewhere, storedHome, threadHome, threadsElsewhere } from "../../profiles/homes.ts";
+import {
+  agentHome,
+  groupsElsewhere,
+  storedHome,
+  threadHome,
+  threadsElsewhere,
+} from "../../profiles/homes.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
 import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
@@ -388,15 +393,9 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storageError));
   });
 
-  const agentHome = callerHome((id) =>
-    Effect.map(threadHome(sql, id), (homeProfileId) =>
-      homeProfileId === undefined ? {} : { homeProfileId },
-    ),
-  );
-
   /** The arcs, goals and folders the calling agent may not know of. None for the user. */
   const behindWall = Effect.gen(function* () {
-    const caller = yield* agentHome;
+    const caller = yield* agentHome(sql);
     return caller === undefined
       ? new Set<GroupId>()
       : yield* groupsElsewhere(sql, caller.homeProfileId);
@@ -410,7 +409,7 @@ const make = Effect.gen(function* () {
 
   /** The list as the calling agent may see it: the groups and member threads of its profile. */
   const withinWall = Effect.fn("GroupService.withinWall")(function* (projection: GroupProjection) {
-    const caller = yield* agentHome;
+    const caller = yield* agentHome(sql);
     if (caller === undefined) return projection;
     const groups = yield* groupsElsewhere(sql, caller.homeProfileId);
     const threads = yield* threadsElsewhere(
@@ -436,7 +435,7 @@ const make = Effect.gen(function* () {
   const refuseAcrossWall = Effect.fn("GroupService.refuseAcrossWall")(function* (
     commands: ReadonlyArray<GroupCommand>,
   ) {
-    const caller = yield* agentHome.pipe(Effect.mapError(storageError));
+    const caller = yield* agentHome(sql).pipe(Effect.mapError(storageError));
     if (caller === undefined) return;
     const groups = yield* behindWall;
     const named = commands.flatMap((command) => [

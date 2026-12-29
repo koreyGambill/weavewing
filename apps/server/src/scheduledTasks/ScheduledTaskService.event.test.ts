@@ -44,6 +44,8 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
+import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -95,6 +97,8 @@ const makeFixture = (options: FixtureOptions = {}) =>
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     const outsideLaunches = yield* Ref.make<ReadonlyArray<boolean>>([]);
     const launchHomes = yield* Ref.make<ReadonlyArray<string | null>>([]);
+    /** Whom each run acts for, as everything it reads and sends is checked. */
+    const actors = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const reviews = yield* Ref.make<ReadonlyArray<string | null>>([]);
     const scheduler: Scheduler.Scheduler["Service"] = {
       register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
@@ -117,6 +121,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
             Effect.andThen(
               Ref.update(launchHomes, (all) => [...all, request.homeProfileId ?? null]),
             ),
+            Effect.andThen(ActsFor.pipe(Effect.flatMap((actor) => noteActor(actors, actor)))),
             Effect.andThen(Ref.getAndUpdate(attempts, (n) => n + 1)),
             Effect.flatMap((attempt) =>
               attempt < (options.failLaunches ?? 0)
@@ -152,6 +157,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
         commandAccepted: () => Effect.succeed(options.arrived ?? false),
         sendToThread: (send) =>
           Ref.update(sends, (all) => [...all, send]).pipe(
+            Effect.andThen(ActsFor.pipe(Effect.flatMap((actor) => noteActor(actors, actor)))),
             Effect.andThen(
               (options.onSend?.(send, publish) ?? Effect.void).pipe(
                 Effect.catchTags({ SqlError: (cause) => Effect.die(cause) }),
@@ -187,6 +193,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
       launches,
       outsideLaunches,
       launchHomes,
+      actors,
       reviews,
       sends,
       layer,
@@ -194,6 +201,8 @@ const makeFixture = (options: FixtureOptions = {}) =>
       feedsOnly: NotificationService.layer.pipe(Layer.provide(dependencies)),
     };
   });
+const noteActor = (actors: Ref.Ref<ReadonlyArray<unknown>>, actor: unknown) =>
+  Ref.update(actors, (all) => [...all, actor]);
 const fixture = makeFixture();
 
 type Fixture = Effect.Success<typeof fixture>;
@@ -3146,6 +3155,71 @@ it.effect("a task's threads start in the profile it was made in", () =>
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task hears of threads in its own profile only, and its runs act for that one", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:work");
+    yield* insertThread("thread:private");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = 'thread:private'`;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const task = yield* decode({ ...input, schedule: { type: "event", event: "run_ended" } });
+        const { task: work } = yield* service.upsert(task);
+        const { task: mine } = yield* service.upsert(task);
+        yield* sql`UPDATE scheduled_tasks SET home_profile_id = 'personal'
+          WHERE task_id = ${mine.id}`;
+        yield* f.publish(yield* runEnded("run:private", "thread:private"));
+        yield* f.publish(yield* runEnded("run:work", "thread:work"));
+        yield* queued("thread:private", "run:run:private");
+        yield* queued("thread:work", "run:run:work");
+        expect(
+          yield* sql`SELECT task_id AS task, subject FROM scheduled_task_event_subjects
+            ORDER BY subject`,
+        ).toEqual([
+          { task: mine.id, subject: "thread:private" },
+          { task: work.id, subject: "thread:work" },
+        ]);
+        yield* service.runNow({ id: mine.id });
+        yield* service.runNow({ id: work.id });
+        expect(yield* Ref.get(f.actors)).toEqual([
+          { homeProfileId: "personal" },
+          { homeProfileId: undefined },
+        ]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a wake says nothing about a thread that moved to another profile", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:waiting");
+    yield* insertThread("thread:awaited");
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run:awaited', 'thread:awaited', 1, 'codex', 'completed', '2026-01-01', '{}')`;
+    const reason = wakeReason({
+      threadId: ThreadId.make("thread:waiting"),
+      schedule: {
+        type: "interval",
+        everyMs: 60_000,
+        wakeWhen: { type: "thread_finished", threadId: ThreadId.make("thread:awaited") },
+      },
+    });
+    expect((yield* reason)?.text).toContain("“Thread” finished");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = 'thread:awaited'`;
+    expect(yield* reason).toEqual({
+      text: "the thread you waited for is out of reach",
+      threadId: undefined,
+    });
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a project whose thread listens to a feed is known by it", () =>

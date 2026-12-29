@@ -25,6 +25,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -219,6 +220,17 @@ export const layerExecutor: Layer.Layer<
     });
     const eventSink = yield* EventSink.EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
+    /**
+     * An effect runs for the thread it is stored on, whoever caused it. Only settling the helpers of
+     * a whole project can be the user's, which then stores no caller's access.
+     */
+    const actingForThread = <A, E, R>(
+      run: Effect.Effect<A, E, R>,
+      { threadId, request }: EffectOutbox.OrchestrationEffectV2,
+    ) =>
+      request.type === "delegated-tasks.settle" && request.access === undefined
+        ? run
+        : Effect.provideService(run, ActsFor, { threadId });
     return OrchestrationEffectExecutorV2.of({
       settled: Effect.fnUntraced(function* (effect) {
         if (effect.request.type !== "provider-runtime.continue") return;
@@ -854,7 +866,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
         }
-      }),
+      }, actingForThread),
     });
   }),
 );

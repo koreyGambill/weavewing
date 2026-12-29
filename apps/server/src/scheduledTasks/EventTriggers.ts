@@ -1,4 +1,5 @@
 import {
+  type ProfileId,
   scheduledTaskEventMatchesProject,
   eventCooldownSeconds,
   isListedThreadLineage,
@@ -10,6 +11,7 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { threadHome } from "../profiles/homes.ts";
 import {
   cameFromOutside,
   countListenerMessage,
@@ -528,6 +530,8 @@ export interface CandidateTask {
   readonly disabledThreadIds: ReadonlyArray<ThreadId>;
   /** A review sends findings to the thread; the turn that answers one must not start another review. */
   readonly reviewsThreads?: boolean;
+  /** The profile the task belongs to; null for the first. It hears of no thread in another. */
+  readonly homeProfileId?: ProfileId | null;
 }
 
 /**
@@ -547,9 +551,11 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
   const nowIso = iso(now);
   if (fact.occurredAt < isoAfter(nowIso, -EVENT_FACT_MAX_AGE_MS)) return [];
   const thread = fact.threadId === null ? null : yield* loadThreadContext(fact);
+  const home = fact.threadId === null ? undefined : yield* threadHome(sql, fact.threadId);
   const matching = candidates.filter(
     (task) =>
       (fact.threadId === null || !task.disabledThreadIds.includes(fact.threadId)) &&
+      (fact.kind === "channel_post" || (task.homeProfileId ?? undefined) === home) &&
       matchesEventSchedule(task.schedule, fact, thread, listener),
   );
   if (matching.length === 0) return [];

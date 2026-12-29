@@ -1,4 +1,5 @@
 import {
+  GroupError,
   GroupId,
   ProfileId,
   ThreadId,
@@ -8,6 +9,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+
+import { callerHome } from "./callerHome.ts";
 
 type Homes = Pick<OrchestrationV2AppThread, "homeProfileId" | "shownInProfileIds">;
 
@@ -34,6 +37,14 @@ export const threadHome = Effect.fn("profiles.threadHome")(function* (
 ) {
   return (yield* readHomes(sql, threadId))?.homeProfileId;
 });
+
+/** The profile the calling agent is kept to; see `callerHome`. */
+export const agentHome = (sql: SqlClient.SqlClient) =>
+  callerHome((threadId) =>
+    Effect.map(threadHome(sql, threadId), (homeProfileId) =>
+      homeProfileId === undefined ? {} : { homeProfileId },
+    ),
+  );
 
 /** The profile of an arc, goal or folder, which is the one its outermost container belongs to. */
 export const groupHome = Effect.fn("profiles.groupHome")(function* (
@@ -104,16 +115,23 @@ const readHomes = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threadI
 });
 
 /**
- * The one writer of a thread's home. Many events carry the whole thread as their author read it,
- * so an event planned before a move would put the thread back. Called in the transaction that
- * stores the events: a new thread takes the home of its parent, else of the arc or folder it starts
- * in, else the one it asks for; every other event keeps what is stored.
+ * The one writer of a thread's home, in the transaction that stores the events. Many events carry
+ * the whole thread as their author read it, perhaps before a move, so all but the first keep what
+ * is stored. A new thread follows its parent, else the agent that starts it, else the user's choice.
  */
 export const settleThreadHomes = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   events: ReadonlyArray<OrchestrationV2DomainEvent>,
   startedIn?: GroupId,
 ) {
+  const created = events.some((event) => event.type === "thread.created");
+  const caller = created ? yield* agentHome(sql) : undefined;
+  if (
+    caller !== undefined &&
+    startedIn !== undefined &&
+    (yield* groupsElsewhere(sql, caller.homeProfileId)).has(startedIn)
+  )
+    return yield* new GroupError({ reason: "group-not-found" });
   const settled = new Map<ThreadId, Homes>();
   const homesOf = (threadId: ThreadId) =>
     settled.has(threadId) ? Effect.succeed(settled.get(threadId)) : readHomes(sql, threadId);
@@ -129,9 +147,11 @@ export const settleThreadHomes = Effect.fnUntraced(function* (
         const home =
           parent !== undefined
             ? parent.homeProfileId
-            : startedIn !== undefined
-              ? yield* groupHome(sql, startedIn)
-              : yield* storedHome(sql, asked);
+            : caller !== undefined && thread.createdBy !== "system"
+              ? caller.homeProfileId
+              : startedIn !== undefined
+                ? yield* groupHome(sql, startedIn)
+                : yield* storedHome(sql, asked);
         homes = home === undefined ? {} : { homeProfileId: home };
       } else homes = yield* homesOf(thread.id);
       settled.set(thread.id, homes ?? {});

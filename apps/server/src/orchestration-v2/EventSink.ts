@@ -1196,9 +1196,13 @@ const layerBase: Layer.Layer<
             runId === undefined
               ? planned
               : yield* updateDelegatedCompletionOnly(planned, (id) => id === runId),
-            input.groupSource !== undefined && "groupId" in input.groupSource
-              ? input.groupSource.groupId
-              : undefined,
+            input.groupSource === undefined
+              ? undefined
+              : "groupId" in input.groupSource
+                ? input.groupSource.groupId
+                : "goalId" in input.groupSource
+                  ? input.groupSource.goalId
+                  : undefined,
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

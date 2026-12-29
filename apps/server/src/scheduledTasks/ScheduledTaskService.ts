@@ -95,7 +95,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
-import { callerHome } from "../profiles/callerHome.ts";
+import { ActsFor, callerHome } from "../profiles/callerHome.ts";
 import { storedHome, threadHome } from "../profiles/homes.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -279,6 +279,7 @@ function resolveThreadMode(
 
 interface ScheduledTaskRow {
   readonly task_id: string;
+  readonly home_profile_id: ProfileId | null;
   readonly title: string;
   readonly prompt: string;
   readonly enabled: number;
@@ -912,6 +913,7 @@ export const layer = Layer.effect(
             schedule: decoded.success.schedule,
             disabledThreadIds: decoded.success.disabledThreadIds ?? [],
             reviewsThreads: decoded.success.agent?.type === "review",
+            homeProfileId: row.home_profile_id,
           });
         }
       }
@@ -1172,7 +1174,7 @@ export const layer = Layer.effect(
       },
       detachFromThread: boolean,
       fromOutside: boolean,
-      /** Only a new task takes it. */
+      /** Taken by a new task, and by one that gets a thread. */
       homeProfileId: ProfileId | undefined,
     ) =>
       sql<{ task_id: string }>`
@@ -1270,6 +1272,11 @@ export const layer = Layer.effect(
           grant_json = excluded.grant_json,
           -- Stays once set: a later edit here does not show what else came from outside.
           from_outside = MAX(scheduled_tasks.from_outside, excluded.from_outside),
+          -- A task goes with its thread, so another thread brings its own profile along.
+          home_profile_id = CASE
+            WHEN excluded.thread_id IS NULL THEN scheduled_tasks.home_profile_id
+            ELSE excluded.home_profile_id
+          END,
           created_by = excluded.created_by,
           creation_source = excluded.creation_source,
           updated_at = excluded.updated_at,
@@ -2118,10 +2125,15 @@ export const layer = Layer.effect(
           FROM scheduled_tasks WHERE task_id = ${active.id}`.pipe(
           Effect.orElseSucceed(() => [{ from_outside: 1, home: null }]),
         );
+        // The run outlives whoever wrote or fired the task, and stays in the task's profile.
+        const asTask = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+          Effect.exit(
+            Effect.provideService(run, ActsFor, { homeProfileId: origin?.home ?? undefined }),
+          );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =
           active.agent?.type === "review"
-            ? yield* Effect.exit(
+            ? yield* asTask(
                 (Option.isSome(monitor)
                   ? monitor.value
                       .runTask({
@@ -2146,7 +2158,7 @@ export const layer = Layer.effect(
                 ).pipe(Effect.as(null)),
               )
             : threadMode === "triggering_thread"
-              ? yield* Effect.exit(
+              ? yield* asTask(
                   Effect.gen(function* () {
                     if (eventThreadId === null) {
                       return yield* taskError(
@@ -2159,7 +2171,7 @@ export const layer = Layer.effect(
                   }),
                 )
               : active.threadId === null
-                ? yield* Effect.exit(
+                ? yield* asTask(
                     threadLaunch
                       .launch({
                         commandId,
@@ -2211,7 +2223,7 @@ export const layer = Layer.effect(
                         ),
                       ),
                   )
-                : yield* Effect.exit(
+                : yield* asTask(
                     // The stored selection only seeds fresh threads. A bound run
                     // follows the thread's current provider, so it passes none.
                     (listensTo === undefined || eventFire === null

@@ -14,7 +14,9 @@ import * as Effect from "effect/Effect";
 import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { ActsFor } from "./callerHome.ts";
 import {
   as,
   environmentId,
@@ -175,5 +177,69 @@ it.effect("gives an arc or folder the profile of its maker, and its contents the
     assert.equal((yield* homes)[4], undefined);
     yield* dispatch("delete", [{ type: "group.delete", groupId: folder }]);
     assert.equal((yield* homes)[4], personal);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a thread that later work starts in the profile of whom the work is for", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const plain = yield* start("plain");
+    const actingFor = (
+      actor: { readonly threadId: ThreadId } | { readonly homeProfileId: ProfileId | undefined },
+    ) => Effect.provideService(ActsFor, actor);
+    const byEffect = yield* start("by-effect").pipe(actingFor({ threadId: mine }));
+    assert.equal(yield* homeOf(byEffect), personal);
+    const byTask = yield* start("by-task").pipe(actingFor({ homeProfileId: personal }));
+    assert.equal(yield* homeOf(byTask), personal);
+    // Where nothing was stored the first profile applies, and no wish of the work itself.
+    const unknown = yield* start("unknown", { homeProfileId: personal }).pipe(
+      actingFor({ homeProfileId: undefined }),
+    );
+    assert.isUndefined(yield* homeOf(unknown));
+    const engine = yield* OrchestratorV2;
+    assert.isNull(yield* engine.getThreadShell(mine).pipe(actingFor({ homeProfileId: undefined })));
+    assert.isNull(yield* engine.getThreadShell(mine).pipe(actingFor({ threadId: plain })));
+    assert.isNotNull(yield* engine.getThreadShell(mine).pipe(actingFor({ threadId: mine })));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("starts no thread for an agent in an arc or goal of another profile", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const groups = yield* Groups.GroupService;
+    const [arc, goal] = [1, 2].map((n) =>
+      GroupId.make(`00000000-0000-4000-8000-00000000000${n}`),
+    ) as [GroupId, GroupId];
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("arc"),
+        commands: [
+          {
+            type: "group.create",
+            groupId: arc,
+            name: "Harbour",
+            kind: "initiative",
+            homeProjectId: projectId,
+            homeProfileId: personal,
+          },
+          { type: "group.create", groupId: goal, name: "Timetable", kind: "goal", parentId: arc },
+        ],
+      },
+      { kind: "user" },
+    );
+    const mine = yield* start("mine", { homeProfileId: personal });
+    const other = yield* start("other");
+    const inGoal = { groupSource: { groupId: goal } as never };
+    const refused = yield* start("across", inGoal).pipe(as({ thread: other }), Effect.exit);
+    assert.equal(refused._tag, "Failure");
+    const projections = yield* ProjectionStoreV2;
+    assert.isNull(yield* projections.getThreadShell(ThreadId.make("across")));
+    assert.equal(
+      yield* homeOf(yield* start("within", inGoal).pipe(as({ thread: mine }))),
+      personal,
+    );
+    // The user may start a thread there from wherever they are.
+    assert.equal(yield* homeOf(yield* start("by-user", inGoal)), personal);
   }).pipe(Effect.provide(layer)),
 );
