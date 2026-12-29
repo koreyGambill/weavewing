@@ -3,6 +3,7 @@ import {
   BellOffIcon,
   CheckIcon,
   ChevronDownIcon,
+  EllipsisIcon,
   HashIcon,
   PlusIcon,
 } from "lucide-react";
@@ -12,6 +13,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useChannelRowMenu, useMutedText } from "./ChannelMute";
 
 export const ALERTS_VIEW = "alerts";
 
@@ -32,6 +34,7 @@ export function ChannelName({
   const combined = first.channel.kind === "alerts";
   const label = qualified && !combined ? first.label : first.channel.name;
   const muted = entries.every(({ channel }) => channel.settings.unreadDot === "muted");
+  const mutedText = useMutedText(first.channel);
   let unread = 0;
   let urgent = 0;
   let alerts = 0;
@@ -56,10 +59,13 @@ export function ChannelName({
         {label}
       </span>
       {muted ? (
-        <>
-          <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <span className="sr-only">Muted</span>
-        </>
+        <Tooltip>
+          <TooltipTrigger render={<span className="shrink-0" />}>
+            <BellOffIcon aria-hidden className="size-3 text-muted-foreground" />
+            <span className="sr-only">{mutedText}</span>
+          </TooltipTrigger>
+          <TooltipPopup>{mutedText}</TooltipPopup>
+        </Tooltip>
       ) : null}
       {unread > 0 ? (
         <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -129,9 +135,18 @@ type BrowserProps = {
   selected: readonly ChannelEntry[];
   select: (key: string) => void;
   create?: (() => void) | undefined;
+  /** Whether this device may change the channel. */
+  canChange: (entry: ChannelEntry) => boolean;
 };
 
-export function ChannelBrowserSidebar({ entries, selected, select, create }: BrowserProps) {
+export function ChannelBrowserSidebar({
+  entries,
+  selected,
+  select,
+  create,
+  canChange,
+}: BrowserProps) {
+  const openMenu = useChannelRowMenu();
   const selectedKey = channelViewKey(selected[0]!);
   return (
     <nav
@@ -158,16 +173,45 @@ export function ChannelBrowserSidebar({ entries, selected, select, create }: Bro
               ) : null}
               {group.rows.map((row) => {
                 const key = channelViewKey(row[0]!);
+                const changeable = row.filter(canChange);
                 return (
-                  <Button
+                  <div
                     key={key}
-                    size="sm-multiline"
-                    variant="ghost-toggle"
-                    aria-pressed={key === selectedKey}
-                    onClick={() => select(key)}
+                    className="group/channel grid grid-cols-[minmax(0,1fr)_auto] items-center"
+                    onContextMenu={(event) => {
+                      if (changeable.length === 0) return;
+                      event.preventDefault();
+                      void openMenu(changeable, { x: event.clientX, y: event.clientY });
+                    }}
                   >
-                    <ChannelName entries={row} icon />
-                  </Button>
+                    <Button
+                      size="sm-multiline"
+                      variant="ghost-toggle"
+                      aria-pressed={key === selectedKey}
+                      onClick={() => select(key)}
+                    >
+                      <ChannelName entries={row} icon />
+                    </Button>
+                    {changeable.length > 0 ? (
+                      // Its lane stays, so showing it moves nothing.
+                      <div className="opacity-0 group-focus-within/channel:opacity-100 group-hover/channel:opacity-100 pointer-coarse:opacity-100">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`More for ${row[0]!.channel.name}`}
+                          aria-haspopup="menu"
+                          // Tab walks from channel to channel; the menu key opens this from the row.
+                          tabIndex={-1}
+                          onClick={(event) => {
+                            const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                            void openMenu(changeable, { x: left, y: bottom });
+                          }}
+                        >
+                          <EllipsisIcon aria-hidden />
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })}
             </div>

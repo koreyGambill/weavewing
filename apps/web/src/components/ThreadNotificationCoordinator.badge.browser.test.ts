@@ -1118,6 +1118,19 @@ it("delivers eligible channel notifications and routes the click to the exact po
   expect(useChannelSelection.getState()).toMatchObject({ key, postId: failed.id });
   publish([failed]);
   expect(TestNotification.sent).toHaveLength(1);
+
+  // What came while the channel was muted is unread afterwards, but no news.
+  const muted = { ...channel, settings: { ...channel.settings, unreadDot: "muted" as const } };
+  registry.set(channelNotifications.channels, [{ environmentId, key, channel: muted }]);
+  registry.set(
+    channelNotifications.page,
+    AsyncResult.waiting(AsyncResult.success({ posts: [failed], nextCursor: null })),
+  );
+  registry.set(channelNotifications.channels, [{ environmentId, key, channel }]);
+  publish([{ ...failed, id: 5 }, failed]);
+  expect(TestNotification.sent).toHaveLength(1);
+  publish([{ ...failed, id: 6 }, { ...failed, id: 5 }, failed]);
+  expect(TestNotification.sent).toHaveLength(2);
 });
 
 it("presents one toast and one desktop notification for an outside alert", async () => {

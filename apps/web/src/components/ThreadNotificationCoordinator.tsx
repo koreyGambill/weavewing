@@ -725,6 +725,8 @@ export function startThreadNotifications(
       const stop = registry.subscribe(
         channelPosts({ environmentId, input: { channelId: channel.id, limit: 10 } }),
         (result) => {
+          // An old page being read again would make what came in between look new.
+          if (result.waiting) return;
           const snapshot = AsyncResult.getOrElse(result, () => null);
           const current = registry.get(channelsAtom).find((entry) => entry.key === key)?.channel;
           if (!snapshot || !current) return;

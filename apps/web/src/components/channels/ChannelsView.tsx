@@ -16,6 +16,7 @@ import {
   channelGroups,
   channelViewKey,
 } from "./ChannelBrowser";
+import { ChannelMuteItems } from "./ChannelMute";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
 import {
@@ -490,7 +491,8 @@ function ChannelFeed({
       postId: null,
     });
   const create = creatable.length ? () => setWriteDialog({ mode: "create" }) : undefined;
-  const browser = { entries, selected, select: selectChannel, create };
+  const canChange = ({ environmentId }: Entry) => access.get(environmentId)?.write === true;
+  const browser = { entries, selected, select: selectChannel, create, canChange };
   const guidance = soleEntry?.channel.settings.guidance;
   const readPages =
     canRead && alerts ? getReadPages() : sources.map(({ key, latest }) => ({ key, page: latest }));
@@ -571,6 +573,7 @@ function ChannelFeed({
                         {combined ? `Settings · ${item.machineLabel}` : "Settings"}
                       </MenuItem>
                     ))}
+                    {writable.length > 0 ? <ChannelMuteItems entries={writable} /> : null}
                     {markable.length > 0 ? (
                       <MenuItem onClick={() => markable.forEach(markAllRead)}>
                         Mark all read
