@@ -37,7 +37,7 @@ import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useClosedViewStore } from "~/closedViewStore";
 import { arcSection } from "../initiative/arcSection";
-import { placeDroppedView } from "./viewTileActions";
+import { placeDroppedView, viewTileId } from "./viewTileActions";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
 import {
@@ -576,6 +576,41 @@ it("opens a second Library tile for the documents beside one for everything", as
         .getByRole("button", { name: "Kinds: Documents" }),
     )
     .toBeVisible();
+});
+
+it("gives each search of the Library its own tile, and goes to the one that has it", async () => {
+  const { stack, screen } = await mountApp(THREADS);
+  await using _app = stack;
+  resetLibrarySearchForTests();
+  stack.defer(resetLibrarySearchForTests);
+  const promote = async (kind: "ticket" | "file") => {
+    await act(() => {
+      librarySearchOf(null).store.setState({ kinds: [kind] });
+      useToolSidebarStore.getState().dispatch({ type: "show", view: "links" });
+    });
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+    await expect.element(panel).not.toBeInTheDocument();
+  };
+  const tiles = () =>
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refOf(here),
+    ).surfaces.map(({ id }) => [
+      id,
+      librarySearchOf(viewTileId(refOf(here), id))
+        .store.getState()
+        .kinds.join(),
+    ]);
+  await promote("ticket");
+  await promote("file");
+  const both = [
+    ["view:library-everything", "ticket"],
+    ["view:links", "file"],
+  ];
+  expect(tiles()).toEqual(both);
+  await promote("ticket");
+  expect(tiles()).toEqual(both);
 });
 
 it.each([

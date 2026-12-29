@@ -567,6 +567,11 @@ const LegacyToolSidebar = Schema.Struct({
   width: Schema.Finite,
 });
 
+export interface RevealedDocument {
+  readonly thread: ScopedThreadRef | null;
+  readonly id: string;
+}
+
 export interface SideAreaState {
   readonly open: boolean;
   readonly stripVisible: boolean;
@@ -595,6 +600,8 @@ export interface SideAreaState {
   readonly arc: ArcSection | null;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
+  /** The document the Library opens with that section; without a thread it is of the one shown. */
+  readonly revealDocument: RevealedDocument | null;
   /** A thread a view was opened for while navigating to it, or any; arriving there keeps it open. */
   readonly arrival: ScopedThreadRef | "any" | null;
 }
@@ -618,6 +625,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   contextTab: DEFAULT_CONTEXT_TAB,
   arc: null,
   revealSection: null,
+  revealDocument: null,
   arrival: null,
 };
 
@@ -644,6 +652,7 @@ export type SideAreaAction =
       type: "show";
       view: ViewId;
       section?: ViewSectionId;
+      document?: RevealedDocument;
       thread?: ScopedThreadRef;
       /** Set while navigating to `thread`, or without one to any, so arriving there keeps the view open. */
       arriving?: boolean;
@@ -1030,12 +1039,14 @@ function withView(
   state: SideAreaState,
   view: ViewId,
   section: ViewSectionId | null = null,
+  document: RevealedDocument | null = null,
 ): SideAreaState {
   return {
     ...state,
     view,
     floating: state.view === view && state.floating,
     revealSection: section,
+    revealDocument: document,
     arc: arcOfSection(section) ?? state.arc,
     workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
     contextTab: view === "details" ? (contextTab(section) ?? state.contextTab) : state.contextTab,
@@ -1076,7 +1087,10 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
     case "toggle":
       return { ...state, open: !state.open, maximized: false, floating: false };
     case "show": {
-      const opened = { ...withView(state, action.view, action.section), open: true };
+      const opened = {
+        ...withView(state, action.view, action.section, action.document),
+        open: true,
+      };
       const { thread, context } = action;
       if (thread === undefined) {
         const arrival = state.arrival === "any" ? null : state.arrival;

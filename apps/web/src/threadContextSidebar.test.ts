@@ -330,24 +330,36 @@ describe("thread views store", () => {
       "links",
       { thread: child, section: "links:artifacts", artifactId: "r1", arriving: true },
       {},
-      { view: "links", revealSection: "links:artifacts", locked: null, arrival: child },
-      { artifactSelection: { thread: child, id: "r1" } },
+      {
+        view: "links",
+        revealSection: "links:artifacts",
+        locked: null,
+        arrival: child,
+        revealDocument: { thread: child, id: "r1" },
+      },
+      {},
     ],
     [
       "review reminder, on its thread",
       "links",
       { thread: owner, section: "links:artifacts", artifactId: "r1", arriving: true },
       lockedElsewhere,
-      { view: "links", revealSection: "links:artifacts", locked: null, arrival: null },
-      { artifactSelection: { thread: owner, id: "r1" } },
+      {
+        view: "links",
+        revealSection: "links:artifacts",
+        locked: null,
+        arrival: null,
+        revealDocument: { thread: owner, id: "r1" },
+      },
+      {},
     ],
     [
       "review panel, reviews button",
       "links",
       { thread: owner, section: "links:artifacts" },
       lockedElsewhere,
-      { view: "links", revealSection: "links:artifacts", locked: null },
-      { artifactSelection: null },
+      { view: "links", revealSection: "links:artifacts", locked: null, revealDocument: null },
+      {},
     ],
     [
       "checklist summary inside a locked panel",
@@ -469,12 +481,12 @@ describe("thread views store", () => {
     vi.stubGlobal("HTMLElement", Object);
     const store = useThreadContextSidebarStore.getState();
     store.show("links", { thread: child, section: "links:artifacts", artifactId: "plan" });
-    expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
+    expect(useToolSidebarStore.getState().revealDocument).toEqual({
       thread: child,
       id: "plan",
     });
     store.show("links", { artifactThread: child, section: "links:artifacts", artifactId: "plan" });
-    expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
+    expect(useToolSidebarStore.getState().revealDocument).toEqual({
       thread: child,
       id: "plan",
     });

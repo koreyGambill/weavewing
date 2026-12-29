@@ -35,7 +35,6 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { PictureViewer } from "../initiative/GoalPictureGallery";
@@ -233,11 +232,11 @@ export function LibraryList({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link or button elsewhere asked for a kind or a document, answered once
   useLayoutEffect(() => {
     if (requested === null) return;
-    const { artifactSelection } = useThreadContextSidebarStore.getState();
+    const { revealDocument } = useToolSidebarStore.getState();
     search.openAt(
       requested,
-      requested === "links:artifacts" && artifactSelection
-        ? { ...(artifactSelection.thread ?? threadRef), artifactId: artifactSelection.id }
+      revealDocument
+        ? { ...(revealDocument.thread ?? threadRef), artifactId: revealDocument.id }
         : null,
     );
     useToolSidebarStore.getState().consumeRevealSection(requested);

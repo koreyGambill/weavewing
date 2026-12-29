@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import {
@@ -10,8 +10,16 @@ import {
   viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import { carryLibrarySearch } from "../library/librarySearchStore";
-import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.logic";
+import { carryLibrarySearch, tileShowsPanelSearch } from "../library/librarySearchStore";
+import {
+  DEFAULT_CONTEXT_TAB,
+  DEFAULT_LIBRARY_TILE,
+  LIBRARY_TILES,
+  libraryTile,
+  type LibraryTile,
+  type ViewId,
+  type ViewTab,
+} from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -81,11 +89,34 @@ function carryContextTab(owner: ScopedThreadRef, surfaceId: string, viewId: View
 export const viewTileId = (owner: ScopedThreadRef, surfaceId: string) =>
   `${scopedThreadKey(owner)} ${surfaceId}`;
 
-/** A Library tile opened from an open side panel goes on with the panel's search. */
-function carryLibrary(owner: ScopedThreadRef, surfaceId: string, viewId: ViewId) {
+/**
+ * The tile an open side panel's Library goes to: the one that already shows its search, or a free
+ * one that takes the search along. A thread has three, and with all of them in use for other
+ * searches the panel keeps its own.
+ */
+function libraryTileFor(
+  owner: ScopedThreadRef,
+  viewId: ViewId,
+  thread: ScopedThreadRef | null,
+  asked: ViewTab | undefined,
+) {
   const side = useToolSidebarStore.getState();
-  if (viewId === "links" && side.open && side.view === "links")
-    carryLibrarySearch(null, viewTileId(owner, surfaceId));
+  if (viewId !== "links" || !side.open || side.view !== "links") return { tab: asked };
+  const idOf = (tile: LibraryTile) => viewSurface(viewId, owner, thread, tile).id;
+  const { surfaces } = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    owner,
+  );
+  const isOpen = (tile: LibraryTile) => surfaces.some(({ id }) => id === idOf(tile));
+  const first = libraryTile(asked) ?? DEFAULT_LIBRARY_TILE;
+  const tiles = [first, ...LIBRARY_TILES.filter((tile) => tile !== first)];
+  const same = tiles.find(
+    (tile) => isOpen(tile) && tileShowsPanelSearch(viewTileId(owner, idOf(tile)), tile),
+  );
+  const free = tiles.find((tile) => !isOpen(tile));
+  if (same || !free) return { tab: same ?? first };
+  carryLibrarySearch(null, viewTileId(owner, idOf(free)));
+  return { tab: free };
 }
 
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
@@ -100,14 +131,14 @@ export function promoteViewToTile(
   owner: ScopedThreadRef,
   viewId: ViewId,
   thread: ScopedThreadRef | null,
-  tab: ViewTab | undefined,
+  shownTab: ViewTab | undefined,
   motion?: PromotionMotion,
 ) {
+  const { tab } = libraryTileFor(owner, viewId, thread, shownTab);
   const surfaceId = viewSurface(viewId, owner, thread, tab).id;
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   carryInitiative(owner, surfaceId, viewId, tab);
   carryContextTab(owner, surfaceId, viewId);
-  carryLibrary(owner, surfaceId, viewId);
   finishPromotion(surfaceId, motion);
 }
 
@@ -120,11 +151,11 @@ export function placeDroppedView(
   drag: ViewDrag,
   place: (surfaceId: string) => void,
 ) {
-  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.tab).id;
-  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
-  carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
+  const { tab } = libraryTileFor(owner, drag.viewId, drag.thread, drag.tab);
+  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, tab).id;
+  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, tab);
+  carryInitiative(owner, surfaceId, drag.viewId, tab);
   carryContextTab(owner, surfaceId, drag.viewId);
-  carryLibrary(owner, surfaceId, drag.viewId);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);

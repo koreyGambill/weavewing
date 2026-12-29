@@ -25,6 +25,9 @@ export function legacyViewTarget(
 ): { readonly view: ViewId; readonly section?: ViewSectionId } | null {
   const target = migrateViewTarget(viewId);
   if (!target || !viewSupportsHost(viewDefinition(target.view), "panel")) return null;
+  // Named, so that the Library leaves whatever it showed before.
+  if (target.view === "links")
+    return { view: "links", section: target.section ?? "links:everything" };
   if (target.view !== "work-map") return target;
   if (typeof search.initiative === "string" && search.initiative) {
     return { view: "work-map", section: `thread-map:initiative:${search.initiative}` };

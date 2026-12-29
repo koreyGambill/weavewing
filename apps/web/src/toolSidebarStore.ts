@@ -75,7 +75,9 @@ export const useToolSidebarStore = create<SideAreaStore>()(
     (set, get) => ({
       ...INITIAL_SIDE_AREA,
       consumeRevealSection: (section) =>
-        set((state) => (state.revealSection === section ? { revealSection: null } : state)),
+        set((state) =>
+          state.revealSection === section ? { revealSection: null, revealDocument: null } : state,
+        ),
       dispatch: (request) => {
         const action: SideAreaAction =
           request.type === "show" && request.thread !== undefined && request.context === undefined

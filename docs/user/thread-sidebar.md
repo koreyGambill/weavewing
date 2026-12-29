@@ -1267,7 +1267,7 @@ thread, select it to expand its notes.
 **Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
-a small label in its parent's rows, in **Library**, and in its own header.
+a small label in its parent's rows, in **Library** under **Related threads**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.

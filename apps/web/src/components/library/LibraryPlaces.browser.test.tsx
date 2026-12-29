@@ -263,7 +263,7 @@ it("opens the documents from the Artifacts button and the command palette", asyn
   resetLibrarySearchForTests();
   await act(() => openCommandPalette());
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">open artifacts");
-  await page.getByRole("option", { name: /Open artifacts/ }).click();
+  await page.getByRole("option", { name: /Open documents/ }).click();
   await expect.element(panel.getByRole("button", kinds("Documents"))).toBeVisible();
 });
 
