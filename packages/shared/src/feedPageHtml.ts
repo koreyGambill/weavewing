@@ -273,6 +273,8 @@ function pageTreeAdapter(): TreeAdapter<PageTree> {
     child.depth = parent.depth + (child.kind === "element" ? 1 : 0);
     // The parser's own root element stands above the page while it reads.
     if (child.depth > FEED_PAGE_MAX_DEPTH + 1) throw new RangeError("Feed page: too deep");
+    // What a template holds hangs beside the tree, and templates can hold each other.
+    if (child.content) child.content.depth = child.depth;
     if (index === parent.children.length) parent.children.push(child);
     else parent.children.splice(index, 0, child);
   };
@@ -404,6 +406,19 @@ function withoutUrls(css: string): string {
   return clean + css.slice(done);
 }
 
+/** A comment that never ends takes the rest. The phone's engine is slow at this as a pattern. */
+function withoutComments(css: string): string {
+  const parts: string[] = [];
+  let done = 0;
+  for (let from = css.indexOf("/*"); from !== -1; from = css.indexOf("/*", done)) {
+    parts.push(css.slice(done, from));
+    const end = css.indexOf("*/", from + 2);
+    done = end === -1 ? css.length : end + 2;
+  }
+  parts.push(css.slice(done));
+  return parts.join(" ");
+}
+
 /**
  * CSS without any address. Escapes are read first, so a name such as `url` cannot hide behind one;
  * after that a function or rule exists only where its name is spelled out. Whatever goes leaves
@@ -411,25 +426,25 @@ function withoutUrls(css: string): string {
  * does a drawing's `url(#name)`, which points into the page.
  */
 export function cssWithoutAddresses(css: string): string {
+  const read = css
+    .replace(
+      /\\(?:([0-9a-f]{1,6})\s?|([\s\S]|$))/gi,
+      (_all, hex: string | undefined, sign: string | undefined) => {
+        const code = hex === undefined ? 0 : Number.parseInt(hex, 16);
+        const letter =
+          hex === undefined
+            ? (sign ?? "")
+            : code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+              ? String.fromCodePoint(code)
+              : "";
+        // Letters spell names, and signs beyond ASCII are text. Others could end a string.
+        return /^[\w-]$|^[^\0-\u009f]$/u.test(letter) ? letter : " ";
+      },
+    )
+    // Nothing in here may end the style tag it is written into; a comparison may stay.
+    .replace(/<(?![\s=\d])/g, " ");
   return withoutUrls(
-    css
-      .replace(
-        /\\(?:([0-9a-f]{1,6})\s?|([\s\S]|$))/gi,
-        (_all, hex: string | undefined, sign: string | undefined) => {
-          const code = hex === undefined ? 0 : Number.parseInt(hex, 16);
-          const read =
-            hex === undefined
-              ? (sign ?? "")
-              : code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
-                ? String.fromCodePoint(code)
-                : "";
-          // Letters spell names, and signs beyond ASCII are text. Others could end a string.
-          return /^[\w-]$|^[^\0-\u009f]$/u.test(read) ? read : " ";
-        },
-      )
-      // Nothing in here may end the style tag it is written into; a comparison may stay.
-      .replace(/<(?![\s=\d])/g, " ")
-      .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ")
+    withoutComments(read)
       .replace(/@(?:import|namespace)[^;{}]*;?/gi, "@x-none;")
       .replace(/(?:-webkit-)?(?:image-set|cross-fade|image|src|element)\s*\(/gi, "x-none("),
   );
@@ -503,14 +518,15 @@ function keepAllowed(root: PageNode): boolean {
 /**
  * Takes embedded files out, so that they pass around the parser: they are letters and digits only
  * and come back unchanged. The end is searched for, because one pattern over a file of millions of
- * characters runs out of memory.
+ * characters runs out of memory. Null once the markup is over its limit.
  */
-function withoutFiles(html: string, key: string, files: string[]): string {
+function withoutFiles(html: string, key: string, files: string[]): string | null {
   const head = /data:[a-z]+\/[a-z0-9.+-]+;base64,/gi;
   const other = /[^a-z0-9+/=]/gi;
   let markup = "";
   let done = 0;
   for (let match = head.exec(html); match !== null; match = head.exec(html)) {
+    if (markup.length + match.index - done > FEED_PAGE_MAX_MARKUP) return null;
     const start = match.index + match[0].length;
     other.lastIndex = start;
     const end = other.exec(html)?.index ?? html.length;
@@ -519,7 +535,8 @@ function withoutFiles(html: string, key: string, files: string[]): string {
     done = end;
     head.lastIndex = end;
   }
-  return markup + html.slice(done);
+  markup += html.slice(done);
+  return markup.length > FEED_PAGE_MAX_MARKUP ? null : markup;
 }
 
 /**
@@ -536,7 +553,7 @@ export function cleanFeedPage(
     if (html.length > FEED_PAGE_MAX_LENGTH || !/^[a-z0-9]{16,}$/.test(key)) return null;
     const files: string[] = [];
     const markup = withoutFiles(html, key, files);
-    if (markup.length > FEED_PAGE_MAX_MARKUP) return null;
+    if (markup === null) return null;
     const treeAdapter = pageTreeAdapter();
     const root = parsePage(markup, treeAdapter);
     checkDepth(root);

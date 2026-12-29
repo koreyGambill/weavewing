@@ -186,6 +186,8 @@ it("counts the elements that the parser makes, not those that the page names", (
   expect(cleanFeedPage(`${open}${"<p>x".repeat(20)}`)).not.toBeNull();
   expect(cleanFeedPage(`${open}${"<p>x".repeat(200)}`)).toBeNull();
   expect(cleanFeedPage(`<p>x</p>${"<br>".repeat(FEED_PAGE_MAX_ELEMENTS)}`)).toBeNull();
+  // Templates are never shown, but they can hold each other.
+  expect(cleanFeedPage(`<p>x</p>${"<template>".repeat(FEED_PAGE_MAX_DEPTH + 1)}`)).toBeNull();
   // An end tag that closes nothing does not make the page any flatter.
   expect(cleanFeedPage(`${"<div></b>".repeat(FEED_PAGE_MAX_DEPTH + 1)}x`)).toBeNull();
   // One long attribute is copied with its tag.
