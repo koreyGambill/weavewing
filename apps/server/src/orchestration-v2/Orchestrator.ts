@@ -2719,10 +2719,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.fnUntraced(function* (
       events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
       effects: ReadonlyArray<PendingOrchestrationEffectV2> = [],
-      options: { readonly updateDelegatedCompletionOnly?: boolean } = {},
+      options: {
+        readonly updateDelegatedCompletionOnly?: boolean;
+        readonly onlyIf?: Effect.Effect<boolean>;
+      } = {},
     ) {
       const withIds = yield* Effect.forEach(events, (event) => makeSystemEvent(event));
-      yield* eventSink.writeWithEffects({
+      return yield* eventSink.writeWithEffects({
         events: withIds,
         effects: [...effects, ...delegateDeliverySettlementEffects(withIds)],
         ...options,
@@ -18188,6 +18191,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return undefined;
   });
 
+  /** The run a helper's task settles from. */
+  const reportingRun = (
+    child: Parameters<typeof delegatedTaskProgress>[0] & Parameters<typeof delegatedTaskRuns>[0],
+    taskId: NodeId,
+  ) => {
+    const { forkedFrom } = child.thread;
+    return forkedFrom?.type === "node" && forkedFrom.nodeId === taskId
+      ? delegatedTaskProgress({ ...child, runs: originalTaskRuns(child, taskId) }).resultRun
+      : delegatedTaskResultRun(delegatedTaskRuns(child, taskId));
+  };
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -18575,7 +18589,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             ]),
       ];
-      yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
+      // A run of this task that came since its runs were read reports the task when it ends.
+      const stillReports = projectionStore
+        .getThreadRecords(childThreadId, ["runs", "messages", "subagents", "providerThreads"], {
+          messageRoles: ["user"],
+        })
+        .pipe(
+          Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
+          Effect.orDie,
+        );
+      const written = yield* writeSystemEvents(completionEvents, [], {
+        updateDelegatedCompletionOnly: true,
+        onlyIf: stillReports,
+      });
+      if (written.length === 0) return;
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
       return {
