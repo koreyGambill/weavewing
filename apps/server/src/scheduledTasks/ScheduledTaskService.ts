@@ -96,6 +96,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import { ActsFor, callerHome } from "../profiles/callerHome.ts";
+import { belongsTo } from "../profiles/channels.ts";
 import { agentHome, storedHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
@@ -3171,13 +3172,25 @@ export const layer = Layer.effect(
         if (threadMode !== "continue" || threadId === null) {
           return yield* taskError("Choose the thread that listens to this feed.", { taskId: id });
         }
-        const others = yield* sql`SELECT 1 FROM scheduled_tasks
-          WHERE task_id <> ${id} AND json_extract(schedule_json, '$.listen') IS NOT NULL
-            AND json_extract(schedule_json, '$.channelId') = ${channelId}`.pipe(
+        const { others, reads } = yield* Effect.gen(function* () {
+          const home = yield* threadHome(sql, threadId);
+          return {
+            others: yield* sql`SELECT 1 FROM scheduled_tasks
+              WHERE task_id <> ${id} AND json_extract(schedule_json, '$.listen') IS NOT NULL
+                AND json_extract(schedule_json, '$.channelId') = ${channelId}
+                AND home_profile_id IS ${home ?? null}`,
+            reads: yield* sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId}`, home)}`,
+          };
+        }).pipe(
           Effect.mapError((cause) =>
             taskError("Could not read the feed's listener.", { taskId: id, cause }),
           ),
         );
+        if (reads.length === 0) {
+          return yield* taskError("This feed does not belong to the thread's profile.", {
+            taskId: id,
+          });
+        }
         if (others.length > 0) {
           return yield* taskError("Another thread already listens to this feed.", { taskId: id });
         }
@@ -3402,7 +3415,7 @@ export const layer = Layer.effect(
         );
       }
       if (!scheduleUnchanged || existingTask?.threadId !== threadId) {
-        yield* resetListeners(existingTask, { schedule, threadId });
+        yield* resetListeners(existingTask, { schedule });
       }
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
@@ -3561,18 +3574,15 @@ export const layer = Layer.effect(
     /** A listener that was added, changed or removed starts its feed's message count over. */
     const resetListeners = Effect.fnUntraced(function* (
       before: Pick<ScheduledTask, "schedule"> | null,
-      after: Pick<ScheduledTask, "schedule" | "threadId"> | null,
+      after: Pick<ScheduledTask, "schedule"> | null,
     ) {
       const listensTo = (task: Pick<ScheduledTask, "schedule"> | null) =>
         task?.schedule.type === "event" && task.schedule.listen !== undefined
           ? task.schedule.channelId
           : undefined;
-      const now = listensTo(after);
-      for (const channelId of new Set([listensTo(before), now])) {
-        if (channelId === undefined) continue;
-        yield* notifications
-          .resetListener(channelId, channelId === now ? (after?.threadId ?? null) : null)
-          .pipe(Effect.ignore);
+      for (const channelId of new Set([listensTo(before), listensTo(after)])) {
+        if (channelId !== undefined)
+          yield* notifications.resetListeners(channelId).pipe(Effect.ignore);
       }
     });
 

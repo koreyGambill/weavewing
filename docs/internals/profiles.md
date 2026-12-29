@@ -44,6 +44,14 @@ Threads, arcs and automations without a home belong to the first profile, so not
 
 A channel belongs to one profile, several or all (`channel_profiles`, `channels.ts`). No row means the first profile. `NotificationService` asks `belongsTo` for every list, read, post and answer, for the notes a new turn gets, and for automations on posts. A channel out of reach is "not found"; posting under its name says the name isn't available. The user sees every channel, and what is published to clients is always read for the user, whoever's work caused it.
 
+One thread per profile can listen to a channel. Each has its own row in `channel_listeners`, with its own count towards the pause and its own waiting messages, so a busy or paused one holds up nobody. `wakeRefusal` decides alone what may wake it:
+
+- An agent of another profile wakes it even when the thread may do more than that agent, because the user shared the channel. The channel's switch (`listener_wakes`) turns this off. Within a profile the rule on permissions stays, and a limited automation wakes nobody.
+- Messages from outside need the user's permission, which only a thread of the first profile can get.
+- An ordinary automation on posts hears agents of its own profile only.
+
+The post reaches the thread as text, from `other-profile:<thread> · <profile>`, without the author's id or link. A profile that loses the channel loses its listening thread there.
+
 A post keeps the profile its author was in when it was written. An agent of another profile reads it as text, under the name of the thread and its profile, without ids or links (`asReadBy`). An automation hears an agent's post only in the profile it was written in. Every agent may raise an alert and reads those of its own profile.
 
 ## What stays open on purpose

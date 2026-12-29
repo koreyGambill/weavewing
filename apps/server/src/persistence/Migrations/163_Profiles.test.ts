@@ -29,3 +29,47 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles", (it) 
     }),
   );
 });
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles with a listener", (it) => {
+  it.effect("keeps a listening thread's count and permission", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 161 });
+      yield* sql`INSERT INTO channels (id, slug, name, listener_messages,
+          listener_thread_messages, listener_outside_thread_id)
+        VALUES ('reports', 'reports', 'Reports', 4, 7, 'desk'), ('quiet', 'quiet', 'Quiet', 0, 0, NULL)`;
+      yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+        task_id: "listens",
+        title: "Listens to Reports",
+        prompt: "",
+        enabled: 1,
+        project_id: "project",
+        thread_id: "desk",
+        schedule_json: '{"type":"event","channelId":"reports","listen":"every"}',
+        workspace_strategy_json: "{}",
+        model_selection_json: "{}",
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_by: "user",
+        creation_source: "web",
+        last_run_status: "never",
+        run_count: 0,
+        created_at: "2026-01-01",
+        updated_at: "2026-01-01",
+      })}`;
+      yield* runMigrations({ toMigrationInclusive: 163 });
+      const kept = [
+        {
+          channel_id: "reports",
+          thread_id: "desk",
+          messages: 4,
+          thread_messages: 7,
+          hears_outside: 1,
+        },
+      ];
+      assert.deepEqual(yield* sql`SELECT * FROM channel_listeners`, kept);
+      yield* Profiles;
+      assert.deepEqual(yield* sql`SELECT * FROM channel_listeners`, kept);
+    }),
+  );
+});

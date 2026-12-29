@@ -34,8 +34,7 @@ it.each(routes)("shows every message of a case through the %s text", (route) => 
     const told =
       route === "preamble" ? entry.turns.filter(({ from }) => from !== "agent") : entry.turns;
     for (const { text } of told) expect(shown).toContain(words(text));
-    expect(prompt.includes("Nobody confirmed")).toBe(
-      entry.turns.some(({ from }) => from === "unknown"),
-    );
+    const marked = route === "channel" ? "approves nothing" : "Nobody confirmed";
+    expect(prompt.includes(marked)).toBe(entry.turns.some(({ from }) => from === "unknown"));
   }
 });

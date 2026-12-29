@@ -167,6 +167,8 @@ export const Channel = Schema.Struct({
   postsRevision: Schema.optionalKey(NonNegativeInt),
   /** Absent for a channel of the first profile, and on servers without profiles. */
   belongsTo: Schema.optionalKey(ChannelProfiles),
+  /** Set when posts by agents of other profiles do not wake the listening threads. */
+  ownProfileWakesOnly: Schema.optionalKey(Schema.Literal(true)),
   latestPostAt: Schema.NullOr(Timestamp),
 });
 export type Channel = typeof Channel.Type;
@@ -217,10 +219,15 @@ const postFields = {
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
-/** The listening thread a post reached, and the thread it says it passed the post to. */
-export const ChannelPostTaken = Schema.Struct({
+const PostTaker = Schema.Struct({
   threadId: ChannelThreadId,
   passedTo: Schema.optionalKey(ChannelThreadId),
+});
+/** The listening thread a post reached, and the thread it says it passed the post to. */
+export const ChannelPostTaken = Schema.Struct({
+  ...PostTaker.fields,
+  /** The same for the listening threads of other profiles that it reached too. */
+  alsoBy: Schema.optionalKey(Schema.Array(PostTaker)),
 });
 export type ChannelPostTaken = typeof ChannelPostTaken.Type;
 
@@ -436,6 +443,12 @@ export const ChannelDispatchInput = Schema.Union([
     type: Schema.Literal("channel.set-profiles"),
     channelId: ChannelId,
     belongsTo: ChannelProfiles,
+  }),
+  /** Whether agents of other profiles wake the listening threads. Needs `access:write`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-other-profiles-wake"),
+    channelId: ChannelId,
+    wake: Schema.Boolean,
   }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;

@@ -19,8 +19,6 @@ import {
   type ChannelList,
   type ChannelPostsPage,
   MAX_CHANNEL_REPLIES,
-  MAX_LISTENER_MESSAGES,
-  MAX_LISTENER_THREAD_MESSAGES,
   Notification,
   OVERRIDE_NOTIFICATION_PREFIX,
   NotificationError,
@@ -67,10 +65,12 @@ import {
   releaseKeptMessages,
 } from "../scheduledTasks/EventTriggers.ts";
 import {
-  feedListeners,
   feedsWithoutFolder,
+  forgetFormerListeners,
+  listenerStates,
   restartListenerCount,
-  threadMessages,
+  setHearsOutside,
+  stopListenersOutside,
 } from "../scheduledTasks/FeedListeners.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
 import { ALERTS_ID, belongsTo, partiesJson, storeParties } from "../profiles/channels.ts";
@@ -198,13 +198,10 @@ export class NotificationService extends Context.Service<
     /** Sends clients the channels as stored, after the scheduler changed one. */
     readonly publishChannels: () => Effect.Effect<void>;
     /**
-     * Starts the count over for a listener that was added, changed or removed. Only the thread that
-     * listens now keeps the owner's permission to be woken from outside.
+     * Starts the count over when a listener was added, changed or removed. Only a thread that still
+     * listens keeps the owner's permission to be woken from outside.
      */
-    readonly resetListener: (
-      channelId: string,
-      threadId: ThreadId | null,
-    ) => Effect.Effect<void, ChannelError>;
+    readonly resetListeners: (channelId: string) => Effect.Effect<void, ChannelError>;
     /** Records on each post the listening thread that its message reached. */
     readonly markTaken: (
       channelId: string,
@@ -309,6 +306,14 @@ const decodeReply = Schema.decodeUnknownEffect(ChannelReply);
 const takenJson = Schema.fromJsonString(ChannelPostTaken);
 const decodeTaken = Schema.decodeUnknownEffect(takenJson);
 const encodeTaken = Schema.encodeEffect(takenJson);
+type PostTaker = Pick<ChannelPostTaken, "threadId" | "passedTo">;
+const takersOf = (taken: ChannelPostTaken | undefined): ReadonlyArray<PostTaker> => {
+  if (taken === undefined) return [];
+  const { alsoBy = [], ...first } = taken;
+  return [first, ...alsoBy];
+};
+const takenBy = ([first, ...alsoBy]: ReadonlyArray<PostTaker>): ChannelPostTaken | undefined =>
+  first === undefined ? undefined : { ...first, ...(alsoBy.length === 0 ? {} : { alsoBy }) };
 const pageJson = Schema.fromJsonString(ChannelPostPage);
 const decodePage = Schema.decodeUnknownEffect(pageJson);
 const encodePage = Schema.encodeEffect(pageJson);
@@ -1065,13 +1070,13 @@ const make = Effect.gen(function* () {
       reader?: { readonly homeProfileId: ProfileId | undefined },
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* sql`WITH listeners AS MATERIALIZED (${feedListeners(sql)})
-      SELECT c.id, c.slug, c.name,
+      const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
-      c.subscriptions_json, c.listener_messages, c.listener_outside_thread_id,
+      c.subscriptions_json,
+      EXISTS (SELECT 1 FROM channel_profiles WHERE channel_id = c.id AND listener_wakes = 0)
+        AS own_profile_wakes_only,
       ${partiesJson(sql, sql`c.id`)} AS parties_json,
-      ${threadMessages(sql, sql`c.id`)} AS thread_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE WHEN n.read_at IS NULL AND ${isOverrideAlert(sql`n.id`)} THEN n.id END) AS pendingOverrideCount,
@@ -1103,6 +1108,7 @@ const make = Effect.gen(function* () {
         ) GROUP BY n.channel_id`;
       const unreadAnswers = new Map(unseen.map(({ id, ...answers }) => [id, answers]));
       const withoutFolder = yield* feedsWithoutFolder().pipe(withSql);
+      const listeners = yield* listenerStates().pipe(withSql);
       return yield* Effect.forEach(rows, (row) =>
         Effect.gen(function* () {
           const subscriptions =
@@ -1110,6 +1116,7 @@ const make = Effect.gen(function* () {
               ? yield* decodeSubscriptions(row.subscriptions_json)
               : undefined;
           const pendingOverrideCount = Number(row.pendingOverrideCount);
+          const { pausedAfter, outsideThreadId } = listeners.get(String(row.id)) ?? {};
           return yield* decodeChannel({
             ...row,
             settings: {
@@ -1127,18 +1134,15 @@ const make = Effect.gen(function* () {
             ...(row.unread_dot !== "muted" && unreadAnswers.has(String(row.id))
               ? { unreadAnswers: unreadAnswers.get(String(row.id)) }
               : {}),
-            ...(Number(row.listener_messages) >= MAX_LISTENER_MESSAGES
-              ? { listenerPausedAfter: MAX_LISTENER_MESSAGES }
-              : Number(row.thread_messages) >= MAX_LISTENER_THREAD_MESSAGES
-                ? { listenerPausedAfter: MAX_LISTENER_THREAD_MESSAGES }
-                : {}),
+            ...(pausedAfter === undefined ? {} : { listenerPausedAfter: pausedAfter }),
+            ...(row.own_profile_wakes_only === 1 ? { ownProfileWakesOnly: true } : {}),
             // Which thread listens is the user's to know, as it can be another profile's.
             ...(reader === undefined && withoutFolder.has(String(row.id))
               ? { listenerWithoutFolder: withoutFolder.get(String(row.id)) }
               : {}),
-            ...(reader !== undefined || row.listener_outside_thread_id === null
+            ...(reader !== undefined || outsideThreadId === undefined
               ? {}
-              : { listenerOutsideThreadId: row.listener_outside_thread_id }),
+              : { listenerOutsideThreadId: outsideThreadId }),
             ...(row.kind === "alerts"
               ? {
                   ...(pendingOverrideCount > 0 ? { pendingOverrideCount } : {}),
@@ -1213,8 +1217,10 @@ const make = Effect.gen(function* () {
       [
         post.author,
         ...(post.replies ?? []).map(({ author }) => author),
-        { kind: "agent", id: post.taken?.threadId },
-        { kind: "agent", id: post.taken?.passedTo },
+        ...takersOf(post.taken).flatMap(({ threadId, passedTo }) => [
+          { kind: "agent", id: threadId },
+          { kind: "agent", id: passedTo },
+        ]),
         { kind: "agent", id: post.refusedBy },
         ...(post.replies ?? []).map(({ refusedBy }) => ({ kind: "agent", id: refusedBy })),
       ].flatMap(({ kind, id }) => (kind === "agent" && id != null ? [ThreadId.make(id)] : [])),
@@ -1255,15 +1261,18 @@ const make = Effect.gen(function* () {
       ...(hidden(reply) ? { author: authorElsewhere(reply) } : {}),
     });
     return posts.map((post): ChannelPost => {
-      const { taken, refusedBy, ...rest } = post;
+      const { taken: takenByAll, refusedBy, ...rest } = post;
+      const taken = takenBy(
+        takersOf(takenByAll).filter(
+          ({ threadId, passedTo }) => !isElsewhere(threadId) && !isElsewhere(passedTo),
+        ),
+      );
       const replies = post.replies === undefined ? {} : { replies: post.replies.map(asReply) };
       if (!isForeign(post))
         return {
           ...rest,
           ...replies,
-          ...(taken === undefined || isElsewhere(taken.threadId) || isElsewhere(taken.passedTo)
-            ? {}
-            : { taken }),
+          ...(taken === undefined ? {} : { taken }),
           ...(refusedBy === undefined || isElsewhere(refusedBy) ? {} : { refusedBy }),
         };
       const {
@@ -1680,12 +1689,14 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Starts the listening thread's count over and makes what a paused one kept due, both or neither. */
+  /** Starts the listening threads' counts over and makes what a paused one kept due, both or neither. */
   const resumeListener = Effect.fnUntraced(function* (channelId: string) {
-    let released = false;
-    for (const id of yield* restartListenerCount(channelId).pipe(withSql)) {
-      if (yield* releaseKeptMessages(id, yield* DateTime.now).pipe(withSql)) released = true;
-    }
+    const now = yield* DateTime.now;
+    const others = yield* restartListenerCount(channelId).pipe(withSql);
+    let released = yield* releaseKeptMessages(channelId, now).pipe(withSql);
+    for (const other of others)
+      if (yield* releaseKeptMessages(other.channelId, now, other.threadId).pipe(withSql))
+        released = true;
     return released;
   });
 
@@ -1774,11 +1785,17 @@ const make = Effect.gen(function* () {
       if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
       if (input.passedTo !== undefined) {
         const { taken } = yield* toPost(row);
-        // Only the thread the post reached can say where it went.
-        if (taken?.threadId !== threadId) {
+        // Only a thread the post reached can say where it went.
+        const takers = takersOf(taken);
+        if (!takers.some((taker) => taker.threadId === threadId)) {
           return yield* new ChannelError({ reason: "invalid-input" });
         }
-        const passed = yield* encodeTaken({ threadId, passedTo: input.passedTo });
+        const { passedTo } = input;
+        const passed = yield* encodeTaken(
+          takenBy(
+            takers.map((taker) => (taker.threadId === threadId ? { threadId, passedTo } : taker)),
+          )!,
+        );
         yield* sql`UPDATE notifications SET taken_json = ${passed} WHERE id = ${row.id}`;
       }
       if (input.body !== undefined) {
@@ -1817,10 +1834,9 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const resetListener = Effect.fn("NotificationService.resetListener")(
-    function* (channelId: string, threadId: ThreadId | null) {
-      yield* sql`UPDATE channels SET listener_outside_thread_id = NULL
-        WHERE id = ${channelId} AND listener_outside_thread_id IS NOT ${threadId}`;
+  const resetListeners = Effect.fn("NotificationService.resetListeners")(
+    function* (channelId: string) {
+      yield* forgetFormerListeners(channelId).pipe(withSql);
       yield* dropRefusedMessages(channelId).pipe(withSql);
       yield* PubSub.publish(taskNews, {
         tasksChanged: yield* sql.withTransaction(resumeListener(channelId)),
@@ -1833,12 +1849,28 @@ const make = Effect.gen(function* () {
   const markTaken = Effect.fn("NotificationService.markTaken")(
     function* (channelId: string, postIds: ReadonlyArray<number>, threadId: ThreadId) {
       if (postIds.length === 0) return;
-      const taken = yield* encodeTaken({ threadId });
-      // A follow-up reaches the thread again, which keeps where it passed the post before.
-      yield* sql`UPDATE notifications SET taken_json = ${taken}
-        WHERE channel_id = ${channelId} AND ${sql.in("channel_sequence", postIds)}
-          AND CASE WHEN json_valid(taken_json)
-            THEN json_extract(taken_json, '$.threadId') IS NOT ${threadId} ELSE 1 END`;
+      const home = yield* threadHome(sql, threadId);
+      const rows = yield* sql<Pick<Row, "id" | "taken_json">>`SELECT id, taken_json
+        FROM notifications
+        WHERE channel_id = ${channelId} AND ${sql.in("channel_sequence", postIds)}`;
+      for (const row of rows) {
+        const before =
+          row.taken_json === null
+            ? Option.none()
+            : yield* decodeTaken(row.taken_json).pipe(Effect.option);
+        const takers = takersOf(Option.getOrUndefined(before));
+        // A follow-up reaches the thread again, which keeps where it passed the post before.
+        if (takers.some((taker) => taker.threadId === threadId)) continue;
+        // It takes the place of its own profile's former listener, not of another profile's.
+        const elsewhere = yield* threadsElsewhere(
+          sql,
+          home,
+          takers.map((taker) => ThreadId.make(taker.threadId)),
+        );
+        const others = takers.filter((taker) => elsewhere.has(ThreadId.make(taker.threadId)));
+        const taken = yield* encodeTaken(takenBy([...others, { threadId }])!);
+        yield* sql`UPDATE notifications SET taken_json = ${taken} WHERE id = ${row.id}`;
+      }
       yield* publishChannelSnapshot();
     },
     (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("mark taken"))),
@@ -1893,6 +1925,7 @@ const make = Effect.gen(function* () {
             Effect.all([
               forgetFeedMessages(input.channelId).pipe(withSql),
               sql`DELETE FROM channel_profiles WHERE channel_id = ${input.channelId}`,
+              sql`DELETE FROM channel_listeners WHERE channel_id = ${input.channelId}`,
               sql`DELETE FROM channels WHERE id = ${input.channelId}`,
             ]),
           );
@@ -1903,20 +1936,47 @@ const make = Effect.gen(function* () {
           });
           break;
         case "channel.set-listener-outside":
+          // Outside programs and linked machines reach only the first profile.
+          if (
+            input.threadId !== null &&
+            (yield* threadHome(sql, ThreadId.make(input.threadId))) !== undefined
+          )
+            return yield* new ChannelError({ reason: "invalid-input" });
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE channels SET listener_outside_thread_id = ${input.threadId}
-                WHERE id = ${input.channelId}`;
+              yield* setHearsOutside(input.channelId, input.threadId).pipe(withSql);
               yield* dropRefusedMessages(input.channelId).pipe(withSql);
             }),
           );
           break;
         case "channel.set-profiles": {
           if (alerts) return yield* new ChannelError({ reason: "invalid-input" });
-          const stored = yield* sql.withTransaction(
-            Effect.tap(storeParties(sql, input.channelId, input.belongsTo), () => countMove(sql)),
+          const { stored, stopped } = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const stored = yield* storeParties(sql, input.channelId, input.belongsTo);
+              yield* countMove(sql);
+              const stopped = stored
+                ? yield* stopListenersOutside(input.channelId).pipe(withSql)
+                : false;
+              return { stored, stopped };
+            }),
           );
           if (!stored) return yield* new ChannelError({ reason: "invalid-input" });
+          yield* PubSub.publish(taskNews, { tasksChanged: stopped });
+          break;
+        }
+        case "channel.set-other-profiles-wake": {
+          const set = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const parties = yield* sql`UPDATE channel_profiles
+                SET listener_wakes = ${input.wake ? 1 : 0}
+                WHERE channel_id = ${input.channelId} RETURNING party_id`;
+              yield* dropRefusedMessages(input.channelId).pipe(withSql);
+              return parties.length > 0;
+            }),
+          );
+          // A channel that only the first profile ever had is not shared.
+          if (!set) return yield* new ChannelError({ reason: "invalid-input" });
           break;
         }
         case "channel.rename": {
@@ -2236,7 +2296,7 @@ const make = Effect.gen(function* () {
     postChannel,
     answerPost,
     publishChannels: publishChannelSnapshot,
-    resetListener,
+    resetListeners,
     markTaken,
     hasPage,
     dispatchChannel,

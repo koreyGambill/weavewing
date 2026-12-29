@@ -23,6 +23,19 @@ export const belongsTo = (
     : sql`(${channelId} = ${ALERTS_ID} OR ${party(sql`party.party_id = ${home}`)})`;
 };
 
+/** Whether a post from another profile may wake the listening thread that `home` has in a channel. */
+export const wakesAcross = (
+  sql: SqlClient.SqlClient,
+  channelId: Fragment,
+  home: ProfileId | undefined,
+) => sql`EXISTS (SELECT 1 FROM channel_profiles AS party
+    WHERE party.channel_id = ${channelId} AND party.listener_wakes = 1
+      AND (party.party_kind = 'all' OR (party.party_kind = 'profile' AND ${
+        home === undefined
+          ? sql`party.party_id IN (SELECT profile_id FROM profiles WHERE is_first = 1)`
+          : sql`party.party_id = ${home}`
+      })))`;
+
 /** The parties of a channel as one JSON list, for the user's page. */
 export const partiesJson = (sql: SqlClient.SqlClient, channelId: Fragment) =>
   sql`(SELECT json_group_array(json_object('kind', party_kind, 'id', party_id))
@@ -41,17 +54,20 @@ export const storeParties = Effect.fn("profiles.storeChannelParties")(function* 
           SELECT profile_id AS id, is_first FROM profiles
           WHERE ${sql.in("profile_id", profiles.ids)}`;
   if (profiles.kind === "profiles" && known.length !== new Set(profiles.ids).size) return false;
-  // A party that stays keeps what the user set for it.
+  // The user sets the switch for the whole channel, so a new party gets what the others have.
+  const [switched] = yield* sql<{ readonly wakes: number | null }>`
+    SELECT min(listener_wakes) AS wakes FROM channel_profiles WHERE channel_id = ${channelId}`;
+  const wakes = switched?.wakes ?? 1;
   yield* sql`DELETE FROM channel_profiles WHERE channel_id = ${channelId} AND ${
     profiles.kind === "all"
       ? sql`party_kind <> 'all'`
       : sql`NOT (party_kind = 'profile' AND ${sql.in("party_id", profiles.ids)})`
   }`;
   if (profiles.kind === "all")
-    yield* sql`INSERT INTO channel_profiles (channel_id, party_kind, party_id)
-      VALUES (${channelId}, 'all', '') ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO channel_profiles (channel_id, party_kind, party_id, listener_wakes)
+      VALUES (${channelId}, 'all', '', ${wakes}) ON CONFLICT DO NOTHING`;
   for (const { id } of known)
-    yield* sql`INSERT INTO channel_profiles (channel_id, party_kind, party_id)
-      VALUES (${channelId}, 'profile', ${id}) ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO channel_profiles (channel_id, party_kind, party_id, listener_wakes)
+      VALUES (${channelId}, 'profile', ${id}, ${wakes}) ON CONFLICT DO NOTHING`;
   return true;
 });

@@ -2039,7 +2039,8 @@ it.effect("only a person's words let a paused listening thread go on", () =>
     const post = yield* service.postChannel({ name: "Reports", title: "First" }, agent);
     const { channelId, id: postId } = post;
     const sql = yield* SqlClient.SqlClient;
-    const pause = sql`UPDATE channels SET listener_messages = 10 WHERE id = ${channelId}`;
+    const pause = sql`INSERT INTO channel_listeners (channel_id, thread_id, messages)
+      VALUES (${channelId}, 'thread-2', 10) ON CONFLICT DO UPDATE SET messages = 10`;
     const paused = service
       .listChannels()
       .pipe(

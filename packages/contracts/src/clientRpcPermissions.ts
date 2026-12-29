@@ -275,9 +275,11 @@ export function clientRpcRequiredScopes(
   // Lets people outside this machine start turns in a thread, or agents of another profile read along.
   if (
     method === WS_METHODS.channelsDispatch &&
-    ["channel.set-listener-outside", "channel.set-profiles"].includes(
-      String((input as { type?: unknown } | undefined)?.type),
-    )
+    [
+      "channel.set-listener-outside",
+      "channel.set-profiles",
+      "channel.set-other-profiles-wake",
+    ].includes(String((input as { type?: unknown } | undefined)?.type))
   )
     return [AuthOrchestrationOperateScope, AuthAccessWriteScope];
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

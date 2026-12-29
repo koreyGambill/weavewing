@@ -43,6 +43,25 @@ export default Effect.gen(function* () {
       PRIMARY KEY (channel_id, party_kind, party_id)
     )
   `;
+  // A channel can have one listening thread per profile, each with its own count and permission.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS channel_listeners (
+      channel_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      messages INTEGER NOT NULL DEFAULT 0,
+      thread_messages INTEGER NOT NULL DEFAULT 0,
+      hears_outside INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (channel_id, thread_id)
+    )
+  `;
+  yield* sql`
+    INSERT OR IGNORE INTO channel_listeners
+    SELECT channel.id, task.thread_id, channel.listener_messages, channel.listener_thread_messages,
+      channel.listener_outside_thread_id IS task.thread_id
+    FROM scheduled_tasks AS task
+    JOIN channels AS channel ON channel.id = json_extract(task.schedule_json, '$.channelId')
+    WHERE json_extract(task.schedule_json, '$.listen') IS NOT NULL AND task.thread_id IS NOT NULL
+  `;
   // The profile of the day, because the author can move later. Null for the first.
   for (const table of ["notifications", "channel_replies"] as const) {
     const known = yield* sql<{ name: string }>`PRAGMA table_info(${sql.literal(table)})`;
