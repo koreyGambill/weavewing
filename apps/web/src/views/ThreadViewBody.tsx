@@ -23,6 +23,7 @@ export function ThreadViewBody({
   target,
   host,
   tileId,
+  threadless = false,
   libraryTile,
   contextTab,
   onContextTabChange,
@@ -32,6 +33,7 @@ export function ThreadViewBody({
   target: ViewTarget;
   host: DetailsHostKind;
   tileId?: string | undefined;
+  threadless?: boolean | undefined;
   libraryTile?: LibraryTile | undefined;
   contextTab?: ContextTab | undefined;
   onContextTabChange?: ((tab: ContextTab) => void) | undefined;
@@ -45,6 +47,7 @@ export function ThreadViewBody({
           threadRef={threadRef}
           host={host}
           tileId={tileId}
+          threadless={threadless}
           libraryTile={libraryTile}
           contextTab={contextTab}
           onContextTabChange={onContextTabChange}
@@ -79,6 +82,7 @@ function ThreadViewContent({
   threadRef,
   host,
   tileId,
+  threadless,
   libraryTile,
   contextTab,
   onContextTabChange,
@@ -87,6 +91,7 @@ function ThreadViewContent({
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
   tileId: string | undefined;
+  threadless: boolean;
   libraryTile: LibraryTile | undefined;
   contextTab: ContextTab | undefined;
   onContextTabChange: ((tab: ContextTab) => void) | undefined;
@@ -95,7 +100,14 @@ function ThreadViewContent({
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
     case "links":
-      return <LibraryList threadRef={threadRef} tile={tileId ?? null} startsAt={libraryTile} />;
+      return (
+        <LibraryList
+          threadRef={threadRef}
+          tile={tileId ?? null}
+          startsAt={libraryTile}
+          everyThread={threadless}
+        />
+      );
     case "details":
       return (
         <ContextView

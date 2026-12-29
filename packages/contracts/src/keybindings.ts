@@ -77,6 +77,7 @@ export const WORKSPACE_TILE_KEYBINDING_COMMANDS = [
   "workspace.tile.swap",
   "workspace.tile.float",
   "workspace.tile.newTab",
+  "workspace.tile.chooseArea",
   "workspace.tile.closeTab",
   "workspace.tile.closeAllTabs",
   "workspace.tile.actions",

@@ -38,6 +38,27 @@ New tabs and tiles start in the source terminal's recorded launch directory,
 or the machine's default folder when there is no recorded directory. Changes
 made with `cd` inside the shell don't change that starting directory.
 
+## Areas in the drop-down
+
+A split or a new tab in the drop-down opens a terminal at once. To open something else, press the
+leader key (Ctrl+A) and then `a`: a new tile lists the areas, and one more letter picks one. The
+**Areas** button at the top has the same list. Click an area to open it beside the tile in use, or
+drag it to where you want it.
+
+Calendar, Library, Feed, Collaboration, Workmap, Automations, Usage and Throughput belong to no
+thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
+they ask which one, among the threads of the session's computer. An area opens once in a tab;
+choosing it again leads to it.
+
+The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
+area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
+room. Closing the last tile ends the session.
+
+Throughput and the Workmap's Bitwing tab read the computer the session runs on. An area that this
+computer or your connection to it does not offer is grayed out in the list. A tile that already
+shows it stays and says so, and works again once the computer offers it. While the computer is
+disconnected, the drop-down hides all of the session's tiles and brings them back when it returns.
+
 ## Moving terminals
 
 To hand a running drop-down terminal to a thread, choose **Move to thread** in the

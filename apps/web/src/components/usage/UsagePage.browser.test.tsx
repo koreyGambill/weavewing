@@ -7,7 +7,7 @@ import {
 } from "@weave/contracts";
 import { mergeUsage } from "@weave/shared/usageMerge";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -170,4 +170,30 @@ it("shows the priced total and says plainly that the rest is unpriced", async ()
     .element(screen.getByText(/leaves out \S+ of records, which have no list price/))
     .toBeVisible();
   await expect.element(screen.getByText("$10.00", { exact: true }).first()).toBeVisible();
+});
+
+it("leaves its letters to other tiles, and takes them while it is the one in use", async () => {
+  using _usage = showCostWith([bucket()]);
+  await page.viewport(1440, 900);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <button type="button">Another tile</button>
+      <div data-tile-content="view:usage" tabIndex={-1} style={{ height: 800, display: "flex" }}>
+        <UsageTool />
+      </div>
+    </AppAtomRegistryProvider>,
+  );
+  const cost = screen.getByRole("heading", { name: "Daily cost" });
+  await expect.element(cost).toBeVisible();
+  const other = screen.getByRole("button", { name: "Another tile" }).element();
+  const heard: string[] = [];
+  other.addEventListener("keydown", (event) => heard.push((event as KeyboardEvent).key));
+  (other as HTMLElement).focus();
+  await userEvent.keyboard("l");
+  expect(heard).toEqual(["l"]);
+  await expect.element(cost).toBeVisible();
+
+  screen.container.querySelector<HTMLElement>("[data-tile-content]")!.focus();
+  await userEvent.keyboard("l");
+  await expect.element(cost).not.toBeInTheDocument();
 });

@@ -211,14 +211,18 @@ export function LibraryList({
   threadRef,
   tile,
   startsAt,
+  everyThread = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   /** The tile it is in, or null in the side panel; each keeps a search of its own. */
   readonly tile: string | null;
   readonly startsAt?: LibraryTile | undefined;
+  /** No thread is beside it, so it looks in every thread and offers no choice. */
+  readonly everyThread?: boolean;
 }) {
   const search = librarySearchOf(tile, startsAt);
-  const scope = useStore(search.store, (state) => state.scope);
+  const chosenScope = useStore(search.store, (state) => state.scope);
+  const scope = everyThread ? "all" : chosenScope;
   const { copy } = useSideToolCopy();
   const here = scopedThreadKey(threadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the search outlives this view, so it learns here that another thread is shown
@@ -242,7 +246,13 @@ export function LibraryList({
     useToolSidebarStore.getState().consumeRevealSection(requested);
   }, [requested, search, threadRef]);
   const body = (own: OwnRows) => (
-    <LibraryBody search={search} threadRef={threadRef} ownRows={own} copy={copy} />
+    <LibraryBody
+      search={search}
+      threadRef={threadRef}
+      everyThread={everyThread}
+      ownRows={own}
+      copy={copy}
+    />
   );
   return scope === "thread" ? (
     <ThreadRows threadRef={threadRef} copy={copy}>
@@ -256,18 +266,20 @@ export function LibraryList({
 function LibraryBody({
   search,
   threadRef,
+  everyThread,
   ownRows,
   copy,
 }: {
   readonly search: ReturnType<typeof librarySearchOf>;
   readonly threadRef: ScopedThreadRef;
+  readonly everyThread: boolean;
   readonly ownRows: OwnRows;
   readonly copy: (value: string) => void;
 }) {
   const { store } = search;
   const { rows: own } = ownRows;
   const {
-    scope,
+    scope: chosenScope,
     text,
     focusField,
     kinds,
@@ -293,6 +305,7 @@ function LibraryBody({
     store.setState({ focusField: false });
   }, [focusField, store]);
   const query = useDebouncedValue(text.trim(), 120);
+  const scope = everyThread ? "all" : chosenScope;
   const inThread = scope === "thread";
   // Custom days follow the time zone shown, so they are read again whenever it changes.
   const range: ChosenRange =
@@ -583,19 +596,21 @@ function LibraryBody({
           </Menu>
         </div>
         <div className="flex min-w-0 items-center gap-1">
-          <div role="group" aria-label="Where to look" className="flex shrink-0 gap-0.5">
-            {(["thread", "all"] as const).map((value) => (
-              <Toggle
-                key={value}
-                size="segmented"
-                variant="segmented"
-                pressed={scope === value}
-                onPressedChange={() => setScope(value)}
-              >
-                {value === "thread" ? "This thread" : "All threads"}
-              </Toggle>
-            ))}
-          </div>
+          {everyThread ? null : (
+            <div role="group" aria-label="Where to look" className="flex shrink-0 gap-0.5">
+              {(["thread", "all"] as const).map((value) => (
+                <Toggle
+                  key={value}
+                  size="segmented"
+                  variant="segmented"
+                  pressed={scope === value}
+                  onPressedChange={() => setScope(value)}
+                >
+                  {value === "thread" ? "This thread" : "All threads"}
+                </Toggle>
+              ))}
+            </div>
+          )}
           <KindsMenu
             kinds={kinds}
             unanswered={unanswered}
