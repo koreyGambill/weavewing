@@ -43,6 +43,8 @@ import {
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
+  scriptAutomationOf,
+  scriptAutomationPlaceholders,
 } from "@weave/contracts";
 import {
   isAtomCommandInterrupted,
@@ -137,7 +139,10 @@ import {
   type ScheduleMode,
   type ScheduledTaskDraftPreset,
   type WorkspaceMode,
+  scriptAgentFromDraft,
 } from "./scheduledTasksSettings.logic";
+import { ScriptAutomationFields } from "./ScriptAutomationFields";
+import { updateScripts } from "../../state/scripts";
 import { Label } from "../ui/label";
 import {
   Menu,
@@ -239,6 +244,7 @@ const EMPTY_DRAFT: DraftState = {
   savedFilters: [],
   ...EVENT_DRAFT_DEFAULTS,
   review: null,
+  script: null,
   ...LIMIT_DRAFT_DEFAULTS,
 };
 
@@ -1985,6 +1991,10 @@ function ScheduledTaskEditorForm({
   const offersReview =
     environment?.serverConfig?.environment.capabilities.automations === true ||
     task?.agent?.type === "review";
+  const mayRunScripts = useAtomValue(updateScripts.permissionAtom(environmentId));
+  const offersScripts =
+    scriptAutomationOf(task) !== null ||
+    (mayRunScripts && environment?.serverConfig?.environment.capabilities.scripts === true);
   const offersLimits = environment?.serverConfig?.environment.capabilities.automations === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
@@ -2073,7 +2083,7 @@ function ScheduledTaskEditorForm({
     ? WORKSPACE_MODE_LABELS.worktree
     : "Keep scheduled worktree";
   // A run sent to the thread that triggered it uses that thread's project, checkout and model.
-  const configuresRunThread = draft.threadMode !== "triggering_thread";
+  const configuresRunThread = draft.script === null && draft.threadMode !== "triggering_thread";
   const workspaceMode: WorkspaceMode =
     !allowsNewWorktree && !retainsWorktree && draft.workspaceMode === "worktree"
       ? "root"
@@ -2150,17 +2160,20 @@ function ScheduledTaskEditorForm({
     }
     const missing = [
       ...(draft.title.trim() ? [] : [{ name: "a name", selector: "#scheduled-task-title" }]),
-      ...(review === null && !draft.prompt.trim()
+      ...(draft.script !== null && !draft.script.path
+        ? [{ name: "a script", selector: "#scheduled-task-script" }]
+        : []),
+      ...(review === null && draft.script === null && !draft.prompt.trim()
         ? [{ name: "a prompt", selector: "#scheduled-task-prompt" }]
         : []),
-      ...(projects.some((project) => project.id === selectedProjectId)
+      ...(draft.script !== null || projects.some((project) => project.id === selectedProjectId)
         ? []
         : [{ name: "a project", selector: "#scheduled-task-project" }]),
-      ...(selection === null
+      ...(draft.script === null && selection === null
         ? [{ name: "a model", selector: "[data-scheduled-task-model] button" }]
         : []),
     ];
-    if (missing.length > 0 || selection === null) {
+    if (missing.length > 0) {
       reportFailure(
         "Automation is incomplete",
         `Add ${new Intl.ListFormat("en").format(missing.map((entry) => entry.name))}.`,
@@ -2222,6 +2235,38 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
+    const save = async (input: ScheduledTaskUpsertInput) => {
+      // Lock before React renders, and keep successful creates locked until the form closes.
+      submissionPending.current = true;
+      setSaving(true);
+      const result = await upsertTask({ environmentId, input });
+      setSaving(false);
+      if (result._tag === "Failure") {
+        submissionPending.current = false;
+        if (!isAtomCommandInterrupted(result)) {
+          reportFailure("Could not save automation", squashAtomCommandFailure(result));
+        }
+        return;
+      }
+      onClose();
+    };
+    const target = draft.editingId
+      ? { id: draft.editingId as ScheduledTaskId, requireExisting: true }
+      : {};
+    if (draft.script !== null) {
+      const agent = scriptAgentFromDraft(draft.script);
+      await save({
+        ...scriptAutomationPlaceholders(agent),
+        ...target,
+        title: draft.title.trim(),
+        enabled: draft.enabled,
+        schedule,
+        agent,
+        creationSource: "web",
+      });
+      return;
+    }
+    if (selection === null) return;
     const missingCheckout =
       workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim();
     if (missingCheckout && configuresRunThread) {
@@ -2247,8 +2292,8 @@ function ScheduledTaskEditorForm({
                 baseRef: draft.baseRef.trim() || "main",
                 startFromOrigin: draft.startFromOrigin,
               };
-    const input: ScheduledTaskUpsertInput = {
-      ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
+    await save({
+      ...target,
       title: draft.title.trim(),
       prompt: draft.prompt.trim() || "Read-only review",
       enabled: draft.enabled,
@@ -2261,7 +2306,7 @@ function ScheduledTaskEditorForm({
       modelSelection,
       ...(review !== null
         ? { agent: review.agent }
-        : liveTask?.agent?.type === "review"
+        : liveTask?.agent !== undefined
           ? { agent: { type: "turn" as const } }
           : {}),
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -2271,20 +2316,7 @@ function ScheduledTaskEditorForm({
       interactionMode: draft.interactionMode,
       ...(offersLimits ? { grant: grantFromDraft(draft) } : {}),
       creationSource: "web",
-    };
-    // Lock before React renders, and keep successful creates locked until the form closes.
-    submissionPending.current = true;
-    setSaving(true);
-    const result = await upsertTask({ environmentId, input });
-    setSaving(false);
-    if (result._tag === "Failure") {
-      submissionPending.current = false;
-      if (!isAtomCommandInterrupted(result)) {
-        reportFailure("Could not save automation", squashAtomCommandFailure(result));
-      }
-      return;
-    }
-    onClose();
+    });
   };
 
   return (
@@ -2292,9 +2324,11 @@ function ScheduledTaskEditorForm({
       <DialogHeader>
         <DialogTitle>{draft.editingId ? "Edit automation" : "New automation"}</DialogTitle>
         <DialogDescription>
-          {draft.review === null
-            ? "Run a prompt automatically on an interval, at a fixed time, once at a set date, when a webhook is called, or when something happens in your threads."
-            : "Review threads against your rules on a schedule or when something happens in your threads."}
+          {draft.script !== null
+            ? "Run one of your scripts at set times, without a model."
+            : draft.review === null
+              ? "Run a prompt automatically on an interval, at a fixed time, once at a set date, when a webhook is called, or when something happens in your threads."
+              : "Review threads against your rules on a schedule or when something happens in your threads."}
         </DialogDescription>
       </DialogHeader>
 
@@ -2389,18 +2423,33 @@ function ScheduledTaskEditorForm({
             />
           </Field>
 
-          {offersReview ? (
+          {offersReview || offersScripts ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>Each run</Label>
               <ToggleGroup
                 aria-label="What each run does"
-                value={[draft.review === null ? "turn" : "review"]}
+                value={[
+                  draft.script !== null ? "script" : draft.review === null ? "turn" : "review",
+                ]}
                 onValueChange={(values) => {
                   const kind = values[0];
-                  if (kind === "turn") setDraft((current) => ({ ...current, review: null }));
+                  if (kind === "turn")
+                    setDraft((current) => ({ ...current, review: null, script: null }));
+                  if (kind === "script")
+                    setDraft((current) => ({
+                      ...unbindDraftFromThread(current),
+                      threadMode: "new_thread",
+                      review: null,
+                      script: current.script ?? { path: "", channelId: "" },
+                      // A script runs at set times only.
+                      ...(["webhook", "event", "idle_checkin"].includes(current.scheduleMode)
+                        ? { scheduleMode: "interval" as const }
+                        : {}),
+                    }));
                   if (kind === "review")
                     setDraft((current) => ({
                       ...unbindDraftFromThread(current),
+                      script: null,
                       // A new review starts paused on a cheap model, as watchers did.
                       ...(task === null && current.review === null
                         ? {
@@ -2421,12 +2470,25 @@ function ScheduledTaskEditorForm({
                 }}
               >
                 <Toggle value="turn">Runs an agent</Toggle>
-                <Toggle value="review">Reviews threads</Toggle>
+                {offersReview ? <Toggle value="review">Reviews threads</Toggle> : null}
+                {offersScripts ? <Toggle value="script">Runs a script</Toggle> : null}
               </ToggleGroup>
             </div>
           ) : null}
 
-          {draft.review === null ? (
+          {draft.script !== null ? (
+            <ScriptAutomationFields
+              environmentId={environmentId}
+              draft={draft.script}
+              onChange={(patch) =>
+                setDraft((current) =>
+                  current.script === null
+                    ? current
+                    : { ...current, script: { ...current.script, ...patch } },
+                )
+              }
+            />
+          ) : draft.review === null ? (
             <ScheduledTaskDestination
               environmentId={environmentId}
               projectId={selectedProjectId}
@@ -2553,7 +2615,7 @@ function ScheduledTaskEditorForm({
             </Field>
           ) : null}
 
-          {draft.review !== null ? (
+          {draft.script !== null ? null : draft.review !== null ? (
             <ReviewAgentFields
               draft={draft.review}
               onChange={(update) =>
@@ -2664,7 +2726,7 @@ function ScheduledTaskEditorForm({
                 {offersCron || draft.scheduleMode === "cron" ? (
                   <Toggle value="cron">Cron</Toggle>
                 ) : null}
-                {idleCheckinDenial === null ? (
+                {draft.script !== null ? null : idleCheckinDenial === null ? (
                   <Toggle value="idle_checkin">Idle check-in</Toggle>
                 ) : (
                   <Tooltip>
@@ -2676,19 +2738,22 @@ function ScheduledTaskEditorForm({
                     <TooltipPopup>{idleCheckinDenial}</TooltipPopup>
                   </Tooltip>
                 )}
-                <Toggle
-                  value="webhook"
-                  disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
-                >
-                  Webhook
-                </Toggle>
-                {eventTriggersSupported || draft.scheduleMode === "event" ? (
+                {draft.script !== null ? null : (
+                  <Toggle
+                    value="webhook"
+                    disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
+                  >
+                    Webhook
+                  </Toggle>
+                )}
+                {draft.script !== null ? null : eventTriggersSupported ||
+                  draft.scheduleMode === "event" ? (
                   <Toggle value="event">Event</Toggle>
                 ) : null}
               </ToggleGroup>
             </div>
 
-            {webhookDenial !== undefined ? (
+            {webhookDenial !== undefined && draft.script === null ? (
               <ManagedNotice>
                 {draft.scheduleMode === "webhook"
                   ? `${webhookDenial} Switch this automation to a time or an interval, or turn it off, to save it.`
@@ -2973,7 +3038,7 @@ function ScheduledTaskEditorForm({
               />
             </div>
           ) : null}
-          {offersLimits ? (
+          {offersLimits && draft.script === null ? (
             <LimitFields
               draft={draft}
               costNotice={

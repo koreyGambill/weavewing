@@ -278,6 +278,7 @@ export const make = Effect.gen(function* () {
       libraryFilters: true,
       libraryPins: true,
       approvalHistory: true,
+      scripts: true,
       wingTools: true,
       wingToolInstall: true,
       otlpEndpointCheck: true,

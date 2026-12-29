@@ -128,7 +128,7 @@ const SnoozeTimestamp = IsoDateTime.check(
   }),
 );
 const bodyEncoder = new TextEncoder();
-const ChannelBody = Schema.String.check(
+export const ChannelBody = Schema.String.check(
   Schema.isMaxLength(MAX_CHANNEL_BODY_BYTES),
   Schema.makeFilter((body) => bodyEncoder.encode(body).byteLength <= MAX_CHANNEL_BODY_BYTES, {
     expected: "at most 16 KiB of UTF-8 text",
@@ -362,6 +362,22 @@ export const ChannelPost = Schema.Struct({
    * grant. The name is the one the grant was issued under here, never one the poster chose.
    */
   postedThrough: Schema.optionalKey(PostedThrough),
+  /**
+   * Written by the user's own script, which the author names. Its `origin` is still `outside`,
+   * because the script can pass on text from strangers; only what people read differs.
+   */
+  script: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set on a post that an automation keeps up to date in place: when its content is from, and when
+   * and why a later run could not renew it.
+   */
+  kept: Schema.optionalKey(
+    Schema.Struct({
+      at: Timestamp,
+      failedAt: Schema.optionalKey(Timestamp),
+      problem: Schema.optionalKey(Schema.String),
+    }),
+  ),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   /** The first answer the user has not seen: from here on, all but the user's own are new. */
   newAnswersFrom: Schema.optionalKey(ChannelReply.fields.id),

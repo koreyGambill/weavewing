@@ -41,7 +41,10 @@ export function offlineFeedText({ label, lastKnown }: OfflineFeed) {
 }
 
 /** Who a post is from. What came from outside says so first, so no name can hide or imitate it. */
-export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough" | "origin">) {
+export function feedPostSender(
+  post: Pick<ChannelPost, "author" | "postedThrough" | "origin" | "script">,
+) {
+  if (post.script === true) return cleanSenderName(post.author.id);
   if (post.postedThrough !== undefined)
     return `Outside · ${cleanSenderName(post.postedThrough.name)} · feed grant`;
   const name = recordedSenderName(post);

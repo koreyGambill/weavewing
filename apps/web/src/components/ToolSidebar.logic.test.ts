@@ -139,7 +139,7 @@ describe("side area", () => {
     expect(run(floated, { type: "show", view: "checklist" }).floating).toBe(false);
   });
 
-  it.each(["throughput", "work-map"] as const)(
+  it.each(["throughput", "work-map", "scripts"] as const)(
     "downgrades %s to Inbox while preserving the base panel settings",
     (selected) => {
       const stored = { ...basePanel, ...storedSideAreaView(selected, null), stripVisible: false };
@@ -268,6 +268,7 @@ describe("side area", () => {
       "inbox",
       "questions",
       "automations",
+      "scripts",
       "calendar",
       "throughput",
       "work-map",
@@ -1044,7 +1045,7 @@ describe("tool groups", () => {
   const grouped = [
     group("g1", ["inbox", "questions", "checklist"], "Attention"),
     group("g2", ["work-map", "links", "details"], "Workspace"),
-    group("g3", ["calendar", "automations", "throughput", "usage"], "Utilities"),
+    group("g3", ["calendar", "automations", "scripts", "throughput", "usage"], "Utilities"),
   ];
 
   it("starts new rails with Attention, Workspace and Utilities, each tool once", () => {
@@ -1052,7 +1053,7 @@ describe("tool groups", () => {
     expect(groups).toEqual(grouped);
     expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
     expect(restoreToolGroups(undefined, undefined)).toEqual(groups);
-    expect(toolOrderOf(groups)).toHaveLength(10);
+    expect(toolOrderOf(groups)).toHaveLength(11);
     expect(new Set(toolOrderOf(groups))).toEqual(
       new Set(toolOrderOf(restoreToolGroups([stored("g1", [])], undefined))),
     );
@@ -1073,7 +1074,7 @@ describe("tool groups", () => {
       oldDefaults["the two-group rail from before Initiative and Bitwing became Work tabs"];
     const settled = [
       group("g1", ["inbox", "questions", "work-map", "checklist", "links", "details"]),
-      group("g2", ["calendar", "automations", "throughput", "usage"]),
+      group("g2", ["calendar", "automations", "throughput", "usage", "scripts"]),
     ];
     const named = [{ ...current[0]!, label: "Mine" }, current[1]!];
     expect(restoreToolGroups(named, undefined)).toEqual([
@@ -1108,7 +1109,11 @@ describe("tool groups", () => {
     ];
     expect(restoreToolGroups(preFoldReordered, undefined)).toEqual(settled);
     const extraGroup = [...current, stored("g3", [])];
-    expect(restoreToolGroups(extraGroup, undefined)).toEqual([...settled, group("g3", [])]);
+    expect(restoreToolGroups(extraGroup, undefined)).toEqual([
+      settled[0],
+      group("g2", ["calendar", "automations", "throughput", "usage"]),
+      group("g3", ["scripts"]),
+    ]);
     const renumbered = [stored("g2", current[0]!.tools), stored("g1", current[1]!.tools)];
     expect(restoreToolGroups(renumbered, undefined)).toEqual([
       { ...settled[0]!, id: "g2" },
@@ -1156,7 +1161,7 @@ describe("tool groups", () => {
     expect(ids(restored)).toEqual([
       ["inbox"],
       ["checklist", "work-map", "links", "details"],
-      ["questions", "automations", "calendar", "throughput", "usage"],
+      ["questions", "automations", "calendar", "throughput", "usage", "scripts"],
     ]);
     expect(restored[0]).toMatchObject({ label: "Mine", mark: "MY" });
   });

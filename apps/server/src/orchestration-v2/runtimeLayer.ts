@@ -8,6 +8,11 @@ import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as MonitoringDelivery from "../monitoring/MonitoringDelivery.ts";
 import * as MonitoringFollowup from "../monitoring/MonitoringFollowup.ts";
 import * as LibraryPins from "../threadWorkspace/LibraryPins.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
+import * as ScriptAutomation from "../scripts/ScriptAutomation.ts";
+import * as ScriptCatalog from "../scripts/ScriptCatalog.ts";
+import * as ScriptRunner from "../scripts/ScriptRunner.ts";
 import * as LibrarySearch from "../threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "../threadWorkspace/LinkIndex.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
@@ -415,7 +420,21 @@ const layerMonitoringRunnerProvided = MonitoringRunner.layer.pipe(
 const layerMonitoringFollowupProvided = MonitoringFollowup.layer.pipe(
   Layer.provide(Layer.mergeAll(layerMonitoringRunnerProvided, layerMonitoringSnapshotProvided)),
 );
+const layerScriptsProvided = ScriptRunner.layer.pipe(
+  Layer.provideMerge(ScriptCatalog.layer),
+  Layer.provide(ProcessRunner.layer),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+  Layer.provide(
+    ScriptAutomation.layer.pipe(
+      Layer.provide(
+        Layer.merge(
+          layerScriptsProvided,
+          HtmlRender.layer.pipe(Layer.provide(PreviewBrowser.layer)),
+        ),
+      ),
+    ),
+  ),
   Layer.provide(GitVcsDriver.layer),
   Layer.provide(layerMonitoringRunnerProvided),
   Layer.provide(
@@ -619,6 +638,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(layerEventInfrastructure),
   ),
   layerContextRecordsProvided,
+  layerScriptsProvided,
   ThreadTimeline.layer,
   ApprovalHistory.layer,
   ChatReplay.layer.pipe(Layer.provide(ProjectionStore.layer)),

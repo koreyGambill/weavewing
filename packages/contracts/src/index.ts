@@ -93,6 +93,7 @@ export * from "./threadMarks.ts";
 export * from "./approvalHistory.ts";
 export * from "./library.ts";
 export * from "./libraryPins.ts";
+export * from "./scripts.ts";
 export * from "./links.ts";
 export * from "./xwingEnvironments.ts";
 export * from "./xwingOperations.ts";

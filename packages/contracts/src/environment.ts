@@ -206,6 +206,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   approvalHistory: Schema.optionalKey(Schema.Boolean),
   /** Serves `libraryPins.list` and `libraryPins.update`. */
   libraryPins: Schema.optionalKey(Schema.Boolean),
+  /** Serves `scripts.*`. */
+  scripts: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */

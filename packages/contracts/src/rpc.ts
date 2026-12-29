@@ -79,6 +79,14 @@ import {
   LibraryPinsUpdateInput,
 } from "./libraryPins.ts";
 import {
+  ScriptError,
+  ScriptInput,
+  ScriptOutputEvent,
+  ScriptsSnapshot,
+  ScriptsSubscribeInput,
+  ScriptsUpdateInput,
+} from "./scripts.ts";
+import {
   ThreadInsights,
   ThreadInsightsGetInput,
   ThreadInsightsError,
@@ -728,6 +736,11 @@ export const WS_METHODS = {
   approvalHistory: "approvals.history",
   libraryPinsList: "libraryPins.list",
   libraryPinsUpdate: "libraryPins.update",
+  scriptsSubscribe: "scripts.subscribe",
+  scriptsUpdate: "scripts.update",
+  scriptsRun: "scripts.run",
+  scriptsStop: "scripts.stop",
+  scriptsOutput: "scripts.output",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -1997,6 +2010,38 @@ const WsLibraryPinsUpdateRpc = Rpc.make(WS_METHODS.libraryPinsUpdate, {
   payload: LibraryPinsUpdateInput,
   success: Schema.Void,
   error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsSubscribeRpc = Rpc.make(WS_METHODS.scriptsSubscribe, {
+  payload: ScriptsSubscribeInput,
+  success: ScriptsSnapshot,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsScriptsUpdateRpc = Rpc.make(WS_METHODS.scriptsUpdate, {
+  payload: ScriptsUpdateInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsRunRpc = Rpc.make(WS_METHODS.scriptsRun, {
+  payload: ScriptInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsStopRpc = Rpc.make(WS_METHODS.scriptsStop, {
+  payload: ScriptInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsOutputRpc = Rpc.make(WS_METHODS.scriptsOutput, {
+  payload: ScriptInput,
+  success: ScriptOutputEvent,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
@@ -3543,6 +3588,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsApprovalHistoryRpc,
   WsLibraryPinsListRpc,
   WsLibraryPinsUpdateRpc,
+  WsScriptsSubscribeRpc,
+  WsScriptsUpdateRpc,
+  WsScriptsRunRpc,
+  WsScriptsStopRpc,
+  WsScriptsOutputRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

@@ -11,6 +11,7 @@ const GLOBAL_VIEW_IDS = [
   "inbox",
   "questions",
   "automations",
+  "scripts",
   "calendar",
   "throughput",
   "work-map",
@@ -56,7 +57,7 @@ function normalizeGroupMark(mark: string): string {
 const DEFAULT_GROUP_TOOLS: ReadonlyArray<Pick<ToolGroup, "label" | "tools">> = [
   { label: "Attention", tools: ["inbox", "questions", "checklist"] },
   { label: "Workspace", tools: ["work-map", "links", "details"] },
-  { label: "Utilities", tools: ["calendar", "automations", "throughput", "usage"] },
+  { label: "Utilities", tools: ["calendar", "automations", "scripts", "throughput", "usage"] },
 ];
 const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = DEFAULT_GROUP_TOOLS.map(
   ({ label, tools }, index) => ({ id: `g${index + 1}`, label, mark: "", tools }),
@@ -460,6 +461,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   details: "Context",
   inbox: "Feed",
   automations: "Automations",
+  scripts: "Scripts",
   calendar: "Calendar",
   throughput: "Throughput",
   "work-map": "Work",
@@ -891,7 +893,7 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
 
 /** Older builds open Inbox for views introduced after their panel IDs. */
 export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) {
-  if (view === "throughput" || view === "work-map") {
+  if (view === "throughput" || view === "work-map" || view === "scripts") {
     return { view: "inbox", selectedView: view };
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it

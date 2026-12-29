@@ -6,9 +6,11 @@ import {
   scheduledTaskEventProjectIds,
   scheduledWakeLabel,
   type ScheduledTaskEventKind,
+  ChannelId,
+  scriptAutomationOf,
+  type ScheduledTaskScriptAgent,
 } from "@weave/contracts";
 import {
-  type ChannelId,
   EnvironmentId,
   MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
@@ -150,6 +152,22 @@ export type ScheduleMode =
   | "event";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
+export interface ScriptDraft {
+  readonly path: string;
+  /** The feed that keeps its post; empty for none. */
+  readonly channelId: string;
+}
+
+export function scriptAgentFromDraft({ path, channelId }: ScriptDraft): ScheduledTaskScriptAgent {
+  return {
+    type: "script",
+    path,
+    afterwards: channelId
+      ? [{ do: "post", channelId: ChannelId.make(channelId), when: { type: "always" } }]
+      : [],
+  };
+}
+
 export interface DraftState {
   readonly editingId: string | null;
   readonly title: string;
@@ -209,6 +227,8 @@ export interface DraftState {
   readonly eventUnlessToolUsed: string;
   /** Also run a channel post trigger when a sender repeats a report the feed folded. */
   readonly eventWakeOnRepeats: boolean;
+  /** Set when the automation runs a script instead of an agent. */
+  readonly script: ScriptDraft | null;
   /** Set when the automation reviews threads instead of running a turn. */
   readonly review: ReviewDraft | null;
   readonly maxRunsPerHour: string;
@@ -531,6 +551,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
       ? new Set(schedule.weekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
+  const script = scriptAutomationOf(task);
   return {
     ...(schedule.type === "interval" ? { intervalOptions: schedule } : {}),
     editingId: task.id,
@@ -607,6 +628,14 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         }
       : EVENT_DRAFT_DEFAULTS),
     review: task.agent?.type === "review" ? reviewDraftFromAgent(task.agent) : null,
+    script:
+      script === null
+        ? null
+        : { path: script.path, channelId: script.afterwards[0]?.channelId ?? "" },
+    // Changed to run an agent, it starts with empty fields instead of the script's placeholders.
+    ...(script === null
+      ? {}
+      : { prompt: "", projectId: "", modelKey: "", baseModelSelection: null }),
     maxRunsPerHour: optionalText(task.grant?.maxRunsPerHour),
     maxCostUsd: optionalText(task.grant?.budget?.maxCostUsd),
     maxTokens: optionalText(task.grant?.budget?.maxTokens),

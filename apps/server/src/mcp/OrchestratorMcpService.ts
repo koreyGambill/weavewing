@@ -110,6 +110,7 @@ import {
   type ScheduledTaskGrant,
   MAX_GRANT_SUBAGENTS,
   type ScheduledTaskUpsertInput,
+  scriptAutomationOf,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -3140,7 +3141,8 @@ const make = Effect.gen(function* () {
         ),
       );
     const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
-    if (task === undefined) {
+    // Agents neither see nor change script automations, which run programs on this computer.
+    if (task === undefined || scriptAutomationOf(task) !== null) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
     for (const modes of yield* scheduledTaskRunModes(task)) {
@@ -3660,11 +3662,18 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        const hidden = tasks.filter((task) => scriptAutomationOf(task) !== null).length;
         return {
+          ...(hidden === 0
+            ? {}
+            : {
+                notListed: `${hidden} ${hidden === 1 ? "automation that runs a script is" : "automations that run scripts are"} not listed. Only the user can see those, in Automations. One may already do what you are about to set up, so ask first.`,
+              }),
           tasks: tasks
             .filter(
               (task) =>
                 task.wake !== true &&
+                scriptAutomationOf(task) === null &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )

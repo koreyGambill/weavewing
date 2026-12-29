@@ -240,7 +240,11 @@ describe("RPC authorization scopes", () => {
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {
-    for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
+    for (const method of [
+      WS_METHODS.terminalObserve,
+      WS_METHODS.subscribeTerminalMetadata,
+      WS_METHODS.scriptsOutput,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
     for (const method of [
@@ -252,6 +256,9 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.terminalClose,
       WS_METHODS.terminalMove,
       WS_METHODS.previewStopLocalServer,
+      WS_METHODS.scriptsUpdate,
+      WS_METHODS.scriptsRun,
+      WS_METHODS.scriptsStop,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalOperateScope);
     }

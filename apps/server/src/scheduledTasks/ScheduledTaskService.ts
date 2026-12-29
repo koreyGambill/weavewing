@@ -5,6 +5,7 @@ import { checkinFingerprint, pinGitWake, wakeReason } from "./WakeState.ts";
 import { feedsWithoutFolder } from "./FeedListeners.ts";
 import * as EventTriggers from "./EventTriggers.ts";
 import * as MonitoringRunner from "../monitoring/MonitoringRunner.ts";
+import * as ScriptAutomation from "../scripts/ScriptAutomation.ts";
 import * as RunHistory from "./RunHistory.ts";
 import * as AutomationLimits from "./AutomationLimits.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -26,8 +27,12 @@ import {
   ScheduledTaskMessage,
   SCHEDULED_MESSAGE_TITLE,
   scheduledMessagePreview,
+  scriptAutomationOf,
+  scriptAutomationPlaceholders,
+  type ScheduledTaskScriptAgent,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
+  ScriptError,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskEventSchedule,
   type ScheduledTaskDeleteResult,
@@ -161,6 +166,9 @@ const failedWith = (cause: Cause.Cause<unknown>, tags: ReadonlyArray<string>) =>
 const isFeedListener = (task: Pick<ScheduledTask, "schedule"> | null) =>
   task?.schedule.type === "event" && task.schedule.listen !== undefined;
 /** An agent that could change its own listener could lift its pause or widen who wakes it. */
+const isScriptError = Schema.is(ScriptError);
+const SCRIPTS_NEED_TERMINAL =
+  "Only a person with permission to use terminals on this computer can set up or run a script automation.";
 const LISTENERS_ARE_THE_OWNERS =
   "Only the owner changes which thread listens to a feed, in that feed's settings.";
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
@@ -395,13 +403,18 @@ export class ScheduledTaskService extends Context.Service<
       ScheduledTaskSummaryListResult,
       ScheduledTaskError
     >;
-    /** `wake` creates an agent's wake; no client can ask for one, and a save keeps the kind. */
+    /**
+     * `wake` creates an agent's wake; no client can ask for one, and a save keeps the kind.
+     * Here and below, `mayRunScripts` says that the caller may use this computer's terminals. Without
+     * it a script automation cannot be saved, switched on or run, whoever asks.
+     */
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
-      options?: { readonly wake?: boolean },
+      options?: { readonly wake?: boolean; readonly mayRunScripts?: boolean },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
+      options?: { readonly mayRunScripts?: boolean },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     /** Switches the task off or back on for one thread; its events there queue no runs. */
     readonly setThreadEnabled: (
@@ -421,7 +434,7 @@ export class ScheduledTaskService extends Context.Service<
      */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
-      options?: { readonly byAgent?: boolean },
+      options?: { readonly byAgent?: boolean; readonly mayRunScripts?: boolean },
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
@@ -708,6 +721,7 @@ export const layer = Layer.effect(
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
     const monitor = yield* Effect.serviceOption(MonitoringRunner.MonitoringRunner);
+    const scripts = yield* Effect.serviceOption(ScriptAutomation.ScriptAutomation);
     const usage = yield* Effect.serviceOption(UsageService.UsageService);
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1223,7 +1237,7 @@ export const layer = Layer.effect(
           ${task.lastRunStatus},
           ${task.lastRunError},
           ${task.runCount},
-          ${task.agent?.type === "review" ? JSON.stringify(task.agent) : null},
+          ${task.agent === undefined || task.agent.type === "turn" ? null : JSON.stringify(task.agent)},
           ${task.grant === undefined ? null : JSON.stringify(task.grant)},
           ${task.wake === true ? 1 : 0},
           ${task.message === undefined ? null : encodeMessageJson(task.message)},
@@ -1558,6 +1572,105 @@ export const layer = Layer.effect(
       ),
     );
 
+    /** Automations whose script runs or whose post is not out yet, whatever script they have now. */
+    const scriptRuns = new Set<ScheduledTaskId>();
+    /**
+     * Starts a script and returns: due tasks run one after another, and a slow script must not hold
+     * up the others. The task stays marked as running until the script ends.
+     */
+    // Uninterruptible, so a caller that goes away leaves no script running without its automation.
+    const runScript = Effect.fn("ScheduledTaskService.runScript")(function* (
+      task: ScheduledTask,
+      script: ScheduledTaskScriptAgent,
+      isDue: boolean,
+      startedAt: DateTime.DateTime,
+      trigger: RunHistory.RunTrigger,
+    ) {
+      if (Option.isNone(scripts)) {
+        return yield* taskError("Scripts are unavailable.", { taskId: task.id });
+      }
+      const startedAtIso = iso(startedAt);
+      const begun = yield* Effect.result(scripts.value.start(task, script));
+      const cause = Result.isFailure(begun) ? begun.failure.cause : null;
+      const isBusy =
+        isScriptError(cause) &&
+        (cause.reason === "already-running" || cause.reason === "still-ending");
+      if (isBusy && isDue) {
+        yield* rescheduleMissedRun(task, startedAt, "the script is still running");
+        yield* recordSkip(task.id, startedAtIso, trigger);
+        yield* notifyChanged;
+        return { task, threadId: null, dispatchFailed: false };
+      }
+      if (Result.isFailure(begun) && !isDue) return yield* begun.failure;
+      let isHeld = true;
+      // Only once: by the second time the hold could be the next run's.
+      const release = Effect.sync(() => {
+        if (isHeld) scriptRuns.delete(task.id);
+        isHeld = false;
+      });
+      scriptRuns.add(task.id);
+      yield* markRunning(task.id, startedAtIso).pipe(Effect.onError(() => release));
+      const historyId = Option.getOrNull(yield* newRunId);
+      if (historyId !== null) {
+        yield* recordHistory(
+          RunHistory.startRun({ id: historyId, taskId: task.id, startedAt: startedAtIso, trigger }),
+        );
+      }
+      yield* notifyChanged.pipe(Effect.onError(() => release));
+      const nextDueAt = isDue ? nextRunAt(task, startedAt) : task.nextRunAt;
+      const end = Effect.gen(function* () {
+        const error = Result.isFailure(begun)
+          ? begun.failure.message
+          : yield* begun.success.finished;
+        const endedAt = yield* localNow;
+        const current = (yield* findTask(task.id)) ?? task;
+        yield* markCompleted({
+          id: task.id,
+          completedAtIso: iso(endedAt),
+          nextRunAtIso: nextRunAt(current, current.schedule.type === "once" ? startedAt : endedAt),
+          status: error === null ? "succeeded" : "failed",
+          error,
+          startedAtIso,
+        });
+        yield* release;
+        if (historyId !== null) {
+          yield* recordHistory(
+            RunHistory.finishRun(historyId, {
+              status: error === null ? "succeeded" : "failed",
+              endedAt: iso(endedAt),
+              error,
+            }),
+          );
+          yield* notifications.taskRunFinished(task.id);
+        }
+        const isSamePlan = current.enabled && isSameSchedule(current.schedule, task.schedule);
+        if (isSamePlan && nextDueAt !== null && nextDueAt <= iso(endedAt)) {
+          yield* recordSkip(task.id, iso(endedAt), {
+            type: "schedule",
+            summary: "The run before was still going",
+          });
+        }
+        yield* notifyChanged;
+      });
+      yield* end.pipe(
+        Effect.catchCause((failure) =>
+          releaseStuckRun(task, startedAtIso, errorMessage(failure), undefined).pipe(
+            Effect.andThen(
+              Effect.logWarning("Could not record a script automation's run", { cause: failure }),
+            ),
+          ),
+        ),
+        Effect.ensuring(release),
+        Effect.interruptible,
+        Effect.forkIn(serviceScope),
+      );
+      return {
+        task: { ...task, lastRunAt: startedAtIso, lastRunStatus: "running" as const },
+        threadId: null,
+        dispatchFailed: false,
+      };
+    }, Effect.uninterruptible);
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "agent" | "webhook",
@@ -1812,6 +1925,10 @@ export const layer = Layer.effect(
                       summary: `${scheduledTaskEventLabel(eventSchedule)}: ${eventFire.subject}`,
                     }
                   : { type: "schedule", summary: reason?.text ?? "On schedule" };
+        const script = scriptAutomationOf(active);
+        if (script !== null) {
+          return yield* runScript(active, script, trigger === "scheduled", startedAt, runTrigger);
+        }
         const skipUnchanged =
           trigger === "scheduled" &&
           active.threadId !== null &&
@@ -2439,8 +2556,10 @@ export const layer = Layer.effect(
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
-        Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId).pipe(
+        Effect.onError((cause) => {
+          // The caller went away, but the script goes on and records its own end.
+          if (scriptRuns.has(task.id)) return Effect.void;
+          return releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId).pipe(
             Effect.andThen(Ref.get(historyRef)),
             Effect.flatMap((history) =>
               history === null
@@ -2478,14 +2597,14 @@ export const layer = Layer.effect(
                       Effect.asVoid,
                     ),
             ),
-          ),
-        ),
+          );
+        }),
       );
 
       // Reserve and release as one bracket so an interrupt cannot leave the task marked busy.
       return yield* Effect.acquireUseRelease(
         Ref.modify(activeRuns, (active) => {
-          if (active.has(task.id)) return [false, active] as const;
+          if (active.has(task.id) || scriptRuns.has(task.id)) return [false, active] as const;
           const next = new Set(active);
           next.add(task.id);
           return [true, next] as const;
@@ -2826,17 +2945,14 @@ export const layer = Layer.effect(
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input, options) {
+    )(function* (raw, options) {
       // A webhook task the policy blocks can still be edited while it is off.
-      if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
-        return yield* taskError(
-          webhookPolicyBlock,
-          input.id === undefined ? {} : { taskId: input.id },
-        );
+      if (raw.enabled && raw.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
+        return yield* taskError(webhookPolicyBlock, raw.id === undefined ? {} : { taskId: raw.id });
       }
       const now = yield* localNow;
       const uuid =
-        input.commandId === undefined
+        raw.commandId === undefined
           ? yield* random
               .uuidV4()
               .pipe(
@@ -2846,14 +2962,32 @@ export const layer = Layer.effect(
               )
           : null;
       const id =
-        input.id ??
+        raw.id ??
         ScheduledTaskId.make(
-          input.commandId ? `scheduled-task:${input.commandId}` : `scheduled-task:${uuid}`,
+          raw.commandId ? `scheduled-task:${raw.commandId}` : `scheduled-task:${uuid}`,
         );
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      const script = scriptAutomationOf(raw.agent === undefined ? existingTask : raw);
+      if (
+        (script !== null || scriptAutomationOf(existingTask) !== null) &&
+        options?.mayRunScripts !== true
+      ) {
+        return yield* taskError(SCRIPTS_NEED_TERMINAL, { taskId: id });
+      }
+      const input =
+        script === null ? raw : { ...raw, ...scriptAutomationPlaceholders(script), grant: null };
+      if (
+        script !== null &&
+        (input.schedule.type === "event" ||
+          input.schedule.type === "webhook" ||
+          (input.schedule.type === "interval" &&
+            (input.schedule.wakeWhen !== undefined || input.schedule.idleCheckin === true)))
+      ) {
+        return yield* taskError("A script automation runs at set times only.", { taskId: id });
+      }
       const listens = input.schedule.type === "event" && input.schedule.listen !== undefined;
       if (input.createdBy === "agent" && (listens || isFeedListener(existingTask))) {
         return yield* taskError(LISTENERS_ARE_THE_OWNERS, { taskId: id });
@@ -3209,7 +3343,7 @@ export const layer = Layer.effect(
         threadMode,
         workspaceStrategy,
         modelSelection: input.modelSelection,
-        ...(review === null ? {} : { agent: review }),
+        ...(script !== null ? { agent: script } : review === null ? {} : { agent: review }),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         // The prompt runs as the words of whoever wrote it last.
@@ -3390,8 +3524,15 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
-    )(function* (input) {
+    )(function* (input, options) {
       const existing = yield* loadTask(input.id);
+      if (
+        input.enabled &&
+        scriptAutomationOf(existing) !== null &&
+        options?.mayRunScripts !== true
+      ) {
+        return yield* taskError(SCRIPTS_NEED_TERMINAL, { taskId: input.id });
+      }
       if (existing.enabled === input.enabled) return { task: existing };
       if (existing.wake === true) {
         return yield* taskError("A wake cannot be paused. Cancel it instead.", {
@@ -3504,6 +3645,9 @@ export const layer = Layer.effect(
       "ScheduledTaskService.delete",
     )(function* (input, options) {
       const removed = yield* findTask(input.id);
+      if (options?.byAgent === true && scriptAutomationOf(removed) !== null) {
+        return yield* taskError(SCRIPTS_NEED_TERMINAL, { taskId: input.id });
+      }
       if (options?.byAgent === true && isFeedListener(removed)) {
         return yield* taskError(LISTENERS_ARE_THE_OWNERS, { taskId: input.id });
       }
@@ -3607,8 +3751,10 @@ export const layer = Layer.effect(
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput, options?: { readonly byAgent?: boolean }) {
+    )(function* (input, options) {
       const task = yield* loadTask(input.id);
+      if (scriptAutomationOf(task) !== null && options?.mayRunScripts !== true)
+        return yield* taskError(SCRIPTS_NEED_TERMINAL, { taskId: input.id });
       // A wake fires once, on its own time or condition; nothing runs it early. A user's
       // scheduled message can be sent now.
       if (task.wake === true && (task.message === undefined || options?.byAgent === true))

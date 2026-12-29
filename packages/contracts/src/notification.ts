@@ -54,6 +54,8 @@ export const NotificationSource = Schema.Union([
     authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
     /** A Post-to-feeds grant posted it; `authorId` is the name the grant was issued under. */
     postedThrough: Schema.optionalKey(Schema.Literal("feed-grant")),
+    /** A script on this machine wrote it, named by `authorId`; what it says can be anyone's text. */
+    script: Schema.optionalKey(Schema.Literal(true)),
     origin: Schema.optionalKey(FeedMessageOrigin),
   }),
   Schema.Struct({

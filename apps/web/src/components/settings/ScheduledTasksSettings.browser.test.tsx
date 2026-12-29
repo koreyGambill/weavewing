@@ -114,7 +114,7 @@ function environment() {
       ? {
           environment: {
             platform: "linux",
-            capabilities: { oneTimeSchedules: true, automations: true },
+            capabilities: { oneTimeSchedules: true, automations: true, scripts: true },
           },
         }
       : null,
@@ -169,6 +169,14 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+vi.mock(import("../../state/scripts"), async (original) => {
+  const actual = await original();
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    updateScripts: { ...actual.updateScripts, permissionAtom: () => allowed },
+  };
+});
 vi.mock(import("../../state/threads"), async (original) => {
   const actual = await original();
   return {
@@ -187,6 +195,7 @@ vi.mock(import("../../state/query"), async (original) => ({
             tasks: state.tasksLoaded
               ? [{ ...task, workspaceStrategy: state.workspaceStrategy }]
               : [],
+            folders: [{ scripts: [{ path: "/scripts/open-prs.sh", name: "Open pull requests" }] }],
           },
     error: null,
     isPending: false,
@@ -229,6 +238,28 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(screen.getByRole("textbox", { name: "Rule 2 title" })).toHaveFocus();
     await userEvent.click(screen.getByRole("button", { name: "Runs an agent" }));
     await expect.element(screen.getByRole("textbox", { name: "Prompt" })).toBeVisible();
+  });
+  it("saves a script to run at set times without asking for a prompt or a model", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "New automation" }));
+    await userEvent.fill(page.getByLabelText("Name"), "Open pull requests");
+    await userEvent.click(page.getByRole("button", { name: "Runs a script" }));
+    await expect.element(page.getByRole("textbox", { name: "Prompt" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Webhook" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByLabelText("Script", { exact: true }));
+    await userEvent.click(page.getByRole("option", { name: /^Open pull requests/ }));
+    await userEvent.click(page.getByRole("button", { name: "Interval" }));
+    await userEvent.click(page.getByRole("button", { name: "Create automation" }));
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.calls[0]![1]).toMatchObject({
+      environmentId,
+      input: {
+        title: "Open pull requests",
+        schedule: { type: "interval" },
+        agent: { type: "script", path: "/scripts/open-prs.sh", afterwards: [] },
+      },
+    });
   });
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();

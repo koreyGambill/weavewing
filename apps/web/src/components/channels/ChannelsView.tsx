@@ -75,6 +75,7 @@ import {
   BotIcon,
   CircleHelpIcon,
   BellIcon,
+  ScrollTextIcon,
   EllipsisIcon,
   MilestoneIcon,
   TargetIcon,
@@ -1112,6 +1113,9 @@ function ListenerWithoutFolder({
   );
 }
 
+/** Said with its symbol, because a script can have any name, also yours or the app's. */
+const BY_YOUR_SCRIPT = "Written by your script";
+
 // Takes channel fields rather than the entry, which each channel list update replaces.
 const PostMessage = memo(function PostMessage({
   environmentId,
@@ -1224,6 +1228,7 @@ const PostMessage = memo(function PostMessage({
     {
       Agent: BotIcon,
       Automation: CalendarClockIcon,
+      Script: ScrollTextIcon,
       System: BellIcon,
       User: UserIcon,
       Outside: GlobeIcon,
@@ -1239,20 +1244,29 @@ const PostMessage = memo(function PostMessage({
       aria-label={post.title}
       className={`group/post grid min-w-0 grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5 border-b border-l-2 px-3 py-3 wrap-anywhere ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
     >
-      <span
-        aria-hidden
-        className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground"
-      >
-        <ThreadSymbol
-          thread={event ? null : senderThread}
-          className="size-4.5"
-          fallback={<SenderIcon className="size-3.5" />}
-        />
-      </span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              aria-hidden
+              className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground"
+            />
+          }
+        >
+          <ThreadSymbol
+            thread={event ? null : senderThread}
+            className="size-4.5"
+            fallback={<SenderIcon className="size-3.5" />}
+          />
+        </TooltipTrigger>
+        {senderKind === "Script" ? <TooltipPopup>{BY_YOUR_SCRIPT}</TooltipPopup> : null}
+      </Tooltip>
       <div className="min-w-0">
         <div className="flex min-h-6 min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <div className="flex min-w-0 flex-1 items-center gap-x-1.5">
-            <span className="sr-only">{senderKind} sender: </span>
+            <span className="sr-only">
+              {senderKind === "Script" ? BY_YOUR_SCRIPT : `${senderKind} sender`}:{" "}
+            </span>
             {event && eventKind ? (
               <span className="flex min-w-0 items-baseline gap-x-1">
                 <span className="shrink-0">{eventKind.label}</span>
@@ -1301,7 +1315,13 @@ const PostMessage = memo(function PostMessage({
                 <span className="truncate">{machineLabel}</span>
               </span>
             ) : null}
-            <PostTime value={post.createdAt} utc={utc} />
+            {post.kept ? (
+              <span className="shrink-0">
+                updated <PostTime value={post.kept.at} utc={utc} firstAt={post.createdAt} />
+              </span>
+            ) : (
+              <PostTime value={post.createdAt} utc={utc} />
+            )}
           </div>
           <div className="flex shrink-0 items-center">
             <div className="hidden @min-[360px]/side-tool:flex [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/post:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/post:opacity-100">
@@ -1484,6 +1504,12 @@ const PostMessage = memo(function PostMessage({
             reminder={post.reminder}
           />
         ) : null}
+        {post.kept?.failedAt ? (
+          <p className="text-xs">
+            Update failed at <PostTime value={post.kept.failedAt} utc={utc} />: {post.kept.problem}{" "}
+            This is from <PostTime value={post.kept.at} utc={utc} />.
+          </p>
+        ) : null}
         {post.page && !pageFailed ? (
           <ChannelPostPage
             environmentId={environmentId}
@@ -1643,7 +1669,18 @@ function EventSubject({ open, children }: { open: (() => void) | undefined; chil
   );
 }
 
-function PostTime({ value, utc, postedAt }: { value: string; utc: boolean; postedAt?: string }) {
+function PostTime({
+  value,
+  utc,
+  postedAt,
+  firstAt,
+}: {
+  value: string;
+  utc: boolean;
+  postedAt?: string;
+  /** When a post that is renewed in place was first written, told only on pointing. */
+  firstAt?: string;
+}) {
   const full = formatSideToolTime(value, utc);
   return (
     <Tooltip>
@@ -1652,7 +1689,10 @@ function PostTime({ value, utc, postedAt }: { value: string; utc: boolean; poste
       >
         {channelPostTime(value, utc, postedAt)}
       </TooltipTrigger>
-      <TooltipPopup>{full}</TooltipPopup>
+      <TooltipPopup>
+        {full}
+        {firstAt ? <span className="block">First: {formatSideToolTime(firstAt, utc)}</span> : null}
+      </TooltipPopup>
     </Tooltip>
   );
 }

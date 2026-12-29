@@ -21,6 +21,7 @@ import { WorkView } from "./WorkView";
 import type { ArcSection } from "../components/initiative/arcSection";
 import type { ContextTab, LibraryTile, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
+import { ScriptsTool } from "../components/scripts/ScriptsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { CalendarTool } from "../components/CalendarTool";
@@ -237,6 +238,21 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
         GlobalViewBody,
         { title: VIEW_TITLES.automations, flush: true },
         createElement(AutomationsTool, { threadRef: target.threadRef }),
+      ),
+  },
+  scripts: {
+    id: "scripts",
+    title: VIEW_TITLES.scripts,
+    icon: VIEW_ICONS.scripts,
+    about:
+      "Your own script files, run on their computer without a model. Choose the folders to look in; a file is listed when a line at its top says “Weavewing: Name”, or when you add it. Run and stop a script here, and see what it printed.",
+    scope: "global",
+    minWidthPx: 280,
+    render: ({ target }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.scripts, flush: true },
+        createElement(ScriptsTool, { threadRef: target.threadRef }),
       ),
   },
   calendar: {

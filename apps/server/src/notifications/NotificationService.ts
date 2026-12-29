@@ -147,6 +147,16 @@ export type ChannelEventInput = {
     }
 );
 
+export interface KeptPostInput {
+  /** Whom the post names as its sender. */
+  readonly scriptName: string;
+  readonly taskId: ScheduledTaskId;
+  readonly channelId: string;
+  readonly title: string;
+  readonly body: string;
+  readonly page?: ChannelPostPage | undefined;
+}
+
 export interface RaiseResult {
   readonly notification: Notification;
   readonly status: "delivered" | "pending_verification" | "repeat";
@@ -219,6 +229,18 @@ export class NotificationService extends Context.Service<
       channelId: string,
       postIds: ReadonlyArray<number>,
       threadId: ThreadId,
+    ) => Effect.Effect<void, ChannelError>;
+    /**
+     * Stores what an automation's run found, in the one post it keeps. The post keeps its number, so
+     * links and answers stay with it and it does not become unread again. It wakes no listener, so a
+     * script and the thread that answers it cannot keep each other going. False: the automation was
+     * deleted, and nothing was stored.
+     */
+    readonly keepPost: (input: KeptPostInput) => Effect.Effect<boolean, ChannelError>;
+    /** Says on the kept post, if there is one, that a run could not renew it, and why. */
+    readonly keptPostFailed: (
+      taskId: ScheduledTaskId,
+      problem: string,
     ) => Effect.Effect<void, ChannelError>;
     /** Whether a stored post shows this page. */
     readonly hasPage: (attachmentId: string) => Effect.Effect<boolean, ChannelError>;
@@ -300,6 +322,10 @@ interface ReplyRow {
 }
 
 interface Row {
+  readonly kept_by: string | null;
+  readonly kept_at: string | null;
+  readonly kept_failed_at: string | null;
+  readonly kept_problem: string | null;
   readonly outcome: string;
   readonly flagged: number;
   readonly channel_notify_suppressed: number;
@@ -509,7 +535,7 @@ const make = Effect.gen(function* () {
     SELECT id FROM channels WHERE slug = 'alerts'
       OR (must_acknowledge = 1 AND notifications.read_at IS NULL)
       OR julianday(notifications.created_at) >= julianday(${now}) - history_days
-  ) OR ${hasOpenIncident})`;
+  ) OR ${hasOpenIncident} OR notifications.kept_by IS NOT NULL)`;
   const authorKind = (source: Statement.Fragment) =>
     sql`CASE WHEN json_valid(${source}) THEN json_extract(${source}, '$.authorKind') END`;
   /** Answers to the user they have not seen: under their own post, or after they first answered. */
@@ -529,6 +555,7 @@ const make = Effect.gen(function* () {
     yield* sql`DELETE FROM notifications WHERE id IN (
       SELECT n.id FROM notifications n JOIN channels c ON n.channel_id = c.id
       WHERE c.id = ${channelId} AND (c.must_acknowledge = 0 OR n.read_at IS NOT NULL)
+        AND n.kept_by IS NULL
       ORDER BY n.channel_sequence DESC LIMIT -1 OFFSET ${MAX_POSTS}
     ) AND NOT (${hasOpenIncident})`;
   });
@@ -1202,8 +1229,10 @@ const make = Effect.gen(function* () {
       const [task] = yield* sql<{
         title: string;
         thread_id: string | null;
-        project_id: string;
-      }>`SELECT title, thread_id, project_id FROM scheduled_tasks WHERE task_id = ${taskId}`;
+        project_id: string | null;
+      }>`SELECT title, thread_id, CASE WHEN json_extract(agent_json, '$.type') = 'script'
+          THEN NULL ELSE project_id END AS project_id
+        FROM scheduled_tasks WHERE task_id = ${taskId}`;
       if (!task) return;
       yield* raise({
         severity: "warning",
@@ -1211,7 +1240,7 @@ const make = Effect.gen(function* () {
         body: "The last two scheduled runs failed. Open Automations to inspect their run history.",
         source: { kind: "automation", scheduledTaskId: taskId, runId: runs[0]!.id },
         threadId: task.thread_id === null ? null : ThreadId.make(task.thread_id),
-        projectId: ProjectId.make(task.project_id),
+        projectId: task.project_id === null ? null : ProjectId.make(task.project_id),
         dedupeKey,
       });
     },
@@ -1345,8 +1374,18 @@ const make = Effect.gen(function* () {
           : { event }),
       ...(Option.isNone(page) ? {} : { page: page.value }),
       ...(Option.isNone(taken) ? {} : { taken: taken.value }),
+      ...(row.kept_by === null || row.kept_at === null
+        ? {}
+        : {
+            kept: {
+              at: row.kept_at,
+              ...(row.kept_failed_at === null ? {} : { failedAt: row.kept_failed_at }),
+              ...(row.kept_problem === null ? {} : { problem: row.kept_problem }),
+            },
+          }),
       ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
       ...recordedOrigin(source, row.event_json !== null),
+      ...(source.kind === "report" && source.script ? { script: true } : {}),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -2136,6 +2175,75 @@ const make = Effect.gen(function* () {
     (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("mark taken"))),
   );
 
+  const keepPost = Effect.fn("NotificationService.keepPost")(
+    function* (input: KeptPostInput) {
+      const { taskId, channelId } = input;
+      const { title, body } = yield* decodePostInput({
+        name: "kept",
+        title: input.title,
+        body: input.body,
+      }).pipe(Effect.mapError(() => new ChannelError({ reason: "invalid-input" })));
+      const page = input.page === undefined ? null : yield* encodePage(input.page);
+      const source = yield* encodeSource({
+        kind: "report",
+        authorKind: "system",
+        authorId: input.scriptName,
+        script: true,
+        // Its text can come from strangers, so whatever decides about waking must not trust it.
+        origin: "outside",
+      });
+      const id = `notification:${yield* random.uuidV4()}`;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const stored = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const task = yield* sql`SELECT 1 FROM scheduled_tasks WHERE task_id = ${taskId}`;
+          if (task.length === 0) return false;
+          const channel = yield* findChannelById(channelId);
+          if (channel === undefined)
+            return yield* new ChannelError({ reason: "channel-not-found" });
+          // An alert waits for the user, which a page that renews itself cannot.
+          if (channelId === ALERTS_ID) return yield* new ChannelError({ reason: "invalid-input" });
+          yield* sql`UPDATE notifications SET kept_by = NULL, kept_failed_at = NULL, kept_problem = NULL
+            WHERE kept_by = ${taskId} AND channel_id <> ${channelId}`;
+          const renewed = yield* sql`UPDATE notifications SET title = ${title},
+              body = ${body ?? null}, source_json = ${source}, page_json = ${page}, updated_at = ${now}, kept_at = ${now},
+              kept_failed_at = NULL, kept_problem = NULL
+            WHERE kept_by = ${taskId} RETURNING id`;
+          if (renewed.length > 0) return true;
+          yield* sql`INSERT INTO notifications ${sql.insert({
+            id,
+            created_at: now,
+            updated_at: now,
+            severity: "info",
+            title,
+            body: body ?? null,
+            source_json: source,
+            dedupe_key: id,
+            channel_id: channelId,
+            page_json: page,
+            kept_by: taskId,
+            kept_at: now,
+          })}`;
+          yield* pruneChannel(channelId, now);
+          return true;
+        }),
+      );
+      if (stored) yield* publishChannelSnapshot();
+      return stored;
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorageUnlessKnown("keep post"))),
+  );
+
+  const keptPostFailed = Effect.fn("NotificationService.keptPostFailed")(
+    function* (taskId: ScheduledTaskId, problem: string) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`UPDATE notifications SET kept_failed_at = ${now},
+        kept_problem = ${problem.slice(0, 300)} WHERE kept_by = ${taskId}`;
+      yield* publishChannelSnapshot();
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("mark kept post"))),
+  );
+
   const hasPage = Effect.fn("NotificationService.hasPage")(
     function* (attachmentId: string) {
       const rows = yield* sql`SELECT 1 FROM notifications
@@ -2553,6 +2661,8 @@ const make = Effect.gen(function* () {
     publishChannels: publishChannelSnapshot,
     resetListener,
     markTaken,
+    keepPost,
+    keptPostFailed,
     hasPage,
     dispatchChannel,
     postEvent,

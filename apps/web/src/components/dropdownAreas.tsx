@@ -33,6 +33,7 @@ const AREAS: ReadonlyArray<DropdownArea> = [
   { label: "Collaboration", key: "q", view: "questions" },
   { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
   { label: "Automations", key: "a", view: "automations" },
+  { label: "Scripts", key: "s", view: "scripts" },
   { label: "Usage", key: "u", view: "usage" },
   { label: "Throughput", key: "p", view: "throughput" },
   {

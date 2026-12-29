@@ -14,6 +14,7 @@ import {
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  AuthTerminalReadScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
 import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2Command } from "./orchestrationV2.ts";
@@ -99,6 +100,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.developmentEnvironmentsStartApp]: AuthTerminalOperateScope,
   [WS_METHODS.developmentEnvironmentsStopApp]: AuthTerminalOperateScope,
   [WS_METHODS.terminalMove]: AuthTerminalOperateScope,
+  // Running the user's files, and choosing which ones can be run, is what a terminal does too.
+  [WS_METHODS.scriptsUpdate]: AuthTerminalOperateScope,
+  [WS_METHODS.scriptsRun]: AuthTerminalOperateScope,
+  [WS_METHODS.scriptsStop]: AuthTerminalOperateScope,
+  [WS_METHODS.scriptsOutput]: AuthTerminalReadScope,
   [WS_METHODS.developmentEnvironmentsRestore]: AuthEnvironmentMaintainScope,
   [WS_METHODS.developmentEnvironmentsCleanUp]: AuthEnvironmentMaintainScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,

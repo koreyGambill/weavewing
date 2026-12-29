@@ -122,6 +122,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   HourglassIcon,
+  ScrollTextIcon,
   ZapIcon,
   CalendarClockIcon,
   ClockIcon,
@@ -2698,6 +2699,15 @@ function OpenCommandPaletteDialog(props: {
             : {},
         );
     },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:scripts",
+    title: "Open scripts",
+    searchTerms: ["scripts", "run", "shell", "files", "output"],
+    icon: <ScrollTextIcon className={ITEM_ICON_CLASS} />,
+    run: async () => useThreadContextSidebarStore.getState().show("scripts"),
   });
 
   for (const link of linksNeedingRenewal) {
