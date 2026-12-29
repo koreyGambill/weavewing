@@ -331,7 +331,8 @@ On mobile there is no stash. A changed edit that is interrupted waits in a row a
 instead, also when the app closed before you saved it. **Take back** adds it below the text in the
 message box, and **Delete** removes it, with **Undo** for a few seconds. When several edits wait, the
 row shows the newest and how many there are. Finish editing another queued message before you take one
-back.
+back. **Take back** also waits until the app is connected and the thread is up to date, because your
+changes may have been sent in the meantime.
 
 ## Send later
 
