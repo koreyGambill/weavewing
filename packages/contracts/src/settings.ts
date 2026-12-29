@@ -2123,7 +2123,7 @@ export const ServerSettings = Schema.Struct({
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: agents can plan a goal's phases. Off hides plans and their tool; stored plans stay. */
   goalPlansEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Trial, read when the server starts: a helper process starts Git. Linux only, elsewhere ignored. */
+  /** Trial: a helper process starts Git. Linux only, elsewhere ignored. */
   gitStarter: GitStarterMode.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),

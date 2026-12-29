@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -171,6 +172,7 @@ it.effect.each([
       }),
       Layer.mock(ServerSettings.ServerSettingsService)({
         start: Effect.void,
+        subscribeChanges: Effect.succeed(Stream.empty),
         getSettings: Effect.succeed({
           ...DEFAULT_SERVER_SETTINGS,
           defaultModelSelection:

@@ -1,11 +1,17 @@
 import { Link } from "@tanstack/react-router";
+import { GitStarterMode } from "@weave/contracts";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { APP_BASE_NAME } from "~/branding";
 
@@ -20,6 +26,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <GitStarterRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -141,21 +148,64 @@ function SimlockHostsRow() {
   );
 }
 
-/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
-function FastWorktreeCheckoutRow() {
+/** Whether the scope is machines, and each of them honors the setting. */
+function useMachinesOffer(capability: "fastWorktreeCheckout" | "gitStarter") {
   const { scope, connectedEnvironments } = useSettingsScope();
+  return (
+    scope.kind !== "project" &&
+    scope.kind !== "checkout" &&
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) => environment.serverConfig?.environment.capabilities[capability] === true,
+    )
+  );
+}
+
+const GIT_STARTER_MODES = {
+  off: "Off",
+  on: "On",
+  compare: "Compare for a week",
+} satisfies Record<GitStarterMode, string>;
+
+function GitStarterRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  if (
-    scope.kind === "project" ||
-    scope.kind === "checkout" ||
-    connectedEnvironments.length === 0 ||
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.fastWorktreeCheckout !== true,
-    )
-  )
-    return null;
+  const mixed = useScopedSettingsMixed(["gitStarter"]);
+  if (!useMachinesOffer("gitStarter")) return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("git-starter")}
+      settingKeys={["gitStarter"]}
+      description="A trial that should spare the app short pauses when it uses Git. Compare measures the gain."
+      control={
+        <Select
+          value={mixed ? null : settings.gitStarter}
+          onValueChange={(value) => {
+            if (value !== null) updateSettings({ gitStarter: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label="Faster Git start">
+            <SelectValue>{mixed ? "Mixed" : GIT_STARTER_MODES[settings.gitStarter]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {GitStarterMode.literals.map((mode) => (
+              <SelectItem key={mode} value={mode}>
+                {GIT_STARTER_MODES[mode]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+/** Only macOS servers honor it. */
+function FastWorktreeCheckoutRow() {
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (!useMachinesOffer("fastWorktreeCheckout")) return null;
   return (
     <SettingsRow
       serverScoped

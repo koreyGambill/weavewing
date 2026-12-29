@@ -214,14 +214,79 @@ describe.runIf(linux)("GitStarter", () => {
     expect((await result(other)).stdout).toBe(`${process.pid}\n`);
 
     starter.configure("compare", () => {});
-    cleanups.push(() => helper.kill("SIGKILL"));
-    await replaced(starter, helper);
     const parents = [];
     for (hour of [0, 1, 24, 25]) {
       parents.push((await result(starter.spawn(git, [], { stdio: pipes }))).stdout.trim());
     }
-    const second = String(starter.helper!.pid);
-    expect(parents).toEqual([second, String(process.pid), String(process.pid), second]);
+    const own = String(process.pid);
+    expect(parents).toEqual([String(helper.pid), own, own, String(helper.pid)]);
+  });
+
+  /** Git that runs until `finish`, and then tells who started it. */
+  const heldGit = () => {
+    const go = NodePath.join(folder(), "go");
+    return {
+      git: fakeGit(`until [ -e ${go} ]; do sleep 0.02; done; echo $PPID; exit 4`),
+      finish: () => NodeFS.writeFileSync(go, ""),
+    };
+  };
+  const ignore = () => {};
+
+  it("goes the old way at once when switched off, and ends the helper after its last command", async () => {
+    const { starter, helper } = await start({ readyMs: 1_500 });
+    const ended = once(helper, "exit");
+    // Runs past the time a new helper has to get ready, which must not count for this one.
+    const git = fakeGit("sleep 1.9; echo $PPID; exit 4");
+    const running = starter.spawn(git, [], { stdio: pipes });
+    await once(running as EventEmitter, "spawn");
+    starter.configure("off", ignore);
+    const next = await result(starter.spawn(fakeGit("echo $PPID"), [], { stdio: pipes }));
+    expect(next.stdout).toBe(`${process.pid}\n`);
+    expect(starter.state).toBeUndefined();
+    expect(helper.exitCode ?? helper.signalCode).toBeNull();
+    expect(await result(running)).toMatchObject({ stdout: `${helper.pid}\n`, code: 4 });
+    await ended;
+  });
+
+  it("takes a new helper when switched off and on again quickly, and lets the old one finish", async () => {
+    const { starter, helper } = await start();
+    const { git, finish } = heldGit();
+    const running = starter.spawn(git, [], { stdio: pipes });
+    await once(running as EventEmitter, "spawn");
+    starter.configure("off", ignore);
+    starter.configure("on", ignore);
+    // Neither ready nor needed any more, so it ends without having had a command.
+    const unused = starter.helper!;
+    starter.configure("off", ignore);
+    await once(unused, "exit");
+    starter.configure("on", ignore);
+    await replaced(starter, helper);
+    const ended = once(helper, "exit");
+    finish();
+    expect(await result(running)).toMatchObject({ stdout: `${helper.pid}\n`, code: 4 });
+    await ended;
+    const last = await result(starter.spawn(fakeGit("echo $PPID"), [], { stdio: pipes }));
+    expect(last.stdout).toBe(`${starter.helper!.pid}\n`);
+    // The same helper goes on when only the way of using it changes.
+    const kept = starter.helper;
+    starter.configure("compare", ignore);
+    expect(starter.helper).toBe(kept);
+  });
+
+  it("gets a new chance when somebody switches it on again after three deaths", async () => {
+    const { starter, gaveUp } = await start();
+    for (let death = 1; death <= 3; death++) {
+      const helper = starter.helper!;
+      helper.kill("SIGKILL");
+      await once(helper, "exit");
+      if (death < 3) await replaced(starter, helper);
+    }
+    await expect.poll(gaveUp).toBe(true);
+    const dead = starter.helper!;
+    starter.configure("off", ignore);
+    starter.configure("on", ignore);
+    await replaced(starter, dead);
+    expect(starter.state).toBe("on");
   });
 
   it("carries 10 MB unchanged", async () => {

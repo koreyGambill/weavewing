@@ -200,6 +200,19 @@ describe("searchSettings", () => {
     );
   });
 
+  it("finds the Git trial only where a machine can run it", () => {
+    const found = (hasGitStarterEnvironment: boolean) =>
+      filterAvailableSettingsSearchItems({
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: true,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasGitStarterEnvironment,
+      }).some((item) => item.id === "git-starter");
+    expect([found(false), found(true)]).toEqual([false, true]);
+  });
+
   it("finds the Welcome page only where a primary computer can open it", () => {
     const availability = {
       hasEnvironment: true,
