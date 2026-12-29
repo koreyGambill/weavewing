@@ -162,6 +162,10 @@ export function withCreationProvenance(
       const { workspaceChange: _workspaceChange, ...rest } = command;
       return rest;
     }
+    case "thread.tag.set": {
+      const { byAgent: _byAgent, ...rest } = command;
+      return rest;
+    }
     case "message.dispatch": {
       // Reply admission comes only from the scoped server send path.
       const {
@@ -600,6 +604,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getRemovableAttachmentIds: Orchestrator.OrchestratorV2["Service"]["getRemovableAttachmentIds"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly listThreadLabels: Orchestrator.OrchestratorV2["Service"]["listThreadLabels"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
@@ -2532,6 +2537,7 @@ const make = Effect.gen(function* () {
     ),
     getRemovableAttachmentIds: orchestrator.getRemovableAttachmentIds,
     getThreadTitles: orchestrator.getThreadTitles,
+    listThreadLabels: orchestrator.listThreadLabels,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,

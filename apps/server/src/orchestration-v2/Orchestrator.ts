@@ -846,6 +846,8 @@ export interface OrchestratorV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
+  /** The labels on threads that are not archived, the most used first. */
+  readonly listThreadLabels: Effect.Effect<ReadonlyArray<string>, OrchestratorV2Error>;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
@@ -5565,6 +5567,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (
+      command.type === "thread.tag.set" &&
+      command.byAgent !== undefined &&
+      !command.tagged &&
+      thread.tags?.includes(command.tag) === true &&
+      thread.agentTags?.some(({ tag }) => tag === command.tag) !== true
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        detail: `The user set the label "${command.tag}", so only the user removes it.`,
+      });
+    }
     const projectChanged =
       command.type === "thread.workspace.select" &&
       command.projectId !== undefined &&
@@ -6324,8 +6339,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
+          const agentTags = thread.agentTags ?? [];
+          const others = agentTags.filter(({ tag }) => tag !== command.tag);
           return {
             ...thread,
+            // The user setting a tag makes it theirs; an agent repeating one leaves it as it was.
+            agentTags:
+              command.byAgent === undefined || !command.tagged
+                ? others
+                : current.includes(command.tag)
+                  ? agentTags
+                  : [
+                      ...others,
+                      { ...command.byAgent, tag: command.tag, at: DateTime.formatIso(now) },
+                    ],
             tags: command.tagged
               ? current.includes(command.tag)
                 ? current
@@ -21480,6 +21507,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
+    listThreadLabels: projectionStore.listThreadLabels.pipe(Effect.mapError(shellProjectionError)),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })

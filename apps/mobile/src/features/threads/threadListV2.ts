@@ -502,7 +502,8 @@ export interface ThreadListV2GroupListItem {
 }
 
 export interface ThreadListV2Grouping {
-  readonly byLabel?: boolean;
+  /** Set to group by label: the labels to use as headings, in order; empty takes them all. */
+  readonly labelHeadings?: readonly string[] | undefined;
   readonly sectionOf: (thread: EnvironmentThreadShell) => {
     readonly key: string;
     readonly label: string | null;
@@ -729,7 +730,8 @@ function sectionActiveThreads(
   const active = items.filter((item) => !item.item.pinned);
   const byThread = new Map(active.map((item) => [item.item.thread, item]));
   const families: ThreadListV2ThreadListItem[][] = [];
-  if (!grouping.byLabel) {
+  const byLabel = grouping.labelHeadings !== undefined;
+  if (!byLabel) {
     for (const { thread, depth } of groupSidebarThreadFamilies(
       active.map((item) => item.item.thread),
     )) {
@@ -738,8 +740,8 @@ function sectionActiveThreads(
       else families.at(-1)?.push({ ...item, familyDepth: depth });
     }
   }
-  const sections = grouping.byLabel
-    ? sectionSidebarThreadLabels(active, ({ item }) => item.thread.tags)
+  const sections = byLabel
+    ? sectionSidebarThreadLabels(active, ({ item }) => item.thread.tags, grouping.labelHeadings)
     : sectionSidebarFamilies(families, ({ item }) => grouping.sectionOf(item.thread));
   const keys = new Set(sections.map(({ key }) => key));
   for (const name of grouping.emptyNamedGroups ?? []) {
@@ -753,10 +755,9 @@ function sectionActiveThreads(
       .sort((left, right) => (rank.get(left.key) ?? rank.size) - (rank.get(right.key) ?? rank.size))
       .flatMap((section): ThreadListV2ListItem[] => {
         const { key } = section;
-        const items = grouping.byLabel
+        const items = byLabel
           ? section.items.map((item) => ({
               ...item,
-              key: JSON.stringify([key, item.key]),
               canMoveUp: false,
               canMoveDown: false,
             }))

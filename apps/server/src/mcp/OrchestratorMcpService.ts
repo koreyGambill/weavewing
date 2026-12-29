@@ -227,6 +227,7 @@ import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import { summarizeThreadProgress } from "../peer/threadProgress.ts";
+import { threadLabels } from "./ThreadMetadataMcpService.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import {
   questionTargetIsInactive,
@@ -1252,6 +1253,7 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.tags?.length ? { labels: shell.tags } : {}),
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
@@ -1321,6 +1323,7 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.tags?.length ? { labels: threadLabels(shell) } : {}),
     ...threadBackgroundWork(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),

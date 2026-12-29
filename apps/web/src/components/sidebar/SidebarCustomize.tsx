@@ -19,6 +19,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
+import { SidebarLabelHeadings } from "./SidebarLabelHeadings";
 import {
   type Naming,
   PanelChoice,
@@ -44,6 +45,8 @@ export function SidebarCustomize(props: {
   onKeepOrder: () => void;
   /** Absent where the user may not create one. */
   onNewFolder: (() => void) | undefined;
+  /** Every label a thread has. */
+  labels: readonly string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -127,6 +130,13 @@ export function SidebarCustomize(props: {
                 </Menu>
               }
             />
+            {list.group === "label" ? (
+              <SidebarLabelHeadings
+                labels={props.labels}
+                headings={list.labelHeadings ?? []}
+                onChange={(labelHeadings) => choose({ labelHeadings })}
+              />
+            ) : null}
             <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
               Folders
               <span className="flex items-center gap-1">

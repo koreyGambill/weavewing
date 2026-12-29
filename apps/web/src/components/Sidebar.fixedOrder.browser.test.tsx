@@ -12,7 +12,7 @@ import { DEFAULT_CLIENT_SETTINGS, type SidebarList } from "@weave/contracts/sett
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -155,6 +155,8 @@ interface Fixture {
   readonly otherModel?: boolean;
   /** Labels each thread, by position. */
   readonly tags?: ReadonlyArray<readonly string[]>;
+  /** Says an agent added this label, wherever a thread has it. */
+  readonly agentLabel?: string;
   /** Leaves out the operate grant, which group edits need. */
   readonly readOnly?: boolean;
   /** Pins the thread outside the folder. */
@@ -174,7 +176,10 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     );
     const tags = fixture.tags?.[index];
     if (tags === undefined) return thread;
-    const tagged: FakeThread = { ...thread, shell: { tags: [...tags] } };
+    const agentTags = tags
+      .filter((tag) => tag === fixture.agentLabel)
+      .map((tag) => ({ tag, at: "2026-01-01T00:00:00.000Z" }));
+    const tagged: FakeThread = { ...thread, shell: { tags: [...tags], agentTags } };
     return tagged;
   });
   const outside: FakeThread = {
@@ -332,30 +337,99 @@ it("leaves Ungrouped in send order when dragged under Recency", async () => {
   expect(threadCommands()).toEqual([]);
 });
 
-it("reorders a label's second copy of a thread inside that label under Fixed order", async () => {
+it("lists each thread once under the headings the user chooses and orders", async () => {
   await using stack = new AsyncDisposableStack();
   const { threads } = await setup(stack, {
     group: "label",
     order: "fixed",
-    tags: [["api", "web"], ["web"], ["web"]],
+    tags: [["api", "web", "slow"], ["web"], ["old"]],
   });
   await using _sidebar = await mountSidebar(stack, threads);
-  const web = "label:web";
-  const before = sectionOrder(threads, web);
-  expect(before).toHaveLength(3);
-  const [first, second, third] = before.map((title) =>
-    threads.find((thread) => thread.title === title)!,
-  ) as [FakeThread, FakeThread, FakeThread];
-  // The first thread also shows under api, so its row here is the second copy.
-  expect(rowIn(first, "label:api")).not.toBeNull();
-  await dragRowAbove(
-    () => rowIn(first, web)!,
-    () => rowIn(third, web)!,
-  );
+  const [both, web, old] = threads as [FakeThread, FakeThread, FakeThread];
+  const sections = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        "[data-sidebar-group-header^='label:'], [data-sidebar-group-header='unlabeled']",
+      ),
+    ].map((heading) => {
+      const id = heading.dataset.sidebarGroupHeader!;
+      return [id, ...sectionOrder(threads, id)];
+    });
+  expect(sections()).toEqual([
+    ["label:api", both.title],
+    ["label:old", old.title],
+    ["label:web", web.title],
+  ]);
+  // The heading says one label; the row keeps the others, and its name says them all.
+  const row = page.getByRole("button", { name: /Labels: api, web, slow$/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().querySelector("[aria-label='Also labeled web, slow']")).not.toBeNull();
+  const colors = getClientSettings().threadLabelColors;
+  expect(new Set(["api", "old", "slow", "web"].map((label) => colors[label])).size).toBe(4);
+
+  await choose("Thread list options");
+  await choose("All labels");
+  await page.getByRole("menuitemcheckbox", { name: "api" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "web" }).click();
+  await userEvent.keyboard("{Escape}");
   await vi.waitFor(() =>
-    expect(sectionOrder(threads, web)).toEqual([second.title, first.title, third.title]),
+    expect(sections()).toEqual([
+      ["label:api", both.title],
+      ["label:web", web.title],
+      ["unlabeled", old.title],
+    ]),
   );
+  await choose("Move web up");
+  await vi.waitFor(() =>
+    expect(sections()).toEqual([
+      ["label:web", ...sectionOrder(threads, "label:web")],
+      ["unlabeled", old.title],
+    ]),
+  );
+  expect(sectionOrder(threads, "label:web").toSorted()).toEqual([both.title, web.title].toSorted());
+  // A saved view brings its headings back.
+  await choose("Save view");
+  await page.getByRole("textbox", { name: "Name of the view" }).fill("Web first");
+  await choose("Save");
+  await choose("Remove web from the headings");
+  await vi.waitFor(() => expect(sections()[0]).toEqual(["label:api", both.title]));
+  await choose("Web first, changed");
+  await vi.waitFor(() => expect(sections()[0]![0]).toBe("label:web"));
+  expect(getClientSettings().threadLabelColors).toEqual(colors);
   expect(threadCommands()).toEqual([]);
+});
+
+it("makes an agent's label the user's when they add it, and removes it at one click", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads } = await setup(stack, {
+    group: "none",
+    order: "fixed",
+    tags: [["api", "web"]],
+    agentLabel: "api",
+  });
+  await using _sidebar = await mountSidebar(stack, threads);
+  await page.getByRole("button", { name: /^Thread alpha/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit labels…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit labels" });
+  const name = dialog.getByRole("textbox", { name: "New label" });
+  const add = dialog.getByRole("button", { name: "Add", exact: true });
+  const sent = () =>
+    threadCommands().flatMap((command) =>
+      command.type === "thread.tag.set" ? [[command.tag, command.tagged]] : [],
+    );
+  // The user's own label is already what adding it would make it.
+  await name.fill("web");
+  await expect.element(add).toBeDisabled();
+  await name.fill("api");
+  await add.click();
+  await vi.waitFor(() => expect(sent()).toEqual([["api", true]]));
+  await dialog.getByRole("button", { name: "api", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(sent()).toEqual([
+      ["api", true],
+      ["api", false],
+    ]),
+  );
 });
 
 it("reorders Ungrouped under Fixed order without the grant group edits need", async () => {

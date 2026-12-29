@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { ACCENT_COLORS, hashAccentKey } from "../accentColors.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 /** How the sidebar sections its active threads. Pinned, Snoozed and Settled never change. */
@@ -108,38 +107,76 @@ export function groupSidebarThreadFamilies<
   return rows;
 }
 
-/** Stable light and dark accents for an exact label name across clients and environments. */
-export function threadLabelAccent(label: string) {
-  return ACCENT_COLORS[hashAccentKey(`thread-label:${label}`) % ACCENT_COLORS.length]!;
-}
-
 /** Lists the distinct labels in the thread catalog for a filter picker. */
-export function sidebarThreadLabels(threads: readonly Pick<EnvironmentThreadShell, "tags">[]) {
+export function sidebarThreadLabels(
+  threads: readonly { readonly tags?: readonly string[] | undefined }[],
+) {
   return [...new Set(threads.flatMap((thread) => thread.tags ?? []))].sort((a, b) =>
     a.localeCompare(b),
   );
 }
 
-/** Sections each thread under all of its own labels, preserving the incoming order in each. */
+export interface SidebarLabelSection<T> extends SidebarDerivedSection<T> {
+  /** The label the section stands for; null where none of the threads' labels is a heading. */
+  readonly heading: string | null;
+}
+
+/**
+ * Sections each thread once, under the first heading it has, in the headings' order. Without any
+ * chosen, every label is a heading, from A to Z. The rest come last, in the order given.
+ */
 export function sectionSidebarThreadLabels<T>(
   items: readonly T[],
   tagsOf: (item: T) => readonly string[] | undefined,
-): SidebarDerivedSection<T>[] {
-  const sections = new Map<string, SidebarDerivedSection<T>>();
+  chosen: readonly string[] = [],
+): SidebarLabelSection<T>[] {
+  const headings =
+    chosen.length > 0
+      ? [...new Set(chosen)]
+      : sidebarThreadLabels(items.map((item) => ({ tags: tagsOf(item) })));
+  const sections = new Map<string | null, T[]>(
+    [...headings, null].map((heading) => [heading, []] as const),
+  );
+  const ranks = new Map(headings.map((heading, rank) => [heading, rank]));
   for (const item of items) {
-    const tags = tagsOf(item);
-    for (const label of tags?.length ? new Set(tags) : [null]) {
-      const key = label === null ? "unlabeled" : `label:${label}`;
-      let section = sections.get(key);
-      if (section === undefined) {
-        section = { key, label: label ?? "Unlabeled", items: [] };
-        sections.set(key, section);
-      }
-      section.items.push(item);
-    }
+    let first = headings.length;
+    for (const tag of tagsOf(item) ?? []) first = Math.min(first, ranks.get(tag) ?? first);
+    sections.get(headings[first] ?? null)!.push(item);
   }
-  const unlabeled = sections.get("unlabeled");
-  sections.delete("unlabeled");
-  const labeled = [...sections.values()].sort((a, b) => a.label.localeCompare(b.label));
-  return unlabeled === undefined ? labeled : [...labeled, unlabeled];
+  return [...sections].flatMap(([heading, items]) =>
+    items.length === 0
+      ? []
+      : {
+          key: heading === null ? "unlabeled" : `label:${heading}`,
+          label: heading ?? (chosen.length > 0 ? "Other" : "Unlabeled"),
+          heading,
+          items,
+        },
+  );
+}
+
+/** Whether the user adding a label does something: the thread lacks it, or has it from an agent. */
+export function canAddThreadLabel(
+  thread: Pick<EnvironmentThreadShell, "tags" | "agentTags">,
+  label: string,
+) {
+  return (
+    thread.tags?.includes(label) !== true ||
+    thread.agentTags?.some(({ tag }) => tag === label) === true
+  );
+}
+
+/** The labels agents put on a thread, each with the name of the thread that did. */
+export function agentThreadLabels(
+  thread: Pick<EnvironmentThreadShell, "agentTags" | "environmentId">,
+  threads: readonly Pick<EnvironmentThreadShell, "id" | "environmentId" | "title">[],
+) {
+  return (thread.agentTags ?? []).map(({ tag, threadId, at }) => ({
+    label: tag,
+    at,
+    by:
+      threads.find(
+        ({ id, environmentId }) => id === threadId && environmentId === thread.environmentId,
+      )?.title ?? "an agent",
+  }));
 }

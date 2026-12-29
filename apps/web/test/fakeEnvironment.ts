@@ -251,6 +251,7 @@ export interface FakeThread {
       | "waitingCounts"
       | "waitingAnswers"
       | "waitingFlags"
+      | "agentTags"
       | "pinnedAt"
       | "pendingRuntimeRequest"
       | "tags"

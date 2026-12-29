@@ -31,12 +31,24 @@ When two servers have the same name, mobile puts what tells them apart in front,
 the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
-or **Labels** on mobile. The labels appear at the bottom of its row, each with
-a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
+or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
+on **Labels** under Fields to see them there. A new label gets a color that your
+other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
-**Group → More → Label** (**Group by → Label** on mobile), an active thread appears under every
-label it has.
+**Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
+first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
+at the thread's title to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
+**Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
+touch and hold a heading in the list. A saved view remembers its headings.
+
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
+robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
+off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+To make an agent's label yours, type its name and choose **Add**.
+
+Labels do not travel along when a thread moves to another computer.
 
 ## Arrange the thread list
 

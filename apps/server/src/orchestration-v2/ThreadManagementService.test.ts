@@ -149,6 +149,19 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(
     ThreadManagementService.withCreationProvenance(
       {
+        type: "thread.tag.set",
+        commandId: CommandId.make("command:thread-management:tag"),
+        threadId: ThreadId.make("thread:thread-management:create"),
+        tag: "bug",
+        tagged: true,
+        byAgent: {},
+      },
+      { createdBy: "user", creationSource: "web" },
+    ),
+  ).not.toHaveProperty("byAgent");
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      {
         type: "runtime-request.respond",
         commandId: CommandId.make("command:thread-management:decline"),
         threadId: ThreadId.make("thread:thread-management:create"),

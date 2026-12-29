@@ -565,6 +565,142 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect("labels threads as an agent, which cannot take away what the user set", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* usersOwnThread;
+      const setByUser = (tag: string, tagged = true) =>
+        orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`user-tag:${tag}:${tagged}`),
+          threadId,
+          tag,
+          tagged,
+        });
+      const label = (action: string, name: string, extra: Record<string, unknown> = {}) =>
+        call(claudeCode, "weave_thread_update", { threadId, action, label: name, ...extra });
+      const labels = Effect.map(
+        call(claudeCode, "weave_thread_read", { threadId }),
+        (result) =>
+          (result.structuredContent as { thread: { labels?: ReadonlyArray<unknown> } }).thread
+            .labels ?? [],
+      );
+      yield* setByUser("Needs review");
+
+      // A new label takes a second word; one that differs only in spelling is the one in use.
+      const unknown = yield* label("add_label", "bug");
+      assert.equal(failureCode(unknown), "invalid_request");
+      assert.include(JSON.stringify(unknown.content), "Needs review");
+      assert.equal((yield* label("add_label", "bug", { newLabel: true })).isError, false);
+      assert.equal((yield* label("add_label", "needs-review")).isError, false);
+      assert.deepEqual(yield* labels, [
+        { label: "Needs review", addedBy: "user" },
+        { label: "bug", addedBy: "agent" },
+      ]);
+
+      // Asking again leaves the label the user's.
+      assert.equal(
+        failureCode(yield* label("remove_label", "Needs review")),
+        "orchestration_error",
+      );
+      assert.equal((yield* label("remove_label", "bug")).isError, false);
+      assert.deepEqual(yield* labels, [{ label: "Needs review", addedBy: "user" }]);
+
+      // Once the user sets an agent's label, it is theirs.
+      yield* label("add_label", "bug", { newLabel: true });
+      yield* setByUser("bug");
+      assert.equal(failureCode(yield* label("remove_label", "bug")), "orchestration_error");
+    }),
+  );
+
+  it.effect("keeps one spelling of a label, the thread's own first", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const first = yield* launch(claudeCode, "First to triage");
+      const second = yield* launch(claudeCode, "Second to triage");
+      const add = (threadId: ThreadId, label: string) =>
+        call(claudeCode, "weave_thread_update", {
+          threadId,
+          action: "add_label",
+          label,
+          newLabel: true,
+        });
+      const tagsOf = (threadId: ThreadId) =>
+        Effect.map(projections.getThreadShell(threadId), (shell) => shell?.tags ?? []);
+
+      // Two agents name the same new label at the same moment.
+      yield* Effect.all([add(first, "Needs Triage"), add(second, "needs-triage")], {
+        concurrency: "unbounded",
+      });
+      const spelling = yield* tagsOf(first);
+      assert.lengthOf(spelling, 1);
+      assert.deepEqual(yield* tagsOf(second), spelling);
+
+      // The user spelled it their own way here, so the common spelling adds no second label.
+      const third = yield* launch(claudeCode, "Third to triage");
+      yield* orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("user-tag:own-spelling"),
+        threadId: third,
+        tag: "NEEDS_TRIAGE",
+        tagged: true,
+      });
+      yield* add(third, spelling[0]!);
+      assert.deepEqual(yield* tagsOf(third), ["NEEDS_TRIAGE"]);
+    }),
+  );
+
+  it.effect("answers a repeated label request as accepted, also once the label is gone", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* launch(claudeCode, "Labeled once");
+      const other = yield* launch(claudeCode, "Labeled by the user");
+      const setByUser = (target: ThreadId, tagged: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`user-tag:short-lived:${target}:${tagged}`),
+          threadId: target,
+          tag: "short-lived",
+          tagged,
+        });
+      const add = call(claudeCode, "weave_thread_update", {
+        threadId,
+        action: "add_label",
+        label: "short-lived",
+        clientRequestId: "label-once",
+      });
+      yield* setByUser(other, true);
+      const accepted = yield* add;
+      assert.equal(accepted.isError, false, JSON.stringify(accepted.content));
+      yield* setByUser(other, false);
+      yield* setByUser(threadId, false);
+      assert.deepEqual((yield* add).structuredContent, accepted.structuredContent);
+    }),
+  );
+
+  it.effect("carries out a request id reused for another label", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* launch(claudeCode, "Labeled twice");
+      const change = (action: string, label: string) =>
+        call(claudeCode, "weave_thread_update", {
+          threadId,
+          action,
+          label,
+          ...(action === "add_label" ? { newLabel: true } : {}),
+          clientRequestId: "same-id",
+        });
+      const tags = Effect.map(projections.getThreadShell(threadId), (shell) => shell?.tags ?? []);
+      yield* change("add_label", "reused one");
+      yield* change("add_label", "reused two");
+      assert.deepEqual(yield* tags, ["reused one", "reused two"]);
+      yield* change("remove_label", "reused one");
+      yield* change("remove_label", "reused two");
+      assert.deepEqual(yield* tags, []);
+    }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
