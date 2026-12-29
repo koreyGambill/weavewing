@@ -814,7 +814,8 @@ function helperActivity(status: string | null): HelperActivity {
 /**
  * The lead's open goals in open initiatives, in tree order, with each local helper's presented
  * run and pending requests and the goal's latest substantive editor. Other environments' runs
- * are not in this database, and the lead's own runs are not news to it.
+ * are not in this database, the lead's own runs are not news to it, and a helper that is in
+ * another profile is left out.
  */
 export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(function* (
   sql: SqlClient.SqlClient,
@@ -926,6 +927,12 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           AND json_extract(membership.payload_json, '$.relation') = 'member'
           AND membership.thread_environment_id = ${lead.environmentId}
           AND membership.thread_id <> ${lead.threadId}
+          AND (NOT EXISTS (SELECT 1 FROM profiles)
+            OR json_extract(thread.payload_json, '$.homeProfileId') IS (
+              SELECT json_extract(own.payload_json, '$.homeProfileId')
+              FROM orchestration_v2_projection_threads AS own
+              WHERE own.thread_id = ${lead.threadId}
+            ))
       ))
     ) ORDER BY goal.path) AS goals
     FROM tree AS goal

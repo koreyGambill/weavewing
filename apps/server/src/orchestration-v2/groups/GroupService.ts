@@ -1326,10 +1326,10 @@ const make = Effect.gen(function* () {
     openGoals: Effect.fn("GroupService.openGoals")(function* (leadThreadId: ThreadId) {
       const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId });
       const { group } = yield* outgoing;
-      const hidden = yield* elsewhereFor(leadThreadId);
+      // The user sees every open goal of a lead; only an agent is kept to its profile.
       const beyond = yield* behindWall;
       return goals.flatMap(({ goal, memberships }) =>
-        hidden.has(goal.id) || beyond.has(goal.id) ? [] : [{ goal: group(goal), memberships }],
+        beyond.has(goal.id) ? [] : [{ goal: group(goal), memberships }],
       );
     }, Effect.mapError(storageError)),
     goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (

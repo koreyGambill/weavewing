@@ -16,6 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import { readGoalInventory } from "../orchestration-v2/groups/GroupStore.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { ActsFor } from "./callerHome.ts";
@@ -290,7 +291,6 @@ it.effect("tells a new turn nothing about goals the thread left behind in anothe
         curation.checkpoint,
         curation.changes,
         yield* groups.phaseReportContext(helper),
-        ...(yield* groups.openGoals(lead)).map(({ goal }) => goal.name),
         ...listed.groups.map(({ name }) => name),
       ].join("\n");
     });
@@ -299,12 +299,24 @@ it.effect("tells a new turn nothing about goals the thread left behind in anothe
     yield* move(helper, null);
     assert.notInclude(yield* told, "Timetable");
     assert.notInclude(yield* told, "Harbour");
+    // The user still finds every open goal of that lead, and its agent none of them.
+    const open = Effect.map(groups.openGoals(lead), (goals) => goals.map(({ goal }) => goal.name));
+    assert.deepEqual(yield* open, ["Timetable"]);
+    assert.deepEqual(yield* open.pipe(as({ thread: lead })), []);
     // The home of the thread it is for decides, whoever asks.
     yield* move(lead, personal);
     assert.include(
       (yield* groups.goalCurationContext(lead, { userTurn: true })).checkpoint,
       "Timetable",
     );
+    // A helper that stayed behind is not named to the lead.
+    const helpers = Effect.map(
+      readGoalInventory(yield* SqlClient.SqlClient, { environmentId, threadId: lead }),
+      (goals) => goals.flatMap((each) => each.helpers.map(({ title }) => title)),
+    );
+    assert.deepEqual(yield* helpers, []);
+    yield* move(helper, personal);
+    assert.deepEqual(yield* helpers, ["helper"]);
     assert.isDefined(otherArc);
   }).pipe(Effect.provide(layer)),
 );
@@ -314,13 +326,18 @@ it.effect("checks again when it writes, so a move just before is not overtaken",
     yield* setUp;
     const engine = yield* OrchestratorV2;
     const sink = yield* EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
     const mine = yield* start("mine", { homeProfileId: personal });
     const beside = yield* start("beside", { homeProfileId: personal });
     const commit = sink.commitCommand;
     using _commits = vi
       .spyOn(sink, "commitCommand")
       .mockImplementationOnce((input) =>
-        Effect.andThen(Effect.orDie(move(beside, null)), commit(input)),
+        move(beside, null).pipe(
+          Effect.orDie,
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.andThen(commit(input)),
+        ),
       );
     const sent = yield* engine
       .dispatch(message(beside, "overtaken"))

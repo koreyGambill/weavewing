@@ -39,6 +39,7 @@ import {
   currentUserMessage,
   deliveredUserMessage,
 } from "../orchestration-v2/currentUserMessage.ts";
+import { threadHome } from "../profiles/homes.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
@@ -423,13 +424,17 @@ const make = Effect.gen(function* () {
     thread: ThreadRow,
     nowMs: number,
   ) {
+    const home = yield* threadHome(sql, threadId).pipe(Effect.mapError(storage));
     const rows = yield* sql<Row>`
       SELECT number, payload_json FROM decisions
       WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
         -- Every turn start reads this: look up each source instead of listing all threads.
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads AS source
-          WHERE source.thread_id = decisions.source_thread_id AND source.deleted_at IS NULL)
+          WHERE source.thread_id = decisions.source_thread_id AND source.deleted_at IS NULL
+            -- One for a project holds in the profile it was made in, one for everywhere in all.
+            AND (scope_kind <> 'project' OR NOT EXISTS (SELECT 1 FROM profiles)
+              OR json_extract(source.payload_json, '$.homeProfileId') IS ${home ?? null}))
         AND (
           (scope_kind = 'thread' AND source_thread_id = ${threadId})
           OR (scope_kind = 'project' AND scope_target = ${thread.project_id})

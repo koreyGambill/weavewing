@@ -3165,12 +3165,12 @@ it.effect("a task's threads start in the profile it was made in", () =>
         expect(yield* listed).toEqual([...mine!, ...alexs!].toSorted());
         expect(yield* listed.pipe(by("thread:personal"))).toEqual(mine);
         expect(yield* listed.pipe(by("thread:alex"))).toEqual(alexs);
-        for (const change of [
-          service.upsert({ ...base, id: task.id, title: "Taken over" }),
-          service.runNow({ id: task.id }),
-          service.delete({ id: task.id }),
-        ])
-          expect((yield* Effect.exit(change.pipe(by("thread:alex"))))._tag).toBe("Failure");
+        const changes = yield* Effect.all([
+          Effect.exit(service.upsert({ ...base, id: task.id, title: "Taken over" })),
+          Effect.exit(service.runNow({ id: task.id })),
+          Effect.exit(service.delete({ id: task.id })),
+        ]).pipe(by("thread:alex"));
+        expect(changes.map(({ _tag }) => _tag)).toEqual(["Failure", "Failure", "Failure"]);
         expect((yield* service.list()).tasks.find(({ id }) => id === task.id)?.title).toBe(
           base.title,
         );
