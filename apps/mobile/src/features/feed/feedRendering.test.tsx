@@ -1788,12 +1788,17 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
       .mock.calls.flatMap(([, input]) =>
         input.type === "channel.mark-read" ? [input.postId] : [],
       );
-  const render = (readThroughPostId: number, postsRevision = 1, over: FeedPage | null = null) =>
+  const render = (
+    readThroughPostId: number,
+    postsRevision = 1,
+    over: FeedPage | null = null,
+    connected = true,
+  ) =>
     act(async () =>
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
-            connected
+            connected={connected}
             gone={false}
             page={over}
             onPage={() => {}}
@@ -1819,12 +1824,28 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   // A fast scroll shows only some of the posts it passes.
   await act(async () => list.shows([8]));
   expect(read()).toEqual([6, 8]);
-  // A new one arrives while something else stands over the channel: it is not seen yet.
+  // New ones pass by under something that stands over the channel: nobody saw them.
+  server.set(undefined, page([12, 11, 10, 9], 9));
+  server.set(9, page([8, 7, 6], 6));
+  for (const over of ["new", 8, { whole: 8, back: null }] as const) {
+    await render(8, 3, over);
+    await act(async () => list.shows([10, 11]));
+    await act(async () => list.shows([8]));
+    await render(8, 3);
+    expect(read()).toEqual([6, 8]);
+  }
+  // What the list shows when it is back counts.
   await render(8, 3, "new");
   await act(async () => list.shows([9]));
   expect(read()).toEqual([6, 8]);
-  await render(8, 4);
+  await render(8, 3);
   expect(read()).toEqual([6, 8, 9]);
+  // Read while the computer is away, it is told once the computer is back.
+  await render(9, 4, null, false);
+  await act(async () => list.shows([10]));
+  expect(read()).toEqual([6, 8, 9]);
+  await render(9, 4);
+  expect(read()).toEqual([6, 8, 9, 10]);
   await act(async () => root.unmount());
   registry.dispose();
 });

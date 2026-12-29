@@ -204,6 +204,17 @@ function TimelineList({
   // Where the list starts, once its posts are there. A list that starts anew does so at its end.
   const [start, setStart] = useState<number | "end" | null>(filter === "all" ? null : "end");
   const [seen, setSeen] = useState<SeenPosts | null>(null);
+  const [inView, setInView] = useState<readonly number[]>([]);
+  const [counted, setCounted] = useState(inView);
+  // Under another page the list goes on moving, but only what it shows afterwards is seen.
+  if (page === null && inView !== counted) {
+    setCounted(inView);
+    if (inView.length > 0)
+      setSeen({
+        first: Math.min(seen?.first ?? Infinity, ...inView),
+        last: Math.max(seen?.last ?? 0, ...inView),
+      });
+  }
   const [unshowable, setUnshowable] = useState<ReadonlySet<string>>(() => new Set());
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
@@ -286,14 +297,17 @@ function TimelineList({
     } else if (cursor != null && !cursors.includes(cursor) && !lastPage.result.waiting)
       setCursors([...cursors, cursor]);
   }
+  // Away, it would be lost; it is told once the computer is back.
   const unread =
-    filter === "all" && !gap && canManage && page === null
+    filter === "all" && !gap && canManage && connected && !gone && page === null
       ? feedReadThrough({
+          kind: channel.kind,
           shown: posts,
           posts: settledPosts,
           readThrough: channel.readThroughPostId,
           cursor,
           seen,
+          now,
         })
       : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- persist the read position once posts were on screen
@@ -317,6 +331,7 @@ function TimelineList({
   const restartAtEnd = () => {
     setStart("end");
     setSeen(null);
+    setInView([]);
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
@@ -334,14 +349,7 @@ function TimelineList({
     },
     {
       viewabilityConfig: { id: "seen", ...SEEN },
-      onViewableItemsChanged: (info: Viewable) => {
-        const ids = postIds(info);
-        if (ids.length > 0)
-          setSeen((previous) => ({
-            first: Math.min(previous?.first ?? Infinity, ...ids),
-            last: Math.max(previous?.last ?? 0, ...ids),
-          }));
-      },
+      onViewableItemsChanged: (info: Viewable) => setInView(postIds(info)),
     },
   ]);
   const markAll =

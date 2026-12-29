@@ -88,17 +88,37 @@ export interface SeenPosts {
   readonly last: number;
 }
 
+/** Alerts end before one that is hidden or not loaded, so that it is still new when it wakes. */
+const alertsRead = (
+  input: {
+    readonly posts: readonly ChannelPost[];
+    readonly readThrough: number | null;
+    readonly cursor: number | null | undefined;
+    readonly now: number;
+  },
+  last = Infinity,
+) =>
+  alertReadThrough(
+    // Without a cursor yet, older ones are on their way.
+    { posts: [...input.posts], nextCursor: input.cursor === undefined ? 0 : input.cursor },
+    input.readThrough ?? 0,
+    input.now,
+    ({ id }) => id <= last,
+  );
+
 /**
  * How far a channel is read: to the lowest post seen, if every unread one above it was seen too.
  * A list moves without gaps, so what lies between two posts it showed was on screen as well.
  */
 export function feedReadThrough(input: {
+  readonly kind: Channel["kind"];
   /** Those the list shows, newest first. */
   readonly shown: readonly ChannelPost[];
   readonly posts: readonly ChannelPost[];
   readonly readThrough: number | null | undefined;
   readonly cursor: number | null | undefined;
   readonly seen: SeenPosts | null;
+  readonly now: number;
 }): number | null {
   const { shown, readThrough, seen } = input;
   if (seen === null || seen.last <= (readThrough ?? 0)) return null;
@@ -107,7 +127,10 @@ export function feedReadThrough(input: {
   const divider = feedNewDivider(input.posts, readThrough, input.cursor);
   const first =
     divider === undefined ? undefined : shown.findLast((post) => post.id >= divider)?.id;
-  return first !== undefined && seen.first <= first ? seen.last : null;
+  if (first === undefined || seen.first > first) return null;
+  return input.kind === "alerts"
+    ? (alertsRead({ ...input, readThrough }, seen.last) ?? null)
+    : seen.last;
 }
 
 /**
@@ -129,10 +152,7 @@ export function feedMarkAllRead(input: {
   // An older server does not say what is read.
   if (readThrough === undefined || onScreen === null) return null;
   const read = readThrough ?? 0;
-  const last =
-    input.kind === "alerts"
-      ? alertReadThrough({ posts: [...posts], nextCursor: cursor ?? null }, read, input.now)
-      : input.newest;
+  const last = input.kind === "alerts" ? alertsRead({ ...input, readThrough }) : input.newest;
   if (last === undefined || last <= read) return null;
   const allLoaded =
     feedNewDivider(posts, readThrough, cursor) !== undefined && posts[0]!.id >= last;
