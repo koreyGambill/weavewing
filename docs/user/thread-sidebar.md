@@ -252,8 +252,8 @@ The thread's views open in the side panel on the right:
   the filter to list them. You can then pick a snoozed thread in that filter.
 - **Library** has three tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
-  and the questions attached to them. **Everything** finds something an agent made
-  in any thread.
+  and the questions attached to them. **Everything** is all of it in one list, for
+  this thread or for every thread.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -883,17 +883,32 @@ to navigate its versions. Answer the questions in a Markdown artifact's latest
 version, tap **Save answers**, then **Add to composer** and send your message.
 Earlier versions are read only.
 
-To find something without knowing its thread, open **Everything**, or run **Find something an agent
-made** from the command palette. It searches the artifacts, rendered pages, pictures, files and web
-links of all threads on every connected computer, newest first. Artifacts and pages are also found by their text
-and their thread's name; pictures, files and links by their path or address. Files and links that only
-a subagent or side chat mentioned are left out. A result opens over the list, which keeps your search
-and your place in it. A file from another thread opens the conversation that mentioned it. Use the
-speech bubble on a row to see a picture, file or link where it was mentioned, or to open the thread
-an artifact or page belongs to. A computer that
-is offline or needs an update is named above the results. Results that arrive after you
-start using the list do not move it: a line above it counts them, and **Show** puts them in their
-places. The phone app does not have this search yet.
+**Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
+tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
+connected computer, and **Find something an agent made** in the command palette opens it that way. When
+nothing in this thread matches your words, the list offers what the other threads have.
+
+The menu beside the switch picks kinds and counts them. To see only Slack, Notion, Linear or GitHub links,
+type the name. Documents are also found by their text and their thread's name; the rest by name, path or
+address. A line at the top says how many questions in documents wait for you. Choose it to see only those
+documents. **Library options** changes the order, limits the list to a time range,
+copies all results shown, looks for new things and switches times to UTC. A line above the list says when a
+time range hides something.
+
+A row says how a pull request or ticket stands, which lines of a file are meant, and what the agent wrote
+about a link. Choose **2 mentions** to see who mentioned it, where and when, and choose a line number there
+to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
+and lines, and opens a file on its Git host.
+
+A result opens over the list, which keeps your search and your place in it. A file from another thread
+opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
+thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and
+links that only a subagent or side chat mentioned are left out.
+
+A computer that is offline or needs an update is named above the results. With **All threads**, a computer
+that needs an update is still searched for documents, pictures, files and links. What an offline computer had
+already sent stays listed. Results that arrive after you start using the list do not move it: a line above
+it counts them, and **Show** puts them in their places. The phone app does not have this list yet.
 
 ### Marks
 

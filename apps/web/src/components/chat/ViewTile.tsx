@@ -152,6 +152,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             target: { threadRef: thread ?? owner, draft: null },
             layout,
             host: "tile",
+            tileId: `${ownerKey} ${surface.id}`,
             width,
             slots: { actions },
             ...(shownWorkTab ? { workTab: shownWorkTab } : {}),
