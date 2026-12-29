@@ -1,9 +1,13 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Workspace files are named by this hash.
+import * as NodeCrypto from "node:crypto";
 import {
   LibraryError,
   type LibraryCounts,
   type LibraryCountsInput,
   type LibraryEntry,
   type LibraryKind,
+  type LibraryPin,
+  type LibraryPinnedThing,
   type LibrarySearchInput,
   type LibrarySearchResult,
   MessageId,
@@ -100,8 +104,18 @@ export class LibrarySearch extends Context.Service<
     ) => Effect.Effect<LibrarySearchResult, LibraryError>;
     /** How many things a search without words finds of each kind. */
     readonly counts: (input: LibraryCountsInput) => Effect.Effect<LibraryCounts, LibraryError>;
+    /**
+     * These things as they are now, with a document's latest version and a pull request's state,
+     * and which cannot be opened any more. A document that could not be read does not count as gone.
+     */
+    readonly current: (
+      things: ReadonlyArray<LibraryPinnedThing>,
+    ) => Effect.Effect<ReadonlyArray<CurrentThing>, LibraryError>;
   }
 >()("weave/threadWorkspace/LibrarySearch") {}
+
+export type CurrentThing = Pick<LibraryPin, "gone"> &
+  Omit<LibraryPin, "pinId" | "pinnedIn" | "pinnedAt" | "gone">;
 
 /** A document or page as its file holds it, before its thread is known to be readable. */
 interface MadeItem {
@@ -119,9 +133,21 @@ interface MadeItem {
   readonly unansweredQuestions?: number;
 }
 
+interface FileChange {
+  readonly file: string;
+  readonly read: (
+    file: string,
+    at: string,
+  ) => Effect.Effect<ReadonlyArray<MadeItem>, { readonly _tag: string }>;
+  readonly modified: DateTime.Utc;
+  readonly stamp: string;
+}
+
 interface CachedFile {
   readonly stamp: string;
   readonly items: ReadonlyArray<MadeItem>;
+  /** It holds something that could not be read. */
+  readonly broken?: boolean;
 }
 
 const StoredArtifacts = Schema.fromJsonString(
@@ -341,6 +367,31 @@ const make = Effect.gen(function* () {
     ] satisfies ReadonlyArray<MadeItem>;
   });
 
+  /** What to read of a file, unless it is as it was; `missing` if there is none. */
+  const changeOf = Effect.fnUntraced(function* (file: string, read: FileChange["read"]) {
+    const info = yield* fs.stat(file).pipe(Effect.option);
+    if (Option.isNone(info)) return "missing" as const;
+    const modified = Option.match(info.value.mtime, {
+      onNone: () => DateTime.makeUnsafe(0),
+      onSome: DateTime.fromDateUnsafe,
+    });
+    const stamp = `${modified.epochMilliseconds}:${info.value.size}`;
+    return files.get(file)?.stamp === stamp ? null : { file, read, modified, stamp };
+  });
+
+  const readChange = ({ file, read, modified, stamp }: FileChange) => {
+    const leaveOut = (cause: unknown) =>
+      Effect.logWarning("Left an unreadable file out of the library.", { file, cause }).pipe(
+        Effect.andThen(Effect.sync(() => files.set(file, { stamp, items: [], broken: true }))),
+      );
+    // Not every cause: an interrupted read must not remember the file as empty.
+    return read(file, DateTime.formatIso(modified)).pipe(
+      Effect.tap((items) => Effect.sync(() => files.set(file, { stamp, items }))),
+      Effect.catch(leaveOut),
+      Effect.catchDefect(leaveOut),
+    );
+  };
+
   /** Reads what is new or changed, the newest file first, and forgets what is gone. */
   const refresh = Effect.fn("LibrarySearch.refresh")(function* () {
     const folders = [
@@ -359,41 +410,14 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((lists) => lists.flat()));
     const present = new Set(found.map(({ file }) => file));
     for (const file of files.keys()) if (!present.has(file)) files.delete(file);
-    const changed = (yield* Effect.forEach(
-      found,
-      Effect.fnUntraced(function* ({ file, read }) {
-        const info = yield* fs.stat(file).pipe(Effect.option);
-        if (Option.isNone(info)) return [];
-        const modified = Option.match(info.value.mtime, {
-          onNone: () => DateTime.makeUnsafe(0),
-          onSome: DateTime.fromDateUnsafe,
-        });
-        const stamp = `${modified.epochMilliseconds}:${info.value.size}`;
-        return files.get(file)?.stamp === stamp ? [] : [{ file, read, modified, stamp }];
-      }),
-      { concurrency: READ_CONCURRENCY },
-    ))
-      .flat()
+    const changed = (yield* Effect.forEach(found, ({ file, read }) => changeOf(file, read), {
+      concurrency: READ_CONCURRENCY,
+    }))
+      .filter((change) => change !== null && change !== "missing")
       .toSorted(
         (left, right) => right.modified.epochMilliseconds - left.modified.epochMilliseconds,
       );
-    yield* Effect.forEach(
-      changed,
-      ({ file, read, modified, stamp }) => {
-        const leaveOut = (cause: unknown) =>
-          Effect.as(
-            Effect.logWarning("Left an unreadable file out of the library.", { file, cause }),
-            [],
-          );
-        // Not every cause: an interrupted read must not remember the file as empty.
-        return read(file, DateTime.formatIso(modified)).pipe(
-          Effect.catch(leaveOut),
-          Effect.catchDefect(leaveOut),
-          Effect.tap((items) => Effect.sync(() => files.set(file, { stamp, items }))),
-        );
-      },
-      { concurrency: READ_CONCURRENCY, discard: true },
-    );
+    yield* Effect.forEach(changed, readChange, { concurrency: READ_CONCURRENCY, discard: true });
   });
 
   /** Names the thread of each page. Older ids that several threads share name none. */
@@ -873,7 +897,74 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return LibrarySearch.of({ search, counts });
+  const current: LibrarySearch["Service"]["current"] = Effect.fn("LibrarySearch.current")(
+    function* (things) {
+      if (things.length === 0) return [];
+      // Only the files these are in, as a search may not have read any yet.
+      const fileOf = ({ kind, threadId, attachmentId }: LibraryPinnedThing) =>
+        kind === "artifact"
+          ? path.join(
+              workspacesDir,
+              `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`,
+            )
+          : kind === "page" && attachmentId !== undefined
+            ? path.join(config.attachmentsDir, `${path.basename(attachmentId)}.html`)
+            : null;
+      const missing = new Set<string>();
+      yield* Effect.forEach(
+        new Set(things.flatMap((thing) => fileOf(thing) ?? [])),
+        Effect.fnUntraced(function* (file) {
+          const change = yield* changeOf(file, file.endsWith(".json") ? readArtifacts : readPage);
+          if (change === "missing") missing.add(file);
+          else if (change !== null) yield* readChange(change);
+        }),
+        { concurrency: READ_CONCURRENCY, discard: true },
+      );
+      const threads = yield* threadsById(things.map(({ threadId }) => threadId));
+      return things.map((thing): CurrentThing => {
+        const thread = threads.get(thing.threadId);
+        const file = fileOf(thing);
+        const holder = file === null || missing.has(file) ? undefined : files.get(file);
+        const document = holder?.items.find(({ key }) => key === thing.key);
+        const found =
+          thing.kind === "pull-request" && thing.target !== undefined && thread !== undefined
+            ? changeRequestIdentity(thing.target)
+            : null;
+        const pullRequest = found && thread ? pullRequestSeen(found, thread) : undefined;
+        // An address and a ticket outlive the thread that named them.
+        const needsThread = !["link", "pull-request", "ticket"].includes(thing.kind);
+        const gone =
+          thread === undefined && needsThread
+            ? "thread"
+            : file !== null && document === undefined && holder?.broken !== true
+              ? "thing"
+              : undefined;
+        return {
+          ...thing,
+          title:
+            document?.title ??
+            (thing.kind === "thread" ? thread?.title : undefined) ??
+            (pullRequest?.title ? `${pullRequest.title} #${pullRequest.number}` : thing.title),
+          threadTitle: thread?.title ?? "",
+          ...(thread?.glyphSeed == null ? {} : { glyphSeed: thread.glyphSeed }),
+          ...(document?.format === undefined ? {} : { format: document.format }),
+          ...(document?.version === undefined
+            ? {}
+            : { version: PositiveInt.make(document.version) }),
+          ...(document?.unansweredQuestions === undefined
+            ? {}
+            : { unansweredQuestions: NonNegativeInt.make(document.unansweredQuestions) }),
+          ...(pullRequest === undefined ? {} : { pullRequest }),
+          ...(gone === undefined ? {} : { gone }),
+        };
+      });
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(new LibraryError({ reason: "query", cause })),
+    }),
+  );
+
+  return LibrarySearch.of({ search, counts, current });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);

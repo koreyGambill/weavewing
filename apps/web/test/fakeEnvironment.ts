@@ -800,7 +800,11 @@ export function installFakeEnvironment(
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.librarySearch
-            ? { librarySearch: true, libraryFilters: options.librarySearch !== "older" }
+            ? {
+                librarySearch: true,
+                libraryFilters: options.librarySearch !== "older",
+                libraryPins: options.librarySearch !== "older",
+              }
             : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),

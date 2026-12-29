@@ -170,6 +170,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         locked,
         workTab,
         libraryTab,
+        libraryView: libraryTab,
         contextTab,
         arc,
         threadView: storedViewId(threadView, threadSection),

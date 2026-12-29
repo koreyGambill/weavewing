@@ -211,7 +211,11 @@ describe("rightPanelStore", () => {
     store.openView(refA, "calendar", refB, "tile-2");
     const [main, beside] = groups();
     expect(main?.tabs).toEqual([CONVERSATION_TAB_ID]);
-    expect(beside?.tabs).toEqual(["view:todos", "view:links:env-1:thread-B", "view:calendar"]);
+    expect(beside?.tabs).toEqual([
+      "view:todos",
+      "view:library-everything:env-1:thread-B",
+      "view:calendar",
+    ]);
     expect(beside?.activeTabId).toBe("view:calendar");
     store.openView(refA, "checklist", null, "tile-2");
     expect(groups()[1]?.activeTabId).toBe("view:todos");
@@ -220,13 +224,18 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
     expect(surfaces()).toEqual([
       { id: "view:todos", kind: "view", viewId: "checklist" },
-      { id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: refB },
+      {
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: refB,
+      },
       { id: "view:calendar", kind: "view", viewId: "calendar" },
     ]);
     await reloadRightPanelStore();
     expect(surfaces().map((surface) => surface.id)).toEqual([
       "view:todos",
-      "view:links:env-1:thread-B",
+      "view:library-everything:env-1:thread-B",
       "view:calendar",
     ]);
   });
@@ -247,8 +256,13 @@ describe("rightPanelStore", () => {
       "view:todos",
     ]);
     expect(
-      viewTab({ id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: refB }),
-    ).toEqual(["notes", "view:links:env-1:thread-B"]);
+      viewTab({
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: refB,
+      }),
+    ).toEqual(["notes", "view:library-everything:env-1:thread-B"]);
     expect(viewTab({ id: "view:related", kind: "view", viewId: "related" })).toEqual([
       "notes",
       "view:links",
@@ -257,7 +271,12 @@ describe("rightPanelStore", () => {
       { id: "view:retired", kind: "view", viewId: "retired" },
       { id: "view:todos", kind: "view" },
       { id: "view:todos:x", kind: "view", viewId: "todos" },
-      { id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: "thread-B" },
+      {
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: "thread-B",
+      },
       { id: "view:status:env-1:thread-B", kind: "view", viewId: "status", threadRef: refB },
     ]) {
       expect(viewTab(invalid)).toEqual(["notes"]);

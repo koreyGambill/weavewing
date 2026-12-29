@@ -76,15 +76,15 @@ vi.mock(import("~/hooks/useScratchProject"), async (original) => {
   };
 });
 
-// Counts the renders a parent causes; Links' own state and data updates do not reach the wrapper.
-const linksRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock(import("./ThreadToolViews"), async (original) => {
+// Counts the renders a parent causes; the list's own state and data updates do not reach the wrapper.
+const libraryRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("./library/LibraryList"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    ThreadLinks: (props: Parameters<typeof actual.ThreadLinks>[0]) => {
-      linksRenders.count += 1;
-      return <actual.ThreadLinks {...props} />;
+    LibraryList: (props: Parameters<typeof actual.LibraryList>[0]) => {
+      libraryRenders.count += 1;
+      return <actual.LibraryList {...props} />;
     },
   };
 });
@@ -260,7 +260,7 @@ it("lets a filter clear on Escape first, then closes the panel on the next Escap
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  const filter = panel.getByRole("searchbox", { name: "Filter links" });
+  const filter = panel.getByRole("searchbox", { name: "Search the Library" });
   await userEvent.click(filter);
   await userEvent.keyboard("docs");
   await expect.element(filter).toHaveValue("docs");
@@ -379,10 +379,10 @@ it("stops the drop-down terminal at the side panel in either opening order and c
   await vi.waitFor(() => expect(terminalRight()).toBe(root.clientWidth));
 });
 
-it("renders Links once when the panel opens and not again when it resizes", async () => {
+it("renders the Library once when the panel opens and not again when it resizes", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("links-renders", 2)], 1280);
   await using _app = stack;
-  linksRenders.count = 0;
+  libraryRenders.count = 0;
   await userEvent.click(
     screen
       .getByRole("toolbar", { name: "Side panel views" })
@@ -390,10 +390,10 @@ it("renders Links once when the panel opens and not again when it resizes", asyn
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByRole("region", { name: "Library" })).toBeVisible();
-  expect(linksRenders.count).toBe(1);
+  expect(libraryRenders.count).toBe(1);
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 420 }));
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().width).toBe(420));
-  expect(linksRenders.count).toBe(1);
+  expect(libraryRenders.count).toBe(1);
 });
 
 it("closes an unpinned side panel on a click outside it", async () => {

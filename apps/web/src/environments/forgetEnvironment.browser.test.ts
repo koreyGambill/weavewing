@@ -14,6 +14,7 @@ import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRe
 import { terminalThemeMatchKey, useTerminalThemeMatches } from "../terminalThemeRules";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { keepPins } from "../state/libraryPins";
 import { useUiStateStore } from "../uiStateStore";
 import { forgetEnvironmentUse, remembersEnvironmentUse } from "./forgetEnvironment";
 
@@ -56,6 +57,25 @@ function use(server: "gone" | "kept" | "listed") {
       [`${project}|https://${server}.example`]: { dataUrl: "data:image/png,x", capturedAt: 1 },
     },
   }));
+  keepPins([
+    {
+      environmentId,
+      threadId,
+      pins: [
+        {
+          pinId: server,
+          pinnedIn: null,
+          pinnedAt: "2026-12-26T00:00:00.000Z",
+          key: `url:${server}`,
+          kind: "link",
+          title: `${server} pin`,
+          at: "2026-12-26T00:00:00.000Z",
+          threadId,
+          threadTitle: server,
+        },
+      ],
+    },
+  ]);
   useDiffPanelStore.getState().selectBranchBaseRef(ref, "main");
   useTerminalUiStateStore.getState().setTerminalOpen(ref, true);
   useRightPanelStore.getState().open(ref, "diff");

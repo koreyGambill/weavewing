@@ -643,7 +643,9 @@ it("lists a thread's tickets in Library while the tracker is still being asked a
   );
   const { stack, screen } = await mountApp([thread], 1280);
   await using _app = stack;
-  await act(() => useThreadContextSidebarStore.getState().show("links"));
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("links", { section: "links:links" }),
+  );
   const library = screen.getByRole("region", { name: "Library", exact: true });
   await expect.element(library.getByText("BW-1", { exact: true })).toBeVisible();
   await expect.element(library.getByText("BW-77", { exact: true })).toBeVisible();

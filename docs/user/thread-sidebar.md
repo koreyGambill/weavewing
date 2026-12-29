@@ -250,10 +250,9 @@ The thread's views open in the side panel on the right:
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** has three tabs. **Links** collects files, web links, tickets, pull
-  requests and related threads. **Artifacts** holds documents agents publish
-  and the questions attached to them. **Everything** is all of it in one list, for
-  this thread or for every thread.
+- **Library** opens on **Everything**: all that agents made or pointed to in one list, for this
+  thread or for every thread. **Links** and **Artifacts** beside it show only the thread's links, and only
+  the documents agents publish with the questions attached to them.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -899,6 +898,12 @@ A row says how a pull request or ticket stands, which lines of a file are meant,
 about a link. Choose **2 mentions** to see who mentioned it, where and when, and choose a line number there
 to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
 and lines, and opens a file on its Git host.
+
+To keep something at the top, press its pin and choose **In this thread** or **Everywhere**. The same button
+moves it between the two or unpins it. A globe marks what is pinned everywhere, and **All threads** shows
+only those. Four pins show at first, and **Show all** opens the rest. A pin stays when its file is gone, its
+thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
+your other devices show them too. Agents cannot see or change them.
 
 A result opens over the list, which keeps your search and your place in it. A file from another thread
 opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the

@@ -56,6 +56,14 @@ export function LibraryView({
     >
       <div className="shrink-0 px-2.5 pt-2 pb-1.5">
         <Tabs.List aria-label="Library tabs" className={VIEW_TAB_LIST_CLASS}>
+          <Tabs.Tab
+            value="links:everything"
+            data-view-tab="links:everything"
+            className={VIEW_TAB_CLASS}
+          >
+            <SearchIcon aria-hidden />
+            Everything
+          </Tabs.Tab>
           <Tabs.Tab value="links:links" data-view-tab="links:links" className={VIEW_TAB_CLASS}>
             <LinkIcon aria-hidden />
             Links
@@ -75,14 +83,6 @@ export function LibraryView({
                 </span>
               </span>
             ) : null}
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="links:everything"
-            data-view-tab="links:everything"
-            className={VIEW_TAB_CLASS}
-          >
-            <SearchIcon aria-hidden />
-            Everything
           </Tabs.Tab>
         </Tabs.List>
       </div>

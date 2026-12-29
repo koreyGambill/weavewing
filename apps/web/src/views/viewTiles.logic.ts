@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import {
   contextTab,
   DEFAULT_LIBRARY_TAB,
+  SAVED_LIBRARY_TILE_TAB,
   DEFAULT_WORK_TAB,
   isGlobalViewId,
   LIBRARY_TABS,
@@ -34,7 +35,7 @@ export function viewSurface(
   viewId: ViewId,
   owner: ScopedThreadRef,
   thread: ScopedThreadRef | null,
-  tab?: ViewTab,
+  tab: ViewTab | undefined = viewId === "links" ? DEFAULT_LIBRARY_TAB : undefined,
 ): ViewSurface {
   const key = tab && viewTabOf(viewId, tab) ? TAB_TILE_KEYS[tab] : storedViewId(viewId);
   const id: ViewSurface["id"] = `view:${key}`;
@@ -71,7 +72,7 @@ const TAB_TILE_KEYS: { readonly [Tab in ViewTab]: string } = {
 /** Each view's tabs and the one a tile without a known tab shows. */
 const TILE_TABS = {
   "work-map": { tabs: WORK_TABS, fallback: DEFAULT_WORK_TAB },
-  links: { tabs: LIBRARY_TABS, fallback: DEFAULT_LIBRARY_TAB },
+  links: { tabs: LIBRARY_TABS, fallback: SAVED_LIBRARY_TILE_TAB },
 } as const satisfies Partial<
   Record<ViewId, { readonly tabs: ReadonlyArray<ViewTab>; readonly fallback: ViewTab }>
 >;

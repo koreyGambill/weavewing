@@ -15,6 +15,7 @@ import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { LAST_USED_PROJECT_STORAGE_KEY, readLastUsedProjectKey } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { useRightPanelStore } from "../rightPanelStore";
+import { keptPins } from "../state/libraryPins";
 import { forgetPullRequestListAnswers } from "../state/pullRequests";
 import { useTerminalThemeMatches } from "../terminalThemeRules";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -30,6 +31,7 @@ const USE_STORAGE_KEYS = [
   "weave:terminal-state:v1",
   "weave:terminal-theme-matches",
   "weave:right-panel-state:v2",
+  "weave:library-pins:v1",
   "weave:dropdown-terminal-tabs",
   "weave:ui-state:v1",
   "weave.fileTreeExpandedDirectories",
@@ -69,7 +71,7 @@ export function remembersEnvironmentUse(environmentId: EnvironmentId): boolean {
 
 /**
  * Deletes what this window remembers of using a server: recent threads and their titles, closed
- * views, the built-in browser's history, panel layouts, terminal tabs and the pull requests it
+ * views, the pins last read, the built-in browser's history, panel layouts, terminal tabs and the pull requests it
  * kept. Tab names, tile themes and checklist starters are the user's own, so they go only when the
  * server is removed. Prompts the user set aside name no server and were never sent, so they stay.
  */
@@ -136,6 +138,11 @@ export function forgetEnvironmentUse(
     sidebarProjectScopeKeys: otherKeys(state.sidebarProjectScopeKeys),
     sidebarEnvironmentScopeIds: state.sidebarEnvironmentScopeIds.filter(
       (id) => id !== environmentId,
+    ),
+  }));
+  keptPins.setState(({ lists }) => ({
+    lists: Object.fromEntries(
+      Object.entries(lists).filter(([key]) => !key.startsWith(`${environmentId} `)),
     ),
   }));
   forgetExpandedDirectories(prefix);
