@@ -4,6 +4,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import type { Atom } from "effect/reactivity";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -15,7 +16,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -124,13 +125,14 @@ async function setEntries(entries: readonly Entry[]) {
 
 const banner = () => page.getByRole("region", { name: "Incident" });
 
-async function mount(entries: readonly Entry[]) {
+async function mount(entries: readonly Entry[], beside?: ReactNode) {
   appAtomRegistry.set(channelsAtom, entries);
   useHiddenIncidents.setState({ marks: {}, seenOver: {} });
   useChannelSelection.setState({ key: null, alertEnvironment: null });
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <IncidentHost />
+      {beside}
     </RegistryContext.Provider>,
   );
 }
@@ -174,6 +176,71 @@ it("leaves a chip when it is put away, and comes back when the user is newly nee
   await banner().getByRole("button", { name: "Hide banner" }).click();
   await expect.element(banner()).not.toBeInTheDocument();
   await expect.element(chip).not.toBeInTheDocument();
+});
+
+const draft = <input aria-label="Draft" className="fixed bottom-0" />;
+const label = () => page.getByRole("button", { name: /still open/ });
+
+it("shrinks once the user has had time to see it and types elsewhere, and stays small", async () => {
+  await using _screen = await mount([], draft);
+  using _timers = fakeTimers();
+  const field = page.getByRole("textbox", { name: "Draft" });
+  await userEvent.click(field);
+  const shop = alertsOn("first", [incident("shop")]);
+  await setEntries([shop]);
+  await expect.element(banner()).toBeVisible();
+  await userEvent.keyboard("a");
+  await expect.element(banner()).toBeVisible();
+  vi.advanceTimersByTime(60_000);
+  await userEvent.keyboard("{Escape}{Shift}");
+  await expect.element(banner()).toBeVisible();
+  await userEvent.keyboard("b");
+  await expect.element(label()).toBeVisible();
+  await expect.element(banner()).not.toBeInTheDocument();
+  await expect.element(field).toHaveFocus();
+  await expect.element(field).toHaveValue("ab");
+
+  const stored = localStorage.getItem("weave:hidden-incidents")!;
+  await act(() => useHiddenIncidents.setState({ marks: {} }));
+  await expect.element(banner()).toBeVisible();
+  localStorage.setItem("weave:hidden-incidents", stored);
+  await act(() => useHiddenIncidents.persist.rehydrate());
+  await expect.element(label()).toBeVisible();
+
+  // Another report of the same failure.
+  await setEntries([alertsOn("first", [incident("shop", { updatedAt: later })])]);
+  await expect.element(label()).toBeVisible();
+  await setEntries([alertsOn("first", [incident("shop"), incident("mail", { loudAt: later })])]);
+  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
+  await expect.element(field).toHaveFocus();
+});
+
+it("counts no click while a dialog lies over it", async () => {
+  await using screen = await mount([], draft);
+  using _timers = fakeTimers();
+  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  await setEntries([alertsOn("first", [incident("shop")])]);
+  const cover = document.createElement("div");
+  cover.style.cssText = "position:fixed;inset:0;z-index:60";
+  cover.setAttribute("role", "dialog");
+  screen.container.append(cover);
+  vi.advanceTimersByTime(60_000);
+  await userEvent.click(page.getByRole("dialog"));
+  cover.remove();
+  // The time starts again once it can be seen.
+  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  await expect.element(banner()).toBeVisible();
+  vi.advanceTimersByTime(2000);
+  await userEvent.click(page.getByRole("textbox", { name: "Draft" }));
+  await expect.element(label()).toBeVisible();
+});
+
+it("shrinks on Escape from inside, and the keyboard brings it back", async () => {
+  await using _screen = await mount([alertsOn("first", [incident("shop")])]);
+  await userEvent.keyboard("{Tab}{Escape}");
+  await expect.element(label()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(banner()).toHaveFocus();
 });
 
 it("keeps the banner under the pointer, and hides only one on a double click", async () => {
@@ -220,7 +287,6 @@ it("stays hidden for one computer's incident while another computer reports its 
   await expect.element(banner().getByRole("button", { name: "2 more" })).toBeVisible();
   await banner().getByRole("button", { name: "Open" }).click();
   expect(useChannelSelection.getState().key).toBe(`second:${alerts.id}`);
-  await banner().getByRole("button", { name: "Hide banner" }).click();
   await banner().getByRole("button", { name: "Hide banner" }).click();
   await expect.element(banner()).not.toBeInTheDocument();
   // One computer that goes and comes back brings nothing back that was hidden.
@@ -306,7 +372,7 @@ it("shows the whole name of the thread that stopped on a phone's width", async (
 it.each([
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
-])("covers no control at $width px, with the side panel open or closed", async (size) => {
+])("moves nothing at $width px, and its label covers no control", async (size) => {
   const { innerWidth, innerHeight } = window;
   await using stack = new AsyncDisposableStack();
   stack.defer(() => page.viewport(innerWidth, innerHeight));
@@ -327,7 +393,7 @@ it.each([
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
   const covered = () => {
-    const shown = document.querySelector("[data-incident-size]")!;
+    const shown = label().element();
     const at = shown.getBoundingClientRect();
     return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
       .filter((control) => {
@@ -350,17 +416,7 @@ it.each([
 
   await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
   await expect.element(banner()).toBeVisible();
-  expect(covered()).toEqual([]);
-
-  await act(() => {
-    const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
-    // Beside the thread list, a panel at its usual width stands clear of the banner anyway.
-    if (size.width > 1000) panel.dispatch({ type: "maximize" });
-  });
-  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
-  await vi.waitFor(() => expect(covered()).toEqual([]));
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  expect(tabTop()).toBe(before);
 
   // The pop-up about the same alert comes at the same moment.
   await act(() => void toastManager.add({ type: "error", title: "Deploy of shop failed (P0)" }));
@@ -374,6 +430,16 @@ it.each([
   await act(() => toastManager.close());
 
   await banner().getByRole("button", { name: "Hide banner" }).click();
-  // The room goes back with the banner.
-  await vi.waitFor(() => expect(tabTop()).toBe(before));
+  await expect.element(label()).toBeVisible();
+  expect(tabTop()).toBe(before);
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    // Beside the thread list, a panel at its usual width stands clear of the banner anyway.
+    if (size.width > 1000) panel.dispatch({ type: "maximize" });
+  });
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
+  await vi.waitFor(() => expect(covered()).toEqual([]));
 });

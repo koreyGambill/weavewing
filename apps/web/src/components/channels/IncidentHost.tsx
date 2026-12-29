@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -8,7 +9,8 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { observeResize } from "../../lib/observeResize";
 import { channelsAtom, incidentWorkersAtom } from "../../state/channels";
 import { openChannels } from "./channelNavigation";
-import { IncidentAnnouncer, IncidentBanner, IncidentChip } from "./IncidentBanner";
+import { IncidentAnnouncer, IncidentBanner, IncidentLabel } from "./IncidentBanner";
+import { useIncidentLabelHost } from "./incidentLabelHost";
 import {
   incidentsLeftOut,
   isOldNews,
@@ -16,6 +18,7 @@ import {
   standingIncidents,
   type StandingIncident,
 } from "./incidentView";
+import { useSeenElsewhere } from "./useSeenElsewhere";
 
 /** What this device remembers of incidents: banners put away, and since when it says one is over. */
 export const useHiddenIncidents = create<{
@@ -54,7 +57,7 @@ function putAway(
   }));
 }
 
-/** Tells the page how much room to leave below its top bar, so the banner covers no controls. */
+/** Tells pop-ups how tall the banner is, so they come up below it. */
 function reserveRow(banner: HTMLDivElement | null) {
   if (!banner) return;
   const { style } = document.documentElement;
@@ -68,8 +71,9 @@ function reserveRow(banner: HTMLDivElement | null) {
 }
 
 /**
- * Keeps the most pressing open incident in view across the app. Putting its banner away leaves a
- * chip, because the problem stays open; the banner comes back once the user is newly needed.
+ * Keeps the most pressing open incident in view across the app. Its banner floats over the page
+ * until the user has seen it, then shrinks to a label, because the problem stays open. The banner
+ * comes back once the user is newly needed.
  */
 export function IncidentHost() {
   const channels = useAtomValue(channelsAtom);
@@ -117,41 +121,71 @@ export function IncidentHost() {
   const leftOut = incidentsLeftOut(channels);
   const others = open.filter((incident) => incident !== shown).length + leftOut;
   const away = shown === null ? open[0] : undefined;
+  const labelRef = useRef<HTMLButtonElement>(null);
+  const shrink = () => {
+    if (shown === null) return;
+    setBroughtBack(null);
+    hold(null);
+    putAway(shown, standing, now);
+  };
+  const shrinkByKeyboard = () => {
+    flushSync(shrink);
+    labelRef.current?.focus();
+  };
+  useSeenElsewhere(shown && `${shown.view.id} ${shown.view.state} ${shown.loudMark}`, shrink);
+  const labelHost = useIncidentLabelHost((state) => state.node);
+  const label = away ? (
+    <IncidentLabel
+      incident={away.view}
+      count={open.length + leftOut}
+      buttonRef={labelRef}
+      onShow={() => {
+        flushSync(() => setBroughtBack(away.view.id));
+        document.querySelector<HTMLElement>("[data-incident-size]")?.focus();
+      }}
+    />
+  ) : null;
   return (
     <>
       <IncidentAnnouncer incident={shown?.view ?? null} others={others} />
-      {away ? (
-        <div className="pointer-events-none fixed top-(--workspace-controls-top) right-[calc(var(--workspace-tools-controls-right)+2.25rem)] z-50 flex h-(--workspace-topbar-height) items-center">
-          <IncidentChip
-            incident={away.view}
-            count={open.length + leftOut}
-            onShow={() => setBroughtBack(away.view.id)}
-          />
+      {labelHost ? (
+        createPortal(label, labelHost)
+      ) : (
+        <div className="pointer-events-none fixed top-(--workspace-controls-top) right-(--workspace-tools-controls-right) z-50 flex h-(--workspace-topbar-height) items-center">
+          {label}
         </div>
-      ) : null}
+      )}
       {shown ? (
         <div
           ref={reserveRow}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            shrinkByKeyboard();
+          }}
           onPointerMove={() => hold(shown.view.id)}
           onPointerLeave={() => hold(null)}
           onFocus={({ target }) =>
             setFocused(target.matches(":focus-visible") ? shown.view.id : null)
           }
           onBlur={() => setFocused(null)}
-          className="pointer-events-none fixed inset-x-0 top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 sm:px-4"
+          className="pointer-events-none fixed inset-x-0 top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
         >
           <IncidentBanner
             // New controls for each incident, so a key pressed for one never acts on the next.
             key={shown.view.id}
             incident={shown.view}
             others={others}
-            onOpen={() => openChannels(shown.channelKey, null, null, shown.postId)}
-            onShowAll={() => openChannels(shown.channelKey)}
-            onHide={() => {
-              setBroughtBack(null);
-              hold(null);
-              putAway(shown, standing, now);
+            onOpen={() => {
+              shrink();
+              openChannels(shown.channelKey, null, null, shown.postId);
             }}
+            onShowAll={() => {
+              shrink();
+              openChannels(shown.channelKey);
+            }}
+            onHide={(byKeyboard) => (byKeyboard ? shrinkByKeyboard() : shrink())}
           />
         </div>
       ) : null}

@@ -452,23 +452,27 @@ they open, and parts that unfold still do. An interactive page belongs in a thre
 Automations alert after two consecutive failed runs. Each failure episode
 raises one alert.
 
-An urgent alert shows as a large banner across the app until it is over. The banner says what
-happened, for how long, who wrote it, which agent is on it and what you have to do. A repeat from
-the same sender updates the banner instead of adding another. When several incidents are open, the
-one that needs you stands in front, and **1 more** opens the list.
+An urgent alert comes up as a large banner that floats over the app and moves nothing. The banner
+says what happened, for how long, who wrote it, which agent is on it and what you have to do. A
+repeat from the same sender updates the banner instead of adding another. When several incidents are
+open, the one that needs you stands in front, and **1 more** opens the list.
 
-Hiding the banner, or acknowledging the alert, leaves a small siren in the top bar, because the
-problem is still open. The banner comes back when you are newly needed, or when the agent on it
-stops. A pop-up and a desktop notification come only when the alert opens, when somebody says that
-you have to do something, or when the agent on it fails, and only within the feed's hourly limit.
+Once you have seen the banner, it shrinks to a small label in the title bar, such as **A deploy
+failed · 6 min**. That happens when you close or open it, acknowledge the alert, or click or type
+elsewhere after the banner has been in view for two seconds. It never shrinks by itself. The label
+stays until the problem is over; click it to see the banner again. In a narrow window it shows only
+a siren, and several open incidents share one label with their number. A new alert comes up large,
+and so does an old one when you are newly needed or the agent on it stops. A pop-up and a desktop
+notification come only when the alert opens, when somebody says that you have to do something, or
+when the agent on it fails, and only within the feed's hourly limit.
 
 Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
 hours, the next report counts as a new failure: it gets its own post and calls you again. The same
 goes for a failure that comes back after the last one was over. After a week without news such an
 alert ends by itself, without a green banner.
 
-A green banner says that it is over; it goes when you hide it, or an hour after you were first there
-to see it.
+A green banner says that it is over; it goes once you have seen it, in the same way, or an hour
+after you were first there.
 
 Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
 **Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
