@@ -28,7 +28,6 @@ import { environmentThreadDetails } from "../../state/threads";
 export function SetAsideEditRow(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
-  /** The composer holds something else, such as another edit. */
   readonly composerBusy: boolean;
   readonly connected: boolean;
 }) {
@@ -61,6 +60,12 @@ export function SetAsideEditRow(props: {
   if (edit === undefined) return null;
   const { text, attachments, messageEdit } = edit.draft;
   const words = readableMessageText(text).trim().replace(/\s+/g, " ");
+  const status = [
+    interruptedEditMessage[messageEdit?.interruptedBy ?? "unknown"],
+    ...(messageEdit?.attachmentMissing ? ["An attachment you were adding is missing."] : []),
+    ...(edits.length > 1 ? [`${edits.length} unsaved edits.`] : []),
+    ...(isCurrent ? [] : [props.connected ? "Checking…" : "Waiting for the connection…"]),
+  ].join(" ");
   const takeBack = () => {
     if (!takeBackEdit(props.threadKey, edit.key, thread?.projection))
       Dialog.alert("Too many attachments", "Remove some from your message to take this edit back.");
@@ -69,28 +74,22 @@ export function SetAsideEditRow(props: {
     <View className="px-4 pb-3">
       <View className="gap-2 rounded-2xl border border-border bg-card p-3">
         <Text className="text-xs text-foreground-muted" accessibilityLiveRegion="polite">
-          {interruptedEditMessage[messageEdit?.interruptedBy ?? "unknown"]}
-          {messageEdit?.attachmentMissing ? " An attachment you were adding is missing." : ""}
+          {status}
         </Text>
         <Text className="text-foreground" numberOfLines={1}>
           {words || `Attachments: ${attachments.length}`}
         </Text>
-        <View className="flex-row items-center justify-end gap-2">
-          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-            {[
-              ...(isCurrent ? [] : [props.connected ? "Checking…" : "Waiting for the connection"]),
-              ...(edits.length > 1 ? [`${edits.length} unsaved edits`] : []),
-            ].join(" · ")}
-          </Text>
+        <View className="flex-row flex-wrap items-center justify-end gap-2">
           <Button
             label="Delete"
             tone="text"
+            size="compact"
             accessibilityLabel="Delete unsaved edit"
             onPress={() => deleteSetAsideEdit(edit.key)}
           />
           <Button
             label="Take back"
-            tone="secondary"
+            tone="outline"
             size="compact"
             accessibilityLabel="Take unsaved edit back into the message box"
             disabled={props.composerBusy || !isCurrent}
