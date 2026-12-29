@@ -7,6 +7,7 @@ import {
   type ResolvedMcpServer,
 } from "@weave/contracts";
 import type { McpProviderSessionTools } from "@weave/provider-core/server/mcpSession";
+import { isLoopbackHost } from "@weave/shared/preview";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -20,6 +21,7 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
+  FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   type HttpClientResponse,
@@ -125,6 +127,8 @@ export class McpServerSignIn extends Context.Service<
      * fingerprint; renewing does not.
      */
     readonly route: (tools: McpProviderSessionTools) => Effect.Effect<McpProviderSessionTools>;
+    /** Whether a request comes from one of this server's own sessions; `forward` checks it too. */
+    readonly accepts: (authorization: string | undefined) => Effect.Effect<boolean>;
     /**
      * Sends an agent's request on with the stored token, renewing it once when the server
      * says it ran out. None when the caller is not one of this server's own sessions.
@@ -154,6 +158,17 @@ const parseUrl = (value: string): URL | undefined => {
   } catch {
     return undefined;
   }
+};
+
+/**
+ * An address a provider names for signing in, or undefined unless it is `https:`, or `http:` on
+ * this computer.
+ */
+const providerAddress = (value: string): string | undefined => {
+  const url = parseUrl(value);
+  return url?.protocol === "https:" || (url?.protocol === "http:" && isLoopbackHost(url.hostname))
+    ? url.href
+    : undefined;
 };
 
 /** RFC 8414 and OpenID Connect discovery locations for an issuer, most specific first. */
@@ -250,12 +265,18 @@ const make = Effect.gen(function* () {
     );
 
   const postJson = Effect.fnUntraced(
-    function* (url: string, body: string, contentType: string) {
+    function* (address: string, body: string, contentType: string) {
+      // Checked here as well, for the address a sign-in was stored with.
+      const url = providerAddress(address);
+      if (url === undefined) return yield* new McpSignInError({ reason: "rejected" });
       const response = yield* send(
         HttpClientRequest.post(url).pipe(
           HttpClientRequest.setHeader("accept", "application/json"),
           HttpClientRequest.bodyText(body, contentType),
         ),
+      ).pipe(
+        // A redirect could lead to an address nobody checked, with the code or token in the body.
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       );
       if (response.status < 200 || response.status >= 300) {
         return yield* new McpSignInError({ reason: "rejected" });
@@ -352,12 +373,22 @@ const make = Effect.gen(function* () {
     if (Option.isNone(metadata) || metadata.value.registration_endpoint === undefined) {
       return yield* new McpSignInError({ reason: "notSupported" });
     }
+    const authorizationEndpoint = providerAddress(metadata.value.authorization_endpoint);
+    const tokenEndpoint = providerAddress(metadata.value.token_endpoint);
+    const registrationEndpoint = providerAddress(metadata.value.registration_endpoint);
+    if (
+      authorizationEndpoint === undefined ||
+      tokenEndpoint === undefined ||
+      registrationEndpoint === undefined
+    ) {
+      return yield* new McpSignInError({ reason: "notSupported" });
+    }
     const scope =
       /scope="([^"]+)"/.exec(challenge)?.[1] ??
       Option.getOrUndefined(resourceMetadata)?.scopes_supported?.join(" ");
     const registration = decodeClientRegistration(
       yield* postJson(
-        metadata.value.registration_endpoint,
+        registrationEndpoint,
         encodeJson({
           client_name: "Weavewing",
           redirect_uris: [redirectUri],
@@ -390,11 +421,11 @@ const make = Effect.gen(function* () {
       verifier,
       clientId: registration.value.client_id,
       clientSecret: registration.value.client_secret,
-      tokenEndpoint: metadata.value.token_endpoint,
+      tokenEndpoint,
       redirectUri,
       createdAt: now,
     });
-    const authorizationUrl = new URL(metadata.value.authorization_endpoint);
+    const authorizationUrl = new URL(authorizationEndpoint);
     for (const [name, value] of Object.entries({
       response_type: "code",
       client_id: registration.value.client_id,
@@ -567,12 +598,15 @@ const make = Effect.gen(function* () {
     return { ...tools, servers, fingerprint };
   });
 
+  const accepts = (authorization: string | undefined) =>
+    Effect.sync(() => {
+      const presented = /^Bearer (.+)$/i.exec(authorization ?? "")?.[1];
+      return presented !== undefined && timingSafeEqualBase64Url(presented, proxySecret);
+    });
+
   const forward: McpServerSignIn["Service"]["forward"] = Effect.fn("McpServerSignIn.forward")(
     function* (input) {
-      const presented = /^Bearer (.+)$/i.exec(input.authorization ?? "")?.[1];
-      if (presented === undefined || !timingSafeEqualBase64Url(presented, proxySecret)) {
-        return Option.none();
-      }
+      if (!(yield* accepts(input.authorization))) return Option.none();
       const signIn = signIns.get(input.key);
       if (signIn === undefined) return Option.none();
       const headers: Record<string, string> = { ...extraHeaders.get(input.key) };
@@ -616,6 +650,7 @@ const make = Effect.gen(function* () {
     complete,
     signOut,
     route,
+    accepts,
     forward,
   });
 });

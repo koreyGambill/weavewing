@@ -4879,6 +4879,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly ready?: ServerProvider;
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
@@ -4904,7 +4905,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? {}
                 : { defaultModelSelection: defaults.environment },
             ),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(defaults.ready ? [defaults.ready] : []),
+            }),
             Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
               list: () => Effect.succeed([]),
             }),
@@ -4994,6 +4997,45 @@ describe("OrchestratorMcpService provider resolution", () => {
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
         );
+      }),
+    );
+
+    it.effect("uses the first ready agent when nobody chose a model", () =>
+      Effect.gen(function* () {
+        const ready = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: null,
+          checkedAt: "2026-12-28T12:00:00.000Z",
+          models: [{ slug: "main", name: "Main", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        } satisfies ServerProvider;
+        const schedulesWith = Effect.fnUntraced(function* (agent?: ServerProvider) {
+          const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(
+                masterRepository,
+                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+                existing,
+                inputs,
+                { project: null, ...(agent ? { ready: agent } : {}) },
+              ),
+            ),
+          );
+          yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+          return (yield* Ref.get(inputs)).map((input) => input.modelSelection);
+        });
+        assert.deepEqual(yield* schedulesWith(ready), [
+          { instanceId: ready.instanceId, model: "main" },
+        ]);
+        const refused = yield* Effect.flip(schedulesWith());
+        assert.include(refused.message, "no provider is ready");
       }),
     );
 

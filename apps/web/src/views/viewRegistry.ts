@@ -129,6 +129,8 @@ export interface ViewDefinition {
     /** The initiative a Work tile shows; the side panel keeps its own. */
     readonly initiative?: ArcSection | null;
     readonly onInitiativeChange?: (section: ArcSection | null) => void;
+    /** Names the tile, so two of one view keep their own searches; the side panel has none. */
+    readonly tileId?: string;
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
@@ -154,12 +156,21 @@ function threadView<Id extends ThreadViewId>(
     ...(CountHint ? { CountHint } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({ target, host, libraryTab, onLibraryTabChange, contextTab, onContextTabChange }) =>
+    render: ({
+      target,
+      host,
+      tileId,
+      libraryTab,
+      onLibraryTabChange,
+      contextTab,
+      onContextTabChange,
+    }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
         target,
         host: host === "tile" ? "tile" : "panel",
+        tileId,
         libraryTab,
         onLibraryTabChange,
         contextTab,

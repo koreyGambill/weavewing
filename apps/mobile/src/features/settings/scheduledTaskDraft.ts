@@ -32,6 +32,7 @@ import type {
 } from "@weave/contracts";
 
 import { DEFAULT_SERVER_SETTINGS } from "@weave/contracts";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import * as Schema from "effect/Schema";
 import {
   parseWebhookFilterDrafts,
@@ -63,6 +64,11 @@ export function scheduledTaskDefaultModel(
     draftSelection: null,
     projectDefaultSelection,
     stickySelection: null,
+    readySelection: firstReadyAgentSelection(
+      config?.providers ?? [],
+      settings,
+      project?.id ?? null,
+    ),
     modelOptions: buildModelOptions(
       config,
       projectDefaultSelection,

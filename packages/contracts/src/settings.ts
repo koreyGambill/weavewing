@@ -129,12 +129,14 @@ export const DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT: BriefRefreshThresholdPerce
 export const CHAT_REPLAY_TOKEN_CHOICES = [2_000, 5_000, 10_000, 20_000] as const;
 export const ChatReplayTokens = Schema.Literals(CHAT_REPLAY_TOKEN_CHOICES);
 export type ChatReplayTokens = typeof ChatReplayTokens.Type;
+const DEFAULT_CHAT_REPLAY_TOKENS: ChatReplayTokens = 5_000;
 /**
  * Which chat a replay keeps first when it cannot keep everything: `chronological` the newest
  * unbroken stretch, `user_first` the user's messages and their answered questions before reports.
  */
 export const ChatReplayPriority = Schema.Literals(["chronological", "user_first"]);
 export type ChatReplayPriority = typeof ChatReplayPriority.Type;
+const DEFAULT_CHAT_REPLAY_PRIORITY: ChatReplayPriority = "user_first";
 
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
@@ -1945,6 +1947,10 @@ const FeedName = Schema.String.check(
   }),
 );
 
+/** `compare` switches the helper on and off by the hour, to tell what it gains. */
+export const GitStarterMode = Schema.Literals(["off", "on", "compare"]);
+export type GitStarterMode = typeof GitStarterMode.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2117,6 +2123,8 @@ export const ServerSettings = Schema.Struct({
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: agents can plan a goal's phases. Off hides plans and their tool; stored plans stay. */
   goalPlansEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Trial, read when the server starts: a helper process starts Git. Linux only, elsewhere ignored. */
+  gitStarter: GitStarterMode.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2188,13 +2196,13 @@ export const ServerSettings = Schema.Struct({
   ),
   /**
    * How much of the chat before a compaction the first turn after it replays verbatim;
-   * null, the default, replays none.
+   * null replays none.
    */
   chatReplayTokens: Schema.NullOr(ChatReplayTokens).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_REPLAY_TOKENS)),
   ),
   chatReplayPriority: ChatReplayPriority.pipe(
-    Schema.withDecodingDefault(Effect.succeed("chronological" as const)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_REPLAY_PRIORITY)),
   ),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
@@ -2638,6 +2646,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   goalPlansEnabled: Schema.optionalKey(Schema.Boolean),
+  gitStarter: Schema.optionalKey(GitStarterMode),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),

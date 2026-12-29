@@ -8,10 +8,10 @@ export type QuestionPanelKeyAction =
 
 /**
  * The keys the panel handles, as `aria-keyshortcuts`, so type-to-focus leaves them out of the
- * composer. N and the numbers mean something only while a question is open.
+ * composer. N and the numbers mean something only where a question is open or listed.
  */
-export const questionPanelKeyShortcuts = (questionOpen: boolean) =>
-  questionOpen ? "J K N 1 2 3 4 5 6 7 8 9 Escape" : "J K Escape";
+export const questionPanelKeyShortcuts = (answersQuestions: boolean) =>
+  answersQuestions ? "J K N 1 2 3 4 5 6 7 8 9 Escape" : "J K Escape";
 
 /** A row's place in the list as it stood when the row was last open. */
 export interface PanelPlace {

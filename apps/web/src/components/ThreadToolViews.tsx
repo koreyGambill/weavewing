@@ -9,7 +9,10 @@ import {
 } from "@weave/contracts";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import {
+  changeRequestIdentity,
+  sourceControlClients,
+} from "@weave/client-runtime/source-control-clients";
 import {
   ChevronLeftIcon,
   FilesIcon,
@@ -277,6 +280,17 @@ export type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   copyValue?: string;
   onCopy?: () => void;
   menu: ReactNode;
+  /** How a related thread is related. */
+  relation?: string | undefined;
+  /** What the agent or the tracker calls it, where that says more than its label. */
+  name?: string | undefined;
+  /** More about it in a few words. */
+  about?: string | undefined;
+  /** How it stands, such as "merged". */
+  standing?: string | undefined;
+  /** Where it opens: an address, a thread, or a place in the app. */
+  href?: string | undefined;
+  opens?: ScopedThreadRef | (() => void) | undefined;
   /** Shown in a full-width row beneath, such as the sources of an indexed link. */
   detail?: ReactNode;
 };
@@ -486,6 +500,9 @@ export function useThreadLinkRows(
           </span>
         ),
         title: known?.title,
+        about: known?.title,
+        standing: state?.label,
+        href: url,
         added: mentionedAt,
         state: (
           <Badge
@@ -534,6 +551,8 @@ export function useThreadLinkRows(
           </PullRequestToolLink>
         ),
         title: snapshot?.title,
+        name: snapshot ? `${snapshot.title} #${pr.number}` : undefined,
+        standing: state,
         added: pr.linkedAt,
         state: <PullRequestLinkState state={state} />,
         search: [pr.url, snapshot?.title, state, ...annotationSearch(pr.url)],
@@ -564,6 +583,8 @@ export function useThreadLinkRows(
         </PullRequestToolLink>
       ),
       title: pr.title,
+      about: [pr.title, pr.environmentLabel].filter(Boolean).join(" · "),
+      standing: pr.state,
       state: (
         <>
           <PullRequestLinkState state={pr.state} />
@@ -649,6 +670,11 @@ export function useThreadLinkRows(
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
         title: mark.description || fallbackTitle,
+        name: mark.name,
+        about: mark.description || undefined,
+        opens: mark.contextSource
+          ? scopeThreadRef(threadRef.environmentId, mark.contextSource.threadId)
+          : (openEnvironment ?? undefined),
         added: mark.timestamp || undefined,
         state: (
           <Badge size="sm" variant="outline">
@@ -761,6 +787,8 @@ export function useThreadLinkRows(
         kind: "thread",
         service: "Thread",
         label: entry.title,
+        relation: entry.relation,
+        about: entry.role ?? undefined,
         link: (
           <ThreadOpenLink
             thread={ref}
@@ -806,11 +834,8 @@ export function useThreadLinkRows(
   };
 }
 
-/** A GitHub pull request URL as `host/owner/repo#number`, so spellings of one pull request match. */
-export function pullRequestKey(url: string): string | null {
-  const link = githubPullRequest(url);
-  return link ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}` : null;
-}
+/** A pull or merge request's address as `host/owner/repo#number`, so spellings of one match. */
+export const pullRequestKey = (url: string) => changeRequestIdentity(url)?.key ?? null;
 
 /** Which Links filter a side panel reveal asks for, once, as it arrives. */
 export function useLinksReveal(followsPanelReveal: boolean, onReveal: (threads: boolean) => void) {
@@ -1233,12 +1258,6 @@ export function linkOpensInWorkspace(url: string): boolean {
     sourceControlClients.parseChangeRequestUrl(url) !== null ||
     sourceControlClients.parseCommitUrl(url) !== null
   );
-}
-
-function githubPullRequest(url: string) {
-  return URL.parse(url)?.hostname === "github.com"
-    ? sourceControlClients.parseChangeRequestUrl(url)?.link
-    : undefined;
 }
 
 function PullRequestLinkState({ state }: { state?: string | undefined }) {

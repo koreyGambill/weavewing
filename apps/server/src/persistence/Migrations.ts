@@ -168,6 +168,7 @@ import Migration0155 from "./Migrations/155_ChannelListeners.ts";
 import Migration0156 from "./Migrations/156_LinkMentionLabels.ts";
 import Migration0157 from "./Migrations/157_SlashMessageIndex.ts";
 import Migration0158 from "./Migrations/158_UnsettledThreadIndex.ts";
+import Migration0159 from "./Migrations/159_LinkMentionsByThreadTime.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -329,6 +330,7 @@ const migrationEntries = [
   [156, "LinkMentionLabels", Migration0156, false],
   [157, "SlashMessageIndex", Migration0157, false],
   [158, "UnsettledThreadIndex", Migration0158, false],
+  [159, "LinkMentionsByThreadTime", Migration0159, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

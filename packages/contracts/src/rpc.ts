@@ -60,7 +60,13 @@ import {
   LinksSearchInput,
   LinksSearchResult,
 } from "./links.ts";
-import { LibraryError, LibrarySearchInput, LibrarySearchResult } from "./library.ts";
+import {
+  LibraryCounts,
+  LibraryCountsInput,
+  LibraryError,
+  LibrarySearchInput,
+  LibrarySearchResult,
+} from "./library.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -602,6 +608,7 @@ import {
   McpSignInServer,
   McpSignInStatus,
 } from "./mcpSignIn.ts";
+import { McpServerTestError, McpServerTestInput, McpServerTestResult } from "./mcpServerTest.ts";
 import {
   BitwingError,
   BitwingGroupList,
@@ -706,6 +713,7 @@ export const WS_METHODS = {
   linksSearch: "links.search",
   linksOccurrences: "links.occurrences",
   librarySearch: "library.search",
+  libraryCounts: "library.counts",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -940,6 +948,7 @@ export const WS_METHODS = {
   mcpSignInSubscribe: "mcpSignIn.subscribe",
   mcpSignInBegin: "mcpSignIn.begin",
   mcpSignInSignOut: "mcpSignIn.signOut",
+  mcpServerTest: "mcpServers.test",
   bitwingTickets: "bitwing.tickets",
   bitwingTicket: "bitwing.ticket",
   bitwingGroups: "bitwing.groups",
@@ -1949,6 +1958,12 @@ const WsLinksOccurrencesRpc = Rpc.make(WS_METHODS.linksOccurrences, {
 const WsLibrarySearchRpc = Rpc.make(WS_METHODS.librarySearch, {
   payload: LibrarySearchInput,
   success: LibrarySearchResult,
+  error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsLibraryCountsRpc = Rpc.make(WS_METHODS.libraryCounts, {
+  payload: LibraryCountsInput,
+  success: LibraryCounts,
   error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
 });
 
@@ -3193,6 +3208,11 @@ const WsMcpSignInSignOutRpc = Rpc.make(WS_METHODS.mcpSignInSignOut, {
   success: Schema.Void,
   error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
 });
+const WsMcpServerTestRpc = Rpc.make(WS_METHODS.mcpServerTest, {
+  payload: McpServerTestInput,
+  success: McpServerTestResult,
+  error: Schema.Union([McpServerTestError, EnvironmentAuthorizationError]),
+});
 
 const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
   payload: BitwingTicketListInput,
@@ -3403,6 +3423,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpSignInSubscribeRpc,
   WsMcpSignInBeginRpc,
   WsMcpSignInSignOutRpc,
+  WsMcpServerTestRpc,
   WsBitwingTicketsRpc,
   WsBitwingTicketRpc,
   WsBitwingGroupsRpc,
@@ -3486,6 +3507,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinksSearchRpc,
   WsLinksOccurrencesRpc,
   WsLibrarySearchRpc,
+  WsLibraryCountsRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

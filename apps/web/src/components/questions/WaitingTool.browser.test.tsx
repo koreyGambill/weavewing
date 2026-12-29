@@ -692,6 +692,53 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
   },
 );
 
+it.each(["1", "n"])(
+  "opens the next question with %s when none is open, and acts only on the second press",
+  async (key) => {
+    setup();
+    await using screen = await renderList();
+    await act(() =>
+      (screen.getByLabelText("Collaboration").first().element() as HTMLElement).focus(),
+    );
+    setPanelThreadScope("questions", { kind: "thread", thread: here });
+    await expect.element(screen.getByRole("button", { name: /^Q1 / })).toBeVisible();
+    await userEvent.keyboard(key);
+    expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
+    const option = screen.getByRole("radio", { name: /^Yes/ });
+    await expect.element(option).toHaveFocus();
+    expect(commands).not.toHaveBeenCalled();
+
+    await userEvent.keyboard(key);
+    if (key === "1")
+      await vi.waitFor(() =>
+        expect(commands).toHaveBeenCalledWith(
+          expect.objectContaining({ answers: { Q1: { chosenOptionIds: ["yes"], notes: "" } } }),
+        ),
+      );
+    else await vi.waitFor(() => expect(deferrals()).toHaveLength(1));
+    await userEvent.keyboard("{Escape}");
+    const writer = questionDraftWriter("env-1:thread-a");
+    await vi.waitFor(() => expect(writer.state("Q1").unsaved).toBeNull());
+  },
+);
+
+it.each(["20 per cent", "2 weeks", "nice idea"])(
+  "keeps %j whole when it is typed with no question open",
+  async (words) => {
+    setup();
+    await using screen = await renderList();
+    await act(() => setPanelThreadScope("questions", { kind: "thread", thread: here }));
+    await act(() =>
+      (screen.getByLabelText("Collaboration").first().element() as HTMLElement).focus(),
+    );
+    await userEvent.keyboard(words);
+    await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveValue(words);
+    expect(deferrals()).toEqual([]);
+    expect(screen.getByRole("radio", { checked: true }).elements()).toEqual([]);
+    await closeSaved(here, "Q1");
+  },
+);
+
 it("types into the note from the card's other controls, where N snoozes nothing", async () => {
   setup();
   askForText(here, "Q1");

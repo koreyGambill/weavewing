@@ -10,6 +10,7 @@ import {
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendPendingThreadMessages,
+  splitMessagesJoiningQueue,
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
   selectPendingAcknowledgedMessages,
@@ -26,6 +27,25 @@ const pending = (id: string): QueuedThreadMessage => ({
 });
 
 describe("pending timeline messages", () => {
+  it("keeps a follow-up out of the chat only while it goes straight into the queue", () => {
+    const queued = { ...pending("queued"), dispatchMode: "queue" as const };
+    const steering = { ...pending("steering"), dispatchMode: "steer" as const };
+    const thread = { turnActive: true, connected: true, retryingMessageIds: {} };
+    const inChat = (over: Partial<typeof thread>) =>
+      splitMessagesJoiningQueue([queued, steering], { ...thread, ...over }).inChat;
+    expect(splitMessagesJoiningQueue([queued, steering], thread)).toEqual({
+      joining: [queued],
+      inChat: [steering],
+    });
+    // Without a running turn it is the next message; offline or failing, it waits on this phone.
+    expect(inChat({ turnActive: false })).toEqual([queued, steering]);
+    expect(inChat({ connected: false })).toEqual([queued, steering]);
+    expect(inChat({ retryingMessageIds: { [queued.messageId]: true } })).toEqual([
+      queued,
+      steering,
+    ]);
+  });
+
   it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
     const group = createThreadFeedGrouping();
     const [first, second, third] = appendPendingThreadMessages(

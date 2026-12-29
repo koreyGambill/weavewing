@@ -2813,6 +2813,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("replays 5k tokens of chat with the user's messages first unless saved otherwise", () =>
+    Effect.gen(function* () {
+      const replaySettings = Effect.map(
+        ServerSettingsModule.ServerSettingsService,
+        ({ getSettings }) => getSettings,
+      ).pipe(
+        Effect.flatten,
+        Effect.map(({ chatReplayTokens, chatReplayPriority }) => [
+          chatReplayTokens,
+          chatReplayPriority,
+        ]),
+      );
+      const settingsFile = Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        return { settingsPath, fileSystem: yield* FileSystem.FileSystem };
+      });
+      const startedWith = (stored: string) =>
+        Effect.gen(function* () {
+          const { settingsPath, fileSystem } = yield* settingsFile;
+          yield* fileSystem.writeFileString(settingsPath, stored);
+          return yield* replaySettings;
+        }).pipe(Effect.provide(layerServerSettings()));
+      const savedBy = (
+        patch: Pick<ServerSettingsPatch, "chatReplayTokens" | "chatReplayPriority">,
+      ) =>
+        Effect.gen(function* () {
+          const { settingsPath, fileSystem } = yield* settingsFile;
+          yield* (yield* ServerSettingsModule.ServerSettingsService).updateSettings(patch);
+          return yield* fileSystem.readFileString(settingsPath);
+        }).pipe(Effect.provide(layerServerSettings()));
+
+      assert.deepEqual(yield* startedWith("{}"), [5_000, "user_first"]);
+      assert.deepEqual(yield* startedWith('{"chatReplayTokens":20000}'), [20_000, "user_first"]);
+      for (const chatReplayTokens of [null, 20_000] as const) {
+        const saved = yield* savedBy({ chatReplayTokens, chatReplayPriority: "chronological" });
+        assert.deepEqual(yield* startedWith(saved), [chatReplayTokens, "chronological"]);
+      }
+    }),
+  );
+
   it.effect("marks a fresh install folded and carries the marker into its first save", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;

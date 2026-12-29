@@ -12,6 +12,7 @@ import {
 } from "@weave/contracts";
 import { AgentScope } from "@weave/shared/AgentScope";
 import { formatHostForUrl, isWildcardHost } from "@weave/shared/hostClassification";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -49,6 +50,8 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+import * as GitStarter from "./process/GitStarter.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { forkParked, forkParkedFiber } from "./serverActivation.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -304,6 +307,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
+      const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       const launched = yield* threadLaunch
         .launch({
           commandId: CommandId.make(yield* randomUUID),
@@ -311,6 +315,8 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
           title: "New thread",
           modelSelection:
             resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection ??
+            // Statuses of an earlier start; at the very first one nothing is checked yet.
+            firstReadyAgentSelection(providers, settings, project.id) ??
             threadModelSelection,
           interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
           runtimeMode: resolveProjectSettings(settings, project.id, project).settings
@@ -516,6 +522,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           }),
         ),
       ),
+    );
+
+    yield* serverSettings.getSettings.pipe(
+      Effect.flatMap((settings) => GitStarter.configure(settings.gitStarter)),
+      Effect.ignore({ log: "Warn" }),
     );
 
     const welcomeBase = yield* resolveWelcomeBase;

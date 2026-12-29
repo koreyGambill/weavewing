@@ -167,70 +167,79 @@ it("opens Send later from the command palette in the active chat", async () => {
   }
 });
 
-it.each(["main", "second"] as const)(
-  "stashes, picks a model and pastes in the %s chat with the keyboard, else in the active tile",
-  async (name) => {
-    using _stash = {
-      [Symbol.dispose]: () => {
-        writePromptStashStorageForTest("");
-        removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-      },
-    };
-    await using chats = await openTwoChats(`own-keys-${name}`);
-    const editor = chats[name];
-    const other = chats[name === "main" ? "second" : "main"];
-    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+const CHATS = ["main", "second"] as const;
+const FOCUSES = ["its message box", "its tile", "nothing"] as const;
+
+/** Two chats of which `name` is the one last used, and the other holds a draft of its own. */
+async function openTwoChatsWithDraft(name: (typeof CHATS)[number], id: string) {
+  const cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => {
+    writePromptStashStorageForTest("");
+    removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+  });
+  const chats = cleanup.use(await openTwoChats(id));
+  const editor = chats[name];
+  const other = chats[name === "main" ? "second" : "main"];
+  await userEvent.click(other);
+  await userEvent.keyboard("Other");
+  return {
+    editor,
+    other,
+    mod: isMacPlatform(navigator.platform) ? "Meta" : "Control",
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  };
+}
+
+it.each(CHATS.flatMap((name) => FOCUSES.map((focused) => [name, focused] as const)))(
+  "stashes and picks a model in the %s chat with the keyboard on %s",
+  async (name, focused) => {
+    const id = `own-keys-${name}-${FOCUSES.indexOf(focused)}`;
+    await using chats = await openTwoChatsWithDraft(name, id);
+    const { editor, other, mod } = chats;
     const stashed = () => usePromptStashStore.getState().entries.map(({ prompt }) => prompt);
     const pickerOpen = (box: Element) =>
       box.closest("form")!.querySelector('button[aria-expanded="true"]') !== null;
-    await userEvent.click(other);
-    await userEvent.keyboard("Other");
-
-    for (const [draft, focus] of [
-      ["Box", () => editor.focus()],
-      ["Tile", () => tileOf(editor).focus()],
-      [
-        "None",
-        () => {
-          editor.focus();
-          editor.blur();
-        },
-      ],
-    ] as const) {
-      await userEvent.click(editor);
-      await userEvent.keyboard(draft);
-      focus();
-      await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
-      await expect.poll(stashed).toContain(draft);
-      await expect.poll(() => editor.textContent).toBe("");
-
-      focus();
-      await userEvent.keyboard(`{${mod}>}{Shift>}m{/Shift}{/${mod}}`);
-      await expect
-        .poll(() => [pickerOpen(editor), pickerOpen(other)], { message: draft })
-        .toEqual([true, false]);
-      await userEvent.keyboard("{Escape}");
-      await expect.poll(() => pickerOpen(editor)).toBe(false);
-    }
-
-    const paste = async (target: Element) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", "Pasted");
-      target.dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-      await expect.poll(() => editor.textContent).toContain("Pasted");
-      expect(other.textContent).toBe("Other");
-      await userEvent.click(editor);
-      await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
-      await expect.poll(() => editor.textContent).toBe("");
+    const focus = () => {
+      if (focused === "its tile") return tileOf(editor).focus();
+      editor.focus();
+      if (focused === "nothing") editor.blur();
     };
-    tileOf(editor).focus();
-    await paste(tileOf(editor));
-    editor.blur();
-    await paste(document.body);
+    await userEvent.click(editor);
+    await userEvent.keyboard("Draft");
+    focus();
+    await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
+    await expect.poll(stashed).toContain("Draft");
+    await expect.poll(() => editor.textContent).toBe("");
+
+    focus();
+    await userEvent.keyboard(`{${mod}>}{Shift>}m{/Shift}{/${mod}}`);
+    await expect.poll(() => [pickerOpen(editor), pickerOpen(other)]).toEqual([true, false]);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => pickerOpen(editor)).toBe(false);
   },
 );
+
+it.each(CHATS)("pastes in the %s chat from its tile, else in the active tile", async (name) => {
+  await using chats = await openTwoChatsWithDraft(name, `own-paste-${name}`);
+  const { editor, other, mod } = chats;
+  const paste = async (target: Element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Pasted");
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+    await expect.poll(() => editor.textContent).toContain("Pasted");
+    expect(other.textContent).toBe("Other");
+    await userEvent.click(editor);
+    await userEvent.keyboard(`{${mod}>}s{/${mod}}`);
+    await expect.poll(() => editor.textContent).toBe("");
+  };
+  await userEvent.click(editor);
+  tileOf(editor).focus();
+  await paste(tileOf(editor));
+  editor.blur();
+  await paste(document.body);
+});
 
 it("stashes the draft of a maximized chat, not of the one it hides", async () => {
   using _stash = {

@@ -29,6 +29,7 @@ import { orderStandingGuidance, recordToSend } from "../threadRecord/renderThrea
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { GroupService } from "./groups/GroupService.ts";
@@ -3956,8 +3957,10 @@ export const layer: Layer.Layer<
           session.providerSession.capabilities.tools.supportsMcpTools &&
           goalWritesAllowed,
       });
-      // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
-      const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
+      const unconfirmedNote = unconfirmedThreadNote(projection.thread);
+      // All of these ride a turn whose agent lost its earlier context.
+      const resetContext =
+        briefContext !== "" || goalContext.checkpoint !== "" || unconfirmedNote !== "";
       // A scheduled run has its own prompt, and the opt-in brief refresh is one.
       const upkeepPercent = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => settings.briefRefreshThresholdPercent),
@@ -4343,6 +4346,7 @@ export const layer: Layer.Layer<
             ? ""
             : (waitingContext?.render(questionContextReset, lastOrdinaryPromptAt) ?? "");
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const movedNote = deferred || input.resume || !contextReset ? "" : unconfirmedNote;
         // An earlier native conversation's compactions say nothing about this one.
         const targetConversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
         const transferredIdentityDue =
@@ -4396,6 +4400,7 @@ export const layer: Layer.Layer<
                 historicalBrief,
                 chatReplay,
                 input.history,
+                movedNote,
                 rewindSummaryContext,
                 sideChatContext,
                 restartNote,

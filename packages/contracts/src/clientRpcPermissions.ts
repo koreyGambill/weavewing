@@ -32,6 +32,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.linksOccurrences]: AuthOrchestrationReadScope,
   [WS_METHODS.librarySearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.libraryCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
@@ -176,6 +177,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A sign-in is a credential the server stores and gives to every agent it starts.
   [WS_METHODS.mcpSignInBegin]: AuthProvidersManageScope,
   [WS_METHODS.mcpSignInSignOut]: AuthProvidersManageScope,
+  // Testing a command server runs that command on the environment.
+  [WS_METHODS.mcpServerTest]: AuthProvidersManageScope,
   [WS_METHODS.calendarRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: AuthOrchestrationOperateScope,

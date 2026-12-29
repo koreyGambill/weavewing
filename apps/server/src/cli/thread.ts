@@ -838,7 +838,9 @@ const threadStartCommand = Command.make("start", {
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Defaults to the project's default model."),
+    Flag.withDescription(
+      "Model slug. Defaults to the project's default model, or the first agent that is ready.",
+    ),
     Flag.optional,
   ),
   worktree: Flag.String("worktree").pipe(
@@ -1001,6 +1003,7 @@ const threadShowCommand = Command.make("show", {
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
                 role: item.type === "user_message" ? "user" : "assistant",
+                ...(item.sender === undefined ? {} : { sender: item.sender }),
                 runId: item.runId,
                 text,
               })),
@@ -1022,7 +1025,7 @@ const threadShowCommand = Command.make("show", {
             yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
           }
           for (const entry of messages) {
-            yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
+            yield* Console.log(`\n[${entry.sender ?? entry.role}]\n${entry.text}`);
           }
         }),
       );

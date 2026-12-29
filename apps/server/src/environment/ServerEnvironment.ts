@@ -239,6 +239,7 @@ export const make = Effect.gen(function* () {
       rewindWithSummary: true,
       calendarSubscriptions: true,
       mcpServerSignIn: true,
+      mcpServerTest: true,
       automations: true,
       automationRunHistory: true,
       automationTriggerProjects: true,
@@ -273,6 +274,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       linksIndex: true,
       librarySearch: true,
+      libraryFilters: true,
       wingTools: true,
       wingToolInstall: true,
       otlpEndpointCheck: true,
@@ -352,6 +354,7 @@ export const make = Effect.gen(function* () {
         ? { threadHandoffExternalCopies: true }
         : {}),
       threadHandoffDocumentSummaries: true,
+      threadHandoffSenders: true,
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),
       ),
