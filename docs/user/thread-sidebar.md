@@ -870,7 +870,8 @@ alarm…**. Start, change and stop the check on web or desktop.
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
-You can open **Links** and **Artifacts** in separate tiles and search each one.
+You can open **Everything**, **Links** and **Artifacts** in separate tiles and search each one. **Open as
+tile** takes the search of **Everything** along, and **Move to side panel** brings it back.
 In **Artifacts**, choose **With questions to answer** to find documents awaiting
 your input. In **Links**, copy one link, ticket ID or thread link, or copy all
 the results that match your filters. Select **Thread** in the service filter
@@ -885,7 +886,8 @@ Earlier versions are read only.
 **Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
-nothing in this thread matches your words, the list offers what the other threads have.
+nothing in this thread matches your words, the list offers what the other threads have. When something does, a
+line at the end says how many more there are in all threads, and a click shows them.
 
 The menu beside the switch picks kinds and counts them. To see only Slack, Notion, Linear or GitHub links,
 type the name. Documents are also found by their text and their thread's name; the rest by name, path or
@@ -907,8 +909,9 @@ only those. Four pins show at first, and **Show all** opens the rest. A pin stay
 thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
 your other devices show them too. Agents cannot see or change them.
 
-A result opens over the list, which keeps your search and your place in it. A file from another thread
-opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
+A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
+Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
+window is wide enough. A file from another thread opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
 thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and
 links that only a subagent or side chat mentioned are left out.
 
