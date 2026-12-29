@@ -2371,6 +2371,11 @@ describe("AcpAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer instruction-transition-token",
           browserToolsAvailable: false,
+          capabilities: new Set(["questions"]),
+          promptSections: {
+            questions: "## Weavewing questions\n\n- Ask me twice.",
+            trackedAnswers: null,
+          },
         });
         const adapter = yield* makeAcpAdapterV2({
           instanceId,
@@ -2467,6 +2472,8 @@ describe("AcpAdapterV2", () => {
         assert.include(firstDefault.prompt, "Weavewing interaction mode: Default");
         assert.include(firstDefault.prompt, "## Weavewing browser");
         assert.include(firstDefault.prompt, "Weavewing orchestration");
+        assert.include(firstDefault.prompt, "- Ask me twice.");
+        assert.notInclude(firstDefault.prompt, "## Weavewing tracked answers");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
           firstDefault.methods,

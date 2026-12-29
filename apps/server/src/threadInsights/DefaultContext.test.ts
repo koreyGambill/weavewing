@@ -13,6 +13,7 @@ import {
 import { McpProviderSessions } from "@weave/provider-core/server/McpProviderSessions";
 import {
   resolvePromptSections,
+  suggestedPromptSectionBody,
   WEAVE_QUESTION_TOOL_INSTRUCTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@weave/shared/HostProcess";
@@ -583,6 +584,7 @@ const serviceLayer = (input: {
         Layer.mock(ServerSettingsService)({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
+            promptSectionEdits: { questions: { text: "- Ask me twice." } },
             providerInstances:
               input.codexHomePath === undefined
                 ? {}
@@ -663,6 +665,14 @@ it.effect("serves file text only for readable ids, and honours the instance's Co
     expect(byId.has(`file:${path.join(home, "work-codex", "AGENTS.md")}`)).toBe(true);
     expect(byId.has(`file:${path.join(home, ".codex", "AGENTS.md")}`)).toBe(false);
     expect(preview.items.some((item) => item.label === "Prompt separators")).toBe(false);
+    const own = preview.items.find((item) => item.promptSection === "questions");
+    expect(
+      yield* inHome(home, service.itemText({ threadId, itemId: own?.id ?? "missing" })),
+    ).toMatchObject({ text: "## Weavewing questions\n\n- Ask me twice." });
+    expect(preview.promptSections?.map(({ id, suggestion }) => [id, suggestion])).toEqual([
+      ["questions", suggestedPromptSectionBody("questions")],
+      ["trackedAnswers", suggestedPromptSectionBody("trackedAnswers")],
+    ]);
     expect(preview.notes).toContain(
       "Codex reads only the first 32 KiB of project instructions; these total 40 KiB.",
     );

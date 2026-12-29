@@ -3673,6 +3673,20 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread-opencode-steer-agent"),
+        providerInstanceId: ProviderInstanceId.make("opencode-steer-agent"),
+        providerSessionId: "steer-agent",
+        endpoint: "https://weave.example/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        capabilities: new Set(["questions"]),
+        promptSections: {
+          questions: "## Weavewing questions\n\n- Ask me twice.",
+          trackedAnswers: null,
+        },
+      });
       const harness = yield* makeOpenCodeRuntimeHarness(
         "steer-agent",
         "root",
@@ -3689,9 +3703,14 @@ describe("OpenCodeAdapterV2", () => {
             abort: async () => ({ data: true }),
             children: async () => ({ data: [] }),
           },
+          mcp: { add: async () => ({ data: {} }) },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [{ id: "variant", value: "high" }],
+          interactionMode: "plan",
+          exitCode: Effect.never,
+        },
       );
       yield* harness.startTurn();
       const snapshot = yield* harness.runtime.readThreadSnapshot({
@@ -3715,6 +3734,8 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(start?.agent, "plan");
       assert.equal(start?.variant, "high");
       assert.include(start?.system ?? "", "OpenCode");
+      assert.include(start?.system ?? "", "- Ask me twice.");
+      assert.notInclude(start?.system ?? "", "## Weavewing tracked answers");
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },

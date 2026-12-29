@@ -2707,7 +2707,12 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         authorizationHeader: "Bearer secret-claude-token",
         browserToolsAvailable: true,
         capabilities: new Set(["questions"]),
+        promptSections: {
+          questions: "## Weavewing questions\n\n- Ask me twice.",
+          trackedAnswers: null,
+        },
       });
+      const preparedKeys: Array<string> = [];
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-claude-resume"),
@@ -2720,8 +2725,8 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
       });
       const now = yield* DateTime.now;
-      yield* runtime.startTurn(
-        makeClaudeTestTurnInput({
+      yield* runtime.startTurn({
+        ...makeClaudeTestTurnInput({
           threadId,
           providerThread,
           now,
@@ -2729,7 +2734,14 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           text: "continue",
           attachments: [],
         }),
-      );
+        onContextPrepared: (context) =>
+          Effect.sync(() => void preparedKeys.push(...context.entries.map(({ key }) => key))),
+      });
+      const sentPrompt = JSON.stringify(openedOptions?.systemPrompt);
+      assert.include(sentPrompt, "- Ask me twice.");
+      assert.notInclude(sentPrompt, "## Weavewing tracked answers");
+      assert.include(preparedKeys, "weave_questions");
+      assert.notInclude(preparedKeys, "custom_claude_append");
       // The model loses AskUserQuestion; the server's own resume dialog still asks through it.
       assert.include(openedOptions?.disallowedTools ?? [], "AskUserQuestion");
       const callback = openedOptions?.onUserDialog;
@@ -5088,6 +5100,59 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           sent,
           changed.start!.reduce((total, section) => total + section.bytes, 0) +
             Buffer.byteLength(notice),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
+    it.effect("recognises a person's own prompt section and launch append when it resumes", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: "--append-system-prompt=House-rules",
+          },
+        });
+        const promptSections = {
+          questions: "## Weavewing questions\n\n- Ask me twice.",
+          trackedAnswers: null,
+        };
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-claude-own-section"),
+          threadId: harness.threadId,
+          providerSessionId: "provider-session-claude-own-section",
+          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-claude-token",
+          browserToolsAvailable: true,
+          capabilities: new Set(["questions"]),
+          promptSections,
+        });
+        const input = {
+          hasWeaveMcp: true,
+          deviceTools: false,
+          questionTools: true,
+          promptSections,
+        };
+        const append = ClaudeAdapterV2.claudeSystemPromptAppend({
+          ...input,
+          launchAppend: ["House-rules"],
+        });
+        const record = ClaudeInstructionUpdates.claudeInstructionRecord(
+          ClaudeAdapterV2.claudeSystemPromptSections({ ...input, append }),
+        );
+        const prepared: Array<PreparedContext> = [];
+        const content = yield* startTurn(harness, {
+          ordinal: 1,
+          providerThread: withRecord(harness.providerThread, record),
+          prepared,
+        });
+        assert.isNull(noticeOf(content));
+        assert.equal(
+          prepared
+            .at(-1)!
+            .entries.find(({ key }) => key === "weave_questions")
+            ?.text.trim(),
+          promptSections.questions,
         );
       }).pipe(Effect.scoped, Effect.provide(layers)),
     );
