@@ -154,7 +154,7 @@ function CalendarBody({ environmentId }: { environmentId: EnvironmentId }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div className="flex flex-col items-center gap-2 border-b p-3">
+      <div className="flex flex-col items-center gap-2 border-b p-3 short-tile:gap-0 short-tile:p-1">
         <DayDots value={dots}>
           <Calendar
             mode="single"
@@ -164,6 +164,7 @@ function CalendarBody({ environmentId }: { environmentId: EnvironmentId }) {
             month={month}
             onMonthChange={selectMonth}
             components={DAY_PICKER_COMPONENTS}
+            className="short-tile:[--cell-size:--spacing(7)]!"
           />
         </DayDots>
         <div className="flex items-center gap-1">

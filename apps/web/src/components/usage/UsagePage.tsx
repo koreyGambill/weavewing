@@ -291,7 +291,11 @@ function UsageContent({ embedded = false }: { embedded?: boolean }) {
       setLimitsNow(Date.now());
       if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
     });
+  const contentRef = useRef<HTMLDivElement>(null);
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    // Beside other areas its letters are theirs too, such as those of a tile's list of areas.
+    const host = contentRef.current?.closest("[data-tile-content], [data-side-area]");
+    if (embedded && !(event.target instanceof Node && host?.contains(event.target))) return;
     if (
       event.defaultPrevented ||
       event.repeat ||
@@ -383,10 +387,10 @@ function UsageContent({ embedded = false }: { embedded?: boolean }) {
       : `${formatDayShort(shownWindow.sinceDay)} to ${formatDayShort(shownWindow.untilDay)}`;
   const topbarContent = (
     // Narrow, the pickers keep their labels and the controls wrap to a second row.
-    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 @4xl/usage-header:flex-nowrap">
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 short-tile:gap-y-0 short-tile:py-1 @4xl/usage-header:flex-nowrap">
       <WorkspaceBreadcrumb
         ariaLabel="Usage breadcrumb"
-        className="min-w-0 [&>ol]:flex-wrap [&>ol]:gap-y-1"
+        className="min-w-0 [&>ol]:flex-wrap [&>ol]:gap-y-1 short-tile:[&>ol]:flex-nowrap short-tile:[&>ol>:nth-child(-n+2)]:hidden"
       >
         <WorkspaceBreadcrumbItem>
           <h1>Usage</h1>
@@ -531,14 +535,14 @@ function UsageContent({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+      <div ref={contentRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2 short-tile:min-h-9 short-tile:ps-3">
           {topbarContent}
           {!embedded && <AppRouteModalClose />}
         </header>
 
         <ScrollArea className="min-h-0 flex-1">
-          <WorkspacePageContainer width="wide" className="@container/usage-body">
+          <WorkspacePageContainer width="wide" className="@container/usage-body short-tile:pt-3">
             {selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0

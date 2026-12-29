@@ -5,6 +5,12 @@
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
+/* A view in a tile too low for its usual spacing, as in the drop-down at its first height. */
+@custom-variant short-tile {
+  @container view-tile (height < 22rem) {
+    @slot;
+  }
+}
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {

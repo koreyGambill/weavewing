@@ -215,7 +215,7 @@ export function UsageAccessQuestion({
   return (
     <section
       aria-labelledby="usage-access-title"
-      className="mx-auto flex min-h-[min(34rem,70vh)] w-full max-w-sm flex-col justify-center gap-5"
+      className="mx-auto flex min-h-[min(34rem,70vh)] w-full max-w-sm flex-col justify-center gap-5 short-tile:min-h-0"
     >
       <div className="flex flex-col gap-1">
         <h2 id="usage-access-title" className="text-xl leading-snug font-semibold">
