@@ -4,12 +4,13 @@ import {
   ThreadId,
   type ChannelPost,
   type ChannelPostsPage,
+  type ChannelReply,
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Cause, Schema } from "effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -17,11 +18,13 @@ import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdow
 import { Alert } from "react-native";
 import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
-import { FeedTimeline } from "./FeedTimeline";
+import { FeedTimeline, type FeedPage } from "./FeedTimeline";
 import { updateFeed } from "./updateFeed";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { setComposerDraftText } from "../../state/use-composer-drafts";
+import { feedAnswerDraftKey, feedPostDraftKeys } from "./feedSending";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
@@ -159,10 +162,16 @@ vi.mock("@legendapp/list/react-native", () => ({
     ListHeaderComponent,
     ListFooterComponent,
     ListEmptyComponent,
-    onViewableItemsChanged,
+    viewabilityConfigCallbackPairs = [],
+    initialScrollIndex,
   }: {
     data: readonly ChannelPost[];
-    onViewableItemsChanged?: (info: { viewableItems: { item: ChannelPost }[] }) => void;
+    viewabilityConfigCallbackPairs?: readonly {
+      onViewableItemsChanged: (info: {
+        viewableItems: { key: string; item: ChannelPost }[];
+      }) => void;
+    }[];
+    initialScrollIndex?: { index: number };
     ListHeaderComponent?: ReactNode;
     ListFooterComponent?: ReactNode;
     ListEmptyComponent?: ReactNode;
@@ -176,11 +185,18 @@ vi.mock("@legendapp/list/react-native", () => ({
     }) => void;
   }) => {
     list.shows = (ids) =>
-      onViewableItemsChanged?.({
-        viewableItems: data.flatMap((item) => (ids.includes(item.id) ? [{ item }] : [])),
-      });
+      viewabilityConfigCallbackPairs.forEach(({ onViewableItemsChanged }) =>
+        onViewableItemsChanged({
+          // The real list gives a wrong item for a moment when older posts load above.
+          viewableItems: data.flatMap(({ id }) =>
+            ids.includes(id) ? [{ key: String(id), item: data.at(-1)! }] : [],
+          ),
+        }),
+      );
+    // Like the real one, it takes its first position when it is made.
+    const [startsAt] = useState(initialScrollIndex);
     return (
-      <section data-scroll>
+      <section data-scroll data-starts-at={startsAt && data[startsAt.index]?.id}>
         {ListHeaderComponent}
         <button
           onClick={() =>
@@ -310,18 +326,26 @@ vi.mock("./FeedPageView", () => ({
     cleaned,
     open,
     body,
+    onShowWhole,
     onFailed,
   }: {
     cleaned?: { html: string } | null;
     open: boolean;
     body: string;
+    onShowWhole: () => void;
     onFailed: () => void;
   }) =>
     cleaned && open ? (
-      <button data-page={cleaned.html} onClick={onFailed} />
+      <>
+        <button data-page={cleaned.html} onClick={onFailed} />
+        <button onClick={onShowWhole}>Show all</button>
+      </>
     ) : (
       <div data-frame={body} />
     ),
+  FeedWholePage: ({ cleaned, onFailed }: { cleaned: { html: string }; onFailed: () => void }) => (
+    <button data-whole={cleaned.html} onClick={onFailed} />
+  ),
 }));
 vi.mock("./useFeedPage", () => ({
   useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
@@ -334,19 +358,23 @@ vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("../../state/atom-registry");
   type Draft = { text: string; feedRequest?: { id: string; texts: readonly string[] } };
-  const draft = Atom.family((_key: string) => Atom.make<Draft>({ text: "" }).pipe(Atom.keepAlive));
-  const read = (key: string) => appAtomRegistry.get(draft(key));
+  const composerDraftsAtom = Atom.make<Record<string, Draft>>({}).pipe(Atom.keepAlive);
+  const read = (key: string) => appAtomRegistry.get(composerDraftsAtom)[key] ?? { text: "" };
+  const write = (key: string, draft: Draft) =>
+    appAtomRegistry.set(composerDraftsAtom, {
+      ...appAtomRegistry.get(composerDraftsAtom),
+      [key]: draft,
+    });
   return {
+    composerDraftsAtom,
+    ensureComposerDraftsLoaded: () => {},
     getComposerDraftSnapshot: read,
-    setComposerDraftText: (key: string, text: string) =>
-      appAtomRegistry.set(draft(key), { ...read(key), text }),
+    setComposerDraftText: (key: string, text: string) => write(key, { ...read(key), text }),
     setComposerDraftFeedRequest: (key: string, request: Draft["feedRequest"] | null) =>
-      appAtomRegistry.set(draft(key), {
-        text: read(key).text,
-        ...(request ? { feedRequest: request } : {}),
-      }),
+      write(key, { text: read(key).text, ...(request ? { feedRequest: request } : {}) }),
     flushComposerDrafts: async () => {},
-    useComposerDraft: (key: string | null) => useAtomValue(draft(key ?? "")),
+    useComposerDraft: (key: string | null) =>
+      useAtomValue(composerDraftsAtom, (drafts) => drafts[key ?? ""] ?? { text: "" }),
   };
 });
 vi.mock("../../state/feed", async () => {
@@ -477,6 +505,8 @@ it("keeps the read-only timeline visible without write controls or a read dispat
   expect(container.textContent).not.toContain("Delete post");
   expect(container.textContent).not.toContain("Acknowledge");
   expect(updateFeed).not.toHaveBeenCalled();
+  await act(async () => list.shows([post.id]));
+  expect(updateFeed).not.toHaveBeenCalled();
   await render(environment.channels, true);
   expect(updateFeed).toHaveBeenCalledWith(environmentId, {
     type: "channel.mark-read",
@@ -528,8 +558,9 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
   const pinned = () => {
     const scroll = page();
     expect(scroll?.hasAttribute("data-scroll")).toBe(true);
-    expect(scroll?.parentElement?.lastElementChild).not.toBe(scroll);
-    return scroll?.parentElement?.lastElementChild;
+    const controls = scroll?.parentElement?.nextElementSibling;
+    expect(controls).toBeTruthy();
+    return controls;
   };
   const click = async (label: string) => {
     const target = [...container.querySelectorAll("button")].find((item) =>
@@ -1594,6 +1625,310 @@ it("starts the list again at its end when a page fails there, and once only", as
   expect(container.innerHTML).not.toContain("data-frame");
   await render(3);
   expect(scroller()).toBe(second);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("opens a page over the whole sheet, and goes back to where it was opened", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  pages.set("whole", { html: "<p>Page</p>", links: false });
+  server.set(undefined, {
+    posts: [{ ...post, body: "The text", page: { attachmentId: "whole", height: 320 } }],
+    nextCursor: null,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <FeedSheet
+          environments={[
+            {
+              environmentId: EnvironmentId.make("test-environment"),
+              label: "Example",
+              channels: AsyncResult.success([channel]),
+              legacy: false,
+              canManage: true,
+              inbox: null,
+              failed: false,
+              canUpdate: false,
+            },
+          ]}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const press = (label: string, last = false) =>
+    act(async () => {
+      const found = [...container.querySelectorAll("button")].filter((button) =>
+        (button.textContent || button.ariaLabel || "").includes(label),
+      );
+      found.at(last ? -1 : 0)?.click();
+    });
+  const whole = () => container.querySelector<HTMLElement>("[data-whole]");
+  await press(channel.name);
+  await press("Show all");
+  expect(whole()?.dataset.whole).toBe("<p>Page</p>");
+  await press("Header back");
+  expect(whole()).toBeNull();
+  await press("Answer");
+  await press("Show all", true);
+  expect(whole()).not.toBeNull();
+  await press("Header back");
+  expect(whole()).toBeNull();
+  expect(container.querySelector('[aria-label="Answer Post **title**"]')).not.toBeNull();
+  // A page that breaks down there gives way to the post's text.
+  await press("Show all", true);
+  await act(async () => whole()?.click());
+  expect(whole()).toBeNull();
+  expect(container.innerHTML).toContain('data-markdown="The text"');
+  await act(async () => root.unmount());
+});
+
+it("opens at the first unread post, and reads only as far as posts were seen", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const page = (ids: readonly number[], nextCursor: number | null): ChannelPostsPage => ({
+    posts: ids.map((id) => ({ ...post, id })),
+    nextCursor,
+  });
+  const environmentId = EnvironmentId.make("test-environment");
+  const read = () =>
+    vi
+      .mocked(updateFeed)
+      .mock.calls.flatMap(([, input]) =>
+        input.type === "channel.mark-read" ? [input.postId] : [],
+      );
+  const render = (readThroughPostId: number, postsRevision = 1, over: FeedPage | null = null) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={over}
+            onPage={() => {}}
+            channel={{ ...channel, readThroughPostId, postsRevision }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const scroller = () => container.querySelector<HTMLElement>("[data-scroll]");
+  // The unread ones reach past the newest page, so the one before it is loaded first.
+  server.set(undefined, page([9, 8, 7], 7));
+  server.set(7, page([6, 5, 4], 4));
+  await render(4);
+  expect(scroller()?.dataset.startsAt).toBe("5");
+  // Opening it reads nothing.
+  expect(read()).toEqual([]);
+  await act(async () => list.shows([5, 6]));
+  expect(read()).toEqual([6]);
+  await render(6, 2);
+  // A fast scroll shows only some of the posts it passes.
+  await act(async () => list.shows([8]));
+  expect(read()).toEqual([6, 8]);
+  // A new one arrives while something else stands over the channel: it is not seen yet.
+  await render(8, 3, "new");
+  await act(async () => list.shows([9]));
+  expect(read()).toEqual([6, 8]);
+  await render(8, 4);
+  expect(read()).toEqual([6, 8, 9]);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("marks all posts read, goes to the newest, and never acknowledges one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("test-environment");
+  const waiting = [4, 3, 2, 1].map((id) => ({ ...alertPost, id }));
+  server.set(undefined, { posts: waiting, nextCursor: null });
+  const render = (props: { canManage?: boolean; connected?: boolean; read?: number } = {}) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected={props.connected ?? true}
+            gone={false}
+            page={null}
+            onPage={() => {}}
+            channel={{ ...alertChannel, readThroughPostId: props.read ?? 1 }}
+            environmentId={environmentId}
+            canManage={props.canManage ?? true}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = () =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === "Mark all read");
+  const scroller = () => container.querySelector<HTMLElement>("[data-scroll]");
+  const choose = (filter: string) =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>(`[data-action="${filter}"]`)?.click(),
+    );
+  await render();
+  expect(scroller()?.dataset.startsAt).toBe("2");
+  await act(async () => list.shows([2]));
+  expect(button()).toBeDefined();
+  await render({ canManage: false });
+  expect(button()).toBeUndefined();
+  await render({ connected: false });
+  expect(button()).toBeUndefined();
+  await render();
+  await choose("flagged");
+  await act(async () => list.shows([2]));
+  expect(button()).toBeUndefined();
+  await choose("all");
+  await act(async () => list.shows([2]));
+  vi.mocked(updateFeed).mockClear();
+  // Refused, it stays where it is and can be tried again.
+  await act(async () => button()?.click());
+  expect(scroller()?.dataset.startsAt).toBe("2");
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  await act(async () => button()?.click());
+  const read = { type: "channel.mark-read", channelId: alertChannel.id, postId: 4 };
+  expect(vi.mocked(updateFeed).mock.calls).toEqual([
+    [environmentId, read, false],
+    [environmentId, read, false],
+  ]);
+  expect(scroller()?.dataset.startsAt).toBeUndefined();
+  await render({ read: 4 });
+  expect(button()).toBeUndefined();
+  expect(container.textContent).toContain("Acknowledge");
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("says what was not sent, leads there, and keeps it in reach while the computer is away", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("unsent-environment");
+  const show = (state: "here" | "away" | "deleted") =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedSheet
+            environments={
+              state === "away"
+                ? []
+                : [
+                    {
+                      environmentId,
+                      label: "Example",
+                      channels: AsyncResult.success(state === "here" ? [channel] : []),
+                      legacy: false,
+                      canManage: true,
+                      inbox: null,
+                      failed: false,
+                      canUpdate: false,
+                    },
+                  ]
+            }
+            offline={state === "away" ? [{ environmentId, label: "Example", lastKnown: null }] : []}
+            onClose={() => {}}
+            onLegacy={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((element) =>
+      `${element.ariaLabel ?? ""} ${element.textContent}`.includes(label),
+    );
+  const press = (label: string) => act(async () => button(label)?.click());
+  const title = () => container.querySelector<HTMLInputElement>('[aria-label="Title"]');
+  server.set(undefined, { posts: [post], nextCursor: null });
+  const [titleKey] = feedPostDraftKeys(environmentId, channel.id);
+  await show("here");
+  expect(button(channel.name)?.ariaLabel).not.toContain("not sent");
+  await act(async () => setComposerDraftText(titleKey, "A new bike?"));
+  expect(button(channel.name)?.ariaLabel).toContain(", not sent");
+  await press(channel.name);
+  await press("Not sent: A new bike?");
+  expect(title()?.value).toBe("A new bike?");
+  await press("Header back");
+  await press("Header back");
+
+  // Its computer goes to sleep: the channel is gone from the list, the text is not.
+  await act(async () => root.render(null));
+  await show("away");
+  expect(button(channel.name)?.textContent).toContain("A new bike?");
+  expect(button(channel.name)?.ariaLabel).toBe(`${channel.name}: A new bike?, not sent`);
+  await press(channel.name);
+  expect(container.textContent).toContain("Its computer is not connected.");
+  await show("here");
+  expect(title()?.value).toBe("A new bike?");
+  await press("Header back");
+  await press("Header back");
+
+  await act(async () => setComposerDraftText(titleKey, ""));
+  expect(button(channel.name)?.ariaLabel).not.toContain("not sent");
+  await act(async () =>
+    setComposerDraftText(feedAnswerDraftKey(environmentId, channel.id, post.id), "Gifts"),
+  );
+  await act(async () => root.render(null));
+  await show("deleted");
+  await press(channel.name);
+  expect(container.textContent).toContain("Its channel was deleted");
+  await press("Delete");
+  expect(container.textContent).not.toContain("Gifts");
+  expect(button(channel.name)).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+it("shows the newest answer under its post, and all of them one tap away", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const onPage = vi.fn();
+  const answer = (id: number, author: ChannelReply["author"], body: string): ChannelReply => ({
+    id,
+    author,
+    body,
+    createdAt: "2026-12-01T00:05:00Z",
+  });
+  const show = (replies: readonly ChannelReply[]) => {
+    server.set(undefined, { posts: [{ ...post, replies }], nextCursor: null });
+    return act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={null}
+            onPage={onPage}
+            channel={{ ...channel, postsRevision: replies.length }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const preview = () =>
+    [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("187.70"),
+    );
+  await show([]);
+  expect(container.textContent).toContain("Answer");
+  await show([
+    answer(1, { kind: "user", id: "me" }, "How much is left?"),
+    answer(2, { kind: "system", id: "budget" }, "**187.70** is left."),
+  ]);
+  expect(preview()?.textContent).toMatch(/^budget\s+187\.70 is left\.$/);
+  expect(container.textContent).not.toContain("How much is left?");
+  expect(container.textContent).toContain("2 answers");
+  await act(async () => preview()?.click());
+  expect(onPage).toHaveBeenCalledWith(post.id);
   await act(async () => root.unmount());
   registry.dispose();
 });

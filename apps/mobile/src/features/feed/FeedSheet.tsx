@@ -13,11 +13,19 @@ import { FeedSettings } from "./FeedSettings";
 
 import { FeedChannelList, FeedRow, FeedRows } from "./FeedChannelList";
 import { feedSections, type OfflineFeed } from "./feed.logic";
+import { FeedUnsentText } from "./FeedUnsentText";
+import { useUnsentFeedTexts } from "./feedUnsent";
 import { offlineFeedText } from "./feedLabels";
 
 import { inboxSignal } from "../inbox/inbox.logic";
 
 type Environment = ReturnType<typeof useInboxEnvironments>[number];
+
+/** Names of channels seen since the app started, for when their computer is away. */
+let seenNames: ReadonlyMap<string, string> = new Map();
+// Alerts have the same id on every computer.
+const channelKey = (environmentId: EnvironmentId, channelId: Channel["id"]) =>
+  `${environmentId}:${channelId}`;
 
 const feedEntries = (environments: readonly Environment[]) =>
   environments.flatMap((environment) =>
@@ -73,6 +81,34 @@ export function FeedSheet(props: {
       ? kept
       : null);
   const channel = shown?.channel;
+  const unsent = useUnsentFeedTexts();
+  // Those without a row of their own: the channel's computer is away, or the channel was deleted.
+  const stranded = unsent.filter(({ environmentId, channelId }) => {
+    const host = props.environments.find((item) => item.environmentId === environmentId);
+    return host === undefined
+      ? props.offline.some((item) => item.environmentId === environmentId)
+      : AsyncResult.isSuccess(host.channels) &&
+          !entries.some((item) => item.environment === host && item.channel.id === channelId);
+  });
+  const unsentShown = shown
+    ? undefined
+    : stranded.find(
+        (text) =>
+          text.environmentId === selection?.environmentId &&
+          text.channelId === selection.channelId &&
+          text.page === page,
+      );
+  const [names, setNames] = useState(seenNames);
+  const current = entries.map(
+    ({ environment: host, channel: { id, name } }) =>
+      [channelKey(host.environmentId, id), name] as const,
+  );
+  if (current.some(([key, name]) => names.get(key) !== name))
+    setNames(new Map([...names, ...current]));
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keeps the names for the next time the sheet opens
+  useEffect(() => {
+    seenNames = names;
+  }, [names]);
   // The form of a new channel stays while its computer is away, with what was typed in it.
   const createsChannel =
     settings &&
@@ -84,11 +120,14 @@ export function FeedSheet(props: {
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
-    if (page !== null && !settings) {
-      setPage(null);
+    if (page !== null && !settings && !unsentShown) {
+      setPage(typeof page === "object" ? page.back : null);
       return;
     }
-    if (!settings || !channel) setSelection(null);
+    if (!settings || !channel) {
+      setSelection(null);
+      setPage(null);
+    }
     setSettings(false);
     setChoosingHost(false);
   };
@@ -100,7 +139,7 @@ export function FeedSheet(props: {
     setSelection({ environmentId: host.environmentId });
     setSettings(true);
   };
-  const nested = channel !== undefined || showSettings || choosingHost;
+  const nested = channel !== undefined || unsentShown !== undefined || showSettings || choosingHost;
   const headerAction = (() => {
     if (showSettings || choosingHost || page !== null) return undefined;
     if (channel !== undefined)
@@ -130,8 +169,10 @@ export function FeedSheet(props: {
             : channel !== undefined && page !== null
               ? page === "new"
                 ? "New post"
-                : "Answers"
-              : (channel?.name ?? "Feed")
+                : typeof page === "object"
+                  ? channel.name
+                  : "Answers"
+              : (channel?.name ?? (unsentShown ? "Not sent" : "Feed"))
       }
       action={headerAction}
       open={!leaving}
@@ -140,7 +181,11 @@ export function FeedSheet(props: {
         ? {
             onBack: back,
             backLabel:
-              (showSettings || page !== null) && channel ? "Back to the posts" : "Back to Feed",
+              typeof page === "object" && page?.back != null
+                ? "Back to the answers"
+                : (showSettings || page !== null) && channel
+                  ? "Back to the posts"
+                  : "Back to Feed",
           }
         : {})}
     >
@@ -166,6 +211,12 @@ export function FeedSheet(props: {
           onPage={setPage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
+      ) : unsentShown ? (
+        <FeedUnsentText
+          unsent={unsentShown}
+          channelDeleted={environment !== undefined}
+          onDeleted={back}
+        />
       ) : choosingHost ? (
         <FitSheet header={null} contentContainerClassName="gap-3 px-4 pt-2">
           <Text className="px-1 text-sm text-foreground-secondary">
@@ -189,11 +240,38 @@ export function FeedSheet(props: {
           <FeedChannelList
             sections={feedSections(entries)}
             showsComputer={props.environments.length + props.offline.length > 1}
+            unsent={unsent}
             onOpen={(host, item) => {
               setPage(null);
               setSelection({ environmentId: host.environmentId, channelId: item.id });
             }}
           />
+          {stranded.length > 0 ? (
+            <FeedRows>
+              {stranded.map((text, index) => {
+                const name =
+                  names.get(channelKey(text.environmentId, text.channelId)) ??
+                  (text.page === "new" ? "New post" : "Answer");
+                return (
+                  <FeedRow
+                    key={`${channelKey(text.environmentId, text.channelId)}:${text.page}`}
+                    name={name}
+                    detail={text.text}
+                    spoken={`${name}: ${text.text}`}
+                    unsent
+                    first={index === 0}
+                    onPress={() => {
+                      setSelection({
+                        environmentId: text.environmentId,
+                        channelId: text.channelId,
+                      });
+                      setPage(text.page);
+                    }}
+                  />
+                );
+              })}
+            </FeedRows>
+          ) : null}
           {legacyHosts.length > 0 ? (
             <Button
               label={

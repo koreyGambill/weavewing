@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import {
+  feedAnswerPreview,
   feedAuthorName,
   feedAuthorThread,
   feedBellLabel,
@@ -139,4 +140,18 @@ it("says who took a post, who got it from there and who was not woken", () => {
   expect(feedRefusedText("Plan the budget")).toBe(
     "Didn’t wake Plan the budget: its permissions are wider than this agent’s.",
   );
+});
+
+it("shortens an answer to plain text", () => {
+  for (const [body, text] of [
+    ["**187.70** is left, *not* 600.00.", "187.70 is left, not 600.00."],
+    ["## Left\n\n- Food: `187.70`\n- Home: -40.00", "Left Food: 187.70 Home: -40.00"],
+    [
+      "See [the report](https://example.test/a) and snake_case, 3 * 4",
+      "See the report and snake_case, 3 * 4",
+    ],
+    ["> Quoted\n1. One", "Quoted One"],
+  ] as const)
+    expect(feedAnswerPreview(body)).toBe(text);
+  expect(feedAnswerPreview("word ".repeat(1_000)).length).toBeLessThan(500);
 });

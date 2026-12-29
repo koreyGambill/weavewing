@@ -33,12 +33,18 @@ vi.mock("react-native-webview", () => ({
   },
 }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button onClick={onPress}>{label}</button>
+  ),
+}));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../threads/HtmlRenderWebView", () => ({
   useHtmlRenderTheme: () => ({ appearance: "light" }),
 }));
-vi.mock("@weave/shared/htmlRender", () => ({
-  htmlRenderFrameHeight: () => 200,
+vi.mock("@weave/shared/htmlRender", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@weave/shared/htmlRender")>()),
   htmlRenderStylesheet: () => "",
 }));
 vi.mock("./FeedPostBody", () => ({ FeedPostBody: () => null }));
@@ -129,6 +135,48 @@ it("lets go of the oldest pages when the kept ones grow large", async () => {
   await only.close();
 });
 
+it.each([
+  // As the server sends them: 320 only stands in for a height that nobody measured.
+  [
+    "measured",
+    {
+      heights: [
+        [360, 640],
+        [720, 520],
+      ] as const,
+    },
+  ],
+  ["unmeasured", {}],
+])("shows all of a tall page that was %s", async (kind, heights) => {
+  const onShowWhole = vi.fn();
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  await act(async () =>
+    root.render(
+      <FeedPageView
+        page={{ attachmentId: "a", height: 320, ...heights }}
+        cleaned={{ html: "<p>x</p>", links: false }}
+        open
+        title="Report"
+        body="Report"
+        onShowWhole={onShowWhole}
+        onFailed={() => {}}
+      />,
+    ),
+  );
+  const button = () => element.querySelector("button");
+  expect(button()?.textContent).toBe("Show all");
+  // A page that scrolls inside its frame does not say that there is more.
+  expect(view.props.scrollEnabled).toBe(false);
+  await act(async () => button()?.click());
+  if (kind === "measured") {
+    expect(view.props).toMatchObject({ scrollEnabled: true, style: { height: 640 } });
+    expect(button()?.textContent).toBe("Show less");
+    expect(onShowWhole).not.toHaveBeenCalled();
+  } else expect(onShowWhole).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
+});
+
 it("closes the view off, as a private one only on iOS", async () => {
   const root = createRoot(document.createElement("div"));
   await act(async () =>
@@ -139,6 +187,7 @@ it("closes the view off, as a private one only on iOS", async () => {
         open
         title="Report"
         body="Report"
+        onShowWhole={() => {}}
         onFailed={() => {}}
       />,
     ),

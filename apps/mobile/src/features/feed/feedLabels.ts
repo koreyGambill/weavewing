@@ -104,3 +104,15 @@ export const feedTakenText = (taker: string | null, receiver: string | null | un
 
 export const feedRefusedText = (thread: string | null) =>
   `Didn’t wake ${thread ?? "a deleted thread"}: its permissions are wider than this agent’s.`;
+
+/** An answer's beginning as plain text, for a line or two under its post. */
+export const feedAnswerPreview = (body: string) =>
+  body
+    // More than two lines ever hold, so long answers cost nothing here.
+    .slice(0, 500)
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/\*\*|__|~~|`+/g, "")
+    .replace(/(^|\s)[*_](?=\S)|(\S)[*_](?=\s|[.,;:!?]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();

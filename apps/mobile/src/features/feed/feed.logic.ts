@@ -1,4 +1,5 @@
-import type { Channel, ChannelPost, EnvironmentId } from "@weave/contracts";
+import type { Channel, ChannelPost, ChannelPostPage, EnvironmentId } from "@weave/contracts";
+import { HTML_RENDER_MAX_HEIGHT, htmlRenderFrameHeight } from "@weave/shared/htmlRender";
 
 export function feedAttention(channels: Iterable<Channel>) {
   let urgent = 0;
@@ -177,6 +178,15 @@ export function feedSections<Entry extends { readonly channel: Channel }>(
     return section.length === 0 ? [] : [{ kind, title, rows: section }];
   });
 }
+
+/**
+ * How tall a post's page is at this width, or null when its computer never measured it. The height
+ * beside the measured ones only stands in for missing ones, so it does not limit them.
+ */
+export const feedPageHeight = (page: ChannelPostPage, title: string, width: number) =>
+  page.heights === undefined || page.heights.length === 0
+    ? null
+    : htmlRenderFrameHeight({ ...page, title, height: HTML_RENDER_MAX_HEIGHT }, width);
 
 /**
  * Whether posts show their pages. Not on Android yet: the test with hostile pages, which checks that

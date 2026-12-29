@@ -679,6 +679,10 @@
       "types": "./src/feedAddress.ts",
       "import": "./src/feedAddress.ts"
     },
+    "./feedPostState": {
+      "types": "./src/feedPostState.ts",
+      "import": "./src/feedPostState.ts"
+    },
     "./feedPageHtml": {
       "types": "./src/feedPageHtml.ts",
       "import": "./src/feedPageHtml.ts"

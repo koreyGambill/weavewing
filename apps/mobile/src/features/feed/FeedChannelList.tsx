@@ -7,6 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useLargeText } from "../../components/ui/useLargeText";
 import { cn } from "../../lib/cn";
 import type { feedSections } from "./feed.logic";
+import type { UnsentFeedText } from "./feedUnsent";
 
 const COUNT_TONE = { acknowledge: "needs-you", unread: "new", quiet: "quiet" } as const;
 const COUNT_STYLE = {
@@ -19,6 +20,8 @@ const COUNT_STYLE = {
 export function FeedRow(props: {
   readonly name: string;
   readonly detail?: string | undefined;
+  /** What a screen reader says in place of the name and the detail. */
+  readonly spoken?: string;
   readonly icon?: AppSymbolName | undefined;
   readonly count?: {
     readonly value: number;
@@ -26,15 +29,20 @@ export function FeedRow(props: {
     readonly tone: "needs-you" | "new" | "quiet";
   };
   readonly quiet?: boolean;
+  /** Something written there has not been sent. */
+  readonly unsent?: boolean;
   readonly first: boolean;
   readonly onPress: () => void;
 }) {
   const largeText = useLargeText();
   const { count } = props;
+  const unsent = props.unsent ? (
+    <Text className="font-weave-medium text-xs text-foreground">Not sent</Text>
+  ) : null;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${props.name}${props.detail === undefined ? "" : ` on ${props.detail}`}${count === undefined ? "" : `, ${count.words}`}`}
+      accessibilityLabel={`${props.spoken ?? `${props.name}${props.detail === undefined ? "" : ` on ${props.detail}`}`}${count === undefined ? "" : `, ${count.words}`}${props.unsent ? ", not sent" : ""}`}
       onPress={props.onPress}
       className={cn(
         "min-h-14 flex-row items-center gap-3 px-4 py-2.5 active:bg-subtle",
@@ -69,7 +77,9 @@ export function FeedRow(props: {
             {props.detail}
           </Text>
         )}
+        {largeText ? unsent : null}
       </View>
+      {largeText ? null : unsent}
       {count === undefined ? null : (
         <View
           className={cn(
@@ -101,6 +111,7 @@ export function FeedChannelList<
     typeof feedSections<{ readonly channel: Channel; readonly environment: Host }>
   >;
   readonly showsComputer: boolean;
+  readonly unsent: ReadonlyArray<UnsentFeedText>;
   readonly onOpen: (host: Host, channel: Channel) => void;
 }) {
   return props.sections.map((section) => (
@@ -122,6 +133,10 @@ export function FeedChannelList<
             detail={props.showsComputer ? environment.label : undefined}
             icon={channel.kind === "alerts" ? "bell" : undefined}
             quiet={need.section === "quiet"}
+            unsent={props.unsent.some(
+              (text) =>
+                text.environmentId === environment.environmentId && text.channelId === channel.id,
+            )}
             {...(need.count === 0
               ? {}
               : {

@@ -15,7 +15,7 @@ export function alertReadThrough(
 ) {
   if (page.nextCursor !== null && (page.posts.at(-1)?.id ?? Infinity) > readThrough) return;
   let next: number | undefined;
-  for (const post of page.posts.toReversed()) {
+  for (const post of [...page.posts].reverse()) {
     if (post.id <= readThrough) continue;
     if (post.alert?.dismissedAt || isChannelPostSnoozed(post, nowMs) || !seen(post)) break;
     next = post.id;
