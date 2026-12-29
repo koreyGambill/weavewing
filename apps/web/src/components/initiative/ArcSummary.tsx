@@ -4,7 +4,7 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
-import type { EnvironmentId, Group, GroupHistoryPage, GroupId } from "@weave/contracts";
+import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
 import {
   CheckIcon,
   DotIcon,
@@ -44,6 +44,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { latestArcChanges, type ArcChange } from "./arcChanges.logic";
 import { Clip } from "./ArcList";
+import { ArcNews } from "./ArcNews";
 import { arcView, arcWaiting } from "./arcView.logic";
 import { confirmCloseArc } from "./closeArc";
 import {
@@ -65,7 +66,7 @@ import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { groupTimeline, useCanEditGoals, useGoalMutation, useLiveShellEnvironments } from "./state";
 
-const CHANGE_LIMIT = 5;
+const CHANGE_LIMIT = 3;
 
 /** An arc as a whole: its aim, how far it is, what happened last and, behind More, the rest. */
 export function ArcSummary({
@@ -84,7 +85,7 @@ export function ArcSummary({
   addsGoal: boolean;
   onAdded: () => void;
   onArc: (environmentId: EnvironmentId, groupId: GroupId) => void;
-  onGoal: (goalId: string) => void;
+  onGoal: (goalId: string, report?: number) => void;
 }) {
   const { environmentId, initiative, projection, rows: goals } = section;
   const canEdit = useCanEditGoals(environmentId);
@@ -92,11 +93,6 @@ export function ArcSummary({
   const [moreOpen, setMoreOpen] = useState<string | null>(null);
   const [pointed, setPointed] = useState(false);
   const canRead = useAtomValue(groupTimeline.permissionAtom(environmentId));
-  const history = useEnvironmentQuery(
-    canRead
-      ? groupTimeline({ environmentId, input: { initiativeId: initiative.id, limit: 100 } })
-      : null,
-  );
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const progress = arcProgress(goals);
   const working = new Set(
@@ -136,6 +132,7 @@ export function ArcSummary({
   const offline = section.activity === "Activity offline";
   const view = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
   const { stop, unsure, unloaded } = view;
+  const waiting = arcWaiting(view);
   return (
     <article
       aria-label={initiative.name}
@@ -195,14 +192,23 @@ export function ArcSummary({
         goals={goals.map(({ goal }) => goal)}
       />
       <div className="space-y-4 empty:hidden @min-[44rem]/arcs:hidden">
-        <Waiting {...arcWaiting(view)} steady={pointed} onGoal={onGoal} />
+        <Waiting {...waiting} steady={pointed} onGoal={onGoal} />
       </div>
       {canRead && (
-        <LatestChanges
-          history={history.data}
-          failed={history.error !== null}
-          groups={[initiative, ...goals.map(({ goal }) => goal)]}
+        <ArcNews
+          key={`${environmentId}:${initiative.id}`}
+          environmentId={environmentId}
+          arcId={initiative.id}
+          goals={goals}
+          blockedAbove={new Set(waiting.blocked.map(({ goal }) => goal.id))}
           onGoal={onGoal}
+          quiet={
+            <LatestChanges
+              environmentId={environmentId}
+              groups={[initiative, ...goals.map(({ goal }) => goal)]}
+              onGoal={onGoal}
+            />
+          }
         />
       )}
       <GoalMore
@@ -642,17 +648,19 @@ function ChangeMark({ kind }: { kind: ArcChange["kind"] }) {
 }
 
 function LatestChanges({
-  history,
-  failed,
+  environmentId,
   groups,
   onGoal,
 }: {
-  history: GroupHistoryPage | null;
-  failed: boolean;
-  groups: readonly Group[];
+  environmentId: EnvironmentId;
+  /** The arc first, then its goals. */
+  groups: readonly [Group, ...Group[]];
   onGoal: (goalId: string) => void;
 }) {
   const id = useId();
+  const { data: history, error } = useEnvironmentQuery(
+    groupTimeline({ environmentId, input: { initiativeId: groups[0].id, limit: 100 } }),
+  );
   const changes = latestArcChanges(history?.entries ?? [], groups, CHANGE_LIMIT);
   let content: ReactNode;
   if (changes.length > 0)
@@ -684,7 +692,7 @@ function LatestChanges({
   else
     content = (
       <p role="status" className="text-sm text-muted-foreground">
-        {failed
+        {error !== null
           ? "Could not load the latest changes."
           : history === null
             ? "Loading the latest changes…"

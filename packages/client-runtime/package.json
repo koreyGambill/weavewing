@@ -171,6 +171,10 @@
       "types": "./src/goals/workStatus.ts",
       "default": "./src/goals/workStatus.ts"
     },
+    "./goal-news": {
+      "types": "./src/goals/goalNews.ts",
+      "default": "./src/goals/goalNews.ts"
+    },
     "./goal-brief": {
       "types": "./src/goals/goalBrief.ts",
       "default": "./src/goals/goalBrief.ts"

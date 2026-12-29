@@ -34,6 +34,7 @@ import {
   largerRead,
   phaseDocuments,
   phaseLabel,
+  phaseOfReport,
   pushedOutPhases,
 } from "./goalPhases.logic";
 import { GoalEvidenceTimeline } from "./GoalEvidenceTimeline";
@@ -235,6 +236,7 @@ export function GoalPage({
   confirmation,
   reason,
   everyAsk,
+  report,
   children,
 }: {
   row: InitiativeGoalRow;
@@ -247,6 +249,8 @@ export function GoalPage({
   confirmation: ReactNode;
   reason: ReactNode;
   everyAsk: boolean;
+  /** The report to open its phases at. */
+  report: number | undefined;
   children: ReactNode;
 }) {
   const { goal, links, unavailable, unreadable } = row;
@@ -273,6 +277,10 @@ export function GoalPage({
   }
   const page = kept.page;
   const phases = page?.phases ?? [];
+  if (report !== undefined && page && kept.limit === limit && !phaseOfReport(phases, report)) {
+    const whole = page.earlier > 0 ? largerRead(limit, page.earlier) : null;
+    if (whole !== null) setLimit(whole);
+  }
   const planned = page?.planned ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
@@ -465,6 +473,7 @@ export function GoalPage({
               <GoalPhaseList
                 {...{ phases, planned, next, environmentId }}
                 goalId={groupId}
+                report={report}
                 goalDone={goal.status === "done"}
               />
             )}

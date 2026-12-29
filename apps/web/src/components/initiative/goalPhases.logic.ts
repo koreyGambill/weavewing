@@ -373,6 +373,10 @@ export function pushedOutPhases(read: GoalPhases, atHand: GoalPhases) {
   return atHand.phases.filter(({ id }) => !ids.has(id)).length;
 }
 
+/** The phase that holds a report, by the report's number in its arc's history. */
+export const phaseOfReport = (phases: readonly GoalPhase[], sequence: number) =>
+  phases.find(({ results }) => results.some((result) => result.sequence === sequence));
+
 /** The limit that reads `by` more phases; null once the server gives no more. */
 export const largerRead = (limit: number, by: number) =>
   limit >= MAX_GOAL_PHASES ? null : Math.min(limit + by, MAX_GOAL_PHASES);
