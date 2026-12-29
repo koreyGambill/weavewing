@@ -570,7 +570,7 @@ it("keeps a global view in the side panel, with tile and maximize controls but n
 it.each([1280, 390])(
   "opens a legacy view link's tool in the side panel at %i px",
   async (width) => {
-    const thread = threadWithHistory("legacy-view", 1);
+    const thread = threadWithHistory(`legacy-view-${width}`, 1);
     const { stack, screen, router } = await mountApp([thread], width, "/view/calendar");
     await using _app = stack;
     // The start page hands over to the default place, and the tool stays open beside it.
