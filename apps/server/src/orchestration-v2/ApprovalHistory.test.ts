@@ -103,7 +103,8 @@ it.effect("says what was asked, the outcome, when, for whom and why, never the f
         runId: "run:a",
         itemId: "item:a",
         kind: "command",
-        action: page.approvals[0]!.action,
+        action: "API_TOKEN=••••",
+        more: true,
         outcome: "approved",
         askedAt: at(2),
         endedAt: at(5),
@@ -111,7 +112,6 @@ it.effect("says what was asked, the outcome, when, for whom and why, never the f
         runtimeMode: "full-access",
       },
     ] as never);
-    assert.match(page.approvals[0]!.action!, /^API_TOKEN=•••• rm -rf build/);
     const sent = JSON.stringify(page);
     assert.notInclude(sent, "hunter2Zq9");
     assert.notInclude(sent, "end-of-command");
@@ -125,9 +125,9 @@ it.effect("shows the agent's words when the provider gave no reason, and that mo
     yield* addRequest("lead", "b", 4, {}, { prompt: "ls; ls", reason: "why", purpose: "words" });
     const { approvals } = yield* list();
     assert.deepEqual(
-      approvals.map(({ action, moreCommands, reason }) => [action, moreCommands, reason]),
+      approvals.map(({ action, more, reason }) => [action, more, reason]),
       [
-        ["TOKEN=••••; ls", true, "TOKEN=•••• is needed"],
+        ["TOKEN=••••", true, "TOKEN=•••• and more"],
         ["ls; ls", undefined, "why"],
       ],
     );

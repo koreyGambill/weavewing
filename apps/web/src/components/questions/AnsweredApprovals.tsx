@@ -255,19 +255,19 @@ function ApprovalRow({
       {approval.action === undefined ? null : (
         <span className="wrap-anywhere">
           <code className="font-mono text-foreground">{approval.action}</code>
-          {approval.moreCommands ? " and more" : null}
+          {approval.more ? " and more" : null}
         </span>
       )}
       <span className="wrap-anywhere">
         {approval.lead === undefined
           ? approval.threadTitle
           : `Helper “${approval.threadTitle}”, for “${approval.lead.title}”`}
+        {approval.runtimeMode === undefined
+          ? null
+          : ` · ${RUNTIME_MODE_LABELS[approval.runtimeMode]}`}
       </span>
-      <span className="wrap-anywhere">
-        {approval.reason === undefined ? "The provider gave no reason." : `Why: ${approval.reason}`}
-      </span>
-      {approval.runtimeMode === undefined ? null : (
-        <span>Thread set to {RUNTIME_MODE_LABELS[approval.runtimeMode]}</span>
+      {approval.reason === undefined ? null : (
+        <span className="wrap-anywhere">Why: {approval.reason}</span>
       )}
     </button>
   );

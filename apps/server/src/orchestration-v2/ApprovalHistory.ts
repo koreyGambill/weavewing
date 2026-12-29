@@ -162,7 +162,7 @@ const make = Effect.gen(function* () {
             itemId: item?.itemId ?? null,
             kind: row.kind,
             ...(asking === undefined ? {} : { action: asking.action }),
-            ...(asking?.more ? { moreCommands: true } : {}),
+            ...(asking?.more ? { more: true } : {}),
             outcome: outcomeOf(row),
             askedAt: row.askedAt,
             endedAt: row.endedAt,

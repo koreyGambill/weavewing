@@ -61,10 +61,12 @@ describe("approvalAction", () => {
     [`echo "-----BEGIN PRIVATE KEY-----\n${REST}\n-----END PRIVATE KEY-----" > key`],
     // A shell inside the command.
     [`/bin/bash -lc 'API_TOKEN="a"${REST} ./deploy.sh'`],
-  ])("hides all of the value in %s", (command) => {
-    const shown = shownOf(command);
-    assert.notInclude(shown, REST);
-    assert.include(shown, "••••");
+  ])("ends %s where the secret begins, and says when it goes on", (command) => {
+    const shown = approvalAction(command)!;
+    assert.notInclude(shown.action, REST);
+    assert.isTrue(shown.action.endsWith("••••"));
+    const after = command.slice(command.lastIndexOf(REST) + REST.length);
+    if (/\w/.test(after)) assert.isTrue(shown.more);
   });
 
   it.each([
@@ -79,29 +81,24 @@ describe("approvalAction", () => {
   );
 
   it.each([
-    ["curl -H Cookie:x example.com && rm -rf ~/work", "&& rm -rf ~/work"],
-    ["COOKIE=x\nrm -rf ~/work", "rm -rf ~/work"],
-    ["TOKEN=x; rm -rf ~/work", "; rm -rf ~/work"],
-    ["TOKEN=x&rm -rf ~/work", "&rm -rf ~/work"],
-    ["tool --password x | sh", "| sh"],
-    ["Authorization: Bearer x\nrm -rf ~/work", "rm -rf ~/work"],
-    ["echo -----BEGIN PRIVATE KEY-----\nrm -rf ~/work", "rm -rf ~/work"],
-    ["bash -c 'TOKEN=x; rm -rf ~/work'", "; rm -rf ~/work"],
-  ])("keeps the next command of %s in sight", (command, next) => {
-    const shown = approvalAction(command)!;
-    assert.include(shown.action, next);
-    assert.include(shown.action, "••••");
-    assert.isTrue(shown.more);
-  });
+    ["SHOP_API_TOKEN=x run && rm -rf old", "SHOP_API_TOKEN=••••"],
+    ['curl -H "Authorization: Bearer x" https://example.com', 'curl -H "Authorization: ••••'],
+    ["curl -H Cookie:x example.com && rm -rf ~/work", "curl -H Cookie:••••"],
+    ["COOKIE=x\nreboot", "COOKIE=••••"],
+    ["TOKEN=x&reboot", "TOKEN=••••"],
+    ["TOKEN=x;reboot", "TOKEN=••••"],
+    ["TOKEN=x|reboot", "TOKEN=••••"],
+    ["TOKEN=$(reboot)", "TOKEN=••••"],
+    ["TOKEN=`reboot`", "TOKEN=••••"],
+    ["TOKEN=x>file", "TOKEN=••••"],
+    ['TOKEN="x; rm -rf ~/work', "TOKEN=••••"],
+    ["echo -----BEGIN PRIVATE KEY-----\nreboot", "echo -----BEGIN PRIVATE KEY-----••••"],
+  ])("lets nothing after the secret of %s hide unsaid", (command, action) =>
+    assert.deepEqual(approvalAction(command), { action, more: true }),
+  );
 
-  it("says that more follows a hidden value when the cut or an open quote takes it", () => {
-    const cut = approvalAction(`TOKEN=x ${"word ".repeat(30)}; rm -rf ~/work`)!;
-    assert.notInclude(cut.action, "rm -rf");
-    assert.isTrue(cut.more);
-    assert.isTrue(approvalAction('TOKEN="x; rm -rf ~/work')!.more);
-    assert.isTrue(approvalAction("TOKEN=x&reboot")!.more);
-    assert.isFalse(approvalAction("TOKEN=x run")!.more);
-  });
+  it("claims nothing more when the command ends with the secret", () =>
+    assert.deepEqual(approvalAction("run --token=x"), { action: "run --token=••••", more: false }));
 
   it("hides a secret that the cut would have split", () => {
     assert.notInclude(shownOf(`${"a ".repeat(36)}KEY_TOKEN=${REST}`), REST.slice(0, 3));
@@ -140,7 +137,9 @@ describe("approvalReason", () => {
       approvalReason("The folder is outside the project", command),
       "The folder is outside the project",
     );
-    assert.notInclude(approvalReason(`It sends TOKEN="a"${REST}`, command)!, REST);
+    assert.equal(approvalReason(`It sends TOKEN="a"${REST}`, command), "It sends TOKEN=••••");
+    assert.equal(approvalReason("TOKEN=x is needed", command), "TOKEN=•••• and more");
+    assert.equal(approvalReason("It uses tools", "ls"), "It uses tools");
     assert.isUndefined(approvalReason(null, command));
   });
 });

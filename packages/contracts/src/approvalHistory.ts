@@ -17,8 +17,8 @@ export const ApprovalOutcome = Schema.Literals([
 export type ApprovalOutcome = typeof ApprovalOutcome.Type;
 
 /**
- * One approval that no longer waits. `action` is the start of what was asked, with values that look
- * like secrets hidden; the full command stays in the thread's chat.
+ * One approval that no longer waits. `action` is the start of what was asked, ending where something
+ * that looks like a secret begins; the full command stays in the thread's chat.
  */
 export const AnsweredApproval = Schema.Struct({
   requestId: RuntimeRequestId,
@@ -31,8 +31,8 @@ export const AnsweredApproval = Schema.Struct({
   itemId: Schema.NullOr(TurnItemId),
   kind: ProviderRequestKind,
   action: Schema.optional(Schema.String),
-  /** A hidden value in `action` is followed by another command, which `action` may not show. */
-  moreCommands: Schema.optional(Schema.Boolean),
+  /** Something may follow the secret that ended `action`, such as another command. */
+  more: Schema.optional(Schema.Boolean),
   outcome: ApprovalOutcome,
   askedAt: Schema.String,
   endedAt: Schema.String,
