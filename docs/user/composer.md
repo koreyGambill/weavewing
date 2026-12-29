@@ -326,7 +326,12 @@ uploaded, and Enter sends nothing until then. A file whose upload stands still f
 out and named. A notice says where your changes are. Answers are left out only when the agent has
 confirmed the message that carried them. Opening another queued message puts an unsaved edit into
 the stash as well, after the same wait.
-On mobile the edit is discarded when the composer is not empty, or when you open another one.
+
+On mobile there is no stash. A changed edit that is interrupted waits in a row above the message box
+instead, also when the app closed before you saved it. **Take back** adds it below the text in the
+message box, and **Delete** removes it, with **Undo** for a few seconds. When several edits wait, the
+row shows the newest and how many there are. Finish editing another queued message before you take one
+back.
 
 ## Send later
 
