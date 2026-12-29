@@ -19,6 +19,7 @@ import { compressImageForStash } from "../../lib/imageCompression";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import {
+  changePromptStash,
   MAX_STASH_ENTRIES,
   partitionStashAttachments,
   usePromptStashStore,
@@ -101,7 +102,7 @@ export async function packStashImages(
 /**
  * Writes a prompt to the stash: at once with images that are packed already, otherwise with its
  * images following once they are. `written` is false when browser storage refused the prompt, which
- * leaves the stash as it was.
+ * leaves the stash as it was. Call it inside `changePromptStash`.
  */
 export function stashPrompt(input: {
   readonly id: string;
@@ -155,9 +156,9 @@ export function stashPrompt(input: {
   const storeImages = async () => {
     const pictures = await packStashImages(images);
     const kept = pictures.attachments;
-    const { attached, durable: imagesDurable } = usePromptStashStore
-      .getState()
-      .finalizeEntryImages(input.id, pictures);
+    const { attached, durable: imagesDurable } = await changePromptStash(() =>
+      usePromptStashStore.getState().finalizeEntryImages(input.id, pictures),
+    );
     if (attached) {
       if (!imagesDurable && durable && images.length > 0) {
         toastManager.add({

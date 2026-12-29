@@ -7,6 +7,7 @@ import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
 import { isMacPlatform } from "../../lib/utils";
 import {
+  changePromptStash,
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
@@ -17,6 +18,9 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { useComposerStash } from "./useComposerStash";
+
+/** Waits its turn behind every change of the stash that was asked for by now. */
+const stashSettled = () => act(() => changePromptStash(() => {}));
 
 type StashInput = Parameters<typeof useComposerStash>[0];
 
@@ -96,6 +100,7 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
     );
   });
 
+  await stashSettled();
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(promptRef.current).toBe("Describe this screenshot");
   expect(countPreparingComposerImages(target)).toBe(1);
@@ -166,6 +171,7 @@ it("stashes a page answer with the prompt and restores both in their own thread"
   {
     await using _screen = await render(<Harness input={stashInput(own, ownPrompt)} />);
     await act(stashKey);
+    await stashSettled();
   }
   expect(usePromptStashStore.getState().entries[0]?.records).toEqual([answer]);
   expect(store.getComposerDraft(own)?.pageAnswers ?? []).toEqual([]);
@@ -174,6 +180,7 @@ it("stashes a page answer with the prompt and restores both in their own thread"
   {
     await using _screen = await render(<Harness input={stashInput(other, otherPrompt)} />);
     await act(stashKey);
+    await stashSettled();
     expect(openThread).toHaveBeenCalledExactlyOnceWith(own);
   }
   // Nothing is taken out before its own thread is open.
@@ -214,6 +221,7 @@ it("keeps stashed answers while their thread's composer edits a queued message",
       new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
     );
   });
+  await stashSettled();
   expect(promptRef.current).toBe("");
   expect(usePromptStashStore.getState().entries).toHaveLength(1);
 });

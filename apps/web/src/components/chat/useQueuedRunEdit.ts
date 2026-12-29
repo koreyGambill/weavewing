@@ -91,6 +91,7 @@ import {
   type LeftQueuedMessage,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import { changePromptStash } from "../../promptStashStore";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -432,23 +433,31 @@ export function useQueuedRunEdit(input: {
     const threadRef = { environmentId, threadId: edit.threadId };
     const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
     const pictures = await packQueuedEditImages(editTarget);
-    // Opened again meanwhile, so it goes on as an edit.
-    if (queuedRunEdits.get(editKey)?.runId === edit.runId) return;
-    const before = useComposerDraftStore.getState().getComposerDraft(editTarget);
-    const recovery = recoverQueuedMessageEdit({
-      editTarget,
-      threadTarget: null,
-      originalText: edit.originalText,
-      removedExistingAttachment: edit.removedExistingAttachment === true,
-      message: messageThatLeft(threadRef, edit),
+    const outcome = await changePromptStash(() => {
+      // Opened again meanwhile, so it goes on as an edit.
+      if (queuedRunEdits.get(editKey)?.runId === edit.runId) return "superseded";
+      const before = useComposerDraftStore.getState().getComposerDraft(editTarget);
+      const recovery = recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget: null,
+        originalText: edit.originalText,
+        removedExistingAttachment: edit.removedExistingAttachment === true,
+        message: messageThatLeft(threadRef, edit),
+      });
+      if (recovery !== "stash") return "superseded";
+      const stashed = stashQueuedEdit({
+        editTarget,
+        thread: threadRef,
+        runId: edit.runId,
+        pictures,
+      });
+      // It stays an edit of its message then, so it gets its chips back.
+      if (stashed !== "stashed" && before !== null)
+        useComposerDraftStore.setState(({ draftsByThreadKey }) => ({
+          draftsByThreadKey: { ...draftsByThreadKey, [editTarget]: before },
+        }));
+      return stashed;
     });
-    if (recovery !== "stash") return;
-    const outcome = stashQueuedEdit({ editTarget, thread: threadRef, runId: edit.runId, pictures });
-    // It stays an edit of its message then, so it gets its chips back.
-    if (outcome === "unsaved" && before !== null)
-      useComposerDraftStore.setState(({ draftsByThreadKey }) => ({
-        draftsByThreadKey: { ...draftsByThreadKey, [editTarget]: before },
-      }));
     if (outcome !== "superseded") announceInterruptedEdit(threadRef, "replaced", outcome);
   };
 
@@ -516,15 +525,14 @@ export function useQueuedRunEdit(input: {
           if (recovery === "clean") return;
           if (recovery !== "stash")
             return announceInterruptedEdit(threadRef, message.how, recovery);
-          void packQueuedEditImages(editTarget).then((pictures) => {
-            const outcome = stashQueuedEdit({
-              editTarget,
-              thread: threadRef,
-              runId: edit.runId,
-              pictures,
-            });
+          const setAside = async () => {
+            const pictures = await packQueuedEditImages(editTarget);
+            const outcome = await changePromptStash(() =>
+              stashQueuedEdit({ editTarget, thread: threadRef, runId: edit.runId, pictures }),
+            );
             if (outcome !== "superseded") announceInterruptedEdit(threadRef, message.how, outcome);
-          });
+          };
+          void setAside();
         },
       },
     );

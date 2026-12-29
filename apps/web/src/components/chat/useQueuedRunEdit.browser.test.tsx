@@ -36,6 +36,7 @@ import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import {
+  changePromptStash,
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
@@ -81,12 +82,20 @@ vi.mock("../../hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
 }));
 
-const attachments = vi.hoisted((): { moving: boolean; packing: Promise<void> | null } => ({
-  /** Whether a file marked as uploading still makes progress. */
-  moving: true,
-  /** Holds every picture on its way into the stash while set. */
-  packing: null,
-}));
+const attachments = vi.hoisted(
+  (): {
+    moving: boolean;
+    packing: Promise<void> | null;
+    packed: Promise<unknown>;
+  } => ({
+    /** The picture packed last, once it is ready for the stash. */
+    packed: Promise.resolve(),
+    /** Whether a file marked as uploading still makes progress. */
+    moving: true,
+    /** Holds every picture on its way into the stash while set. */
+    packing: null,
+  }),
+);
 vi.mock(import("../../lib/attachmentUploadQueue"), async (original) => ({
   ...(await original()),
   isAttachmentUploadMoving: (id) =>
@@ -96,9 +105,11 @@ vi.mock(import("../../lib/imageCompression"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    compressImageForStash: async (file) => {
-      await attachments.packing;
-      return actual.compressImageForStash(file);
+    compressImageForStash: (file) => {
+      const held = attachments.packing ?? Promise.resolve();
+      const packed = held.then(() => actual.compressImageForStash(file));
+      attachments.packed = packed;
+      return packed;
     },
   };
 });
@@ -297,10 +308,20 @@ async function addPicture(target: HookResult["draftTarget"]) {
   );
 }
 
+/** Waits its turn behind every change of the stash that was asked for by now. */
+const stashSettled = () =>
+  act(async () => {
+    await attachments.packed;
+    await changePromptStash(() => {});
+  });
+
 function holdPacking() {
   let release = () => {};
   attachments.packing = new Promise((resolve) => (release = resolve));
-  return () => act(release);
+  return async () => {
+    await act(release);
+    await stashSettled();
+  };
 }
 
 const stashedPictures = () =>
@@ -580,6 +601,7 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
 
     await act(() => setRuns(THREAD_A, "running"));
+    await stashSettled();
 
     expect(promptOf(THREAD_A)).toBe("Separate draft");
     expect(usePromptStashStore.getState().entries).toEqual([
@@ -604,6 +626,7 @@ describe("useQueuedRunEdit", () => {
       await act(() => setRuns(THREAD_A, "queued"));
       await beginChangedEdit(hook, changed);
       await act(() => setRuns(THREAD_A, "running"));
+      await stashSettled();
     }
     expect(usePromptStashStore.getState().entries.map(({ prompt }) => prompt)).toEqual([
       "from the second",
@@ -678,8 +701,8 @@ describe("useQueuedRunEdit", () => {
 
   describe("opening a second waiting message", () => {
     const OTHER = RunId.make("run-2");
-    const openOther = (hook: { current: HookResult | null }) =>
-      act(() =>
+    const openOther = async (hook: { current: HookResult | null }) => {
+      await act(() =>
         requireHook(hook).beginEdit({
           runId: OTHER,
           messageId: MessageId.make("message-2"),
@@ -687,6 +710,8 @@ describe("useQueuedRunEdit", () => {
           attachments: [],
         }),
       );
+      if (attachments.packing === null) await stashSettled();
+    };
     const queueBoth = () =>
       appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
         { id: RUN, status: "queued" },
@@ -890,6 +915,7 @@ describe("useQueuedRunEdit", () => {
         attachments.moving = false;
         if (work === "a word in an input method") window.dispatchEvent(new Event("compositionend"));
         await expect.poll(() => requireHook(hook).editingRunId, { timeout: 5_000 }).toBe(OTHER);
+        await stashSettled();
         expect(stashedPrompts()).toHaveLength(1);
       },
     );
@@ -924,6 +950,7 @@ describe("useQueuedRunEdit", () => {
         removePreparingComposerImages(target, new Set(["shot"]));
         vi.advanceTimersByTime(5_000);
       });
+      await stashSettled();
       expect(requireHook(hook).editingRunId).toBe(RUN);
       expect(stashedPrompts()).toEqual([]);
     });
@@ -1054,6 +1081,7 @@ describe("useQueuedRunEdit", () => {
         appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [{ id: RUN, ...left, message }]),
       );
 
+      await stashSettled();
       const [entry] = usePromptStashStore.getState().entries;
       expect(entry?.prompt).toBe(keepsAnswer ? `${text} please` : "Go with now please");
       expect(entry?.records ?? []).toEqual(keepsAnswer ? [answer] : []);
