@@ -198,8 +198,8 @@ type DetailKeys = (key: string) => (() => void) | null;
 /** A small letter this soon after J or K makes the two a word: too soon to answer what they opened. */
 const WORD_AFTER_MOVE_MS = 200;
 
-/** N waits this long for a further letter before it snoozes, as "no" or "not" may follow. */
-const WORD_AFTER_SNOOZE_MS = 500;
+/** So long N waits before it snoozes, and a key that only opened a question can become a word. */
+const WORD_MS = 500;
 
 /** A question's own options, never the "Keep open" box beside its note. */
 const OPTIONS = ':is([role="radiogroup"], [role="group"]) :is([role="radio"], [role="checkbox"])';
@@ -464,6 +464,10 @@ export function WaitingTool({
   const holdKey = (key: Omit<HeldKey, "timer">, ms: number) => {
     heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, ms) };
   };
+  const wordGoesOn = (letter: string) => {
+    const held = heldKeyRef.current;
+    return held !== null && (held.opened || continuesWord(letter));
+  };
   const typeIntoOpenNote = (letter: string): boolean => {
     const held = heldKeyRef.current;
     heldKeyRef.current = null;
@@ -479,17 +483,23 @@ export function WaitingTool({
     return document.execCommand("insertText", false, `${held?.text ?? ""}${letter}`);
   };
 
+  // With questions listed and none open, a number or N opens one, as the message box would keep the
+  // keyboard and take J, K and Enter after it.
+  const answersOnOpen = tab === "questions" && openKey === null && rows.length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // A space presses what has the keyboard, except in "2 weeks" just begun with no question open.
     const letter =
-      event.key.length === 1 && event.key !== " " && !event.nativeEvent.isComposing
+      event.key.length === 1 &&
+      (event.key !== " " || heldKeyRef.current?.opened) &&
+      !event.nativeEvent.isComposing
         ? event.key
         : null;
     if (event.key !== "Escape" && isEditableFocused(event.target)) {
-      // J or K has just opened this field. What is typed in it stays, but "keep" belongs to the
+      // A key has just opened this field. What is typed in it stays, but "keep" belongs to the
       // question it was begun on.
-      if (letter === null || !continuesWord(letter)) settleHeldKey();
-      else if (heldKeyRef.current !== null && typeIntoOpenNote(letter)) event.preventDefault();
+      if (letter === null || !wordGoesOn(letter)) settleHeldKey();
+      else if (typeIntoOpenNote(letter)) event.preventDefault();
       return;
     }
     const order = tab === "questions" && deferredOpen ? [...rows, ...shown.deferred] : rows;
@@ -525,14 +535,24 @@ export function WaitingTool({
     if (action !== null) {
       event.preventDefault();
       settleHeldKey();
-      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_AFTER_SNOOZE_MS);
+      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_MS);
       action();
       // Ctrl+Enter adds the answer only from inside the card.
       if (!inDetail(event.target)) useWaitingToolStore.setState({ focusCardKey: openKey });
       return;
     }
+    if (answersOnOpen && key !== null && /^[1-9n]$/.test(key)) {
+      event.preventDefault();
+      settleHeldKey();
+      const keys = order.map((row) => row.key);
+      const next = placeInOrder(keys, placeRef.current, 1) ?? keys.at(-1)!;
+      // Answering unread would be a guess, so the first press only opens what the next one answers.
+      showRow({ key: next });
+      holdKey({ text: event.key, opened: true }, WORD_MS);
+      return;
+    }
     if (letter === null) return;
-    if (heldKeyRef.current?.takeBack && !continuesWord(letter)) settleHeldKey();
+    if (!wordGoesOn(letter)) settleHeldKey();
     if (typeIntoOpenNote(letter)) event.preventDefault();
   };
   // A letter without a meaning goes to the open question's note, else to the message box.
@@ -558,7 +578,7 @@ export function WaitingTool({
       className="flex h-full min-h-0 min-w-0 flex-col outline-none"
       tabIndex={-1}
       aria-label="Collaboration"
-      aria-keyshortcuts={questionPanelKeyShortcuts(typesIntoNote)}
+      aria-keyshortcuts={questionPanelKeyShortcuts(typesIntoNote || answersOnOpen)}
       data-takes-typing={typesIntoNote ? "note" : "composer"}
       onKeyDown={onKeyDown}
     >
@@ -1228,6 +1248,8 @@ interface HeldKey {
   readonly timer: ReturnType<typeof setTimeout>;
   /** Ends what the key did, as it was the first letter of a word. */
   readonly takeBack?: () => void;
+  /** It only opened the question, so whatever is typed next goes on from it. */
+  readonly opened?: true;
   /** Does what the key means, once no word followed. */
   readonly settle?: () => void;
 }

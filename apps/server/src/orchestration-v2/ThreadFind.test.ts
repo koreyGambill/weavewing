@@ -9,6 +9,7 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
+  UNKNOWN_SENDER_EVENT,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadHistoryPage,
@@ -246,6 +247,22 @@ describe("V2 thread find", () => {
         assert.equal(second.totalMatches, first.totalMatches);
         assert.equal(loads.batches(), initialBatches * 2);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds a moved message whose writer nobody confirmed", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const moved = item("moved", 1, "Ship the needle", "user_message");
+      yield* putItems([
+        {
+          ...moved,
+          createdBy: "system",
+          origin: { kind: "system", event: UNKNOWN_SENDER_EVENT },
+        } as typeof moved,
+      ]);
+      const found = yield* projection.searchThread({ threadId, query: "needle" });
+      assert.equal(found.totalMatches, 1);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("finishes one snapshot while later searches include newly inserted matches", () =>

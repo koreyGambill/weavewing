@@ -60,15 +60,33 @@ function convertIcon(
   return icon;
 }
 
+const menuElementTitle = (item: MenuElementInput) => ("label" in item ? item.label : item.title);
+const menuElementSubtitle = (item: MenuElementInput) =>
+  ("subtitle" in item ? item.subtitle : undefined) ??
+  ("description" in item ? item.description : undefined);
+
+/**
+ * A tap comes back as an id, which is looked up in the menu of that moment. So an id says what the
+ * user saw, never a position, which another action can have taken while the menu was open.
+ */
 function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
-  const children = menu.items.flatMap<StackHeaderMenuElementIOS>((item, index) => {
+  const used = new Map<string, number>();
+  const uniqueId = (item: MenuElementInput) => {
+    const title = menuElementTitle(item);
+    const shared = menu.items.some((other) => other !== item && menuElementTitle(other) === title);
+    const name = JSON.stringify(shared ? [title, menuElementSubtitle(item)] : [title]);
+    const count = used.get(name) ?? 0;
+    used.set(name, count + 1);
+    return count === 0 ? `${id}:${name}` : `${id}:${name}:${count}`;
+  };
+  const children = menu.items.flatMap<StackHeaderMenuElementIOS>((item) => {
     if ("hidden" in item && item.hidden) return [];
-    const childId = `${id}:${index}`;
+    const childId = uniqueId(item);
     if (item.type === "submenu") {
       return [
         {
           ...convertMenu({ items: item.items }, childId),
-          title: "label" in item ? item.label : item.title,
+          title: menuElementTitle(item),
           displayInline:
             "inline" in item
               ? item.inline
@@ -83,15 +101,13 @@ function convertMenu(menu: MenuInput, id: string): StackHeaderMenuIOS {
         id: childId,
         type: "menuItem" as const,
         itemType: "action" as const,
-        title: "label" in item ? item.label : item.title,
+        title: menuElementTitle(item),
         icon: convertIcon(item.icon),
         onPress: item.disabled ? undefined : item.onPress,
         keepsMenuPresented: item.keepsMenuPresented,
         disabled: item.disabled,
         destructive: item.destructive,
-        subtitle:
-          ("subtitle" in item ? item.subtitle : undefined) ??
-          ("description" in item ? item.description : undefined),
+        subtitle: menuElementSubtitle(item),
         state: item.state,
       },
     ];

@@ -200,6 +200,45 @@ const clientLaunchHarness = (input: {
   return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
 };
 
+it.effect("starts a client's thread on the first ready agent when nobody chose a model", () => {
+  const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  const ready = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    version: null,
+    checkedAt: "2026-12-28T12:00:00.000Z",
+    models: [{ slug: "main", name: "Main", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  } satisfies ServerProvider;
+  const { projectId, projectDefaults, dependencies } = clientLaunchHarness({
+    runtimeModeCeiling: "full-access",
+    providers: [ready],
+    launched,
+  });
+  projectDefaults.model = null;
+  return Effect.gen(function* () {
+    const toolkit = yield* ProjectToolkit;
+    yield* toolkit
+      .handle("weave_thread_launch", { projectId, title: "Tests", message: "Go" })
+      .pipe(Stream.unwrap, Stream.runDrain);
+    expect(launched[0]?.modelSelection).toEqual({
+      instanceId: ready.instanceId,
+      model: "main",
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+        Layer.provideMerge(dependencies),
+      ),
+    ),
+  );
+});
+
 it.effect("uses the model just set through MCP when launching a new thread", () => {
   const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
   const { projectId, modelSelection, dependencies } = clientLaunchHarness({

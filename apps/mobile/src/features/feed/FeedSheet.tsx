@@ -1,7 +1,6 @@
 import type { Channel, EnvironmentId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
@@ -9,29 +8,24 @@ import { Sheet } from "../../components/ui/Sheet";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import type { InboxThreadTarget } from "../inbox/inbox.logic";
 import type { useInboxEnvironments } from "../inbox/useInboxEnvironments";
-import { FeedTimeline } from "./FeedTimeline";
+import { FeedTimeline, type FeedPage } from "./FeedTimeline";
 import { FeedSettings } from "./FeedSettings";
 
-import type { OfflineFeed } from "./feed.logic";
-import { feedChannelCount, offlineFeedText } from "./feedLabels";
+import { FeedChannelList, FeedRow, FeedRows } from "./FeedChannelList";
+import { feedSections, type OfflineFeed } from "./feed.logic";
+import { offlineFeedText } from "./feedLabels";
 
 import { inboxSignal } from "../inbox/inbox.logic";
 
 type Environment = ReturnType<typeof useInboxEnvironments>[number];
 
-function feedEntries(environments: readonly Environment[]) {
-  return environments
-    .flatMap((environment) =>
-      AsyncResult.getOrElse(environment.channels, () => []).map((channel) => ({
-        environment,
-        channel,
-      })),
-    )
-    .sort(
-      (left, right) =>
-        Number(right.channel.kind === "alerts") - Number(left.channel.kind === "alerts"),
-    );
-}
+const feedEntries = (environments: readonly Environment[]) =>
+  environments.flatMap((environment) =>
+    AsyncResult.getOrElse(environment.channels, () => []).map((channel) => ({
+      environment,
+      channel,
+    })),
+  );
 
 export function FeedSheet(props: {
   environments: readonly Environment[];
@@ -44,6 +38,8 @@ export function FeedSheet(props: {
     channelId?: Channel["id"];
   } | null>(null);
   const [settings, setSettings] = useState(false);
+  const [page, setPage] = useState<FeedPage | null>(null);
+  const [choosingHost, setChoosingHost] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [dismissal] = useState(createInboxDismissal);
   const [afterClose, setAfterClose] = useState<(() => void) | null>(null);
@@ -58,42 +54,99 @@ export function FeedSheet(props: {
   const environment = props.environments.find(
     (item) => item.environmentId === selection?.environmentId,
   );
-  const channel = entries.find(
+  const live = entries.find(
     (item) => item.environment === environment && item.channel.id === selection?.channelId,
-  )?.channel;
-  const showSettings =
+  );
+  // A computer that goes away takes its channels from the list, but not the one being read or
+  // written in: that one stays as it was last seen.
+  const [kept, setKept] = useState<ReturnType<typeof feedEntries>[number] | null>(null);
+  if (live && (live.channel !== kept?.channel || live.environment !== kept.environment))
+    setKept(live);
+  const away = environment === undefined || !AsyncResult.isSuccess(environment.channels);
+  // One deleted while something is written in it stays too, so the text can be copied.
+  const gone = !live && !away && page !== null;
+  const shown =
+    live ??
+    ((away || gone) &&
+    kept?.channel.id === selection?.channelId &&
+    kept?.environment.environmentId === selection?.environmentId
+      ? kept
+      : null);
+  const channel = shown?.channel;
+  // The form of a new channel stays while its computer is away, with what was typed in it.
+  const createsChannel =
     settings &&
-    environment?.canManage &&
-    (channel !== undefined || selection?.channelId === undefined);
+    selection !== null &&
+    selection.channelId === undefined &&
+    environment?.canManage !== false;
+  const showSettings =
+    createsChannel || (settings && channel !== undefined && environment?.canManage === true);
   const legacyHosts = props.environments.filter((item) => item.legacy);
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
+    if (page !== null && !settings) {
+      setPage(null);
+      return;
+    }
     if (!settings || !channel) setSelection(null);
     setSettings(false);
+    setChoosingHost(false);
   };
-  const nested = channel !== undefined || showSettings;
-  // The iOS sheet header is translucent, so on the settings page this row scrolls beneath it.
-  const navigation = nested ? (
-    <View className="flex-row justify-between">
-      <Button label="Back" tone="text" onPress={back} />
-      {channel && environment?.canManage && !settings ? (
-        <Button label="Settings" tone="text" onPress={() => setSettings(true)} />
-      ) : null}
-    </View>
-  ) : null;
+  const creatable = props.environments.filter(
+    (item) => AsyncResult.isSuccess(item.channels) && item.canManage,
+  );
+  const createOn = (host: Environment) => {
+    setChoosingHost(false);
+    setSelection({ environmentId: host.environmentId });
+    setSettings(true);
+  };
+  const nested = channel !== undefined || showSettings || choosingHost;
+  const headerAction = (() => {
+    if (showSettings || choosingHost || page !== null) return undefined;
+    if (channel !== undefined)
+      return environment?.canManage
+        ? {
+            icon: "gearshape" as const,
+            accessibilityLabel: `Settings for ${channel.name}`,
+            onPress: () => setSettings(true),
+          }
+        : undefined;
+    if (creatable.length === 0) return undefined;
+    return {
+      icon: "plus" as const,
+      accessibilityLabel: "New channel",
+      onPress: () => (creatable.length === 1 ? createOn(creatable[0]!) : setChoosingHost(true)),
+    };
+  })();
   return (
     <Sheet
       title={
-        showSettings ? (channel ? "Channel settings" : "New channel") : (channel?.name ?? "Feed")
+        showSettings
+          ? channel
+            ? "Channel settings"
+            : "New channel"
+          : choosingHost
+            ? "New channel"
+            : channel !== undefined && page !== null
+              ? page === "new"
+                ? "New post"
+                : "Answers"
+              : (channel?.name ?? "Feed")
       }
+      action={headerAction}
       open={!leaving}
       onClose={() => dismissal.complete(afterClose ?? (() => props.onClose(null)))}
-      onBack={nested ? back : undefined}
+      {...(nested
+        ? {
+            onBack: back,
+            backLabel:
+              (showSettings || page !== null) && channel ? "Back to the posts" : "Back to Feed",
+          }
+        : {})}
     >
-      {showSettings && environment ? (
+      {showSettings && selection ? (
         <FeedSettings
-          navigation={navigation}
-          environmentId={environment.environmentId}
+          environmentId={selection.environmentId}
           channel={channel}
           onDone={back}
           onDelete={() => {
@@ -101,48 +154,46 @@ export function FeedSheet(props: {
             setSettings(false);
           }}
         />
-      ) : channel && environment ? (
+      ) : shown ? (
         <FeedTimeline
-          key={`${environment.environmentId}:${channel.id}`}
-          navigation={navigation}
-          channel={channel}
-          environmentId={environment.environmentId}
-          canManage={environment.canManage}
+          key={`${shown.environment.environmentId}:${shown.channel.id}`}
+          channel={shown.channel}
+          environmentId={shown.environment.environmentId}
+          canManage={shown.environment.canManage}
+          connected={environment !== undefined}
+          gone={gone}
+          page={page}
+          onPage={setPage}
           onThread={(thread) => leave(() => props.onClose(thread))}
         />
-      ) : (
-        <FitSheet header={null} contentContainerClassName="gap-2 px-4 pt-2">
-          {props.environments
-            .filter((item) => AsyncResult.isSuccess(item.channels) && item.canManage)
-            .map((item) => (
-              <Button
-                key={item.environmentId}
-                label={
-                  props.environments.length > 1 ? `New channel · ${item.label}` : "New channel"
-                }
-                onPress={() => {
-                  setSelection({ environmentId: item.environmentId });
-                  setSettings(true);
-                }}
+      ) : choosingHost ? (
+        <FitSheet header={null} contentContainerClassName="gap-3 px-4 pt-2">
+          <Text className="px-1 text-sm text-foreground-secondary">
+            {creatable.length > 0
+              ? "On which computer should it be?"
+              : "No computer is connected right now."}
+          </Text>
+          <FeedRows>
+            {creatable.map((host, index) => (
+              <FeedRow
+                key={host.environmentId}
+                name={host.label}
+                first={index === 0}
+                onPress={() => createOn(host)}
               />
             ))}
-          {entries.map(({ channel: item, environment: host }) => (
-            <Button
-              key={`${host.environmentId}:${item.id}`}
-              {...(item.kind === "alerts" ? { icon: "bell" as const } : {})}
-              fullWidth
-              label={[
-                item.name,
-                props.environments.length > 1 ? host.label : null,
-                feedChannelCount(item),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              onPress={() =>
-                setSelection({ environmentId: host.environmentId, channelId: item.id })
-              }
-            />
-          ))}
+          </FeedRows>
+        </FitSheet>
+      ) : (
+        <FitSheet header={null} contentContainerClassName="gap-5 px-4 pt-2">
+          <FeedChannelList
+            sections={feedSections(entries)}
+            showsComputer={props.environments.length + props.offline.length > 1}
+            onOpen={(host, item) => {
+              setPage(null);
+              setSelection({ environmentId: host.environmentId, channelId: item.id });
+            }}
+          />
           {legacyHosts.length > 0 ? (
             <Button
               label={

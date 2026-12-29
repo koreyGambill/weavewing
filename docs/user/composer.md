@@ -131,6 +131,10 @@ Weavewing remembers your provider, model, and model options for new threads. A
 project's configured model takes precedence; resetting that project setting
 returns to the remembered selection.
 
+Until you choose a model, a new thread starts with the first agent that is signed in and
+ready: Codex, then Claude, then any other. Once you have begun to write, the draft keeps
+the agent it shows, even when another one becomes ready.
+
 Leaving reasoning level or service tier unset uses the provider's own configuration.
 On mobile, tap the provider icon beside Send to change the model or reasoning level.
 

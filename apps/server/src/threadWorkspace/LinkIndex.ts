@@ -212,7 +212,8 @@ const Cursor = Schema.fromJsonString(
 const decodeCursor = Schema.decodeUnknownOption(Cursor);
 const encodeCursor = Schema.encodeSync(Cursor);
 
-const normalizeBound = (value: string | undefined) =>
+/** A date bound as mentions store their times, absent as given, or none when it is no date. */
+export const normalizeBound = (value: string | undefined) =>
   value === undefined
     ? Option.some(undefined)
     : Option.map(DateTime.make(value), (date) => DateTime.formatIso(date));

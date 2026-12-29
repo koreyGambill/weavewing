@@ -219,8 +219,8 @@ automation's hourly limit. Edit the prompt in any way and it always
 runs. The request in turn stays quiet when the brief was saved after context passed the share,
 whichever path saved it.
 
-**Chat replay after compaction**, off by default, sets how much recent conversation the first turn
-after a compaction carries word for word: 2k, 5k, 10k or 20k estimated tokens. It does not matter
+**Chat replay after compaction** sets how much recent conversation the first turn after a compaction
+carries word for word: 2k, 5k (the default), 10k or 20k estimated tokens, or none with **Off**. It does not matter
 who starts that turn: you, another agent or a scheduled run in the same conversation. Steering an
 active turn or using `/compact` leaves replay for the next turn. So does a turn the provider starts
 by itself, such as when a background command ends, and a turn that only continues interrupted work.
@@ -238,7 +238,7 @@ fresh session (`/clear`) or a rewind point, and chat inherited from the thread a
 Replay reads the newest 300 messages of the thread. It also finds your own newest 20 however far back
 they lie, so messages between agents cannot push them out. It starts with your two most recent
 eligible messages, newest first. **Chat replay priority**
-then favors either the newest stretch of chat or your older messages over agent replies.
+then favors your older messages over agent replies, the default, or the newest stretch of chat.
 If one of your messages is too long to fit, replay keeps its beginning and end and says how much is
 missing between them. It does the same for a long question that a short answer of yours depends on.
 Once one of your messages cannot fit at all, replay also leaves out all earlier chat, so it never

@@ -437,7 +437,13 @@ function ChannelFeed({
     setPosting(true);
     const result = await publish({
       environmentId: item.environmentId,
-      input: { name: item.channel.name, title, body, ...(importance ? { importance } : {}) },
+      input: {
+        name: item.channel.name,
+        channelId: item.channel.id,
+        title,
+        body,
+        ...(importance ? { importance } : {}),
+      },
     });
     if (result._tag === "Success") {
       const key = `${item.key}:${result.value.id}`;

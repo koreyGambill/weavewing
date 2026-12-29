@@ -26,6 +26,21 @@ const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/g;
 /** Text as a Markdown block quote, for people as well as agents. None of its lines starts bare. */
 export const blockQuote = (text: string): string => `> ${text.replace(LINE_BREAK, "\n> ")}`;
 
+/** The longest `quotedText` makes one character. */
+const QUOTED_CHARACTER_MAX = 6;
+
+/** As much of the end of a text as `render` turns into at most `max` characters, or "". */
+export function fittingEnd(text: string, max: number, render: (part: string) => string): string {
+  let start = Math.max(0, text.length - max);
+  while (start < text.length) {
+    if (/^[\udc00-\udfff]/.test(text.slice(start, start + 1)) && start > 0) start++;
+    const over = render(text.slice(start)).length - max;
+    if (over <= 0) break;
+    start += Math.ceil(over / QUOTED_CHARACTER_MAX);
+  }
+  return text.slice(start);
+}
+
 /** Text on one line, for a label that a line break could forge. */
 export const oneLine = (text: string): string => text.replace(LINE_BREAK, " ");
 

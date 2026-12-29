@@ -44,6 +44,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
@@ -62,12 +63,17 @@ it.effect.each([
   "project-refused",
   "slow-cleanup",
   "launched",
+  "other-agent-ready",
   "reopened",
 ] as const)("reports which bootstrap project and thread this start created: %s", (scenario) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
-      scenario === "disabled-default" ? "custom" : "codex",
+      scenario === "disabled-default"
+        ? "custom"
+        : scenario === "other-agent-ready"
+          ? "claudeAgent"
+          : "codex",
     );
     const threadId = ThreadId.make("bootstrap-thread");
     const events: ServerLifecycleStreamEvent[] = [];
@@ -172,7 +178,7 @@ it.effect.each([
           defaultModelSelection:
             scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
           providerInstances: {
-            [instanceId]: {
+            [scenario === "disabled-default" ? instanceId : ProviderInstanceId.make("codex")]: {
               driver: ProviderDriverKind.make("codex"),
               enabled: false,
               config: {},
@@ -188,6 +194,23 @@ it.effect.each([
           serverVersion: "0.0.0-test",
           capabilities: { repositoryIdentity: true },
         }),
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: scenario === "other-agent-ready",
+            status: scenario === "other-agent-ready" ? "ready" : "warning",
+            auth: { status: "authenticated" },
+            version: null,
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [{ slug: "main", name: "Main", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
       }),
       Layer.mock(ProjectStore.ProjectStoreV2)({}),
       Layer.mock(ProjectService.ProjectService)({
@@ -227,7 +250,7 @@ it.effect.each([
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
           assert.equal(input.modelSelection.instanceId, instanceId);
-          if (scenario === "launched") {
+          if (scenario === "launched" || scenario === "other-agent-ready") {
             return Effect.succeed({ threadId, resumed: false } as never);
           }
           return scenario === "launch-failure"
@@ -283,17 +306,15 @@ it.effect.each([
             welcome.payload.bootstrapProjectId,
             scenario === "project-refused" ? undefined : projectId,
           );
-          const hasThread = scenario === "launched" || scenario === "reopened";
+          const created = scenario === "launched" || scenario === "other-agent-ready";
+          const hasThread = created || scenario === "reopened";
           assert.equal(welcome.payload.bootstrapThreadId, hasThread ? threadId : undefined);
           // First-run setup opens only over a project and thread this start created.
           assert.equal(
             welcome.payload.bootstrapProjectCreated,
             scenario === "project-refused" ? undefined : scenario !== "reopened",
           );
-          assert.equal(
-            welcome.payload.bootstrapThreadCreated,
-            hasThread ? scenario === "launched" : undefined,
-          );
+          assert.equal(welcome.payload.bootstrapThreadCreated, hasThread ? created : undefined);
         }
       }
     }).pipe(

@@ -240,6 +240,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // Gate on `capabilities.libraryFilters`.
+    libraryCounts: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:library-counts",
+      tag: WS_METHODS.libraryCounts,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     setThreadToolOverrides: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:set-thread-tool-overrides",
       tag: ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,

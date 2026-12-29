@@ -293,7 +293,11 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
-import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  draftModelSelectionApplies,
+  threadAgentIsUnchosen,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -983,7 +987,21 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
-  const activeThread = isServerThread ? serverThread : localDraftThread;
+  // The server opens the first thread before it knows which agent is ready.
+  const unchosenAgent =
+    serverThread !== null && threadAgentIsUnchosen(serverThread)
+      ? (resolveProjectDefaultProviderModelSelection(
+          providersByEnvironment.get(serverThread.environmentId) ?? [],
+          settings,
+          serverThread.projectId,
+        ) ?? serverThread.modelSelection)
+      : null;
+  const activeThread =
+    serverThread === null
+      ? localDraftThread
+      : unchosenAgent === null
+        ? serverThread
+        : { ...serverThread, modelSelection: unchosenAgent };
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -2854,6 +2872,21 @@ export default function ChatView(props: ChatViewProps) {
   const composerHasDraft = useComposerDraftStore((store) =>
     composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
+  // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
+  // also when the status of another one arrives later.
+  const agentToKeep =
+    !composerHasDraft || composerSelectedModelSelection !== null
+      ? null
+      : isServerThread
+        ? unchosenAgent
+        : draftDefaultModelSelection === null
+          ? (draftModelResolution?.selection ?? null)
+          : null;
+  const setComposerModelSelection = useComposerDraftStore((store) => store.setModelSelection);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from many places, and provider statuses arrive from the server
+  useEffect(() => {
+    if (agentToKeep !== null) setComposerModelSelection(composerDraftTarget, agentToKeep);
+  }, [agentToKeep, composerDraftTarget, setComposerModelSelection]);
   const restoreScheduledMessage = (target: ScopedThreadRef, message: ScheduledTaskMessage) => {
     restoreMessageDraft({
       target,

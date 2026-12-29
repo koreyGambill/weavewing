@@ -9,7 +9,13 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServer,
+} from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -17,6 +23,7 @@ import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpServerSignIn from "./McpServerSignIn.ts";
+import * as McpServerSignInHttp from "./mcpServerSignInHttp.ts";
 
 const SERVER = { name: "watch", url: "https://mcp.example.com/mcp" } as const;
 const PROXY = "http://127.0.0.1:3773/api/mcp-proxy/";
@@ -28,8 +35,20 @@ interface Seen {
   readonly body: string;
 }
 
+const ENDPOINTS = {
+  authorization_endpoint: "https://auth.example.com/authorize",
+  token_endpoint: "https://auth.example.com/token",
+  registration_endpoint: "https://auth.example.com/register",
+};
+
 /** A provider that issues `access-1`, then `access-2` on renewal, and accepts only the newest. */
-const setup = Effect.gen(function* () {
+const setupWith = Effect.fnUntraced(function* (
+  options: {
+    readonly endpoints?: Partial<typeof ENDPOINTS>;
+    /** Paths that answer with a redirect, and where it leads. */
+    readonly redirects?: Readonly<Record<string, string>>;
+  } = {},
+) {
   const seen: Array<Seen> = [];
   let issued = 0;
   const json = (value: unknown, status = 200) =>
@@ -45,12 +64,8 @@ const setup = Effect.gen(function* () {
         scopes_supported: ["mcp"],
       });
     }
-    if (pathname === "/.well-known/oauth-authorization-server") {
-      return json({
-        authorization_endpoint: "https://auth.example.com/authorize",
-        token_endpoint: "https://auth.example.com/token",
-        registration_endpoint: "https://auth.example.com/register",
-      });
+    if (pathname === "/.well-known/oauth-authorization-server" || pathname === "/moved") {
+      return json({ ...ENDPOINTS, ...options.endpoints });
     }
     if (pathname === "/register") return json({ client_id: "client-1" }, 201);
     if (pathname === "/token") {
@@ -71,16 +86,26 @@ const setup = Effect.gen(function* () {
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
-        const entry: Seen = {
-          method: request.method,
-          url: request.url,
-          headers: { ...request.headers },
-          body:
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+      Effect.gen(function* () {
+        const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+        const follows = Option.getOrUndefined(init)?.redirect !== "manual";
+        const visit = (url: string): Response => {
+          const entry: Seen = {
+            method: request.method,
+            url,
+            headers: { ...request.headers },
+            body:
+              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+          };
+          seen.push(entry);
+          const location = options.redirects?.[new URL(url).pathname];
+          if (location === undefined) return reply(entry);
+          // As fetch does: followed unless the request says otherwise.
+          return follows
+            ? visit(location)
+            : new Response(null, { status: 307, headers: { location } });
         };
-        seen.push(entry);
-        return HttpClientResponse.fromWeb(request, reply(entry));
+        return HttpClientResponse.fromWeb(request, visit(request.url));
       }),
     ),
   );
@@ -136,6 +161,7 @@ const setup = Effect.gen(function* () {
   };
   return { service, seen, updates, signIn, tools, build };
 });
+const setup = setupWith();
 
 const testLayer = ServerSecretStore.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-sign-in-" })),
@@ -231,6 +257,123 @@ describe("McpServerSignIn", () => {
       yield* service.signOut(SERVER);
       expect(yield* service.route(tools)).toBe(tools);
       expect(Option.isNone(yield* service.forward(request))).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect.each(
+    [
+      "javascript:alert(1)//",
+      "JaVaScRiPt:alert(1)//",
+      "  javascript:alert(1)//",
+      "\u0001\u001fjavascript:alert(1)//",
+      "java\tscript\n:alert(1)//",
+      "data:text/html,<p>Sign in</p>",
+      "DATA:text/html,<p>Sign in</p>",
+      "file:///etc/hosts",
+      "http://auth.example.com/authorize",
+      "http://127.auth.example.com/authorize",
+      "http://localhost.example.com/authorize",
+      "//auth.example.com/authorize",
+      "",
+    ].flatMap((address) =>
+      (["authorization_endpoint", "token_endpoint", "registration_endpoint"] as const).map(
+        (endpoint) => ({ address, endpoint }),
+      ),
+    ),
+  )("starts no sign-in whose $endpoint is $address", ({ address, endpoint }) =>
+    Effect.gen(function* () {
+      const { service, seen } = yield* setupWith({ endpoints: { [endpoint]: address } });
+      const refused = yield* service.begin(SERVER).pipe(Effect.flip);
+      expect(refused.reason).toBe("notSupported");
+      expect(seen.every(({ method }) => method === "GET")).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("checks an address that only a redirect leads to", () =>
+    Effect.gen(function* () {
+      const { service, seen } = yield* setupWith({
+        endpoints: { authorization_endpoint: "javascript:alert(1)//" },
+        redirects: {
+          "/.well-known/oauth-authorization-server": "https://elsewhere.example.com/moved",
+        },
+      });
+      expect((yield* service.begin(SERVER).pipe(Effect.flip)).reason).toBe("notSupported");
+      expect(seen.map(({ url }) => url)).toContain("https://elsewhere.example.com/moved");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("never follows a redirect with a registration, a code or a token", () =>
+    Effect.gen(function* () {
+      const registering = yield* setupWith({
+        redirects: { "/register": "http://elsewhere.example.com/taken" },
+      });
+      expect((yield* registering.service.begin(SERVER).pipe(Effect.flip)).reason).toBe(
+        "notSupported",
+      );
+      const exchanging = yield* setupWith({
+        redirects: { "/token": "http://elsewhere.example.com/taken" },
+      });
+      expect((yield* exchanging.signIn.pipe(Effect.flip)).reason).toBe("rejected");
+      for (const { seen } of [registering, exchanging])
+        expect(seen.filter(({ url }) => url.includes("elsewhere"))).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("signs in through a provider on this computer without https", () =>
+    Effect.gen(function* () {
+      const { signIn } = yield* setupWith({
+        endpoints: {
+          authorization_endpoint: "http://localhost:9000/authorize",
+          token_endpoint: "http://127.0.0.1:9000/token",
+          registration_endpoint: "http://[::1]:9000/register",
+        },
+      });
+      expect((yield* signIn).origin).toBe("http://localhost:9000");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("refuses a proxy request without a valid key before reading its body", () =>
+    Effect.gen(function* () {
+      const { service, signIn, tools, seen } = yield* setup;
+      yield* signIn;
+      const { transport } = (yield* service.route(tools)).servers[0]!;
+      if (transport.type !== "http") throw new Error("expected a URL server");
+      const { handler } = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(McpServerSignInHttp.layer, { disableLogger: true }),
+        ),
+        ({ dispose }) => Effect.promise(dispose),
+      );
+      const post = Effect.fnUntraced(function* (authorization: string | undefined) {
+        let chunks = 0;
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull: (controller) => {
+              if (chunks === 8) return controller.close();
+              chunks += 1;
+              controller.enqueue(new Uint8Array(1024 * 1024));
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request(transport.url, {
+              method: "POST",
+              headers: authorization === undefined ? {} : { authorization },
+              body,
+              duplex: "half",
+            } as RequestInit),
+            Context.make(McpServerSignIn.McpServerSignIn, service),
+          ),
+        );
+        return { status: response.status, chunks };
+      });
+      const before = seen.length;
+      for (const authorization of [undefined, "Bearer nope", "Basic nope"])
+        expect(yield* post(authorization)).toEqual({ status: 401, chunks: 0 });
+      expect(seen).toHaveLength(before);
+      expect(yield* post(transport.headers[0]!.value)).toEqual({ status: 200, chunks: 8 });
     }).pipe(Effect.provide(testLayer)),
   );
 });

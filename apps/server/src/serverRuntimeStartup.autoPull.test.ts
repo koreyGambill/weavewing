@@ -27,6 +27,7 @@ import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -78,6 +79,7 @@ it.effect("parks automatic pull until activation without delaying command readin
       Layer.Services<ReturnType<typeof ServerRuntimeStartup.layerWithOptions>>
     > = Layer.mergeAll(
       Layer.mock(NotificationService.NotificationService)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
       Layer.mock(ThreadWorkspace.ThreadWorkspace)({
         followQuestionDeliveries: Effect.void,
       }),

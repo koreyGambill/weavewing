@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("159_Incidents", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("160_Incidents", (it) => {
   it.effect(
     "keeps urgent alerts that still wait at the top, and leaves every other row as it is",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 158 });
+        yield* runMigrations({ toMigrationInclusive: 159 });
         yield* sql`INSERT INTO channels (id, slug, name) VALUES ('feed', 'builds', 'Builds')`;
         const alert = (
           id: string,
@@ -35,7 +35,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("159_Incidents", (it)
           ) VALUES (${`many-${index}`}, '2026-01-01', ${`2026-01-${index}`}, 'critical',
             ${`many-${index}`}, '{}', ${`mcp:many\nkey ${index}`})`;
         const before = yield* sql`SELECT * FROM notifications ORDER BY id`;
-        yield* runMigrations({ toMigrationInclusive: 159 });
+        yield* runMigrations({ toMigrationInclusive: 160 });
 
         const open = yield* sql<{
           title: string;

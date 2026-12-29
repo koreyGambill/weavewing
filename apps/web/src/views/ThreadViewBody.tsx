@@ -22,6 +22,7 @@ export function ThreadViewBody({
   title,
   target,
   host,
+  tileId,
   libraryTab,
   onLibraryTabChange,
   contextTab,
@@ -31,6 +32,7 @@ export function ThreadViewBody({
   title: string;
   target: ViewTarget;
   host: DetailsHostKind;
+  tileId?: string | undefined;
   libraryTab?: LibraryTab | undefined;
   onLibraryTabChange?: ((tab: LibraryTab) => void) | undefined;
   contextTab?: ContextTab | undefined;
@@ -44,6 +46,7 @@ export function ThreadViewBody({
           view={view}
           threadRef={threadRef}
           host={host}
+          tileId={tileId}
           libraryTab={libraryTab}
           onLibraryTabChange={onLibraryTabChange}
           contextTab={contextTab}
@@ -78,6 +81,7 @@ function ThreadViewContent({
   view,
   threadRef,
   host,
+  tileId,
   libraryTab,
   onLibraryTabChange,
   contextTab,
@@ -86,6 +90,7 @@ function ThreadViewContent({
   view: ThreadViewId;
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
+  tileId: string | undefined;
   libraryTab: LibraryTab | undefined;
   onLibraryTabChange: ((tab: LibraryTab) => void) | undefined;
   contextTab: ContextTab | undefined;
@@ -99,6 +104,7 @@ function ThreadViewContent({
         <LibraryView
           threadRef={threadRef}
           host={host}
+          tileId={tileId}
           tab={libraryTab}
           onTabChange={onLibraryTabChange}
         />

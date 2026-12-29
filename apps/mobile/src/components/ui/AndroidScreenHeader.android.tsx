@@ -163,8 +163,8 @@ export function AndroidScreenHeader(props: {
               )}
               {overflowActions.length > 0 ? (
                 <AndroidAnchoredMenu
-                  actions={overflowActions.map((action, index) => ({
-                    id: String(index),
+                  actions={overflowActions.map((action) => ({
+                    id: action.accessibilityLabel,
                     title: action.accessibilityLabel,
                     subtitle: action.subtitle,
                     state: action.selected ? "on" : undefined,
@@ -174,7 +174,9 @@ export function AndroidScreenHeader(props: {
                     },
                   }))}
                   onPressAction={({ nativeEvent }) =>
-                    overflowActions[Number(nativeEvent.event)]?.onPress()
+                    overflowActions
+                      .find((action) => action.accessibilityLabel === nativeEvent.event)
+                      ?.onPress()
                   }
                 >
                   {(open) => (
