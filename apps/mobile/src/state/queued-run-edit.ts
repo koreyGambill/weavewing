@@ -127,6 +127,11 @@ function interruptQueuedRunEdit(
   if (changed && cause === "sent") dropAnswersOf(edit, draftKey);
   if (!changed || !hasContent(draftKey)) {
     clearComposerDraft(draftKey);
+    if (changed && cause !== "replaced")
+      setThreadComposerError(
+        threadKey,
+        `${interruptedEditMessage[cause]} Your changes were discarded.`,
+      );
     return;
   }
   const editKey = setQueuedEditAside(draftKey, cause);

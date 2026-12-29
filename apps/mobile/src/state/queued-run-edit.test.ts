@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { Atom } from "effect/reactivity";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -8,6 +8,7 @@ import {
   ChatAttachmentId,
   ComposerContextId,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   type ChatAttachment,
   type OrchestrationMessageContext,
@@ -17,17 +18,26 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   activeComposerDraftKey,
   beginQueuedRunEdit,
+  deleteSetAsideEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
   removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
+  undoDeleteSetAsideEdit,
   type QueuedRunEdit,
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
+  appendComposerDraftAttachments,
+  composerDraftsAtom,
+  decodePersistedComposerState,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  removeComposerDraftAttachment,
+  setAsideEditsAtom,
   setComposerDraftText,
+  takeBackSetAsideEdit,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
@@ -199,7 +209,7 @@ describe("beginQueuedRunEdit", () => {
     expect(getComposerDraftSnapshot(threadKey).text).toBe("original");
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started. Your edit is back in the composer.",
+      "Your message left the queue before you saved your edit. Your changes are in the message box.",
     );
   });
 
@@ -213,33 +223,18 @@ describe("beginQueuedRunEdit", () => {
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    vi.advanceTimersByTime(2_000);
+    vi.useRealTimers();
     await flushComposerDrafts();
 
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("revised");
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started. Your edit is back in the composer.",
-    );
-  });
-
-  it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
-    const threadKey = "env-exit:thread-exit";
-    const runId = RunId.make("run-1");
-    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    setComposerDraftText(threadKey, "other work");
-    beginQueuedRunEdit(threadKey, edit([]), runs);
-    setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
-
-    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
-
-    expect(getQueuedRunEdit(threadKey)).toBeNull();
-    expect(getComposerDraftSnapshot(threadKey).text).toBe("other work");
-    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started, so the edit was discarded.",
+      "Your message left the queue before you saved your edit. Your changes are in the message box.",
     );
   });
 
@@ -250,33 +245,263 @@ describe("beginQueuedRunEdit", () => {
       { id: runId, status: "queued" },
     ]);
     beginQueuedRunEdit(threadKey, edit([]), runs);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "");
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    vi.advanceTimersByTime(2_000);
 
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started, so the edit was discarded.",
+      "Your message left the queue before you saved your edit. Your changes were discarded.",
     );
   });
+});
 
-  it("treats a removed server attachment as a change when the run starts", () => {
-    const threadKey = "env-exit:thread-removed";
-    const runId = RunId.make("run-1");
+describe("an unsaved edit that something interrupts", () => {
+  const RUN = RunId.make("run-1");
+  const OTHER = RunId.make("run-2");
+  const picture = (id: string) => ({
+    type: "image" as const,
+    id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 3,
+    previewUri: "",
+    dataUrl: "data:image/png;base64,cG5n",
+  });
+  let threadKey = "";
+  let count = 0;
+
+  /** Two waiting messages beside a separate draft, the first of them open for editing. */
+  function openEdit(input: { readonly edit?: QueuedRunEdit; readonly draft?: string } = {}) {
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    setComposerDraftText(threadKey, "other work");
-    beginQueuedRunEdit(threadKey, edit([image("kept")]), runs);
-    removeQueuedRunEditAttachment(threadKey, "kept");
+      { id: RUN, status: "queued" },
+      { id: OTHER, status: "queued" },
+    ]).pipe(Atom.keepAlive);
+    let projection: unknown = null;
+    const read = () => projection as never;
+    setComposerDraftText(threadKey, input.draft ?? "other work");
+    const first = input.edit ?? edit([]);
+    beginQueuedRunEdit(threadKey, first, runs, read);
+    return {
+      key: queuedEditDraftKey(threadKey, RUN),
+      type: (text: string) => setComposerDraftText(queuedEditDraftKey(threadKey, RUN), text),
+      openOther: () =>
+        beginQueuedRunEdit(
+          threadKey,
+          {
+            ...edit([]),
+            runId: OTHER,
+            messageId: MessageId.make("message-2"),
+            originalText: "second",
+          },
+          runs,
+          read,
+        ),
+      openFirst: () => beginQueuedRunEdit(threadKey, { ...first }, runs, read),
+      /** The first message leaves the queue as the given run says. */
+      leave: (run: object, turn: object = {}) => {
+        projection = {
+          runs: [{ id: RUN, activeAttemptId: "attempt", ...run }],
+          messages: [{ id: first.messageId, runId: RUN }],
+          providerTurns: [{ runAttemptId: "attempt", status: "running", ...turn }],
+        };
+        appAtomRegistry.set(runs, [
+          { id: RUN, status: "running", ...run },
+          { id: OTHER, status: "queued" },
+        ]);
+      },
+      otherLeaves: () =>
+        appAtomRegistry.set(runs, [
+          { id: RUN, status: "queued" },
+          { id: OTHER, status: "running" },
+        ]),
+    };
+  }
+  /** What waits beside the thread's own draft, in whatever form. */
+  const waitingTexts = () =>
+    Object.entries(appAtomRegistry.get(composerDraftsAtom))
+      .filter(([key]) => key.startsWith(threadKey) && key !== threadKey)
+      .map(([, { text }]) => text);
+  const setAside = () => appAtomRegistry.get(setAsideEditsAtom(threadKey));
 
-    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    threadKey = `env-interrupt:thread-${(count += 1)}`;
+  });
 
+  it("is kept when its message goes out beside a separate draft", () => {
+    const { type, leave } = openEdit();
+    type("changed");
+    leave({ status: "running" });
+    vi.advanceTimersByTime(2_000);
     expect(getQueuedRunEdit(threadKey)).toBeNull();
-    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
-      "That message already started, so the edit was discarded.",
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("other work");
+    expect(waitingTexts()).toEqual(["changed"]);
+  });
+
+  it("is kept when another waiting message is opened", () => {
+    const { type, openOther } = openEdit();
+    type("changed");
+    openOther();
+    vi.advanceTimersByTime(2_000);
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(OTHER);
+    expect(waitingTexts().toSorted()).toEqual(["changed", "second"]);
+  });
+
+  it.each([
+    { text: "changed", kept: ["changed"] },
+    { text: "original", kept: [] },
+  ])("after a restart of the app, an edit reading $text leaves $kept", ({ text, kept }) => {
+    openEdit().type(text);
+    const { drafts } = decodePersistedComposerState(
+      JSON.parse(
+        JSON.stringify({ schemaVersion: 1, drafts: appAtomRegistry.get(composerDraftsAtom) }),
+      ),
     );
+    const texts = Object.entries(drafts)
+      .filter(([key]) => key.startsWith(threadKey) && key !== threadKey)
+      .map(([, draft]) => draft.text);
+    expect(texts).toEqual(kept);
+    expect(drafts[threadKey]?.text).toBe("other work");
+  });
+
+  it.each([
+    { how: "sent", run: { status: "running" }, turn: { promptAcknowledged: true } },
+    { how: "removed", run: { status: "cancelled" }, turn: {} },
+    { how: "unknown", run: { status: "running" }, turn: {} },
+  ])("says how its message left: $how", ({ how, run, turn }) => {
+    const { type, leave } = openEdit();
+    type("changed");
+    leave(run, turn);
+    vi.advanceTimersByTime(2_000);
+    expect(setAside().map(({ draft }) => draft.messageEdit?.interruptedBy)).toEqual([how]);
+  });
+
+  it.each([
+    { arrived: true, text: "Go with now please", records: 0 },
+    {
+      arrived: false,
+      text: "Go with [Palette](weave-context://v1/page-answer/ctx-p) now please",
+      records: 1,
+    },
+  ])("keeps its message's answer unless the agent has it ($arrived)", (expected) => {
+    const answer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("ctx-p"),
+      label: "Palette",
+      pageAttachmentId: "thread-1b9f2c3d-0000-4000-8000-000000000001",
+      title: "Palette",
+      text: "Harbor",
+    };
+    const original = "Go with [Palette](weave-context://v1/page-answer/ctx-p) now";
+    const { type, leave } = openEdit({
+      edit: { ...edit([]), originalText: original, context: { version: 1, records: [answer] } },
+    });
+    type(`${original} please`);
+    leave({ status: "running" }, expected.arrived ? { promptAcknowledged: true } : {});
+    vi.advanceTimersByTime(2_000);
+    const [kept] = setAside();
+    expect(kept?.draft.text.replace(/ +/g, " ")).toBe(expected.text);
+    expect(kept?.draft.context?.records ?? []).toHaveLength(expected.records);
+  });
+
+  it("turns the chips of files its message keeps into words", () => {
+    const original = "Check ![shot.png](weave-context://v1/image/ctx-0)";
+    const { type, leave } = openEdit({
+      edit: { ...edit([image("shot")]), originalText: original, context: context(["shot"]) },
+    });
+    type(`${original} today`);
+    leave({ status: "running" });
+    vi.advanceTimersByTime(2_000);
+    expect(waitingTexts()).toEqual(["Check shot.png today"]);
+  });
+
+  it("stays open while someone types or a picture is on its way", () => {
+    const idle = openEdit();
+    idle.leave({ status: "running" });
+    expect(getQueuedRunEdit(threadKey)).toBeNull();
+
+    threadKey += "-typing";
+    const typing = openEdit();
+    typing.type("cha");
+    typing.leave({ status: "running" });
+    vi.advanceTimersByTime(900);
+    typing.type("changed");
+    vi.advanceTimersByTime(900);
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(RUN);
+    vi.advanceTimersByTime(200);
+    expect(getQueuedRunEdit(threadKey)).toBeNull();
+
+    threadKey += "-picture";
+    const picking = openEdit();
+    const operation = startComposerDraftOperation(picking.key);
+    picking.openOther();
+    vi.advanceTimersByTime(5_000);
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(RUN);
+    operation.finish();
+    vi.advanceTimersByTime(200);
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(OTHER);
+  });
+
+  it.each(["the other message goes out", "its own pencil is pressed again"])(
+    "stays open when %s during the wait",
+    (change) => {
+      const { type, openOther, openFirst, otherLeaves } = openEdit();
+      type("changed");
+      openOther();
+      if (change === "the other message goes out") otherLeaves();
+      else openFirst();
+      vi.advanceTimersByTime(5_000);
+      expect(getQueuedRunEdit(threadKey)?.runId).toBe(RUN);
+      expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, RUN)).text).toBe("changed");
+      expect(setAside()).toEqual([]);
+    },
+  );
+
+  it("comes back below the text in the message box, newest first, and not past the file limit", () => {
+    const { key, type, leave } = openEdit();
+    type("changed");
+    appendComposerDraftAttachments(key, [picture("shot")]);
+    leave({ status: "running" });
+    vi.advanceTimersByTime(2_000);
+    const [kept] = setAside();
+    appendComposerDraftAttachments(
+      threadKey,
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+        picture(`p${index}`),
+      ),
+    );
+    expect(takeBackSetAsideEdit(threadKey, kept!.key)).toBe(false);
+    expect(setAside()).toHaveLength(1);
+
+    removeComposerDraftAttachment(threadKey, "p0");
+    expect(takeBackSetAsideEdit(threadKey, kept!.key)).toBe(true);
+    const draft = getComposerDraftSnapshot(threadKey);
+    expect(draft.text).toBe("other work\n\nchanged");
+    expect(draft.attachments.at(-1)?.id).toBe("shot");
+    expect(setAside()).toEqual([]);
+  });
+
+  it("goes for good only once Undo has run out", () => {
+    const { type, leave } = openEdit();
+    type("changed");
+    leave({ status: "running" });
+    vi.advanceTimersByTime(2_000);
+    const [kept] = setAside();
+    deleteSetAsideEdit(kept!.key);
+    vi.advanceTimersByTime(4_000);
+    undoDeleteSetAsideEdit(kept!.key);
+    vi.advanceTimersByTime(10_000);
+    expect(waitingTexts()).toEqual(["changed"]);
+    deleteSetAsideEdit(kept!.key);
+    vi.advanceTimersByTime(5_000);
+    expect(waitingTexts()).toEqual([]);
   });
 });
 
