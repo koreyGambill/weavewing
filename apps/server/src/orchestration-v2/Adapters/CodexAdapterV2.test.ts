@@ -4635,6 +4635,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    { decision: "accept", answers: ["Allow"] },
+    { decision: "acceptForSession", answers: ["Allow for this session"] },
+    { decision: "decline", answers: ["Cancel"] },
+  ] as const)("raises a tool approval Codex asks as a question ($decision)", (choice) =>
+    Effect.gen(function* () {
+      const [nativeThreadId, nativeTurnId] = ["tool-question-thread", "tool-question-turn"];
+      const id = "mcp_tool_call_approval_call-1";
+      const options = ["Allow", "Allow for this session", "Allow and don't ask me again", "Cancel"];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-tool-approval-question",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Buy it." }),
+            {
+              type: "emit_inbound",
+              label: "tool approval",
+              frame: {
+                id: 100,
+                method: "item/tool/requestUserInput",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "call-1",
+                  isBlocking: true,
+                  questions: [
+                    {
+                      id,
+                      header: "Approve app tool call?",
+                      question: 'Allow shop to run tool "buy"?',
+                      options: options.map((label) => ({ label, description: label })),
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "answer",
+              frame: { id: 100, result: { answers: { [id]: { answers: choice.answers } } } },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("tool-question-attempt"),
+          text: "Buy it.",
+        }),
+      );
+      const requests = () =>
+        harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
+        );
+      yield* harness.until(() => requests().length > 0);
+      assert.equal(requests()[0]?.kind, "mcp-elicitation");
+      const card = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+          ? [event.turnItem]
+          : [],
+      )[0];
+      assert.equal(card?.prompt, 'Allow shop to run tool "buy"?');
+      assert.deepEqual(
+        card?.options?.map(({ label }) => label),
+        [...options.slice(0, 3), "Decline"],
+      );
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: requests()[0]!.id,
+        decision: choice.decision,
+      });
+      yield* harness.firstTerminal;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("returns a Codex question's answer under its native question id", () =>
     Effect.gen(function* () {
       const nativeThreadId = "question-id-thread";

@@ -4852,6 +4852,37 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { method: "select", options: ["Run", "Skip"], answer: "Run" },
+    { method: "input", placeholder: "Type yes to delete", answer: "yes" },
+    { method: "editor", prefill: "rm -rf build", answer: "rm -rf build" },
+  ])("lets only the user answer an extension's $method", ({ answer, ...dialog }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-gate",
+        title: "Run rm -rf build?",
+        ...dialog,
+      });
+      const event = yield* takeEvent((event) => event.type === "runtime_request.updated");
+      if (event.type !== "runtime_request.updated") return assert.fail("expected a request");
+      assert.equal(event.runtimeRequest.kind, "user_input");
+      assert.isTrue(event.runtimeRequest.onlyUser);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: event.runtimeRequest.id,
+        answers: { "ui-gate": answer },
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], answer);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("emits a valid empty select option and returns its original value", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

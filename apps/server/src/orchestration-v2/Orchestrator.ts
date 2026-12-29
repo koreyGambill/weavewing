@@ -105,6 +105,7 @@ import { claudeMcpServerRule } from "@weave/shared/mcpApp";
 import { hasUnattachedComposerFileReference } from "@weave/shared/composerContextReferences";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { modelSelectionsEqual } from "@weave/shared/model";
+import { approvalAnswerRefusal, ONLY_USER_ANSWERS } from "./approvalAnswer.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -5955,6 +5956,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           events,
           effects,
+          true,
         );
       }
       for (const run of automaticQueuedRuns) {
@@ -14057,6 +14059,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      /** The server closes requests itself, as when a thread is settled. */
+      byServer = false,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -14091,6 +14095,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeRequest.responseCapability.type === "live" && runtimeRequest.kind !== "user_input"
           ? runtimeRequest.responseCapability
           : undefined;
+      if (!byServer) {
+        const refusal =
+          runtimeRequest.kind !== "user_input"
+            ? approvalAnswerRefusal(command, context.item)
+            : runtimeRequest.onlyUser === true && command.byUser !== true
+              ? ONLY_USER_ANSWERS
+              : undefined;
+        if (refusal !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: refusal,
+          });
+        }
+      }
       if (command.decision === "discuss" && liveCapability?.supportsDiscuss !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14605,6 +14624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        true,
       );
     },
   );

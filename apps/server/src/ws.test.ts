@@ -96,6 +96,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -1122,9 +1123,15 @@ const serveWsRoute = (session: {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   /** Counts live sockets with the real session store instead of admitting every one. */
   readonly countConnections?: true;
+  /** Replaces fixture services, such as the authentication that admits every socket. */
+  readonly services?: Layer.Layer<
+    | EnvironmentAuth.EnvironmentAuth
+    | ServerRuntimeStartup.ServerRuntimeStartup
+    | ThreadManagement.ThreadManagementService
+  >;
 }) =>
   Effect.gen(function* () {
-    const services = Layer.mergeAll(
+    const fixture = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(ServerBrowser.ServerBrowser)({
         profileReporter: Effect.succeed(() => Effect.void),
@@ -1211,6 +1218,8 @@ const serveWsRoute = (session: {
       ProviderInstallationGate.layer,
       FetchHttpClient.layer,
     );
+    const services =
+      session.services === undefined ? fixture : Layer.merge(fixture, session.services);
     const context = yield* Layer.build(
       HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1343,6 +1352,71 @@ const rawHttpStatus = (origin: string, head: string) =>
         socket.once("error", reject);
       }),
   );
+
+it.live("takes an answer as the user's from a paired session, not an issued token", () =>
+  Effect.gen(function* () {
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+        Layer.provide(
+          Layer.fresh(ServerConfigModule.layerTest(process.cwd(), { prefix: "weave-ws-answer-" })),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    );
+    const sessions = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+    const answers: Array<unknown> = [];
+    const origin = yield* serveWsRoute({
+      subject: "unused",
+      scopes: [],
+      services: Layer.mergeAll(
+        Layer.succeedContext(auth),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (command) => command,
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              if (command.type === "runtime-request.respond") answers.push(command.byUser);
+              return { sequence: 1, storedEvents: [], replayed: true };
+            }),
+        }),
+      ),
+    });
+    const issued = yield* sessions.issueSession();
+    const pairing = yield* sessions.issuePairingCredential();
+    yield* sessions.exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, {
+      deviceType: "unknown",
+    });
+    const paired = (yield* sessions.listSessions()).find(
+      ({ sessionId }) => sessionId !== issued.sessionId,
+    );
+    for (const [index, sessionId] of [issued.sessionId, paired!.sessionId].entries()) {
+      const { ticket } = yield* sessions.issueWebSocketTicket({ sessionId });
+      const wsTicket = Redacted.isRedacted(ticket) ? Redacted.value(ticket) : ticket;
+      const socket = yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(wsTicket)}`,
+      );
+      for (const [id, answer] of [
+        ["1", { decision: "accept" }],
+        ["2", { answers: { gate: "Run" } }],
+      ] as const)
+        yield* rawRequest(socket, id, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+          type: "runtime-request.respond",
+          commandId: `command:answer-${index}-${id}`,
+          threadId: "thread:asked",
+          requestId: "request:asked",
+          ...answer,
+          // A client's own claim must not count.
+          byUser: true,
+        });
+    }
+    assert.deepEqual(answers, [false, false, true, true]);
+  }).pipe(Effect.scoped),
+);
 
 it.live("records every refused and accepted socket, readable over RPC", () =>
   Effect.gen(function* () {

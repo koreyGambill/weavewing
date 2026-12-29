@@ -135,12 +135,19 @@ export const clientMessageAuthor = (
   creationSource: OrchestrationV2CreationSource,
 ) => messageAuthor(origin, { createdBy: "user", creationSource });
 
-/** A client's command as the server accepts it. */
-export const asClientCommand = (command: OrchestrationV2Command) =>
-  withCreationProvenance(command, {
+/**
+ * A client's command as the server accepts it. `personal` is false for a session a program holds,
+ * whose answers are not the user's.
+ */
+export const asClientCommand = (command: OrchestrationV2Command, personal: boolean) => {
+  const admitted = withCreationProvenance(command, {
     createdBy: "user",
     creationSource: "creationSource" in command ? command.creationSource : "web",
   });
+  return admitted.type === "runtime-request.respond" && !personal
+    ? { ...admitted, byUser: false }
+    : admitted;
+};
 
 export function withCreationProvenance(
   command: OrchestrationV2Command,

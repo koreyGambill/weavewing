@@ -2227,7 +2227,10 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.asClientCommand(command),
+                            ThreadManagementService.asClientCommand(
+                              command,
+                              EnvironmentAuth.isPersonalSession(currentSession),
+                            ),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )

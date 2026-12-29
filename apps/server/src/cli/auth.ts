@@ -77,7 +77,9 @@ const labelFlag = Flag.String("label").pipe(
 );
 
 const subjectFlag = Flag.String("subject").pipe(
-  Flag.withDescription("Optional session subject."),
+  Flag.withDescription(
+    "Optional session subject. Any value other than the default makes the token count as a person's client, which can answer approvals.",
+  ),
   Flag.optional,
 );
 

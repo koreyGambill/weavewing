@@ -190,3 +190,12 @@ it("shows what always allowing covers between the command and the buttons", asyn
   await card.press("Discuss");
   expect(card.text()).toContain(commandAndNote);
 });
+
+it("says why an answer was refused, and clears it for the next try", async () => {
+  using screen = setup(false, "waiting", AsyncResult.failure(Cause.fail(new Error("Not yours"))));
+  await screen.press("Approve");
+  expect(screen.text()).toContain("Not yours");
+  screen.onRespond.mockResolvedValueOnce(undefined);
+  await screen.press("Approve");
+  expect(screen.text()).not.toContain("Not yours");
+});

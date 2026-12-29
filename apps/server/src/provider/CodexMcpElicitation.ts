@@ -258,3 +258,38 @@ export function toMcpElicitationResponse(
     ...(form ? { content } : {}),
   };
 }
+
+const TOOL_APPROVAL_QUESTION = "mcp_tool_call_approval";
+/** Codex's own labels, which it compares with the answer. Any other answer cancels the call. */
+const TOOL_APPROVAL_ANSWERS = [
+  ["accept", "Allow"],
+  ["acceptForSession", "Allow for this session"],
+  ["acceptAlways", "Allow and don't ask me again"],
+] as const;
+
+/**
+ * Codex's approval of an MCP tool call, which it asks as a question when its elicitation feature is
+ * off. A choice Weavewing does not know is not offered.
+ */
+export function codexToolApprovalQuestion(
+  questions: EffectCodexSchema.ToolRequestUserInputParams["questions"],
+) {
+  const question = questions.find(({ id }) => id.trim().startsWith(TOOL_APPROVAL_QUESTION));
+  if (question === undefined) return undefined;
+  const offered = TOOL_APPROVAL_ANSWERS.filter(([, label]) =>
+    question.options?.some((option) => option.label === label),
+  );
+  return {
+    prompt: question.question,
+    options: [
+      ...offered.map(([decision, label]) => ({ decision, label })),
+      { decision: "decline" as const, label: "Decline" },
+    ],
+    respond: (
+      decision: ProviderApprovalDecision,
+    ): EffectCodexSchema.ToolRequestUserInputResponse => {
+      const label = offered.find(([offer]) => offer === decision)?.[1] ?? "Cancel";
+      return { answers: { [question.id]: { answers: [label] } } };
+    },
+  };
+}

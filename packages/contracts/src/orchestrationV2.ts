@@ -1954,6 +1954,11 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
   decision: Schema.optional(ProviderApprovalOptionDecision),
+  /**
+   * A question only the user may answer, because its answer can allow something. The adapter sets it
+   * from where the question came from, never from what it says.
+   */
+  onlyUser: Schema.optional(Schema.Boolean),
   /** Declined so the user can discuss it with the agent before approving. */
   discussed: Schema.optional(Schema.Boolean),
   /** The mode an approval's thread was set to when it asked. Absent on older requests. */

@@ -117,6 +117,9 @@ When a registry agent asks for approval, Weavewing answers by the thread's
 **Auto-accept edits** approves edits and shows the rest, and **Auto** and **Full access** approve
 automatically. File reads and searches never wait for approval.
 
+A form from an ACP agent or its tools, which is also how Oh My Pi, Droid and OpenCode over ACP ask
+their own questions, can only be answered by you, not by an agent that gave it the work.
+
 Devin runs its commands through Weavewing's terminals, and those commands follow the thread's
 permission mode. For other agents, Weavewing shows the command, output, and exit status the agent
 reports but does not run or stop their terminals.

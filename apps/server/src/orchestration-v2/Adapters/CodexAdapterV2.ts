@@ -138,6 +138,7 @@ import {
 import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
+  codexToolApprovalQuestion,
   describeMcpElicitation,
   isComputerUseElicitation,
   computerUseToolCallId,
@@ -6929,53 +6930,93 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
-        yield* client.handleServerRequest("item/tool/requestUserInput", (payload) =>
-          Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              return yield* toProtocolError(
-                `No active Codex turn context for user input request turn ${payload.turnId}.`,
-                payload,
-              );
-            }
+        yield* client.handleServerRequest(
+          "item/tool/requestUserInput",
+          (payload, { replySettled }) =>
+            Effect.gen(function* () {
+              const context = yield* awaitActiveTurn(payload.turnId);
+              if (context === undefined) {
+                return yield* toProtocolError(
+                  `No active Codex turn context for user input request turn ${payload.turnId}.`,
+                  payload,
+                );
+              }
 
-            const artifacts = yield* buildUserInputRequestArtifacts({
-              context,
-              nativeItemId: payload.itemId,
-              nativeRequestId: payload.itemId,
-              questions: payload.questions,
-            });
-            const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "user_input",
-                answers,
+              const approval = codexToolApprovalQuestion(payload.questions);
+              if (approval !== undefined) {
+                const artifacts = yield* buildApprovalRequestArtifacts({
+                  context,
+                  nativeItemId: payload.itemId,
+                  nativeRequestId: payload.itemId,
+                  requestKind: "mcp-elicitation",
+                  prompt: approval.prompt,
+                  options: approval.options,
+                });
+                const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+                yield* Ref.update(pendingRuntimeRequests, (current) =>
+                  new Map(current).set(String(artifacts.request.id), {
+                    type: "approval",
+                    requestKind: "mcp-elicitation",
+                    decision,
+                    replySettled,
+                  }),
+                );
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                });
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: artifacts.node.threadId,
+                  runtimeRequest: artifacts.request,
+                });
+                return approval.respond(yield* awaitRuntimeRequestAnswer(artifacts, decision));
+              }
+
+              const artifacts = yield* buildUserInputRequestArtifacts({
+                context,
+                nativeItemId: payload.itemId,
+                nativeRequestId: payload.itemId,
+                questions: payload.questions,
               });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
+              const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "user_input",
+                  answers,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
 
-            const resolved = yield* awaitRuntimeRequestAnswer(artifacts, answers);
-            return {
-              answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
-            } satisfies CodexSchema.ToolRequestUserInputResponse;
-          }).pipe(Effect.orDie),
+              const resolved = yield* awaitRuntimeRequestAnswer(artifacts, answers);
+              return {
+                answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
+              } satisfies CodexSchema.ToolRequestUserInputResponse;
+            }).pipe(Effect.orDie),
         );
 
         const makeRootTerminalEvent = Effect.fn("CodexAdapterV2.makeRootTerminalEvent")(

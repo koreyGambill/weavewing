@@ -236,6 +236,7 @@ export interface AcpAdapterV2UserInputRequest {
   readonly nativeItemId: string;
   readonly nativeRequestId: string;
   readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  readonly onlyUser?: boolean;
 }
 
 export interface AcpAdapterV2ExtensionContext {
@@ -6100,15 +6101,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          params: EffectAcpSchema.RequestPermissionRequest,
+          asked: Pick<
+            Extract<OrchestrationV2TurnItem, { readonly type: "approval_request" }>,
+            "requestKind" | "prompt" | "purpose"
+          > & { readonly nativeRequestId: string; readonly supportsDiscuss: boolean },
           approvalOptions: ReadonlyArray<ProviderApprovalOption>,
           generation: number,
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
-          const parsed = parsePermissionRequest(params);
-          const purpose = flavor.approvalPurpose?.(params)?.trim();
-          const nativeRequestId = params.toolCall.toolCallId;
+          const { nativeRequestId, requestKind, supportsDiscuss, prompt, purpose } = asked;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
             providerTurnId: context.providerTurnId,
@@ -6126,7 +6128,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = providerRequestKind(parsed.kind);
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -6143,9 +6144,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               type: "live",
               providerSessionId: input.providerSessionId,
               // Discuss answers with a decline and follows with a message, so it needs reject_once.
-              ...(selectPermissionOptionId(params, "decline") === undefined
-                ? {}
-                : { supportsDiscuss: true }),
+              ...(supportsDiscuss ? { supportsDiscuss: true } : {}),
             },
             createdAt: now,
             resolvedAt: null,
@@ -6185,8 +6184,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
-            ...(!purpose || purpose === parsed.detail?.trim() ? {} : { purpose }),
+            ...(prompt === undefined ? {} : { prompt }),
+            ...(!purpose || purpose === prompt?.trim() ? {} : { purpose }),
             options: approvalOptions,
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6228,6 +6227,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             transportRequestId,
           } as const;
         });
+
+        const awaitApproval = (
+          generation: number,
+          requestId: RuntimeRequestId,
+          decision: Deferred.Deferred<ProviderApprovalDecision>,
+        ) =>
+          Deferred.await(decision).pipe(
+            Effect.ensuring(
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(String(requestId));
+                  return updated;
+                }),
+              ).pipe(Effect.asVoid),
+            ),
+          );
 
         const beginUserInputRequest = Effect.fnUntraced(function* (
           request: AcpAdapterV2UserInputRequest,
@@ -6271,6 +6288,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
             kind: "user_input",
             status: "pending",
+            ...(request.onlyUser === true ? { onlyUser: true } : {}),
             responseCapability: {
               type: "live",
               providerSessionId: input.providerSessionId,
@@ -7135,7 +7153,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
                       yield* activeContext,
-                      params,
+                      {
+                        nativeRequestId: params.toolCall.toolCallId,
+                        requestKind: providerRequestKind(parsedPermission.kind),
+                        prompt: parsedPermission.detail,
+                        purpose: flavor.approvalPurpose?.(params)?.trim(),
+                        supportsDiscuss: selectPermissionOptionId(params, "decline") !== undefined,
+                      },
                       offeredOptions,
                       handlerGeneration,
                       transportRequestId,
@@ -7171,18 +7195,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 requestId,
                 transportRequestId: pendingTransportRequestId,
               } = admitted.value.pending;
-              const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
-                    }),
-                  ).pipe(Effect.asVoid),
-                ),
-              );
+              const answered = yield* awaitApproval(handlerGeneration, requestId, pendingDecision);
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
@@ -7228,11 +7241,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* targetRuntime.handleElicitation((params, requestContext) =>
             Effect.gen(function* () {
               const transportRequestId = requestContext.requestId;
-              if (
+              const approvesTool =
                 params.mode === "form" &&
                 (unknownRecord(params._meta)?.codex_approval_kind === "mcp_tool_call" ||
-                  transportRequestId.startsWith("mcp_tool_call_approval_"))
-              ) {
+                  transportRequestId.startsWith("mcp_tool_call_approval_"));
+              if (approvesTool) {
                 const mcpApprovalDisposition = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
@@ -7323,6 +7336,66 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (form === undefined) return { action: "decline" } as const;
               const elicitationScopeId =
                 "sessionId" in params ? params.sessionId : `request:${params.requestId}`;
+              // A tool approval with fields to fill in stays a question, for the user only.
+              const approved = approvesTool ? form.respond({}) : undefined;
+              if (approved?.action === "accept") {
+                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                  return { action: "cancel" } as const;
+                const pending = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const ordinal = yield* Ref.getAndUpdate(
+                      nextElicitationOrdinal,
+                      (current) => current + 1,
+                    );
+                    return yield* beginApprovalRequest(
+                      yield* activeContext,
+                      {
+                        nativeRequestId: `${elicitationScopeId}:elicitation:${ordinal}`,
+                        requestKind: "mcp-elicitation",
+                        // The first question already starts with the request's own message.
+                        prompt:
+                          [...new Set(form.questions.map(({ question }) => question))].join(
+                            "\n\n",
+                          ) || params.message,
+                        purpose: undefined,
+                        supportsDiscuss: false,
+                      },
+                      [
+                        { decision: "accept", label: "Approve" },
+                        { decision: "decline", label: "Decline" },
+                      ],
+                      handlerGeneration,
+                      transportRequestId,
+                    );
+                  }),
+                ).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new EffectAcpErrors.AcpTransportError({
+                        detail: "Failed to raise an ACP approval",
+                        cause,
+                      }),
+                  ),
+                );
+                if (Option.isNone(pending)) return yield* Effect.never;
+                const decision = yield* awaitApproval(
+                  handlerGeneration,
+                  pending.value.requestId,
+                  pending.value.decision,
+                );
+                const checked = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.succeed(
+                    decision === "accept"
+                      ? approved
+                      : ({ action: decision === "decline" ? "decline" : "cancel" } as const),
+                  ),
+                );
+                if (Option.isNone(checked)) return yield* Effect.never;
+                yield* acknowledgeNativeResponse(handlerGeneration, transportRequestId);
+                return checked.value;
+              }
 
               const userInput = yield* requestUserInputWithAdmission(
                 handlerGeneration,
@@ -7336,6 +7409,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     nativeItemId: nativeRequestId,
                     nativeRequestId,
                     questions: form.questions,
+                    // Any MCP server can send a form, and it is meant for the user.
+                    onlyUser: true,
                   };
                 }),
                 transportRequestId,
