@@ -57,6 +57,10 @@ const repeats = (request: FeedRequest, texts: readonly string[]) =>
 const draftTexts = (draftKeys: DraftKeys) =>
   draftKeys.map((key) => getComposerDraftSnapshot(key).text);
 
+/** A send that broke off may have arrived, also one before a restart: its request stays stored. */
+const feedMayHaveArrived = (request: FeedRequest | undefined, texts: readonly string[]) =>
+  request === undefined ? null : { safe: repeats(request, texts) };
+
 export function feedSending(input: {
   readonly attempt: FeedAttempt | null;
   readonly request: FeedRequest | undefined;
@@ -67,11 +71,8 @@ export function feedSending(input: {
   const { attempt, request } = input;
   // Once the computer is back, there is nothing left to say about a try without it.
   if (attempt !== null && !(attempt.status === "offline" && input.connected)) return attempt;
-  if (request === undefined) return null;
-  return {
-    status: "unknown",
-    safe: input.knowsRepeats && repeats(request, input.texts),
-  };
+  const unsure = feedMayHaveArrived(request, input.texts);
+  return unsure && { status: "unknown", safe: input.knowsRepeats && unsure.safe };
 }
 
 /** The drafts' texts and how their last send went. The first draft holds the request. */
@@ -85,6 +86,7 @@ export function useFeedDraft(
   const texts = draftKeys[1] === undefined ? [first.text] : [first.text, second.text];
   return {
     texts,
+    mayHaveArrived: feedMayHaveArrived(first.feedRequest, texts),
     sending: feedSending({ ...server, attempt, request: first.feedRequest, texts }),
   };
 }

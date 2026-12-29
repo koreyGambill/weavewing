@@ -767,6 +767,14 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
     assert.strictEqual(repeated?.unreadCount, 1);
+    // Clients read past a dismissed alert, so its repeat has to wait for the user by itself.
+    yield* service.dispatchChannel({ ...target, action: { type: "dismiss" } }, author);
+    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedAlerts?.urgent, 0);
+    yield* service.raise(input);
+    const [again] = yield* service.listChannels();
+    assert.strictEqual(again?.readThroughPostId, post.id);
+    assert.strictEqual(again?.unacknowledgedAlerts?.urgent, 1);
+    assert.strictEqual(again?.unreadCount, 1);
   }).pipe(Effect.provide(testLayer)),
 );
 

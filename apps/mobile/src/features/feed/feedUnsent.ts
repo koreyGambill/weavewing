@@ -9,6 +9,7 @@ import {
   feedAttemptAtom,
   feedPostDraftKeys,
   typeFeedDraft,
+  useFeedDraft,
 } from "./feedSending";
 
 /** A text that waits in a channel: a new post, or an answer to the post of that id. */
@@ -66,6 +67,10 @@ export function useUnsentFeedTexts() {
   }, []);
   return unsent;
 }
+
+/** Null for a text that surely has not arrived; `safe` when a repeat cannot appear twice. */
+export const useMayHaveArrived = (unsent: UnsentFeedText) =>
+  useFeedDraft(draftKeysOf(unsent), { connected: false, knowsRepeats: true }).mayHaveArrived;
 
 export function deleteUnsentFeedText(unsent: UnsentFeedText) {
   const keys = draftKeysOf(unsent);

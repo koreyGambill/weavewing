@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { EMPTY_NOTIFICATION_INBOX } from "@weave/client-runtime/state/notifications";
 import { Cause, Schema } from "effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { RegistryContext } from "@effect/atom-react";
 import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,14 +19,21 @@ import { Alert } from "react-native";
 import { FeedSettings } from "./FeedSettings";
 import { FeedSheet } from "./FeedSheet";
 import { FeedTimeline, type FeedPage } from "./FeedTimeline";
+import { FeedUnsentText } from "./FeedUnsentText";
 import { updateFeed } from "./updateFeed";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { setComposerDraftText } from "../../state/use-composer-drafts";
+import { setComposerDraftFeedRequest, setComposerDraftText } from "../../state/use-composer-drafts";
 import { feedAnswerDraftKey, feedPostDraftKeys } from "./feedSending";
 
 const server = vi.hoisted(() => new Map<number | undefined, ChannelPostsPage>());
+/** What the computer has said about reading there. */
+type Rights = "granted" | "unknown" | "refused";
+const access = vi.hoisted(() => ({
+  rights: "granted" as Rights,
+  atom: undefined as Atom.Writable<Rights> | undefined,
+}));
 const failedQueries = vi.hoisted(() => new Set<number | undefined>());
 /** Each menu's current handler, by its label: an open native menu answers through it. */
 const menus = vi.hoisted(
@@ -43,6 +50,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server.clear();
   failedQueries.clear();
+  access.rights = "granted";
   clock.minute = 0;
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
@@ -377,10 +385,18 @@ vi.mock("../../state/use-composer-drafts", async () => {
       useAtomValue(composerDraftsAtom, (drafts) => drafts[key ?? ""] ?? { text: "" }),
   };
 });
+vi.mock("../../state/session", () => ({
+  useEnvironmentScopeDenied: () => access.rights === "refused",
+}));
 vi.mock("../../state/feed", async () => {
   const { Atom } = await import("effect/reactivity");
+  const rightsAtom = Atom.make<Rights>("granted").pipe(Atom.keepAlive);
+  access.atom = rightsAtom;
   const queries = Atom.family((key: string) =>
-    Atom.make(() => {
+    Atom.make((get): AsyncResult.AsyncResult<ChannelPostsPage, Error> => {
+      const rights = get(rightsAtom);
+      if (rights === "unknown") return AsyncResult.initial(true);
+      if (rights === "refused") return AsyncResult.fail(new Error("Refused"));
       const { channelId, before, postId } = JSON.parse(key) as {
         channelId: Channel["id"];
         before?: number;
@@ -930,6 +946,76 @@ it("keeps loaded posts and retries a failed head or bridge page", async () => {
   await click("Retry loading posts");
   expect(shown()).toEqual([4, 5, 6, 7, 8, 9]);
   expect(element.textContent).not.toContain("Retry loading posts");
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("keeps every loaded page while the rights are unknown, and shows none once refused", async () => {
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const registry = AtomRegistry.make();
+  let postsRevision = 0;
+  const come = (rights: Rights, page: FeedPage | null = null) => {
+    access.rights = rights;
+    postsRevision += 1;
+    return act(async () => {
+      registry.set(access.atom!, rights);
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={page}
+            onPage={() => {}}
+            channel={{ ...channel, postsRevision, readThroughPostId: 100 }}
+            environmentId={EnvironmentId.make("test-environment")}
+            canManage={false}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      );
+    });
+  };
+  const older = async () => {
+    const target = [...element.querySelectorAll("button")].find(
+      (item) => item.textContent === "Load older posts",
+    );
+    await act(async () => target?.click());
+  };
+  const rows = () => [...element.querySelectorAll("[data-post]")];
+  const page = (ids: readonly number[], nextCursor: number | null): ChannelPostsPage => ({
+    posts: ids.map((id) => ({ ...post, id })),
+    nextCursor,
+  });
+  server.set(undefined, page([8, 7], 7));
+  server.set(7, page([6, 5], 5));
+  server.set(5, page([4, 3], null));
+  await come("granted");
+  await older();
+  // The button above the posts stays, so they do not move.
+  await come("unknown");
+  expect(element.textContent).toContain("Load older posts");
+  await come("granted");
+  await older();
+  const before = rows();
+  expect(before).toHaveLength(6);
+  await come("unknown");
+  // The same rows, so the list has nothing to place anew.
+  expect(rows()).toEqual(before);
+  await come("granted");
+  expect(rows()).toEqual(before);
+  await come("refused");
+  expect(rows()).toEqual([]);
+  expect(element.textContent).toContain("This phone may no longer read posts on this computer.");
+  // A connection that comes back does not bring them back before the computer allows it.
+  await come("unknown");
+  expect(rows()).toEqual([]);
+  await come("granted");
+  expect(rows()).toHaveLength(2);
+  await come("granted", 8);
+  await come("refused", 8);
+  expect(element.innerHTML).not.toContain("Markdown **body**");
+  expect(element.textContent).toContain("Could not load the post.");
   await act(async () => root.unmount());
   registry.dispose();
 });
@@ -1702,12 +1788,17 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
       .mock.calls.flatMap(([, input]) =>
         input.type === "channel.mark-read" ? [input.postId] : [],
       );
-  const render = (readThroughPostId: number, postsRevision = 1, over: FeedPage | null = null) =>
+  const render = (
+    readThroughPostId: number,
+    postsRevision = 1,
+    over: FeedPage | null = null,
+    connected = true,
+  ) =>
     act(async () =>
       root.render(
         <RegistryContext.Provider value={registry}>
           <FeedTimeline
-            connected
+            connected={connected}
             gone={false}
             page={over}
             onPage={() => {}}
@@ -1733,12 +1824,28 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   // A fast scroll shows only some of the posts it passes.
   await act(async () => list.shows([8]));
   expect(read()).toEqual([6, 8]);
-  // A new one arrives while something else stands over the channel: it is not seen yet.
+  // New ones pass by under something that stands over the channel: nobody saw them.
+  server.set(undefined, page([12, 11, 10, 9], 9));
+  server.set(9, page([8, 7, 6], 6));
+  for (const over of ["new", 8, { whole: 8, back: null }] as const) {
+    await render(8, 3, over);
+    await act(async () => list.shows([10, 11]));
+    await act(async () => list.shows([8]));
+    await render(8, 3);
+    expect(read()).toEqual([6, 8]);
+  }
+  // What the list shows when it is back counts.
   await render(8, 3, "new");
   await act(async () => list.shows([9]));
   expect(read()).toEqual([6, 8]);
-  await render(8, 4);
+  await render(8, 3);
   expect(read()).toEqual([6, 8, 9]);
+  // Read while the computer is away, it is told once the computer is back.
+  await render(9, 4, null, false);
+  await act(async () => list.shows([10]));
+  expect(read()).toEqual([6, 8, 9]);
+  await render(9, 4);
+  expect(read()).toEqual([6, 8, 9, 10]);
   await act(async () => root.unmount());
   registry.dispose();
 });
@@ -1881,6 +1988,52 @@ it("says what was not sent, leads there, and keeps it in reach while the compute
   await press("Delete");
   expect(container.textContent).not.toContain("Gifts");
   expect(button(channel.name)).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+it("says of a waiting text that it may have arrived when its sending broke off", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const environmentId = EnvironmentId.make("unsure-environment");
+  const key = feedAnswerDraftKey(environmentId, channel.id, post.id);
+  const show = (deleted: boolean) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <FeedUnsentText
+            unsent={{ environmentId, channelId: channel.id, page: post.id, text: "Thank you" }}
+            channelDeleted={deleted}
+            onDeleted={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const request = { id: "request-1", texts: ["Thank you"], remembered: true };
+  const deletes = async () => {
+    vi.mocked(Alert.alert).mockClear();
+    vi.mocked(Alert.alert).mockImplementationOnce(() => {});
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === "Delete",
+    );
+    await act(async () => button?.click());
+    return vi.mocked(Alert.alert).mock.calls[0]?.[1];
+  };
+  await act(async () => setComposerDraftText(key, "Thank you"));
+  await show(false);
+  expect(container.textContent).not.toContain("may have arrived");
+  expect(await deletes()).toContain("It was not sent");
+  await act(async () => setComposerDraftFeedRequest(key, request));
+  expect(container.textContent).toContain("may have arrived");
+  expect(container.textContent).toContain("it will not appear twice");
+  expect(await deletes()).toContain("may have arrived");
+  // Changed since, or first tried on a server that keeps no record, it could appear twice.
+  await act(async () => setComposerDraftFeedRequest(key, { ...request, remembered: false }));
+  expect(container.textContent).toContain("may have arrived");
+  expect(container.textContent).not.toContain("twice");
+  await show(true);
+  expect(container.textContent).toContain("Its channel was deleted");
+  expect(container.textContent).toContain("may have arrived");
+  await act(async () => setComposerDraftFeedRequest(key, null));
   await act(async () => root.unmount());
 });
 

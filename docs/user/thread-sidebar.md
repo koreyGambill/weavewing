@@ -378,11 +378,11 @@ While a computer is offline, the phone app's Feed button keeps the color of its 
 **Feed** says how many were waiting when the connection was lost. To read them, reconnect.
 
 On the phone, a channel opens at its first unread post, and a post counts as read once it was on
-screen. **Mark all read** stands over the posts while more unread ones wait, and goes to the newest.
-It never acknowledges a post and stops before a snoozed or dismissed alert.
-A post or answer you wrote that was not sent stays on the phone. Its channel says **Not
-sent**, and while the computer is offline the text has its own row in **Feed**. It is never sent by
-itself.
+screen. Posts you scroll past quickly count too. **Mark all read** stands over the posts while more
+unread ones wait, and goes to the newest. It never acknowledges a post and stops before a snoozed
+alert. A post or answer you wrote that was not sent stays on the phone. Its channel says
+**Not sent**, and while the computer is offline the text has its own row in **Feed**. It is never
+sent by itself.
 
 Use the channel picker in a narrow panel or the channel list in a wider one.
 Choose **Create channel** to add a channel where you have permission. Channels

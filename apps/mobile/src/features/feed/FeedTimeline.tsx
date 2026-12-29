@@ -2,6 +2,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  AuthOrchestrationReadScope,
   ThreadId,
   type Channel,
   type ChannelDispatchInput,
@@ -16,15 +17,7 @@ import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -40,6 +33,7 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
 import { FeedAuthorName } from "./FeedAuthorName";
 import { FeedPageView, FeedWholePage } from "./FeedPageView";
@@ -158,9 +152,12 @@ export function FeedTimeline(props: TimelineProps) {
       )}
     </>
   );
+  // Starting anew drops the posts it had, so none show once the computer has refused them.
+  const refused = useEnvironmentScopeDenied(props.environmentId, AuthOrchestrationReadScope);
   return (
     <TimelineList
-      key={filter}
+      key={`${filter}:${refused}`}
+      refused={refused}
       {...props}
       controls={controls}
       guidance={
@@ -188,11 +185,14 @@ function TimelineList({
   onPage,
   onThread,
   filter,
+  refused,
   readThrough,
 }: TimelineProps & {
   controls: ReactNode;
   guidance: ReactNode;
   filter: FeedFilter;
+  /** The computer said that this phone may not read there. */
+  refused: boolean;
   readThrough: number | null | undefined;
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
@@ -204,6 +204,17 @@ function TimelineList({
   // Where the list starts, once its posts are there. A list that starts anew does so at its end.
   const [start, setStart] = useState<number | "end" | null>(filter === "all" ? null : "end");
   const [seen, setSeen] = useState<SeenPosts | null>(null);
+  const [inView, setInView] = useState<readonly number[]>([]);
+  const [counted, setCounted] = useState(inView);
+  // Under another page the list goes on moving, but only what it shows afterwards is seen.
+  if (page === null && inView !== counted) {
+    setCounted(inView);
+    if (inView.length > 0)
+      setSeen({
+        first: Math.min(seen?.first ?? Infinity, ...inView),
+        last: Math.max(seen?.last ?? 0, ...inView),
+      });
+  }
   const [unshowable, setUnshowable] = useState<ReadonlySet<string>>(() => new Set());
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
@@ -286,14 +297,17 @@ function TimelineList({
     } else if (cursor != null && !cursors.includes(cursor) && !lastPage.result.waiting)
       setCursors([...cursors, cursor]);
   }
+  // Away, it would be lost; it is told once the computer is back.
   const unread =
-    filter === "all" && !gap && canManage && page === null
+    filter === "all" && !gap && canManage && connected && !gone && page === null
       ? feedReadThrough({
+          kind: channel.kind,
           shown: posts,
           posts: settledPosts,
           readThrough: channel.readThroughPostId,
           cursor,
           seen,
+          now,
         })
       : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- persist the read position once posts were on screen
@@ -314,12 +328,13 @@ function TimelineList({
       setCursors((previous) => (previous.includes(cursor) ? previous : [...previous, cursor]));
     }
   };
-  const restartAtEnd = useCallback(() => {
+  const restartAtEnd = () => {
     setStart("end");
     setSeen(null);
+    setInView([]);
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
-  }, []);
+  };
   const latest = () => {
     if (head) setSettled(reconcileFeedHead(null, head, true));
     setCursors([]);
@@ -334,14 +349,7 @@ function TimelineList({
     },
     {
       viewabilityConfig: { id: "seen", ...SEEN },
-      onViewableItemsChanged: (info: Viewable) => {
-        const ids = postIds(info);
-        if (ids.length > 0)
-          setSeen((previous) => ({
-            first: Math.min(previous?.first ?? Infinity, ...ids),
-            last: Math.max(previous?.last ?? 0, ...ids),
-          }));
-      },
+      onViewableItemsChanged: (info: Viewable) => setInView(postIds(info)),
     },
   ]);
   const markAll =
@@ -392,13 +400,13 @@ function TimelineList({
     }).then((ok) => {
       if (ok) refresh();
     });
-  const sentPost = useCallback(() => {
+  const sentPost = () => {
     onPage(null);
     // The user comes back to what they just wrote.
     setCursors([]);
     restartAtEnd();
     registry.refresh(headAtom);
-  }, [headAtom, onPage, registry, restartAtEnd]);
+  };
   const pagePostId =
     typeof page === "object" ? (page?.whole ?? null) : page === "new" ? null : page;
   const openPost = useOpenPost({
@@ -476,8 +484,15 @@ function TimelineList({
                       for (const { atom } of failed) registry.refresh(atom);
                     }}
                   />
-                ) : cursor != null && !lastPage.result.waiting ? (
-                  <Button label="Load older posts" onPress={loadOlder} />
+                ) : cursor != null || (cursor === undefined && pages.length > 0) ? (
+                  // It keeps its height while it cannot be used, or the posts below would move.
+                  <Button
+                    label="Load older posts"
+                    disabled={lastPage.result.waiting}
+                    onPress={loadOlder}
+                  />
+                ) : olderCursors.length > 0 ? (
+                  <View className="h-12" />
                 ) : null}
               </View>
             }
@@ -571,9 +586,13 @@ function TimelineList({
             onThread={onThread}
           />
           {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
-          {connected ? null : (
+          {connected && !refused ? null : (
             <Text className="text-sm text-foreground-secondary">
-              The computer is not connected. These are the posts from before.
+              {refused
+                ? "This phone may no longer read posts on this computer."
+                : posts.length > 0
+                  ? "The computer is not connected. These are the posts from before."
+                  : "The computer is not connected."}
             </Text>
           )}
           {unsent.map((text) => (
@@ -612,7 +631,11 @@ function TimelineList({
               className="px-4 text-foreground-secondary"
               style={{ paddingTop: barOverlap + 12 }}
             >
-              {openPost.gone ? "This post was deleted." : "Loading the post…"}
+              {openPost.gone
+                ? "This post was deleted."
+                : openPost.failed
+                  ? "Could not load the post."
+                  : "Loading the post…"}
             </Text>
           ) : typeof page === "object" ? (
             <WholePage
@@ -699,6 +722,7 @@ function useOpenPost(input: {
   return {
     post: loaded ?? found ?? (seen?.id === postId ? seen : undefined),
     gone: loaded === undefined && found === undefined && lookup.successResult !== null,
+    failed: lookup.error !== null,
   };
 }
 

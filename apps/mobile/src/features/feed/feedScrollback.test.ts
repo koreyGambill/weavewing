@@ -71,6 +71,8 @@ it("reads a channel only as far as every unread post above was seen", () => {
     over: Partial<Parameters<typeof feedReadThrough>[0]> = {},
   ) =>
     feedReadThrough({
+      kind: "feed",
+      now: 0,
       shown: posts,
       posts,
       readThrough: 6,
@@ -85,10 +87,25 @@ it("reads a channel only as far as every unread post above was seen", () => {
   expect(read(6, 6)).toBeNull();
   // An unread post may stand above what is loaded.
   expect(read(6, 9, { readThrough: 3 })).toBeNull();
-  // A dismissed alert that the list leaves out does not hold the others up.
-  expect(read(8, 9, { shown: posts.filter(({ id }) => id !== 7) })).toBe(9);
   expect(read(8, 9, { readThrough: undefined })).toBe(9);
   expect(read(6, 8, { readThrough: undefined })).toBeNull();
+  // Alerts are read up to a snoozed one, which is new again when it wakes.
+  const alerts = posts.map((post) => ({
+    ...post,
+    alert: {
+      importance: "urgent" as const,
+      threadId: null,
+      dismissedAt: null,
+      repeatCount: 0,
+      snoozedUntil: post.id === 8 ? "2026-12-02T00:00:00Z" : null,
+    },
+  }));
+  const shown = alerts.filter(({ id }) => id !== 8);
+  expect(read(7, 9, { kind: "alerts", posts: alerts, shown })).toBe(7);
+  expect(read(9, 9, { kind: "alerts", posts: alerts, shown, readThrough: 7 })).toBeNull();
+  expect(
+    read(7, 9, { kind: "alerts", posts: alerts, shown: alerts, now: Date.parse("2027-01-01") }),
+  ).toBe(9);
 });
 
 it("marks a channel read to its newest post while some unread ones are off screen", () => {
@@ -130,4 +147,13 @@ it("marks a channel read to its newest post while some unread ones are off scree
   expect(
     until({ kind: "alerts", posts: alerts, shown: alerts.slice(1), readThrough: 2 }),
   ).toBeNull();
+  // One that was dismissed is dealt with.
+  const dismissed = posts.map((post) => ({
+    ...post,
+    alert: { ...alert, dismissedAt: post.id === 7 ? "2026-12-01T00:00:00Z" : null },
+  }));
+  const active = dismissed.filter(({ id }) => id !== 7);
+  expect(until({ kind: "alerts", posts: dismissed, shown: active, onScreen: [6] })).toBe(9);
+  // While older ones load, nobody knows what stands above.
+  expect(until({ kind: "alerts", posts: alerts, readThrough: 2, cursor: undefined })).toBeNull();
 });
