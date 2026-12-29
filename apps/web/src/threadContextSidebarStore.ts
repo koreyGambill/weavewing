@@ -47,7 +47,7 @@ interface ThreadContextSidebarState {
   /** All lists open follow-ups and your todos across the environment's threads. */
   todoScope: "thread" | "all";
   environmentSelection: { thread: ScopedThreadRef; id: string } | null;
-  /** The artifact the Artifacts view opens on, for its thread only; null lists them all. */
+  /** The artifact the Library opens on next; without a thread it is of the one shown. */
   artifactSelection: { thread: ScopedThreadRef | null; id: string } | null;
   automationSelection: AutomationSelection | null;
   /** Whether Automations shows its rules or their run history. */
@@ -59,7 +59,6 @@ interface ThreadContextSidebarState {
   toggleSection: (section: ViewSectionId) => void;
   /** Opens a view in the side panel on the item `target` names. */
   show: (view: ViewId, target?: ShowTarget) => void;
-  selectArtifact: (thread: ScopedThreadRef, id: string | null) => void;
   setTodoFilter: (filter: TodoFilter) => void;
   setTodoShowClosed: (show: boolean) => void;
   setTodoScope: (scope: "thread" | "all") => void;
@@ -153,7 +152,6 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
         if (view === "automations")
           setPanelThreadScope(view, automationsOpenerScope(target, get()));
       },
-      selectArtifact: (thread, id) => set({ artifactSelection: id ? { thread, id } : null }),
       setTodoFilter: (todoFilter) => set({ todoFilter }),
       setTodoShowClosed: (todoShowClosed) => set({ todoShowClosed }),
       setTodoScope: (todoScope) => set({ todoScope }),

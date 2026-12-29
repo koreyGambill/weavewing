@@ -148,18 +148,13 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         threadSection,
         revealSection,
         workTab,
-        libraryTab,
         contextTab,
         arc,
       }) => ({
         open,
         stripVisible,
         stripExpanded,
-        // Older builds open Artifacts for the Library showing it.
-        ...storedSideAreaView(
-          view,
-          view === "links" && libraryTab === "links:artifacts" ? libraryTab : revealSection,
-        ),
+        ...storedSideAreaView(view, revealSection),
         width,
         pinned,
         takesRoom,
@@ -169,8 +164,6 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         toolOrder: toolOrderOf(toolGroups),
         locked,
         workTab,
-        libraryTab,
-        libraryView: libraryTab,
         contextTab,
         arc,
         threadView: storedViewId(threadView, threadSection),

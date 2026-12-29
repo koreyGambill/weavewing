@@ -4,11 +4,11 @@ import * as Schema from "effect/Schema";
 
 import {
   contextTab,
-  DEFAULT_LIBRARY_TAB,
-  SAVED_LIBRARY_TILE_TAB,
+  DEFAULT_LIBRARY_TILE,
+  SAVED_LIBRARY_TILE,
   DEFAULT_WORK_TAB,
   isGlobalViewId,
-  LIBRARY_TABS,
+  LIBRARY_TILES,
   migrateViewId,
   migrateViewTarget,
   storedViewId,
@@ -35,7 +35,7 @@ export function viewSurface(
   viewId: ViewId,
   owner: ScopedThreadRef,
   thread: ScopedThreadRef | null,
-  tab: ViewTab | undefined = viewId === "links" ? DEFAULT_LIBRARY_TAB : undefined,
+  tab: ViewTab | undefined = viewId === "links" ? DEFAULT_LIBRARY_TILE : undefined,
 ): ViewSurface {
   const key = tab && viewTabOf(viewId, tab) ? TAB_TILE_KEYS[tab] : storedViewId(viewId);
   const id: ViewSurface["id"] = `view:${key}`;
@@ -72,7 +72,7 @@ const TAB_TILE_KEYS: { readonly [Tab in ViewTab]: string } = {
 /** Each view's tabs and the one a tile without a known tab shows. */
 const TILE_TABS = {
   "work-map": { tabs: WORK_TABS, fallback: DEFAULT_WORK_TAB },
-  links: { tabs: LIBRARY_TABS, fallback: SAVED_LIBRARY_TILE_TAB },
+  links: { tabs: LIBRARY_TILES, fallback: SAVED_LIBRARY_TILE },
 } as const satisfies Partial<
   Record<ViewId, { readonly tabs: ReadonlyArray<ViewTab>; readonly fallback: ViewTab }>
 >;
@@ -199,12 +199,12 @@ const TAB_TILE_TITLES: { readonly [Tab in ViewTab]: string } = {
   "work-map:activity": "Activity",
   "work-map:pull-requests": "Pull requests",
   "work-map:bitwing": "Bitwing",
-  "links:links": "Links",
-  "links:artifacts": "Artifacts",
-  "links:everything": "Everything",
+  "links:links": VIEW_TITLES.links,
+  "links:artifacts": VIEW_TITLES.links,
+  "links:everything": VIEW_TITLES.links,
 };
 
-/** A view tile's name; a Work or Library tile is named for its tab, so several can be told apart. */
+/** A view tile's name; a Work tile is named for its tab, so several can be told apart. */
 export function viewTileTitle(viewId: ViewId, tab: ViewTab | undefined): string {
   const tabs = tileTabs(viewId);
   return tabs ? TAB_TILE_TITLES[tab ?? tabs.fallback] : VIEW_TITLES[viewId];

@@ -22,7 +22,7 @@ import {
   MoreHorizontalIcon,
   SearchIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -31,12 +31,15 @@ import { environmentConnected, useEnvironments } from "../../state/environments"
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentThreadShells } from "../../state/threads";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { PictureViewer } from "../initiative/GoalPictureGallery";
 import { ArtifactsPanel } from "../reviews/ThreadWorkspacePanel";
 import { SideToolEmpty, useSideToolCopy, useSideToolPreferences } from "../SideToolFrame";
 import { type LinkRow, pullRequestKey, useThreadLinkRows } from "../ThreadToolViews";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
+import { librarySection, type LibraryTile } from "../ToolSidebar.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -172,7 +175,7 @@ function ThreadRows({
   readonly copy: (value: string, key?: string) => void;
   readonly children: (own: OwnRows) => ReactNode;
 }) {
-  const { rows, marks, workspace, threadWorkMap } = useThreadLinkRows(threadRef, false, copy);
+  const { rows, marks, workspace, threadWorkMap } = useThreadLinkRows(threadRef, copy);
   return children({
     rows,
     failed: marks.error !== null || workspace.error !== null,
@@ -191,17 +194,37 @@ function ThreadRows({
 export function LibraryList({
   threadRef,
   tile,
+  startsAt,
 }: {
   readonly threadRef: ScopedThreadRef;
   /** The tile it is in, or null in the side panel; each keeps a search of its own. */
   readonly tile: string | null;
+  readonly startsAt?: LibraryTile | undefined;
 }) {
-  const search = librarySearchOf(tile);
+  const search = librarySearchOf(tile, startsAt);
   const scope = useStore(search.store, (state) => state.scope);
   const { copy } = useSideToolCopy();
   const here = scopedThreadKey(threadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the search outlives this view, so it learns here that another thread is shown
-  useEffect(() => search.visit(here), [search, here]);
+  useLayoutEffect(() => search.visit(here), [search, here]);
+  // Held while the app is still on its way to the thread it was asked for.
+  const requested = useToolSidebarStore((state) =>
+    tile === null && state.view === "links" && state.arrival === null
+      ? librarySection(state.revealSection)
+      : null,
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link or button elsewhere asked for a kind or a document, answered once
+  useLayoutEffect(() => {
+    if (requested === null) return;
+    const { artifactSelection } = useThreadContextSidebarStore.getState();
+    search.openAt(
+      requested,
+      requested === "links:artifacts" && artifactSelection
+        ? { ...(artifactSelection.thread ?? threadRef), artifactId: artifactSelection.id }
+        : null,
+    );
+    useToolSidebarStore.getState().consumeRevealSection(requested);
+  }, [requested, search, threadRef]);
   const body = (own: OwnRows) => (
     <LibraryBody search={search} threadRef={threadRef} ownRows={own} copy={copy} />
   );

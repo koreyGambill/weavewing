@@ -280,7 +280,7 @@ describe("thread views store", () => {
       "links",
       { section: "links:artifacts" },
       {},
-      { view: "links", libraryTab: "links:artifacts", locked: null },
+      { view: "links", revealSection: "links:artifacts", locked: null },
       {},
     ],
     [
@@ -330,7 +330,7 @@ describe("thread views store", () => {
       "links",
       { thread: child, section: "links:artifacts", artifactId: "r1", arriving: true },
       {},
-      { view: "links", libraryTab: "links:artifacts", locked: null, arrival: child },
+      { view: "links", revealSection: "links:artifacts", locked: null, arrival: child },
       { artifactSelection: { thread: child, id: "r1" } },
     ],
     [
@@ -338,7 +338,7 @@ describe("thread views store", () => {
       "links",
       { thread: owner, section: "links:artifacts", artifactId: "r1", arriving: true },
       lockedElsewhere,
-      { view: "links", libraryTab: "links:artifacts", locked: null, arrival: null },
+      { view: "links", revealSection: "links:artifacts", locked: null, arrival: null },
       { artifactSelection: { thread: owner, id: "r1" } },
     ],
     [
@@ -346,7 +346,7 @@ describe("thread views store", () => {
       "links",
       { thread: owner, section: "links:artifacts" },
       lockedElsewhere,
-      { view: "links", libraryTab: "links:artifacts", locked: null },
+      { view: "links", revealSection: "links:artifacts", locked: null },
       { artifactSelection: null },
     ],
     [

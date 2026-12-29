@@ -18,24 +18,22 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { isPlainClick, useOpenThread } from "../ThreadOpenLink";
 import { useRevealFlagSource } from "../flags/threadFlags-web-state";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import type { LibraryLinksPosition } from "./IndexedThreadLinks";
 import { leaveLibraryForFile } from "./libraryFileHistory";
 
-export function useOpenLibraryFile(linksPosition?: () => LibraryLinksPosition) {
+export function useOpenLibraryFile() {
   const router = useRouter();
   const openFile = useOpenThreadFile();
   const openThread = useOpenThread();
   const reveal = useRevealFlagSource();
   return async (file: ThreadFile, messageId?: MessageId) => {
     const here = router.latestLocation;
-    const links = linksPosition?.();
     const reason = await threadFileUnavailable(file);
     if (router.latestLocation !== here) return;
     if (reason === null) {
-      openFile(file, () => leaveLibraryForFile(router, links));
+      openFile(file, () => leaveLibraryForFile(router));
       return;
     }
-    leaveLibraryForFile(router, links);
+    leaveLibraryForFile(router);
     toastManager.add(stackedThreadToast({ type: "error", title: reason }));
     if (messageId === undefined) openThread(file.source);
     else reveal(file.source, { messageId });
@@ -48,9 +46,7 @@ export function LibraryFileLink({
   range,
   messageId,
   className,
-  label,
   rowId,
-  openFile,
   children,
 }: {
   readonly source: ScopedThreadRef;
@@ -58,9 +54,7 @@ export function LibraryFileLink({
   readonly range?: LinkLineRange | undefined;
   readonly messageId?: MessageId | undefined;
   readonly className: string;
-  readonly label?: string | undefined;
   readonly rowId?: string | undefined;
-  readonly openFile?: ReturnType<typeof useOpenLibraryFile> | undefined;
   readonly children: ReactNode;
 }) {
   const open = useOpenLibraryFile();
@@ -73,7 +67,6 @@ export function LibraryFileLink({
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(source)}
       className={className}
-      aria-label={label}
       data-row={rowId}
       onAuxClick={(event) => {
         if (event.button === 1) prepareNewTab();
@@ -84,7 +77,7 @@ export function LibraryFileLink({
           return;
         }
         event.preventDefault();
-        void (openFile ?? open)(file, messageId);
+        void open(file, messageId);
       }}
     >
       {children}

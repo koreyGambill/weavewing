@@ -799,6 +799,7 @@ export function installFakeEnvironment(
           ...(options.librarySearch
             ? {
                 librarySearch: true,
+                workspaceVersion: 2 as const,
                 libraryFilters: options.librarySearch !== "older",
                 libraryPins: options.librarySearch !== "older",
               }

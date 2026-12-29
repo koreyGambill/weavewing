@@ -505,24 +505,30 @@ it("reopens Context on the tab picked after a reveal with the thread views short
     .toHaveAttribute("aria-selected", "true");
 });
 
-it.each([
-  [390, false],
-  [1280, false],
-  [390, true],
-] as const)(
-  "keeps restored Related filtered to threads through late links at %i with user scroll: %s",
-  async (width, userScroll) => {
-    const marks = Array.from({ length: 30 }, (_, i) => ({
-      url: `https://example.com/page-${i}`,
-      service: "web",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      description: `Synthetic link ${i}`,
-    }));
-    let releaseMarks!: (next: typeof marks) => void;
-    const delayedMarks = new Promise<typeof marks>((resolve) => {
+it.each([1280, 390])(
+  "keeps a restored Related on threads through late links at %i",
+  async (width) => {
+    let releaseMarks!: () => void;
+    const released = new Promise<void>((resolve) => {
       releaseMarks = resolve;
     });
-    using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.promise(() => delayedMarks));
+    using _search = answerRpc(WS_METHODS.librarySearch, () =>
+      Effect.succeed({ entries: [], nextCursor: null, reached: null, looking: false }),
+    );
+    using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+      Effect.as(
+        Effect.promise(() => released),
+        [
+          {
+            url: "https://example.com/late",
+            name: "A late link",
+            service: "web",
+            timestamp: "2026-01-01T00:00:00.000Z",
+            description: "",
+          },
+        ],
+      ),
+    );
     const { stack, screen } = await mountApp(
       [threadWithHistory("late-links", 1)],
       width,
@@ -540,34 +546,14 @@ it.each([
     );
     await using _app = stack;
     const panel = screen.getByRole("complementary", { name: "Side panel" });
-    const related = panel.getByText(
-      "Threads this one delegates to, forks or messages appear here.",
-    );
-    const filter = panel.getByRole("button", { name: "Link filters" });
-    await expect.element(related).toBeInViewport({ ratio: 1 });
-    await filter.click();
-    await expect
-      .element(page.getByRole("menuitemradio", { name: "Thread", exact: true }))
-      .toHaveAttribute("aria-checked", "true");
-    await userEvent.keyboard("{Escape}");
-
-    const scroller = panel.getByRole("region", { name: "Library", exact: true }).element();
-    if (userScroll) {
-      await act(() => {
-        scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
-        scroller.scrollTop = 0;
-      });
-    }
-    await act(() => releaseMarks(marks));
-    filter.element().focus();
-    await userEvent.keyboard("{Enter}");
-    await expect
-      .element(page.getByRole("menuitemradio", { name: "web", exact: true }))
-      .toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(panel.getByRole("button", { name: "Link types: All 0" })).toBeVisible();
-    await expect.element(related).toBeInViewport({ ratio: 1 });
-    await expect.element(panel.getByText("Synthetic link 29")).not.toBeInTheDocument();
+    const kinds = panel.getByRole("button", { name: /^Kinds:/ });
+    await expect.element(kinds).toHaveAccessibleName("Kinds: Related threads");
+    await act(() => releaseMarks());
+    await expect.element(panel.getByText("A late link")).not.toBeInTheDocument();
+    // It had arrived, and only the filter kept it out.
+    await userEvent.click(kinds);
+    await userEvent.click(page.getByRole("menuitem", { name: "Everything" }));
+    await expect.element(panel.getByText("A late link")).toBeVisible();
   },
 );
 

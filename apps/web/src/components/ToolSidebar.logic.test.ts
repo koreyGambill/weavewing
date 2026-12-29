@@ -369,7 +369,7 @@ describe("side area", () => {
     expect(arrived).toMatchObject({
       open: true,
       view: "links",
-      libraryTab: "links:artifacts",
+      revealSection: "links:artifacts",
       arrival: null,
       locked: null,
     });
@@ -464,7 +464,6 @@ describe("side area", () => {
       revealSection: null,
       arrival: null,
       workTab: "work-map:map",
-      libraryTab: "links:everything",
       contextTab: "details:thread",
       arc: null,
     });
@@ -599,7 +598,6 @@ describe("side area", () => {
         view: "links",
         threadView: "links",
         threadSection: "links:threads",
-        libraryTab: "links:links",
         revealSection: "links:threads",
       },
     ],
@@ -758,7 +756,7 @@ describe("Workmap inside Work", () => {
 describe("Artifacts inside Library", () => {
   const stored = { open: true, width: 300, pinned: true, locked: threadA };
 
-  it("opens a stored Artifacts panel as Library on its Artifacts tab, keeping the lock", () => {
+  it("opens a stored Artifacts panel as Library on its documents, keeping the lock", () => {
     const panel = restoreSideArea({
       ...stored,
       view: "artifacts",
@@ -768,39 +766,34 @@ describe("Artifacts inside Library", () => {
     expect(panel).toMatchObject({
       open: true,
       view: "links",
-      libraryTab: "links:artifacts",
+      revealSection: "links:artifacts",
       threadView: "links",
       locked: threadA,
     });
     expect(toolOrderOf(panel.toolGroups).slice(0, 3)).toEqual(["calendar", "links", "usage"]);
   });
 
-  it("opens Links on its tab, and keeps the remembered tab through other views", () => {
+  it("asks the Library for a kind once, and leaves its place alone after", () => {
     const artifacts = run(INITIAL_SIDE_AREA, {
       type: "show",
       view: "links",
       section: "links:artifacts",
     });
-    expect(artifacts).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
-    const elsewhere = run(
+    expect(artifacts).toMatchObject({
+      view: "links",
+      revealSection: "links:artifacts",
+      threadSection: null,
+    });
+    const back = run(
       artifacts,
       { type: "show", view: "calendar" },
       { type: "show", view: "links" },
     );
-    expect(elsewhere.libraryTab).toBe("links:artifacts");
-    expect(
-      run(elsewhere, { type: "show", view: "links", section: "links:threads" }).libraryTab,
-    ).toBe("links:links");
-    const picked = run(artifacts, { type: "selectLibraryTab", tab: "links:links" });
-    expect(picked).toMatchObject({ libraryTab: "links:links", revealSection: null });
-    expect(
-      restoreSideArea({ ...stored, view: "links", libraryView: "links:artifacts" }),
-    ).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
-    // An older build stored Links whether or not anyone had picked it.
-    expect(restoreSideArea({ ...stored, view: "links", libraryTab: "links:links" })).toMatchObject({
-      view: "links",
-      libraryTab: "links:everything",
-    });
+    expect(back.revealSection).toBeNull();
+    // Older builds stored the tab beside the view.
+    expect(restoreSideArea({ ...stored, view: "links", libraryView: "links:links" })).toMatchObject(
+      { view: "links", revealSection: null },
+    );
   });
 
   it("opens Context on a revealed tab, keeps a picked tab, and reopens on the remembered one", () => {
