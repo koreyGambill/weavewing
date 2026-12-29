@@ -17,6 +17,7 @@ import * as AgentContext from "../agentContext/AgentContext.ts";
 import * as SkillSources from "../agentContext/SkillSources.ts";
 import * as McpToolCatalog from "../mcp/McpToolCatalog.ts";
 import * as ThreadTimeline from "../threadInsights/ThreadTimeline.ts";
+import * as ApprovalHistory from "./ApprovalHistory.ts";
 import * as ChatReplay from "./ChatReplay.ts";
 import * as InstructionFootprints from "../threadInsights/InstructionFootprints.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
@@ -619,6 +620,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   layerContextRecordsProvided,
   ThreadTimeline.layer,
+  ApprovalHistory.layer,
   ChatReplay.layer.pipe(Layer.provide(ProjectionStore.layer)),
   ThreadInsights.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, InstructionFootprints.layer)),

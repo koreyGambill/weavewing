@@ -56,6 +56,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ApprovalHistory from "../../orchestration-v2/ApprovalHistory.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -115,6 +116,7 @@ const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
 
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+  Layer.provide(Layer.mock(ApprovalHistory.ApprovalHistory)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -1328,6 +1330,7 @@ it.effect("search names the calling thread, so an agent can tell its own match a
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(Layer.mock(ApprovalHistory.ApprovalHistory)({})),
         Layer.provide(
           Layer.mock(ThreadSearch.ThreadSearch)({
             searchThreads: () =>
@@ -1574,6 +1577,7 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ThreadSearch.ThreadSearch)({}),
+            Layer.mock(ApprovalHistory.ApprovalHistory)({}),
             Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
             Layer.mock(NotificationService.NotificationService)({}),
           ),
@@ -1618,6 +1622,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ApprovalHistory.ApprovalHistory)({})),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(NotificationService.NotificationService)({})),

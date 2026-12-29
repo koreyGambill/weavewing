@@ -446,6 +446,21 @@ export function formatSideToolDay(date: Date, utc: boolean): string {
   return Number.isNaN(date.getTime()) ? "" : dayFormatters[utc ? "utc" : "local"].format(date);
 }
 
+/** The heading of a day in a list, with a key that is equal for two times of one day. */
+export function sideToolDayHeading(at: string, now: number, utc: boolean) {
+  const date = new Date(at);
+  const dayKey = (value: Date) => (utc ? value.toISOString().slice(0, 10) : value.toDateString());
+  const day = formatSideToolDay(date, utc);
+  const key = day ? dayKey(date) : "";
+  const near =
+    key === dayKey(new Date(now))
+      ? "Today"
+      : key === dayKey(new Date(now - 24 * 60 * 60_000))
+        ? "Yesterday"
+        : null;
+  return { label: near ? `${near}, ${day}` : day, key };
+}
+
 /** The same date and clock format in either time zone. */
 export function formatSideToolTime(value: string | number, utc: boolean): string {
   const date = new Date(value);

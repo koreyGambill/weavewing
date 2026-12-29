@@ -311,6 +311,7 @@ const WEAVE_MCP_TOOLS: Readonly<Record<string, WeaveMcpToolDefinition>> = {
     "schedule-run",
   ),
   weave_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
+  weave_approval_list: tool(["List", "Listing", "Listed", "answered approvals"], "thread-search"),
   weave_pending_request: tool(
     ["Handle", "Handling", "Handled", "pending questions"],
     "question-respond",

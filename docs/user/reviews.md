@@ -198,6 +198,21 @@ in every list of threads waiting on you. It adds one to the count, beside any op
 questions and tasks, and a helper's or side chat's request counts on the thread it
 works for. In Collaboration these threads sit above **Questions**.
 
+To look back at approvals, open the thread filter in Collaboration and turn on
+**Answered approvals**. The list covers this thread with its helpers, or every thread, newest
+first by day. Each row says what was asked, how it ended, when and how long it waited, which
+helper asked for which lead, and why. Without a **Why** line, no reason was given.
+**Cancelled** means the request was withdrawn, for example because you stopped the turn;
+**Expired** means nobody answered before the agent's session ended. Behind the thread's name,
+newer requests show the permission mode it was set to when it asked. Select a row to see the
+whole request in its chat.
+
+A row shows only the first 80 characters of a command, and ends sooner where something that
+looks like a password, token or key begins. Not every kind is recognized. **and more** says that
+the command goes on after it. The search covers thread names and kinds of action, not commands.
+Agents can read the same short rows for threads they may read, but they cannot approve anything
+there. Programs outside this computer get nothing.
+
 Snoozed threads leave both the count and the other-threads list until they wake; choose
 **Show snoozed threads** to list them, and the entry stays, without a number,
 while only snoozed threads hold something.

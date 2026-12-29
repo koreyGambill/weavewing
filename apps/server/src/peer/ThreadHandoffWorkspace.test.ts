@@ -103,6 +103,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -768,6 +769,7 @@ const serveBox = (
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ContextRecords.ContextRecords)({}),
+          Layer.mock(ApprovalHistory.ApprovalHistory)({}),
           Layer.mock(ThreadSearch.ThreadSearch)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),

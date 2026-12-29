@@ -84,7 +84,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   SideToolEmpty,
   SideToolStrip,
-  formatSideToolDay,
+  sideToolDayHeading,
   formatSideToolTime,
   useSideToolPreferences,
 } from "../SideToolFrame";
@@ -921,19 +921,7 @@ function PostList({
   const threadTitles = useThreadTitles(senderThreads);
   const taskTitles = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
-  const days = visible.map(({ post }) => {
-    const date = new Date(post.createdAt);
-    const dayKey = (value: Date) => (utc ? value.toISOString().slice(0, 10) : value.toDateString());
-    const day = formatSideToolDay(date, utc);
-    const key = day ? dayKey(date) : "";
-    const near =
-      key === dayKey(new Date(now))
-        ? "Today"
-        : key === dayKey(new Date(now - 24 * 60 * 60_000))
-          ? "Yesterday"
-          : null;
-    return { label: near ? `${near}, ${day}` : day, key };
-  });
+  const days = visible.map(({ post }) => sideToolDayHeading(post.createdAt, now, utc));
   const reachedReadCursor = new Set(
     hasOlder && readThrough
       ? posts

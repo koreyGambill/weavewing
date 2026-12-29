@@ -610,6 +610,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId?: RunId | null;
       groupId: string;
+      approvalRequestIds?: ReadonlyArray<string>;
       hiddenCount: number;
       expanded: boolean;
       summary: string;
@@ -629,6 +630,8 @@ type MessagesTimelineRowContent =
   | {
       kind: "turn-fold";
       deferredWorkItemIds?: ReadonlyArray<string>;
+      /** The approvals inside, so a search finds one while the turn is folded. */
+      approvalRequestIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
       runId: RunId;
@@ -1701,6 +1704,26 @@ export function timelineRowHoldsApproval(row: MessagesTimelineRow, requestId: st
   );
 }
 
+const approvalRequestIds = (entries: ReadonlyArray<WorkLogEntry>) =>
+  entries.flatMap(({ projectedItem }) =>
+    projectedItem?.item.type === "approval_request" ? [projectedItem.item.requestId] : [],
+  );
+
+/** The row that shows an approval, or else the closed row it is in; -1 when neither is loaded. */
+export function locateApproval(rows: ReadonlyArray<MessagesTimelineRow>, requestId: string) {
+  const shown = rows.findIndex(
+    (row) => row.kind === "work" && timelineRowHoldsApproval(row, requestId),
+  );
+  if (shown >= 0) return shown;
+  return rows.findIndex(
+    (row) =>
+      (row.kind === "work-live" && !row.expanded && timelineRowHoldsApproval(row, requestId)) ||
+      ((row.kind === "turn-fold" || row.kind === "work-toggle") &&
+        !row.expanded &&
+        row.approvalRequestIds?.includes(requestId) === true),
+  );
+}
+
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
@@ -2280,6 +2303,12 @@ export function deriveMessagesTimelineRows(input: {
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+        approvalRequestIds: approvalRequestIds(
+          [...turnFold.entryIds].flatMap((entryId) => {
+            const entry = timelineEntryById.get(entryId);
+            return entry?.kind === "work" ? [entry.entry] : [];
+          }),
+        ),
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
         label: turnFold.label,
@@ -2483,6 +2512,7 @@ export function deriveMessagesTimelineRows(input: {
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
+            approvalRequestIds: approvalRequestIds(visibleGroupedEntries),
             hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
@@ -3347,6 +3377,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
+        (a.kind !== "turn-fold" ||
+          a.approvalRequestIds?.length === (bf as typeof a).approvalRequestIds?.length) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );

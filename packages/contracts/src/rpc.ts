@@ -61,6 +61,11 @@ import {
   LinksSearchResult,
 } from "./links.ts";
 import {
+  ApprovalHistoryError,
+  ApprovalHistoryInput,
+  ApprovalHistoryPage,
+} from "./approvalHistory.ts";
+import {
   LibraryCounts,
   LibraryCountsInput,
   LibraryError,
@@ -720,6 +725,7 @@ export const WS_METHODS = {
   linksOccurrences: "links.occurrences",
   librarySearch: "library.search",
   libraryCounts: "library.counts",
+  approvalHistory: "approvals.history",
   libraryPinsList: "libraryPins.list",
   libraryPinsUpdate: "libraryPins.update",
   threadInsightsGet: "threadInsights.get",
@@ -1973,6 +1979,12 @@ const WsLibraryCountsRpc = Rpc.make(WS_METHODS.libraryCounts, {
   payload: LibraryCountsInput,
   success: LibraryCounts,
   error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsApprovalHistoryRpc = Rpc.make(WS_METHODS.approvalHistory, {
+  payload: ApprovalHistoryInput,
+  success: ApprovalHistoryPage,
+  error: Schema.Union([ApprovalHistoryError, EnvironmentAuthorizationError]),
 });
 
 const WsLibraryPinsListRpc = Rpc.make(WS_METHODS.libraryPinsList, {
@@ -3528,6 +3540,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinksOccurrencesRpc,
   WsLibrarySearchRpc,
   WsLibraryCountsRpc,
+  WsApprovalHistoryRpc,
   WsLibraryPinsListRpc,
   WsLibraryPinsUpdateRpc,
   WsThreadInsightsGetRpc,

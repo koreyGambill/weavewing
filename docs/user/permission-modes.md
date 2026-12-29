@@ -84,4 +84,7 @@ approvals for actions that support them.
 Kiro offers only **Supervised** and **Full access**. In **Supervised** Kiro also asks you to
 review a turn's file changes. See [Kiro permissions](./providers-kiro.md#permission-modes).
 
+To see what you approved before, and why you were asked, open
+**Answered approvals** in [Collaboration](./reviews.md).
+
 See the [provider guides](./install.md#providers) for setup and provider-specific limits.

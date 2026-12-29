@@ -14,7 +14,8 @@ export interface TimelineHistorySearchRequest<Row> {
   readonly throughEntryId?: string | undefined;
   /** Jump directly when the destination is outside the rendered list buffer. */
   readonly jumpIfUnbuffered?: boolean | undefined;
-  readonly afterScroll?: (() => void) | undefined;
+  /** Runs with the row the list scrolled to. */
+  readonly afterScroll?: ((row: Row) => void) | undefined;
   readonly notFound: () => void;
 }
 

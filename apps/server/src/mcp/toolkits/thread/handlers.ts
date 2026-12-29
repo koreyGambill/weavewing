@@ -44,6 +44,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ApprovalHistory from "../../../orchestration-v2/ApprovalHistory.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -924,6 +925,44 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { sequence: result.sequence };
       }),
     ),
+  ),
+  weave_approval_list: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { projection, threads, ...caller } = yield* readThread(input.threadId);
+      if (callerLinkOrigin(caller) !== undefined)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Work started from another computer cannot read this one's approvals.",
+        });
+      const history = yield* ApprovalHistory.ApprovalHistory;
+      const page = yield* history
+        .list({
+          ...(input.allThreads === true ? {} : { threadId: projection.thread.id }),
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        })
+        .pipe(Effect.mapError(unavailable));
+      // Each thread a row names goes through the read every thread tool uses, so a thread this
+      // agent may not read stays out, by its rows and by its title as a lead.
+      const named = new Set(
+        page.approvals.flatMap(({ threadId, lead }) => [threadId, lead?.threadId ?? threadId]),
+      );
+      const readable = new Set(
+        yield* Effect.filter(named, (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.mapError(unavailable),
+            Effect.map((shell) => shell !== null && shell.deletedAt === null),
+          ),
+        ),
+      );
+      return {
+        approvals: page.approvals.flatMap(({ lead, ...row }) =>
+          readable.has(row.threadId)
+            ? [lead !== undefined && readable.has(lead.threadId) ? { ...row, lead } : row]
+            : [],
+        ),
+        nextCursor: page.nextCursor,
+      };
+    }),
   ),
   weave_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",

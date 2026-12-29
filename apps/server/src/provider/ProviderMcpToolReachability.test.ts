@@ -93,6 +93,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { CalendarService } from "../calendar/CalendarService.ts";
 import * as Terminal from "../terminal/Manager.ts";
+import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -181,6 +182,7 @@ const toolHandlerServices = Layer.mergeAll(
   }),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(ContextRecords.ContextRecords)({}),
+  Layer.mock(ApprovalHistory.ApprovalHistory)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(
   Layer.provideMerge(

@@ -119,6 +119,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   matchVisibleAnswerPassages,
   liveAnswerPreview,
+  locateApproval,
   timelineRowHoldsApproval,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -151,7 +152,9 @@ import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
 import {
+  answeredApprovalReveal,
   approvalRevealId,
+  requestQuestionReveal,
   parseAnswerReveal,
   pendingApprovalElementId,
   revealTaskInChat,
@@ -1224,7 +1227,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         null,
         TIMELINE_MINIMAP_TARGET_OFFSET,
       );
-      if (shown) afterScroll?.();
+      if (shown) afterScroll?.(rows[index]!);
       return shown;
     }
     // A list that is not mounted cannot show the row, so the reveal reports failure.
@@ -1233,7 +1236,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const { startBuffered, endBuffered } = list.getState();
     const jump = jumpIfUnbuffered && (index < startBuffered || index > endBuffered);
     navigateTimeline();
-    const rowId = rows[index]!.id;
+    const row = rows[index]!;
+    const rowId = row.id;
     let navigatedAway = false;
     const stopListening = viewportRef.current?.subscribe(() => {
       navigatedAway = true;
@@ -1248,7 +1252,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         stopListening?.();
         // Holds the row while cards above it fill in, unless a later move has replaced this one.
         if (!navigatedAway) list.anchorVisibleContent({ key: rowId });
-        afterScroll?.();
+        afterScroll?.(row);
       });
     return true;
   };
@@ -1292,6 +1296,46 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return true;
       }
       return revealOrSearch({ notFound, jumpIfUnbuffered: true, locate, afterScroll: focusCard });
+    }
+    const answered = answeredApprovalReveal(target);
+    if (answered !== null) {
+      const { requestId, itemId } = answered;
+      const locate = (list: ReadonlyArray<MessagesTimelineRow>) => locateApproval(list, requestId);
+      const askAgain = () => requestQuestionReveal(routeThreadKey, target, notFound);
+      const closed = rows[locate(rows)];
+      // A folded turn can hold a closed group of calls, so each opens before the next is looked for.
+      if (
+        closed?.kind === "turn-fold" ||
+        closed?.kind === "work-toggle" ||
+        closed?.kind === "work-live"
+      ) {
+        if (closed.kind === "turn-fold")
+          setExpandedRunIds((existing) => new Set(existing).add(closed.runId));
+        else setExpandedWorkGroupIds((existing) => new Set(existing).add(closed.groupId));
+        requestAnimationFrame(askAgain);
+        return true;
+      }
+      const found = revealOrSearch({
+        notFound,
+        jumpIfUnbuffered: true,
+        throughEntryId: itemId ?? undefined,
+        locate,
+        afterScroll: (row) => {
+          if (row.kind !== "work") {
+            askAgain();
+            return;
+          }
+          // The list did not know the height of a row that had just opened.
+          requestAnimationFrame(() =>
+            listRef.current
+              ?.getScrollableNode()
+              ?.querySelector(`[data-work-entry-id="${CSS.escape(itemId ?? "")}"]`)
+              ?.scrollIntoView({ block: "center" }),
+          );
+        },
+      });
+      if (!found) notFound();
+      return true;
     }
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
