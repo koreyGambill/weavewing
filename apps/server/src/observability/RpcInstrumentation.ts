@@ -352,6 +352,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mcpSignInSubscribe]: "mcp",
   [WS_METHODS.mcpSignInBegin]: "mcp",
   [WS_METHODS.mcpSignInSignOut]: "mcp",
+  [WS_METHODS.mcpServerTest]: "mcp",
   [WS_METHODS.bitwingTickets]: "bitwing",
   [WS_METHODS.bitwingTicket]: "bitwing",
   [WS_METHODS.bitwingGroups]: "bitwing",

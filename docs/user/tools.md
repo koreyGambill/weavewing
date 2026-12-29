@@ -38,6 +38,11 @@ after **Restart agent session**. The server has to support OAuth with dynamic cl
 for one that doesn't, add its token as an `Authorization` header instead. Signing in needs
 permission to manage providers.
 
+**Test connection** in a server's menu connects from the environment the way an agent would, with
+the saved secrets and any sign-in, and reports how many tools the server lists or why it could not
+connect. A command server is started for the test and stopped after it. It works on a server
+that is switched off, and needs permission to manage providers.
+
 With a project selected, servers you add belong to that project. Giving one the same name as an
 environment server replaces it for the project, which is how to point a project at a different
 account. Inherited servers can be switched off for the project without removing them elsewhere.

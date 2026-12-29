@@ -23,7 +23,12 @@ import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-
 import { useEffect, useRef, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
-import { mcpSignInBegin, mcpSignInSignOut, mcpSignInStatus } from "../../state/mcpSignIn";
+import {
+  mcpServerTest,
+  mcpSignInBegin,
+  mcpSignInSignOut,
+  mcpSignInStatus,
+} from "../../state/mcpSignIn";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   readEnvironmentScope,
@@ -49,6 +54,7 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { McpServerDialog } from "./McpServerDialog";
+import { McpServerTestDialog, type McpServerTestRun } from "./McpServerTestDialog";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -539,6 +545,44 @@ function McpServersPanel({
       ?.serverConfig?.environment.capabilities.mcpServerSignIn === true
       ? target.environmentId
       : undefined;
+  const testEnvironmentId =
+    target !== null &&
+    target !== undefined &&
+    connectedEnvironments.find((environment) => environment.environmentId === target.environmentId)
+      ?.serverConfig?.environment.capabilities.mcpServerTest === true
+      ? target.environmentId
+      : undefined;
+  const canTest = useAtomValue(
+    mcpServerTest.permissionAtom(testEnvironmentId ?? ("" as EnvironmentId)),
+  );
+  const runTest = useAtomCommand(mcpServerTest, { reportFailure: false });
+  // The latest test of each server this visit; the row's badge and the dialog both read it.
+  const [testRuns, setTestRuns] = useState<Readonly<Record<string, McpServerTestRun>>>({});
+  const [testing, setTesting] = useState<McpServerRow | null>(null);
+  const testServer =
+    testEnvironmentId === undefined || !canTest
+      ? undefined
+      : async (row: McpServerRow) => {
+          const record = (run: McpServerTestRun) =>
+            setTestRuns((runs) => ({ ...runs, [row.name]: run }));
+          setTesting(row);
+          record({ status: "running" });
+          const result = await runTest({
+            environmentId: testEnvironmentId,
+            input: { name: row.name, ...(projectId === null ? {} : { projectId }) },
+          });
+          if (result._tag === "Success") {
+            record({ status: "connected", result: result.value });
+            return;
+          }
+          const failure = isAtomCommandInterrupted(result)
+            ? undefined
+            : squashAtomCommandFailure(result);
+          record({
+            status: "failed",
+            message: failure instanceof Error ? failure.message : "The test did not finish.",
+          });
+        };
   const rows = listMcpServerRows({
     environment: environmentSettings?.mcpServers ?? {},
     project:
@@ -723,6 +767,8 @@ function McpServersPanel({
               key={row.name}
               row={row}
               signInEnvironmentId={signInEnvironmentId}
+              testRun={testRuns[row.name]}
+              {...(testServer ? { onTest: () => void testServer(row) } : {})}
               // The environment's own switch is part of the server definition.
               canSwitch={isProjectScope ? canWriteSettings : canEditServers}
               canEdit={canEditServers}
@@ -740,6 +786,8 @@ function McpServersPanel({
               key={row.name}
               row={row}
               signInEnvironmentId={signInEnvironmentId}
+              testRun={testRuns[row.name]}
+              {...(testServer ? { onTest: () => void testServer(row) } : {})}
               canSwitch={canWriteSettings}
               canEdit={false}
               onEnabledChange={(enabled) => setEnabled(row, enabled)}
@@ -759,6 +807,15 @@ function McpServersPanel({
           sessions; use Restart agent session to pick them up in an open thread.
         </p>
       )}
+      {testing && testServer && testRuns[testing.name] ? (
+        <McpServerTestDialog
+          name={testing.name}
+          summary={mcpServerTransportSummary(testing.config.transport)}
+          run={testRuns[testing.name]!}
+          onRetry={() => void testServer(testing)}
+          onClose={() => setTesting(null)}
+        />
+      ) : null}
       {editor ? (
         <McpServerDialog
           open
@@ -915,6 +972,8 @@ function McpServerSettingsRow({
   onEnabledChange,
   onEdit,
   onRemove,
+  onTest,
+  testRun,
   onReset,
 }: {
   readonly row: McpServerRow;
@@ -925,6 +984,10 @@ function McpServerSettingsRow({
   readonly onEnabledChange: (enabled: boolean) => void;
   readonly onEdit?: () => void;
   readonly onRemove?: () => void;
+  /** Present where the environment can try the connection itself. */
+  readonly onTest?: () => void;
+  /** The latest Test connection of this server, when there was one this visit. */
+  readonly testRun?: McpServerTestRun | undefined;
   readonly onReset?: () => void;
 }) {
   const transport = row.config.transport;
@@ -936,6 +999,20 @@ function McpServerSettingsRow({
           <Badge variant="outline" size="sm">
             {transport.type === "stdio" ? "Command" : "URL"}
           </Badge>
+          {testRun?.status === "connected" ? (
+            <Badge variant="success-outline" size="sm">
+              Working, {testRun.result.toolCount}{" "}
+              {testRun.result.toolCount === 1 ? "tool" : "tools"}
+            </Badge>
+          ) : testRun?.status === "failed" ? (
+            <Badge variant="error-outline" size="sm">
+              Not connecting
+            </Badge>
+          ) : testRun?.status === "running" ? (
+            <Badge variant="outline" size="sm">
+              Testing…
+            </Badge>
+          ) : null}
           {row.replacesEnvironment ? (
             <Badge variant="info" size="sm">
               Replaces environment's
@@ -969,7 +1046,7 @@ function McpServerSettingsRow({
               Reset
             </Button>
           ) : null}
-          {canEdit && onEdit && onRemove ? (
+          {onTest || (canEdit && onEdit && onRemove) ? (
             <Menu>
               <MenuTrigger
                 render={
@@ -979,10 +1056,15 @@ function McpServerSettingsRow({
                 <MoreHorizontalIcon className="size-4" />
               </MenuTrigger>
               <MenuPopup align="end">
-                <MenuItem onClick={onEdit}>Edit</MenuItem>
-                <MenuItem variant="destructive" onClick={onRemove}>
-                  Remove
-                </MenuItem>
+                {onTest ? <MenuItem onClick={onTest}>Test connection</MenuItem> : null}
+                {canEdit && onEdit && onRemove ? (
+                  <>
+                    <MenuItem onClick={onEdit}>Edit</MenuItem>
+                    <MenuItem variant="destructive" onClick={onRemove}>
+                      Remove
+                    </MenuItem>
+                  </>
+                ) : null}
               </MenuPopup>
             </Menu>
           ) : null}
