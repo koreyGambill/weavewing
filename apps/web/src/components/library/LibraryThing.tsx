@@ -25,7 +25,7 @@ import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { type LinkRow, linkOpensInWorkspace } from "../ThreadToolViews";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { LibraryFileLink } from "./LibraryFileLink";
-import { type LibraryItem, ownKind, type ShownKind } from "./libraryItems.logic";
+import { copyLine, type LibraryItem, ownKind, placeOf, type ShownKind } from "./libraryItems.logic";
 
 export const SHOWN_KIND: {
   readonly [Kind in ShownKind]: {
@@ -66,9 +66,23 @@ export function kindOf({ entry, own }: LibraryThing): ShownKind {
   return entry.kind === "artifact" || entry.kind === "page" ? "document" : entry.kind;
 }
 
-/** What a copy of a thing puts on the clipboard. */
-export const copyValueOf = ({ entry, own }: LibraryThing) =>
-  entry === undefined ? (own.copyValue ?? own.copyText) : (entry.target ?? entry.title);
+export const thingPlaceOf = (item: LibraryThing) =>
+  placeOf(
+    kindOf(item),
+    titleOf(item),
+    item.entry?.target ?? item.own?.copyValue,
+    item.entry?.pullRequest?.repository,
+  );
+
+/** The line for a thing in a copy of the list. */
+export const copyLineOf = (item: LibraryThing) => {
+  const { entry, own } = item;
+  return copyLine(
+    titleOf(item),
+    entry === undefined ? (own.copyValue ?? own.copyText) : entry.target,
+    kindOf(item) === "ticket" ? own?.about : undefined,
+  );
+};
 
 const isWebUrl = (value: string | undefined): value is string =>
   value !== undefined && /^https?:/i.test(value);

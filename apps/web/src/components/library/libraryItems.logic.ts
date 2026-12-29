@@ -137,3 +137,42 @@ export function libraryItems<Own extends OwnThing>(
   }
   return items;
 }
+
+const isWebUrl = (value: string) => /^https?:/i.test(value);
+
+/**
+ * Where a thing is: its site, repository or folder, and its whole address or path. Null where its
+ * title says so already.
+ */
+export function placeOf(
+  kind: ShownKind,
+  title: string,
+  target: string | undefined,
+  repository?: string | undefined,
+): { readonly short: string; readonly full: string } | null {
+  if (target === undefined || kind === "ticket" || kind === "thread") return null;
+  const short = isWebUrl(target)
+    ? (repository ?? URL.parse(target)?.hostname.replace(/^www\./u, ""))
+    : kind === "file" || kind === "picture"
+      ? /^(.*)[\\/]/u.exec(target)?.[1]?.replace(/^$/u, "/")
+      : undefined;
+  return short === undefined || title.startsWith(short) ? null : { short, full: target };
+}
+
+/**
+ * A thing as one line: a Markdown link for what is on the web, a ticket's ID with its title, or a
+ * name with its path.
+ */
+export function copyLine(title: string, target: string | undefined, ticketTitle?: string): string {
+  const name = title.replace(/\s+/gu, " ").trim();
+  if (target === undefined) return name;
+  if (isWebUrl(target)) {
+    const address = target.replace(
+      /[()<>\s]/gu,
+      (char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+    );
+    return `[${name.replace(/[\\[\]]/gu, "\\$&")}](${address})`;
+  }
+  if (ticketTitle !== undefined) return `${target}: ${ticketTitle}`;
+  return target.endsWith(name) ? target : `${name}: ${target}`;
+}

@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { formatSideToolTime } from "../SideToolFrame";
+import { StartTruncatedPath } from "../StartTruncatedPath";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -19,6 +20,7 @@ import {
   SHOWN_KIND,
   ThingIcon,
   ThingTitle,
+  thingPlaceOf,
   threadOf,
   titleOf,
   useShowEntry,
@@ -93,6 +95,13 @@ export function LibraryRow({
         </TooltipTrigger>
         <TooltipPopup className="max-w-80 wrap-anywhere">{own.about}</TooltipPopup>
       </Tooltip>,
+    );
+  const place = thingPlaceOf(item);
+  if (place)
+    facts.push(
+      <span key="place" data-shrinks className="relative z-1 flex min-w-0">
+        <StartTruncatedPath path={place.short} full={place.full} />
+      </span>,
     );
   if (kind === "ticket") facts.push("Ticket");
   const standing = own?.standing ?? entry?.pullRequest?.state;
