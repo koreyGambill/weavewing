@@ -19,10 +19,12 @@ import {
 import * as NetService from "@weave/shared/Net";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -45,6 +47,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -146,13 +149,18 @@ it.effect.each(["snapshot", "mutation"] as const)(
       const baseDir = NodePath.join(root, "state");
       const workspaceRoot = NodePath.join(root, "workspace");
       yield* fs.makeDirectory(workspaceRoot);
+      const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
       yield* persistServerRuntimeState({
-        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        path: statePath,
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3_773,
         }),
       });
+      // The database of a running server is migrated, and nobody else may migrate it.
+      yield* readProjects(baseDir);
+      const serverScope = yield* Scope.fork(yield* Effect.scope);
+      yield* holdServerOwnershipLock(statePath).pipe(Scope.provide(serverScope));
       const now = "2026-01-01T00:00:00.000Z";
       const requestReceived = Promise.withResolvers<void>();
       const releaseResponse = Promise.withResolvers<void>();
@@ -193,11 +201,16 @@ it.effect.each(["snapshot", "mutation"] as const)(
 
       assert.equal(snapshotRequests, 2);
       assert.equal(mutations, 1);
+      yield* Scope.close(serverScope, Exit.void);
       assert.deepEqual((yield* readProjects(baseDir)).projects, []);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("does not send a token to whatever took over a dead server's port", () =>
+it.effect.each([
+  // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
+  { name: "a dead server's port", pid: 4_194_305 },
+  { name: "the port of a server whose process id was reused", pid: process.pid },
+])("does not send a token to whatever took over $name", ({ pid }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-dead-project-cli-" });
@@ -210,8 +223,7 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     });
     yield* persistServerRuntimeState({
       path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
+      state: { ...state, pid, ownerId: "owner" },
     });
     let requests = 0;
     const fetch: typeof globalThis.fetch = async () => {
