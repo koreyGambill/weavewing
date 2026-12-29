@@ -27,6 +27,7 @@ import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
@@ -206,8 +207,10 @@ function TimelineList({
   const [seen, setSeen] = useState<SeenPosts | null>(null);
   const [inView, setInView] = useState<readonly number[]>([]);
   const [counted, setCounted] = useState(inView);
-  // Under another page the list goes on moving, but only what it shows afterwards is seen.
-  if (page === null && inView !== counted) {
+  const active = useAppActive();
+  // Under another page, or while the app is not in front, the list goes on moving, but only what it
+  // shows afterwards is seen.
+  if (page === null && active && inView !== counted) {
     setCounted(inView);
     if (inView.length > 0)
       setSeen({

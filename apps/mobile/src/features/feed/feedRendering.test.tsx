@@ -45,6 +45,7 @@ const pages = vi.hoisted(() => new Map<string, { html: string; links: boolean } 
 const list = vi.hoisted(() => ({ shows: (_ids: readonly number[]) => {} }));
 const phone = vi.hoisted(() => ({ os: "ios" }));
 const clock = vi.hoisted(() => ({ minute: 0 }));
+const app = vi.hoisted(() => ({ active: true }));
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -52,6 +53,7 @@ beforeEach(() => {
   failedQueries.clear();
   access.rights = "granted";
   clock.minute = 0;
+  app.active = true;
   vi.mocked(updateFeed).mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -302,6 +304,11 @@ vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => 
 vi.mock("../../lib/clock", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/clock")>()),
   useNowMinuteMs: () => clock.minute,
+}));
+vi.mock("../../lib/appState", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/appState")>()),
+  isAppActive: () => app.active,
+  useAppActive: () => app.active,
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./updateFeed", () => ({ updateFeed: vi.fn(async () => false) }));
@@ -1840,12 +1847,20 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   expect(read()).toEqual([6, 8]);
   await render(8, 3);
   expect(read()).toEqual([6, 8, 9]);
-  // Read while the computer is away, it is told once the computer is back.
-  await render(9, 4, null, false);
+  // One that comes while the app is covered or in the background counts once the user is back.
+  app.active = false;
+  await render(9, 3);
   await act(async () => list.shows([10]));
   expect(read()).toEqual([6, 8, 9]);
-  await render(9, 4);
+  app.active = true;
+  await render(9, 3);
   expect(read()).toEqual([6, 8, 9, 10]);
+  // Read while the computer is away, it is told once the computer is back.
+  await render(10, 4, null, false);
+  await act(async () => list.shows([11]));
+  expect(read()).toEqual([6, 8, 9, 10]);
+  await render(10, 4);
+  expect(read()).toEqual([6, 8, 9, 10, 11]);
   await act(async () => root.unmount());
   registry.dispose();
 });
