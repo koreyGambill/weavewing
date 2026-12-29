@@ -98,12 +98,18 @@ const answeredPinsAtom = Atom.family((key: string) => {
           get(environmentSession.sessionStateAtom(environmentId)),
           AuthOrchestrationReadScope,
         ),
-        pins: AsyncResult.getOrElse(
-          get(
-            libraryPinsList({ environmentId, input: threadId === undefined ? {} : { threadId } }),
-          ),
-          (): ReadonlyArray<LibraryPin> | null => null,
-        ),
+        // Asked before the rights are known, it would fail and not be asked again.
+        pins: get(libraryPinsList.permissionAtom(environmentId))
+          ? AsyncResult.getOrElse(
+              get(
+                libraryPinsList({
+                  environmentId,
+                  input: threadId === undefined ? {} : { threadId },
+                }),
+              ),
+              (): ReadonlyArray<LibraryPin> | null => null,
+            )
+          : null,
       };
     }),
   ).pipe(Atom.setIdleTTL(0));

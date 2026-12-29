@@ -71,7 +71,8 @@ const pinned = (name: string, more: Partial<LibraryPin> = {}): LibraryPin => ({
 /** The Library on this thread, over a server that keeps `pins` as the real one does. */
 async function mountPins(
   entries: ReadonlyArray<LibraryEntry>,
-  start: ReadonlyArray<LibraryPin> = [],
+  /** A function builds them once the thread is there, for pins its files are looked up by. */
+  start: ReadonlyArray<LibraryPin> | (() => ReadonlyArray<LibraryPin>) = [],
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
   /** What the server finds after `entries`. */
   secondPage: ReadonlyArray<LibraryEntry> = [],
@@ -84,7 +85,7 @@ async function mountPins(
   clean();
   fixtures.defer(clean);
   thread = threadWithHistory(`pins-${(mounted += 1)}`, 1);
-  let pins = [...start];
+  let pins = [...(typeof start === "function" ? start() : start)];
   fixtures.use(
     answerRpc(WS_METHODS.librarySearch, (input: LibrarySearchInput) =>
       Effect.succeed({
@@ -207,6 +208,35 @@ it("keeps a pin that cannot be opened, says why, and lets it go", async () => {
   await expect.element(top.getByRole("link")).not.toBeInTheDocument();
   await press("Pinned everywhere: docs/old.md");
   await page.getByRole("menuitem", { name: "Unpin" }).click();
+  await expect.element(top.getByText("File is gone")).not.toBeInTheDocument();
+});
+
+it("asks again for a pinned file once its computer is back", async () => {
+  let isThere = false;
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.sync(() => ({ entries: [isThere ? { kind: "file" as const } : null] })),
+  );
+  const { top, fixtures } = await mountPins([link("hours")], () => [
+    pinned("docs/plan.md", { kind: "file", target: "docs/plan.md" }),
+  ]);
+  await using _app = fixtures;
+  await expect.element(top.getByText("File is gone", { exact: true })).toBeVisible();
+  const offline = await goOffline();
+  await expect.element(top.getByText("Offline", { exact: true })).toBeVisible();
+  isThere = true;
+  offline[Symbol.dispose]();
+  await expect.element(top.getByRole("link", { name: "docs/plan.md" })).toBeVisible();
+});
+
+it("does not call a pinned file gone when its computer could not look", async () => {
+  const asked = vi.fn(() => Effect.die("The disk is busy."));
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, asked);
+  const { top, fixtures } = await mountPins([link("hours")], () => [
+    pinned("docs/plan.md", { kind: "file", target: "docs/plan.md" }),
+  ]);
+  await using _app = fixtures;
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+  await expect.element(top.getByRole("link", { name: "docs/plan.md" })).toBeVisible();
   await expect.element(top.getByText("File is gone")).not.toBeInTheDocument();
 });
 

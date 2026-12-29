@@ -7,12 +7,14 @@ import {
   type ScopedLibraryEntry,
 } from "@weave/client-runtime/state/library";
 import {
+  AuthOrchestrationReadScope,
   EnvironmentId,
   type LibraryCountsInput,
   type ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
 import { linkDateBounds } from "@weave/client-runtime/state/links";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
 import {
   CheckIcon,
@@ -30,6 +32,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentConnected, useEnvironments } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
+import { environmentSession } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { PictureViewer } from "../initiative/GoalPictureGallery";
@@ -96,15 +99,24 @@ const splitIds = (key: string) =>
     .filter(Boolean)
     .map((id) => EnvironmentId.make(id));
 
-const allowedAtom = Atom.family((key: string) =>
-  Atom.make(
-    (get) =>
-      new Set(
-        splitIds(key).filter((id) =>
-          get(orchestrationEnvironment.librarySearch.permissionAtom(id)),
+/** Which computers this device may search, and which said no. The others have yet to say. */
+const rightsAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const ids = splitIds(key);
+    return {
+      allowed: new Set(
+        ids.filter((id) => get(orchestrationEnvironment.librarySearch.permissionAtom(id))),
+      ),
+      refused: new Set(
+        ids.filter((id) =>
+          sessionDeniesScope(
+            get(environmentSession.sessionStateAtom(id)),
+            AuthOrchestrationReadScope,
+          ),
         ),
       ),
-  ),
+    };
+  }),
 );
 
 /** Which saved computers can be searched now for this, and why the others are missing. */
@@ -120,8 +132,8 @@ function useLibraryComputers(question: LibraryQuestion) {
   const canAnswer = ({ serverConfig }: (typeof environments)[number]) =>
     olderInput(question) !== null && serverConfig?.environment.capabilities.librarySearch === true;
   const supported = known.filter((computer) => isCurrent(computer) || canAnswer(computer));
-  const allowed = useAtomValue(
-    allowedAtom(supported.map(({ environmentId }) => environmentId).join("\n")),
+  const { allowed, refused } = useAtomValue(
+    rightsAtom(supported.map(({ environmentId }) => environmentId).join("\n")),
   );
   const searched = supported.filter(({ environmentId }) => allowed.has(environmentId));
   return {
@@ -132,7 +144,10 @@ function useLibraryComputers(question: LibraryQuestion) {
     older: searched.filter((computer) => !isCurrent(computer)),
     offline: enabled.filter((environment) => !environmentConnected(environment)),
     outdated: known.filter((computer) => !isCurrent(computer) && !canAnswer(computer)),
-    refused: supported.filter(({ environmentId }) => !allowed.has(environmentId)),
+    refused: supported.filter(({ environmentId }) => refused.has(environmentId)),
+    isAsking: supported.some(
+      ({ environmentId }) => !allowed.has(environmentId) && !refused.has(environmentId),
+    ),
   };
 }
 
@@ -697,7 +712,7 @@ function LibraryBody({
         </SideToolEmpty>
       ) : !settled || looking ? (
         <SideToolEmpty icon={<SearchIcon />}>
-          {computers.searched.length === 0
+          {computers.searched.length === 0 && !computers.isAsking
             ? "No connected computer can be searched."
             : "Searching…"}
         </SideToolEmpty>
