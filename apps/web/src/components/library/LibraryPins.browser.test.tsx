@@ -1,0 +1,227 @@
+import {
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+  type LibraryEntry,
+  type LibraryPin,
+  type LibraryPinsListInput,
+  type LibraryPinsUpdateInput,
+  type LibrarySearchInput,
+  NonNegativeInt,
+  WS_METHODS,
+} from "@weave/contracts";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { keptPins } from "../../state/libraryPins";
+import {
+  answerRpc,
+  type FakeDriver,
+  goOffline,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { act } from "../../../test/render";
+import { mountApp } from "../ToolSidebar.testkit";
+import {
+  librarySearchOf,
+  openLibrarySearch,
+  resetLibrarySearchForTests,
+} from "./librarySearchStore";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+// A thread of its own for each test, as an answer is kept for a while by its thread.
+let mounted = 0;
+let thread = threadWithHistory("pins", 1);
+const link = (name: string): LibraryEntry => ({
+  key: `url:${name}`,
+  kind: "link",
+  title: name,
+  at: "2026-11-02T10:00:00.000Z",
+  threadId: thread.id,
+  threadTitle: thread.title,
+  target: `https://example.com/${name}`,
+});
+const pinned = (name: string, more: Partial<LibraryPin> = {}): LibraryPin => ({
+  ...link(name),
+  pinId: name,
+  pinnedIn: null,
+  ...more,
+});
+
+/** The Library on this thread, over a server that keeps `pins` as the real one does. */
+async function mountPins(
+  entries: ReadonlyArray<LibraryEntry>,
+  start: ReadonlyArray<LibraryPin> = [],
+  scopes?: ReadonlyArray<AuthEnvironmentScope>,
+) {
+  await using fixtures = new AsyncDisposableStack();
+  const clean = () => {
+    resetLibrarySearchForTests();
+    keptPins.setState({ lists: {} });
+  };
+  clean();
+  fixtures.defer(clean);
+  thread = threadWithHistory(`pins-${(mounted += 1)}`, 1);
+  let pins = [...start];
+  fixtures.use(
+    answerRpc(WS_METHODS.librarySearch, (input: LibrarySearchInput) =>
+      Effect.succeed({
+        entries: entries.filter(({ title }) => title.includes(input.query ?? "")),
+        nextCursor: null,
+        reached: null,
+        looking: false,
+      }),
+    ),
+  );
+  fixtures.use(
+    answerRpc(WS_METHODS.libraryPinsList, ({ threadId }: LibraryPinsListInput) =>
+      Effect.sync(() => pins.filter(({ pinnedIn }) => pinnedIn === null || pinnedIn === threadId)),
+    ),
+  );
+  fixtures.use(
+    answerRpc(WS_METHODS.libraryPinsUpdate, (input: LibraryPinsUpdateInput) =>
+      Effect.sync(() => {
+        if (input._tag === "unpin") pins = pins.filter(({ pinId }) => pinId !== input.pinId);
+        else
+          pins = [
+            { ...pinned(input.thing.title), pinnedIn: input.pinnedIn },
+            ...pins.filter(({ key }) => key !== input.thing.key),
+          ];
+      }),
+    ),
+  );
+  const { stack, screen } = await mountApp([thread], 1280, undefined, undefined, scopes);
+  fixtures.use(stack);
+  await act(() => {
+    openLibrarySearch();
+    librarySearchOf(null).store.setState({ scope: "thread" });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  return {
+    panel,
+    top: panel.getByRole("region", { name: "Pinned", exact: true }),
+    results: panel.getByRole("list", { name: "Results" }),
+    pins: () => pins.map(({ title, pinnedIn }) => `${title} ${pinnedIn ?? "everywhere"}`),
+    fixtures: fixtures.move(),
+  };
+}
+
+const press = async (name: string) => {
+  const button = page.getByRole("button", { name, exact: true });
+  await act(() => (button.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+};
+
+it("pins a thing in this thread, moves it everywhere, and unpins it with a way back", async () => {
+  const { panel, top, results, pins, fixtures } = await mountPins([link("hours"), link("prices")]);
+  await using _app = fixtures;
+  await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
+  await expect.element(top).not.toBeInTheDocument();
+  await press("Pin: hours");
+  await page.getByRole("menuitemradio", { name: "In this thread" }).click();
+  await expect.element(top.getByRole("link", { name: "hours" })).toBeVisible();
+  // At the top, and not a second time below.
+  await expect.element(results.getByRole("link", { name: "hours" })).not.toBeInTheDocument();
+  await expect.element(results.getByRole("link", { name: "prices" })).toBeVisible();
+  expect(pins()).toEqual([`hours ${thread.id}`]);
+
+  await press("Pinned in this thread: hours");
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "In this thread" }))
+    .toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemradio", { name: "Everywhere" }).click();
+  await expect.element(top.getByRole("img", { name: "Pinned everywhere" })).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "All threads", exact: true }));
+  await expect.element(top.getByRole("link", { name: "hours" })).toBeVisible();
+  // Only what is pinned everywhere shows here, so nothing needs to say so.
+  await expect.element(top.getByRole("img", { name: "Pinned everywhere" })).not.toBeInTheDocument();
+
+  await press("Pinned everywhere: hours");
+  await page.getByRole("menuitem", { name: "Unpin" }).click();
+  await expect.element(top).not.toBeInTheDocument();
+  await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.element(top.getByRole("link", { name: "hours" })).toBeVisible();
+  expect(pins()).toEqual(["hours everywhere"]);
+});
+
+it("shows four pins at first, filters them with the search, and counts a document's questions", async () => {
+  const { panel, top, fixtures } = await mountPins(
+    [link("hours")],
+    [
+      ...["one", "two", "three", "four"].map((name) => pinned(name)),
+      pinned("the plan", { kind: "artifact", unansweredQuestions: NonNegativeInt.make(2) }),
+    ],
+  );
+  await using _app = fixtures;
+  await expect.element(top.getByRole("listitem").nth(3)).toBeVisible();
+  expect(top.getByRole("listitem").elements()).toHaveLength(4);
+  await userEvent.click(top.getByRole("button", { name: "Show all 5" }));
+  await expect.element(top.getByText("2 questions to answer")).toBeInTheDocument();
+  await panel.getByRole("searchbox", { name: "Search the Library" }).fill("plan");
+  await expect.element(top.getByRole("button", { name: "the plan", exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(top.getByRole("listitem").elements()).toHaveLength(1));
+});
+
+it("keeps a pin that cannot be opened, says why, and lets it go", async () => {
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  const { top, fixtures } = await mountPins(
+    [link("hours")],
+    [
+      pinned("docs/old.md", { kind: "file", target: "docs/old.md" }),
+      pinned("the plan", { kind: "artifact", gone: "thing" }),
+      pinned("a picture", { kind: "picture", gone: "thread" }),
+    ],
+  );
+  await using _app = fixtures;
+  for (const reason of ["File is gone", "Document is gone", "Its thread was deleted"])
+    await expect.element(top.getByText(reason, { exact: true })).toBeVisible();
+  // Nothing to press but its pin.
+  await expect.element(top.getByRole("link")).not.toBeInTheDocument();
+  await press("Pinned everywhere: docs/old.md");
+  await page.getByRole("menuitem", { name: "Unpin" }).click();
+  await expect.element(top.getByText("File is gone")).not.toBeInTheDocument();
+});
+
+it("keeps showing the pins and rows of a computer that goes offline, with its name", async () => {
+  const { panel, top, results, fixtures } = await mountPins([link("hours")], [pinned("prices")]);
+  await using _app = fixtures;
+  await expect.element(top.getByRole("link", { name: "prices" })).toBeVisible();
+  using _offline = await goOffline();
+  await expect.element(top.getByText(/ is offline$/)).toBeVisible();
+  await expect.element(top.getByText("prices")).toBeVisible();
+  await expect.element(top.getByRole("link", { name: "prices" })).not.toBeInTheDocument();
+  await expect.element(panel.getByText(/^Not searched: .+ is offline\.$/)).toBeVisible();
+  await expect.element(results.getByText("hours")).toBeVisible();
+});
+
+it("shows pins to a connection that may only read, without a way to change them", async () => {
+  const { top, results, fixtures } = await mountPins(
+    [link("hours")],
+    [pinned("prices")],
+    [AuthOrchestrationReadScope],
+  );
+  await using _app = fixtures;
+  await expect.element(top.getByRole("link", { name: "prices" })).toBeVisible();
+  await expect.element(results.getByRole("link", { name: "hours" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Pin(ned|:)/ })).not.toBeInTheDocument();
+});

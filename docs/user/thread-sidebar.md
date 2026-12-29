@@ -894,6 +894,12 @@ about a link. Choose **2 mentions** to see who mentioned it, where and when, and
 to open the file at that line. A row's menu also copies a document's text, a branch, or a file's full path
 and lines, and opens a file on its Git host.
 
+To keep something at the top, press its pin and choose **In this thread** or **Everywhere**. The same button
+moves it between the two or unpins it. A globe marks what is pinned everywhere, and **All threads** shows
+only those. Four pins show at first, and **Show all** opens the rest. A pin stays when its file is gone, its
+thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
+your other devices show them too. Agents cannot see or change them.
+
 A result opens over the list, which keeps your search and your place in it. A file from another thread
 opens the conversation that mentioned it. A row's menu shows a thing where it was mentioned, or opens the
 thread a document belongs to, and copies its link, path, ticket ID or name. With **All threads**, files and

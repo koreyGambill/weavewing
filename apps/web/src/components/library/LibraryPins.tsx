@@ -1,0 +1,352 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { EnvironmentId, LibraryPinnedThing, ScopedThreadRef } from "@weave/contracts";
+import { GlobeIcon, PinIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useStore } from "zustand";
+
+import { threadFileUnavailable } from "../../hooks/useOpenThreadFile";
+import { environmentConnected, type EnvironmentPresentation } from "../../state/environments";
+import {
+  answeredPins,
+  keepPins,
+  keptPins,
+  libraryPinsUpdate,
+  readKeptPins,
+  useLibraryPinsUpdate,
+} from "../../state/libraryPins";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { CheckedLabel } from "../ToolFilterMenuTrigger";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { type LibraryViewed, ThingIcon, ThingTitle } from "./LibraryThing";
+import { entryOfPin, pinKind, type ShownPin } from "./libraryPins.logic";
+
+const EVERYWHERE = "everywhere";
+const HERE = "here";
+/** Pins shown before "Show all", so they never push the list itself out of sight. */
+const PINS_AT_FIRST = 4;
+
+/** The pins for this thread, or without one those everywhere, of every computer, also those away. */
+export function usePins(
+  here: ScopedThreadRef | null,
+  computers: ReadonlyArray<EnvironmentPresentation>,
+): ReadonlyArray<ShownPin> {
+  const servers = computers.filter(
+    (computer) =>
+      environmentConnected(computer) &&
+      computer.serverConfig?.environment.capabilities.libraryPins === true,
+  );
+  const answers = useAtomValue(
+    answeredPins(
+      here,
+      servers.map(({ environmentId }) => environmentId),
+    ),
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- saves what the servers answered for when one is offline
+  useEffect(() => keepPins(answers), [answers]);
+  const lists = useStore(keptPins, (state) => state.lists);
+  return computers.flatMap((computer) => {
+    const { environmentId, label } = computer;
+    const answer = answers.find((one) => one.environmentId === environmentId);
+    if (!answer && environmentConnected(computer)) return [];
+    const threadId = here?.environmentId === environmentId ? here.threadId : undefined;
+    const pins = answer?.pins ?? readKeptPins(lists, environmentId, threadId);
+    return pins.map((pin) => ({ environmentId, pin, offline: answer ? null : label }));
+  });
+}
+
+/** Pins a thing in this thread or everywhere, moves it between them, or lets it go. */
+export function PinButton({
+  thing,
+  environmentId,
+  pin,
+  threadRef,
+}: {
+  readonly thing: LibraryPinnedThing;
+  /** The computer the thing is on, which keeps its pins. */
+  readonly environmentId: EnvironmentId;
+  readonly pin: ShownPin["pin"] | undefined;
+  /** The thread the Library is open on. */
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const update = useLibraryPinsUpdate();
+  const allowed = useAtomValue(libraryPinsUpdate.permissionAtom(environmentId));
+  if (!allowed) return null;
+  // A server keeps only what is on its own computer.
+  const canPinHere = threadRef.environmentId === environmentId;
+  const said =
+    pin === undefined
+      ? "Pin"
+      : pin.pinnedIn === null
+        ? "Pinned everywhere"
+        : "Pinned in this thread";
+  const pinTo = (pinnedIn: LibraryPinnedThing["threadId"] | null) =>
+    update(environmentId, {
+      _tag: "pin",
+      // Something the thread lists without a time is dated by its pin.
+      thing: { ...thing, at: thing.at || new Date().toISOString() },
+      pinnedIn,
+    });
+  const unpin = async () => {
+    if (pin === undefined) return;
+    const result = await update(environmentId, { _tag: "unpin", pinId: pin.pinId });
+    if (result._tag === "Failure") return;
+    toastManager.add({
+      type: "info",
+      title: `Unpinned “${thing.title}”`,
+      actionProps: { children: "Undo", onClick: () => void pinTo(pin.pinnedIn) },
+    });
+  };
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`${said}: ${thing.title}`}
+                  className="relative z-1 shrink-0"
+                />
+              }
+            />
+          }
+        >
+          <PinIcon className={pin ? "fill-current" : undefined} />
+        </TooltipTrigger>
+        <TooltipPopup>{said}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="end">
+        <MenuGroup>
+          <MenuGroupLabel>Keep at the top</MenuGroupLabel>
+          <MenuRadioGroup
+            value={pin === undefined ? "" : pin.pinnedIn === null ? EVERYWHERE : HERE}
+            onValueChange={(value) => void pinTo(value === EVERYWHERE ? null : threadRef.threadId)}
+          >
+            {canPinHere && (
+              <MenuRadioItem value={HERE} closeOnClick>
+                <CheckedLabel>In this thread</CheckedLabel>
+              </MenuRadioItem>
+            )}
+            <MenuRadioItem value={EVERYWHERE} closeOnClick>
+              <CheckedLabel>Everywhere</CheckedLabel>
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuGroup>
+        {pin && (
+          <>
+            <MenuSeparator />
+            <MenuItem onClick={() => void unpin()}>Unpin</MenuItem>
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+const GONE = { thread: "Its thread was deleted", thing: "Document is gone" } as const;
+
+/** Why a pin cannot be opened now, in a few words and in full; null while it can. */
+function useMissing({ environmentId, pin, offline }: ShownPin) {
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const { target, threadId } = pin;
+  const path =
+    offline === null && pin.gone === undefined && (pin.kind === "file" || pin.kind === "picture")
+      ? target
+      : undefined;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the file's computer whether it is still there, once per file
+  useEffect(() => {
+    if (path === undefined || /^https?:/i.test(path)) return;
+    const asked = { current: true };
+    void threadFileUnavailable({
+      source: scopeThreadRef(environmentId, threadId),
+      path,
+      range: undefined,
+    }).then(
+      (reason) => {
+        if (asked.current) setUnavailable(reason);
+      },
+      () => {},
+    );
+    return () => {
+      asked.current = false;
+    };
+  }, [environmentId, threadId, path]);
+  if (offline !== null) return { short: `${offline} is offline`, full: null };
+  if (pin.gone !== undefined) return { short: GONE[pin.gone], full: null };
+  if (path === undefined || unavailable === null) return null;
+  return unavailable.startsWith("The file is no longer available")
+    ? { short: "File is gone", full: unavailable }
+    : { short: "Can't be opened", full: unavailable };
+}
+
+export function PinnedThings({
+  pins,
+  threadRef,
+  saysWhere,
+  onView,
+  onOpenArtifact,
+}: {
+  readonly pins: ReadonlyArray<ShownPin>;
+  readonly threadRef: ScopedThreadRef;
+  /** While both sorts are listed, a globe marks those that are everywhere. */
+  readonly saysWhere: boolean;
+  readonly onView: (viewed: LibraryViewed) => void;
+  readonly onOpenArtifact: (pin: ShownPin) => void;
+}) {
+  const [every, setEvery] = useState(false);
+  return (
+    <section aria-label="Pinned" className="mx-auto w-full max-w-4xl shrink-0 border-b px-1 py-1">
+      <h3 className="flex h-6 items-center px-2 text-xs font-medium text-muted-foreground">
+        Pinned
+      </h3>
+      <ul className={every ? "max-h-[40vh] overflow-y-auto" : undefined}>
+        {(every ? pins : pins.slice(0, PINS_AT_FIRST)).map((shown) => (
+          <PinnedRow
+            key={`${shown.environmentId} ${shown.pin.pinId}`}
+            shown={shown}
+            threadRef={threadRef}
+            saysWhere={saysWhere}
+            onView={onView}
+            onOpenArtifact={() => onOpenArtifact(shown)}
+          />
+        ))}
+      </ul>
+      {pins.length > PINS_AT_FIRST && (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={every}
+          onClick={() => setEvery(!every)}
+        >
+          {every ? "Show fewer" : `Show all ${pins.length}`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function PinnedRow({
+  shown,
+  threadRef,
+  saysWhere,
+  onView,
+  onOpenArtifact,
+}: {
+  readonly shown: ShownPin;
+  readonly threadRef: ScopedThreadRef;
+  readonly saysWhere: boolean;
+  readonly onView: (viewed: LibraryViewed) => void;
+  readonly onOpenArtifact: () => void;
+}) {
+  const { environmentId, pin, offline } = shown;
+  const missing = useMissing(shown);
+  const entry = entryOfPin(shown);
+  const kind = pinKind(pin);
+  const source = scopeThreadRef(environmentId, pin.threadId);
+  const environment = /^xwing-environment:(.+)$/.exec(pin.target ?? "")?.[1];
+  const questions = pin.unansweredQuestions ?? 0;
+  const { key, title, at, threadId, messageId, artifactId, attachmentId, target, range } = pin;
+  return (
+    <li className="group/row relative flex h-8 min-w-0 items-center gap-2 rounded-md px-2 hover:bg-muted/50">
+      <ThingIcon kind={kind} entry={entry} small />
+      <div className="min-w-0 flex-1">
+        {missing ? (
+          <span className="block truncate text-sm text-muted-foreground">{title}</span>
+        ) : (
+          <ThingTitle
+            id={`pin:${pin.pinId}`}
+            title={title}
+            kind={kind}
+            entry={entry}
+            threadRef={threadRef}
+            opens={
+              kind === "thread"
+                ? source
+                : environment === undefined
+                  ? undefined
+                  : () =>
+                      useThreadContextSidebarStore.getState().show("work-map", {
+                        thread: source,
+                        environmentId: environment,
+                        section: "work-map:map",
+                      })
+            }
+            onView={onView}
+            onOpenArtifact={onOpenArtifact}
+          />
+        )}
+      </div>
+      {questions > 0 && (
+        <Badge size="sm" variant="warning">
+          {questions}
+          <span className="sr-only">
+            {questions === 1 ? " question to answer" : " questions to answer"}
+          </span>
+        </Badge>
+      )}
+      {missing ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="relative z-1 shrink-0 text-2xs text-muted-foreground" />}
+          >
+            {missing.short}
+          </TooltipTrigger>
+          <TooltipPopup className="max-w-80">
+            {missing.full ?? `${missing.short}. It stays here until you unpin it.`}
+          </TooltipPopup>
+        </Tooltip>
+      ) : saysWhere && pin.pinnedIn === null ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                role="img"
+                aria-label="Pinned everywhere"
+                className="relative z-1 flex shrink-0 text-muted-foreground"
+              />
+            }
+          >
+            <GlobeIcon className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup>Pinned everywhere</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {offline === null && (
+        <PinButton
+          thing={{
+            key,
+            kind: pin.kind,
+            title,
+            at,
+            threadId,
+            messageId,
+            artifactId,
+            attachmentId,
+            target,
+            range,
+          }}
+          environmentId={environmentId}
+          pin={pin}
+          threadRef={threadRef}
+        />
+      )}
+    </li>
+  );
+}

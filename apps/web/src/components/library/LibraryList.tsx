@@ -67,14 +67,18 @@ import {
   SHOWN_KINDS,
   type ShownKind,
 } from "./libraryItems.logic";
+import { PinButton, PinnedThings, usePins } from "./LibraryPins";
+import { pinnable, pinnedName, shownPins } from "./libraryPins.logic";
+import { LibraryRow } from "./LibraryRow";
 import {
   copyValueOf,
-  LibraryRow,
+  type LibraryThing,
   type LibraryViewed,
   pictureOf,
   SHOWN_KIND,
   threadOf,
-} from "./LibraryRow";
+  titleOf,
+} from "./LibraryThing";
 import {
   createLibrarySearch,
   type LibraryQuestion,
@@ -105,9 +109,8 @@ const allowedAtom = Atom.family((key: string) =>
 function useLibraryComputers(question: LibraryQuestion) {
   const only = question.thread?.environmentId ?? null;
   const { environments } = useEnvironments();
-  const enabled = environments.filter(
-    ({ entry, environmentId }) => entry.enabled && (only === null || environmentId === only),
-  );
+  const all = environments.filter(({ entry }) => entry.enabled);
+  const enabled = all.filter(({ environmentId }) => only === null || environmentId === only);
   const connected = enabled.filter(environmentConnected);
   const known = connected.filter(({ serverConfig }) => serverConfig !== null);
   const isCurrent = ({ serverConfig }: (typeof environments)[number]) =>
@@ -120,6 +123,8 @@ function useLibraryComputers(question: LibraryQuestion) {
   );
   const searched = supported.filter(({ environmentId }) => allowed.has(environmentId));
   return {
+    /** Whatever is searched, as things pinned everywhere come from each of them. */
+    all,
     searched,
     /** Asked only what they know. */
     older: searched.filter((computer) => !isCurrent(computer)),
@@ -259,6 +264,7 @@ function LibraryBody({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the servers stop searching once this view is gone
   useEffect(() => search.stop, [search]);
   const [viewed, setViewed] = useState<LibraryViewed | null>(null);
+  const pins = usePins(question.thread, computers.all);
 
   // The row an artifact was opened from: focus moves to the way back, and then to the row again.
   const openedFrom = useRef<string | null>(null);
@@ -324,7 +330,15 @@ function LibraryBody({
       (source) =>
         source.looking || (source.status === "waiting" && rows.length < LIBRARY_PAGE_ROWS),
     );
-  const items = libraryItems(rows, unanswered ? NO_ROWS : own, {
+  const pinned = shownPins(pins, { text: query, kinds, unanswered, range });
+  const pinnedNames = new Set(
+    pins.map(({ environmentId, pin }) => pinnedName(environmentId, pin.key)),
+  );
+  const pinOf = (item: LibraryThing) => {
+    const { environmentId, thing } = pinnable(item, threadRef, titleOf(item), pullRequestKey);
+    return pinnedName(environmentId, thing.key);
+  };
+  const listedItems = libraryItems(rows, unanswered ? NO_ROWS : own, {
     rowId: libraryRowId,
     pullRequestKey,
     text: query,
@@ -334,6 +348,9 @@ function LibraryBody({
     // With no server to search, this is all there is to list.
     complete: (settled && !more && !looking) || computers.searched.length === 0,
   });
+  // A pinned thing stands at the top, so it is not listed again below.
+  const items = listedItems.filter((item) => !pinnedNames.has(pinOf(item)));
+  const shown = pinned.length + items.length;
   const questions = [...sources.values()].reduce(
     (total, source) => total + (source.unanswered?.questions ?? 0),
     0,
@@ -346,6 +363,11 @@ function LibraryBody({
       ...(next === "all" ? { kinds: kinds.filter((kind) => kind !== "thread") } : {}),
     });
   const many = computers.searched.length > 1;
+  const keepsPins = new Set(
+    computers.all.flatMap(({ environmentId, serverConfig }) =>
+      serverConfig?.environment.capabilities.libraryPins === true ? [environmentId] : [],
+    ),
+  );
 
   return (
     <div className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col">
@@ -418,10 +440,17 @@ function LibraryBody({
               </MenuGroup>
               <MenuSeparator />
               <MenuItem
-                disabled={items.length === 0}
-                onClick={() => copy(items.map(copyValueOf).join("\n"))}
+                disabled={shown === 0}
+                onClick={() =>
+                  copy(
+                    [
+                      ...pinned.map(({ pin }) => pin.target ?? pin.title),
+                      ...items.map(copyValueOf),
+                    ].join("\n"),
+                  )
+                }
               >
-                {items.length === 1 ? "Copy the 1 shown" : `Copy the ${items.length} shown`}
+                Copy the {shown} shown
               </MenuItem>
               <MenuItem disabled={oldest} onClick={search.refresh}>
                 Look for new things
@@ -520,6 +549,20 @@ function LibraryBody({
           {unanswered && <CheckIcon aria-hidden className="size-3.5" />}
         </button>
       ) : null}
+      {pinned.length > 0 ? (
+        <PinnedThings
+          pins={pinned}
+          threadRef={threadRef}
+          saysWhere={inThread}
+          onView={setViewed}
+          onOpenArtifact={({ environmentId, pin }) => {
+            openedFrom.current = `pin:${pin.pinId}`;
+            store.setState({
+              opened: { environmentId, threadId: pin.threadId, artifactId: pin.artifactId! },
+            });
+          }}
+        />
+      ) : null}
       {items.length > 0 ? (
         <ul
           aria-label="Results"
@@ -558,6 +601,15 @@ function LibraryBody({
               utc={preferences.utc}
               question={question}
               copy={copy}
+              pinButton={
+                keepsPins.has(item.entry?.environmentId ?? threadRef.environmentId) ? (
+                  <PinButton
+                    {...pinnable(item, threadRef, titleOf(item), pullRequestKey)}
+                    pin={undefined}
+                    threadRef={threadRef}
+                  />
+                ) : null
+              }
               onView={setViewed}
               onOpenArtifact={() => {
                 const { entry } = item;
@@ -581,7 +633,7 @@ function LibraryBody({
             ? "No connected computer can be searched."
             : "Searching…"}
         </SideToolEmpty>
-      ) : failed.length > 0 ? null : inThread && query !== "" ? (
+      ) : failed.length > 0 || pinned.length > 0 ? null : inThread && query !== "" ? (
         <Elsewhere question={{ ...question, thread: null }} onShow={() => setScope("all")} />
       ) : (
         <SideToolEmpty
