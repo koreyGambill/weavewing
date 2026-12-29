@@ -28,11 +28,13 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveNewThreadModelSelection } from "@weave/shared/usageLimits";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { resolveRuntimeMode } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
+import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
@@ -231,17 +233,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
+        const providers =
+          projectDefaults === undefined
+            ? []
+            : yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         const modelSelection =
           input.modelSelection ??
           launchedModel ??
           caller?.modelSelection ??
           (projectDefaults
             ? resolveNewThreadModelSelection({
-                defaultSelection: projectDefaults.defaultModelSelection,
+                defaultSelection:
+                  projectDefaults.defaultModelSelection ??
+                  firstReadyAgentSelection(providers, projectDefaults, projectId),
                 fallbackSelection: projectDefaults.fallbackModelSelection,
-                providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                  Effect.flatMap((registry) => registry.getProviders),
-                ),
+                providers,
                 settings: projectDefaults,
                 projectId,
                 now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -252,7 +258,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
-              "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
+              "Pass modelSelection: the project has no default model and no provider is ready. orchestrator_capabilities lists providers and models.",
           });
         let startedRuntimeMode =
           projectDefaults !== undefined && input.runtimeMode === undefined
@@ -447,6 +453,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message:
             '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+        });
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      if (yield* tasks.hasFeedListener(input.projectId).pipe(Effect.mapError(unavailable)))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "A thread in this project listens to a feed, and deleting the project would end that. Only the owner can: ask them to delete the project, or to choose another thread in the feed's settings first.",
         });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;

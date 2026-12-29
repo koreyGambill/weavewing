@@ -72,6 +72,7 @@ import { useTextGenerationStatus } from "./TextGenerationWarnings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { TileLayoutsRow } from "./TileLayoutsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import { FeedNameRow } from "./FeedNameRow";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -528,6 +529,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? ["Auto-settle merged threads"]
       : []),
+    ...(settings.settleKeepsTerminals !== DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals
+      ? ["Keep terminals when a thread settles"]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? ["Resume after usage limits"]
       : []),
@@ -728,6 +732,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      settleKeepsTerminals: DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -1975,6 +1980,12 @@ export function ThreadsSettingsPanel() {
       <ProjectDefaultsSettings category="general" />
 
       {!isProjectScope ? (
+        <SettingsSection id="feeds" title="Feeds">
+          <FeedNameRow />
+        </SettingsSection>
+      ) : null}
+
+      {!isProjectScope ? (
         <SettingsSection id="snooze" title="Snooze">
           <SnoozePresetsRow />
         </SettingsSection>
@@ -2142,6 +2153,34 @@ export function ThreadsSettingsPanel() {
               }
             />
           ) : null}
+          <SettingsRow
+            serverScoped
+            settingKeys={["settleKeepsTerminals"]}
+            {...searchableSetting("keep-terminals-on-settle")}
+            description="Settling stops what a thread's terminals are running and keeps each terminal with its history. Off closes terminals waiting at a prompt and leaves running commands alone."
+            resetAction={
+              settings.settleKeepsTerminals !== DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals ? (
+                <SettingResetButton
+                  label="keep terminals when a thread settles"
+                  onClick={() =>
+                    updateSettings({
+                      settleKeepsTerminals: DEFAULT_UNIFIED_SETTINGS.settleKeepsTerminals,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["settleKeepsTerminals"]}
+                checked={settings.settleKeepsTerminals}
+                onCheckedChange={(checked) =>
+                  updateSettings({ settleKeepsTerminals: Boolean(checked) })
+                }
+                aria-label="Keep terminals when a thread settles"
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 
@@ -2477,7 +2516,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayTokens"]}
           {...searchableSetting("chat-replay")}
-          description="Choose how much recent chat the first turn after a compaction includes, whoever starts it. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
+          description="How much recent chat the first turn after a compaction includes, whoever starts it: 5k tokens by default. Steering an active turn leaves it for the next turn. See estimated turns in Context > Handoff."
           resetAction={
             settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
               <SettingResetButton
@@ -2528,7 +2567,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayPriority"]}
           {...searchableSetting("chat-replay-priority")}
-          description="What a chat replay keeps when it cannot keep everything: the newest stretch of chat, or your messages and answered questions before the agent's replies."
+          description="What a chat replay keeps when it cannot keep everything: your messages and answered questions before the agent's replies, the default, or the newest stretch of chat."
           resetAction={
             settings.chatReplayPriority !== DEFAULT_UNIFIED_SETTINGS.chatReplayPriority ? (
               <SettingResetButton
@@ -2552,7 +2591,7 @@ export function ThreadsSettingsPanel() {
               <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Chat replay priority">
                 <SelectValue>
                   {(value: string) =>
-                    value === "user_first" ? "Your messages first (experiment)" : "Chronological"
+                    value === "user_first" ? "Your messages first" : "Chronological"
                   }
                 </SelectValue>
               </SelectTrigger>
@@ -2561,7 +2600,7 @@ export function ThreadsSettingsPanel() {
                   Chronological
                 </SelectItem>
                 <SelectItem hideIndicator value="user_first">
-                  Your messages first (experiment)
+                  Your messages first
                 </SelectItem>
               </SelectPopup>
             </Select>

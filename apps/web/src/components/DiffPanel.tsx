@@ -713,7 +713,9 @@ export default function DiffPanel({
     !isRefreshingDiff && remainingFileCount === 0,
     remainingFileCount > 0 ? loadNextFiles : null,
   );
+  const codeViewRef = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
+    codeViewRef.current = handle;
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
   });
@@ -1330,7 +1332,14 @@ export default function DiffPanel({
   );
 
   return (
-    <DiffPanelShell mode={mode} header={headerRow}>
+    <DiffPanelShell
+      mode={mode}
+      header={headerRow}
+      onFind={() => {
+        codeViewRef.current?.openSearch({ mode: "find", scope: "all" });
+        return codeViewRef.current !== null;
+      }}
+    >
       {!activeThread ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           Select a thread to inspect turn diffs.

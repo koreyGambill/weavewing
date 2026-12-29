@@ -6,10 +6,11 @@ import {
 } from "@weave/client-runtime/state/waiting-item-references";
 import { userTurnAgeLabel, type MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
-import { use, useId, useState, type ReactNode, type Ref } from "react";
+import { use, useId, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
+import type { AttentionCard } from "~/attentionCardInView";
 import { cn } from "~/lib/utils";
 import { formatFullTimestamp } from "~/timestampFormat";
 import { revealItemReference } from "../chat/questionReferenceReveal";
@@ -20,15 +21,39 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CardIdLabel, type CardIdFacts } from "./CardIdLabel";
 
-/** A card button with its hint on hover and focus; the hint stays reachable while disabled. */
+/** With `anchorDownTo`: a hint that never moves up over what its button is about. */
+export const HINT_BELOW = {
+  side: "bottom",
+  collisionAvoidance: { side: "none", align: "shift", fallbackAxisSide: "none" },
+} as const;
+
+/** The trigger's column down to the end of `below`, so a hint under it covers nothing in between. */
+export function anchorDownTo(trigger: HTMLElement | null, below: HTMLElement | null) {
+  if (!trigger) return null;
+  return {
+    contextElement: trigger,
+    getBoundingClientRect: () => {
+      const { x, y, width, bottom } = trigger.getBoundingClientRect();
+      return new DOMRect(x, y, width, (below?.getBoundingClientRect().bottom ?? bottom) - y);
+    },
+  };
+}
+
+/**
+ * A card button with its hint on hover and focus; the hint stays reachable while disabled. With
+ * `hintBelow` the hint opens under that element and never above the button, where it would cover
+ * what the button is about.
+ */
 export function HelpButton({
   help,
   children,
   variant = "contrast-outline",
   size = "xs",
+  hintBelow,
   ...props
 }: {
   readonly help: string;
+  readonly hintBelow?: RefObject<HTMLElement | null>;
   readonly children: ReactNode;
 } & Pick<
   Parameters<typeof Button>[0],
@@ -41,15 +66,26 @@ export function HelpButton({
   | "aria-description"
   | "ref"
 >) {
+  const triggerRef = useRef<HTMLSpanElement>(null);
   return (
     <Tooltip>
       {/* A span keeps the hint reachable while the button is disabled. */}
-      <TooltipTrigger render={<span className="inline-flex max-w-full [&>button]:max-w-full" />}>
+      <TooltipTrigger
+        render={<span ref={triggerRef} className="inline-flex max-w-full [&>button]:max-w-full" />}
+      >
         <Button size={size} variant={variant} {...props}>
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipPopup side="top" className="max-w-72">
+      <TooltipPopup
+        className="max-w-72"
+        {...(hintBelow
+          ? {
+              ...HINT_BELOW,
+              anchor: () => anchorDownTo(triggerRef.current, hintBelow.current),
+            }
+          : {})}
+      >
         {help}
       </TooltipPopup>
     </Tooltip>
@@ -230,6 +266,7 @@ export function ThreadCardHeading({
  */
 export function ThreadCard({
   id,
+  attentionCard,
   label,
   waiting,
   heading,
@@ -240,6 +277,8 @@ export function ThreadCard({
   children,
 }: {
   readonly id: string | undefined;
+  /** Names the open item, so a notice about it can tell that the user sees it here. */
+  readonly attentionCard?: AttentionCard | undefined;
   readonly label: string;
   readonly waiting: boolean;
   readonly heading: ReactNode;
@@ -255,6 +294,7 @@ export function ThreadCard({
   return (
     <section
       id={id}
+      data-attention-card={attentionCard}
       ref={ref}
       aria-label={label}
       className={cn(

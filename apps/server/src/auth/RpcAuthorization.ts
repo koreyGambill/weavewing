@@ -74,6 +74,8 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.askThreads]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: AuthOrchestrationReadScope,
@@ -160,6 +162,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksListRuns]: AuthOrchestrationReadScope,
   [WS_METHODS.calendarSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.mcpSignInSubscribe]: AuthOrchestrationReadScope,
   // Reading may fetch a stale feed; the links themselves never leave the server.
   [WS_METHODS.calendarAgenda]: AuthOrchestrationReadScope,
   [WS_METHODS.bitwingTickets]: AuthOrchestrationReadScope,

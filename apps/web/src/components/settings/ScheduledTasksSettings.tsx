@@ -91,6 +91,7 @@ import {
   MAX_EVENT_FILTER_THREADS,
   MAX_EVENT_TOOL_NAME_LENGTH,
   MAX_GRANT_SUBAGENTS,
+  costLimitNotice,
   isEventDrivenWake,
   managedCapabilityDenial,
 } from "@weave/contracts";
@@ -105,7 +106,10 @@ import {
 } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
-import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import {
+  distinctEnvironmentLabel,
+  distinctEnvironmentLabels,
+} from "@weave/client-runtime/environment-labels";
 import {
   EVENT_DRAFT_DEFAULTS,
   eventKindPatch,
@@ -666,9 +670,11 @@ function EventTriggerFields({
 
 function LimitFields({
   draft,
+  costNotice,
   setDraft,
 }: {
   draft: DraftState;
+  costNotice: string | null;
   setDraft: Dispatch<SetStateAction<DraftState>>;
 }) {
   const update = (patch: Partial<DraftState>) => setDraft((current) => ({ ...current, ...patch }));
@@ -738,6 +744,9 @@ function LimitFields({
           { min: 1, max: 120 },
         )}
       </div>
+      {costNotice !== null && draft.maxCostUsd.trim() ? (
+        <p className="text-xs break-words text-muted-foreground">{costNotice}</p>
+      ) : null}
       {review === null && draft.maxSubagents.trim() ? (
         <p className="text-xs break-words text-muted-foreground">
           Subagents may use{" "}
@@ -1113,7 +1122,7 @@ function ScheduledTaskEnvironmentList({
     "No automations on": [],
   };
   for (const { environment, connected, tasks, error } of states) {
-    const label = settingsScopeEnvironmentLabel(environment, environments);
+    const label = distinctEnvironmentLabel(environment, environments);
     if (!connected) {
       summaries["Not connected:"]!.push(
         `${label} (${connectionStatusTitle(environment.connection)})`,
@@ -1130,7 +1139,7 @@ function ScheduledTaskEnvironmentList({
   return (
     <SettingsGroup>
       {populated.map(({ environment, tasks, timeZone }) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+        const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
         return (
           <div key={environment.environmentId} className="divide-y divide-border/50">
             <EnvironmentRow
@@ -2327,10 +2336,7 @@ function ScheduledTaskEditorForm({
               </SelectTrigger>
               <SelectPopup>
                 {runsOnEnvironments.map((entry) => {
-                  const { secondary } = settingsScopeEnvironmentLabels(
-                    entry,
-                    connectedEnvironments,
-                  );
+                  const { secondary } = distinctEnvironmentLabels(entry, connectedEnvironments);
                   return (
                     <SelectItem
                       key={entry.environmentId}
@@ -2967,7 +2973,18 @@ function ScheduledTaskEditorForm({
               />
             </div>
           ) : null}
-          {offersLimits ? <LimitFields draft={draft} setDraft={setDraft} /> : null}
+          {offersLimits ? (
+            <LimitFields
+              draft={draft}
+              costNotice={
+                task !== null &&
+                draft.modelKey === `${task.modelSelection.instanceId}:${task.modelSelection.model}`
+                  ? costLimitNotice(task)
+                  : null
+              }
+              setDraft={setDraft}
+            />
+          ) : null}
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
               <Label htmlFor="scheduled-task-enabled">Enabled</Label>

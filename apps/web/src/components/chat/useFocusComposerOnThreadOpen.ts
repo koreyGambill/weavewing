@@ -27,6 +27,8 @@ export function useFocusComposerOnThreadOpen(
           if (claimedFocus !== null && document.activeElement === claimedFocus) return;
           // Focus the side panel took, such as a legacy tool link opening its view, stays there.
           if (document.activeElement?.closest("[data-side-area]")) return;
+          // A card outside the tab order has focus only because the user jumped to it.
+          if (document.activeElement?.closest('[data-timeline-root] [tabindex="-1"]')) return;
           focusComposer();
         });
       },

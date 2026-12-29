@@ -20,6 +20,7 @@ import {
   viewTileThread,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
+import { viewTileId } from "./viewTileActions";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
 import {
   libraryTab,
@@ -152,6 +153,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             target: { threadRef: thread ?? owner, draft: null },
             layout,
             host: "tile",
+            tileId: viewTileId(owner, surface.id),
             width,
             slots: { actions },
             ...(shownWorkTab ? { workTab: shownWorkTab } : {}),

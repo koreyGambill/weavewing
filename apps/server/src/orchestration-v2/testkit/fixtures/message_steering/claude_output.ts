@@ -24,6 +24,11 @@ export function assertClaudeMessageSteeringOutput(
   assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["completed"] });
 
   const projection = projectionFor(result, transcript.scenario);
+  // The steer's abort counted nothing, so the turn keeps the whole cost.
+  assert.deepEqual(
+    projection.providerTurns.map((turn) => turn.turnTokenUsage?.reportedCostUsd),
+    [0.01173675],
+  );
   assertSemanticProjectionIntegrity(projection);
   assertVisibleTurnItemsMirrorLocalTurnItems(projection);
   assertTurnItemTypes(projection, ["user_message", "assistant_message"]);

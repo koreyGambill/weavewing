@@ -35,13 +35,14 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
+import { acceptSharedCookies } from "./requestHeaderLimit.ts";
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import { fixPath } from "./os-jank.ts";
 import { recordStartupTiming } from "./startupTiming.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as SpawnWorker from "./process/SpawnWorker.ts";
+import * as GitStarter from "./process/GitStarter.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
@@ -101,6 +102,9 @@ import * as WorkspaceTransfer from "./peer/WorkspaceTransfer.ts";
 import * as XwingEnvironmentPull from "./peer/XwingEnvironmentPull.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
+import * as McpServerSignInHttp from "./mcp/mcpServerSignInHttp.ts";
+import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as XwingEnvironments from "./xwing/XwingEnvironments.ts";
@@ -167,6 +171,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as Observability from "./observability/Observability.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
+import * as PhoneTimings from "./observability/PhoneTimings.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as Tailcat from "./tailcat/Tailcat.ts";
@@ -341,7 +346,7 @@ const layerResourceDiagnostics = Layer.mergeAll(
 );
 
 // NodeServices and NodeHttpServer each output Node's own spawner, so each is followed by this one.
-const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
+const layerSpawner = GitStarter.layerServer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
@@ -359,7 +364,9 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          acceptSharedCookies(
+            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          ),
         );
         tailcatListener.attach(server);
         if (config.privateNetworkOnly) {
@@ -777,6 +784,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       layerProviderEventLoggers.pipe(Layer.provide(layerServerSettings)),
+      PhoneTimings.layer.pipe(Layer.provide(layerServerSettings)),
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
       ClaudeUsageReadings.layer,
@@ -870,6 +878,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(TailnetConnect.layer.pipe(Layer.provide(TailscaleClient.layerCli))),
     ),
     DeviceHubProxy.layer,
+    McpServerSignInHttp.layer,
     ServerBrowserStream.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer.pipe(Layer.provide(ExternalDocumentRegistry.layer)),
@@ -939,7 +948,12 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links to other environments, shared by Settings (WebSocket) and agents (/mcp).
   Layer.provide(
     PeerForwarding.layer.pipe(
-      Layer.provideMerge(ThreadReplies.layer.pipe(Layer.provide(EffectOutboxV2.layer))),
+      Layer.provideMerge(
+        ThreadReplies.layer.pipe(
+          Layer.provide(EffectOutboxV2.layer),
+          Layer.provide(RuntimeLayer.layerEventSink),
+        ),
+      ),
       Layer.provideMerge(PeerMcpClient.layer),
       Layer.provideMerge(PeerLinks.layer.pipe(Layer.provide(TailscaleClient.layerCli))),
     ),
@@ -1216,6 +1230,17 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        ),
+      ),
+      Layer.provideMerge(
+        McpServerTest.layer.pipe(
+          Layer.provide(layerServerSettings),
+          Layer.provideMerge(
+            McpServerSignIn.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(layerServerSettings),
+            ),
+          ),
         ),
       ),
       Layer.provide(layerActivation),

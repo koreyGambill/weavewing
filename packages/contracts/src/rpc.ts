@@ -3,7 +3,7 @@ import {
   ChannelError,
   ChannelList,
   ChannelPost,
-  ChannelPostInput,
+  ChannelPublishInput,
   ChannelPostsInput,
   ChannelPostsPage,
 } from "./channels.ts";
@@ -14,6 +14,8 @@ import {
   GroupError,
   GroupHistoryInput,
   GroupHistoryPage,
+  GroupSearchInput,
+  GroupSearchResult,
   GroupOpenGoalsInput,
   GroupTicketStates,
   GoalPhases,
@@ -58,7 +60,19 @@ import {
   LinksSearchInput,
   LinksSearchResult,
 } from "./links.ts";
-import { LibraryError, LibrarySearchInput, LibrarySearchResult } from "./library.ts";
+import {
+  LibraryCounts,
+  LibraryCountsInput,
+  LibraryError,
+  LibrarySearchInput,
+  LibrarySearchResult,
+} from "./library.ts";
+import {
+  LibraryPin,
+  LibraryPinError,
+  LibraryPinsListInput,
+  LibraryPinsUpdateInput,
+} from "./libraryPins.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -393,6 +407,8 @@ import {
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
+  OrchestrationV2AskThreadsError,
+  OrchestrationV2SettleFinishedDelegatesError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2RewindWithSummaryError,
   OrchestrationV2SetThreadToolOverridesError,
@@ -592,6 +608,14 @@ import {
   CalendarSubscriptionUpsertInput,
 } from "./calendar.ts";
 import {
+  McpSignInBeginInput,
+  McpSignInBeginResult,
+  McpSignInError,
+  McpSignInServer,
+  McpSignInStatus,
+} from "./mcpSignIn.ts";
+import { McpServerTestError, McpServerTestInput, McpServerTestResult } from "./mcpServerTest.ts";
+import {
   BitwingError,
   BitwingGroupList,
   BitwingGroupListInput,
@@ -695,6 +719,9 @@ export const WS_METHODS = {
   linksSearch: "links.search",
   linksOccurrences: "links.occurrences",
   librarySearch: "library.search",
+  libraryCounts: "library.counts",
+  libraryPinsList: "libraryPins.list",
+  libraryPinsUpdate: "libraryPins.update",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -752,6 +779,7 @@ export const WS_METHODS = {
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
   groupsHistory: "groups.history",
+  groupsSearch: "groups.search",
   groupsOpenGoals: "groups.openGoals",
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
@@ -925,6 +953,10 @@ export const WS_METHODS = {
   calendarDelete: "calendar.delete",
   calendarRefresh: "calendar.refresh",
   calendarAgenda: "calendar.agenda",
+  mcpSignInSubscribe: "mcpSignIn.subscribe",
+  mcpSignInBegin: "mcpSignIn.begin",
+  mcpSignInSignOut: "mcpSignIn.signOut",
+  mcpServerTest: "mcpServers.test",
   bitwingTickets: "bitwing.tickets",
   bitwingTicket: "bitwing.ticket",
   bitwingGroups: "bitwing.groups",
@@ -1937,6 +1969,24 @@ const WsLibrarySearchRpc = Rpc.make(WS_METHODS.librarySearch, {
   error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
 });
 
+const WsLibraryCountsRpc = Rpc.make(WS_METHODS.libraryCounts, {
+  payload: LibraryCountsInput,
+  success: LibraryCounts,
+  error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
+const WsLibraryPinsListRpc = Rpc.make(WS_METHODS.libraryPinsList, {
+  payload: LibraryPinsListInput,
+  success: Schema.Array(LibraryPin),
+  error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
+});
+
+const WsLibraryPinsUpdateRpc = Rpc.make(WS_METHODS.libraryPinsUpdate, {
+  payload: LibraryPinsUpdateInput,
+  success: Schema.Void,
+  error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
   payload: ThreadContextGetInput,
   success: ThreadContextResult,
@@ -2148,7 +2198,7 @@ const WsChannelsPostsRpc = Rpc.make(WS_METHODS.channelsPosts, {
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
 const WsChannelsPostRpc = Rpc.make(WS_METHODS.channelsPost, {
-  payload: ChannelPostInput,
+  payload: ChannelPublishInput,
   success: ChannelPost,
   error: Schema.Union([ChannelError, EnvironmentAuthorizationError]),
 });
@@ -2188,6 +2238,11 @@ const WsGroupsImportRpc = Rpc.make(WS_METHODS.groupsImport, {
 const WsGroupsHistoryRpc = Rpc.make(WS_METHODS.groupsHistory, {
   payload: GroupHistoryInput,
   success: GroupHistoryPage,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+const WsGroupsSearchRpc = Rpc.make(WS_METHODS.groupsSearch, {
+  payload: GroupSearchInput,
+  success: GroupSearchResult,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsOpenGoalsRpc = Rpc.make(WS_METHODS.groupsOpenGoals, {
@@ -2951,6 +3006,24 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2AskThreadsRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.askThreads, {
+  payload: OrchestrationV2RpcSchemas.askThreads.input,
+  success: OrchestrationV2RpcSchemas.askThreads.output,
+  error: Schema.Union([OrchestrationV2AskThreadsError, EnvironmentAuthorizationError]),
+});
+
+const WsOrchestrationV2SettleFinishedDelegatesRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates,
+  {
+    payload: OrchestrationV2RpcSchemas.settleFinishedDelegates.input,
+    success: OrchestrationV2RpcSchemas.settleFinishedDelegates.output,
+    error: Schema.Union([
+      OrchestrationV2SettleFinishedDelegatesError,
+      EnvironmentAuthorizationError,
+    ]),
+  },
+);
+
 const WsOrchestrationV2RewindWithSummaryRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
   {
@@ -3137,6 +3210,28 @@ const WsCalendarAgendaRpc = Rpc.make(WS_METHODS.calendarAgenda, {
   payload: CalendarAgendaInput,
   success: CalendarAgenda,
   error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpSignInSubscribeRpc = Rpc.make(WS_METHODS.mcpSignInSubscribe, {
+  payload: Schema.Struct({}),
+  success: McpSignInStatus,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsMcpSignInBeginRpc = Rpc.make(WS_METHODS.mcpSignInBegin, {
+  payload: McpSignInBeginInput,
+  success: McpSignInBeginResult,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+});
+const WsMcpSignInSignOutRpc = Rpc.make(WS_METHODS.mcpSignInSignOut, {
+  payload: McpSignInServer,
+  success: Schema.Void,
+  error: Schema.Union([McpSignInError, EnvironmentAuthorizationError]),
+});
+const WsMcpServerTestRpc = Rpc.make(WS_METHODS.mcpServerTest, {
+  payload: McpServerTestInput,
+  success: McpServerTestResult,
+  error: Schema.Union([McpServerTestError, EnvironmentAuthorizationError]),
 });
 
 const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
@@ -3345,6 +3440,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsCalendarDeleteRpc,
   WsCalendarRefreshRpc,
   WsCalendarAgendaRpc,
+  WsMcpSignInSubscribeRpc,
+  WsMcpSignInBeginRpc,
+  WsMcpSignInSignOutRpc,
+  WsMcpServerTestRpc,
   WsBitwingTicketsRpc,
   WsBitwingTicketRpc,
   WsBitwingGroupsRpc,
@@ -3428,6 +3527,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinksSearchRpc,
   WsLinksOccurrencesRpc,
   WsLibrarySearchRpc,
+  WsLibraryCountsRpc,
+  WsLibraryPinsListRpc,
+  WsLibraryPinsUpdateRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,
@@ -3479,6 +3581,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,
+  WsGroupsSearchRpc,
   WsGroupsOpenGoalsRpc,
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,
@@ -3584,6 +3687,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
+  WsOrchestrationV2AskThreadsRpc,
+  WsOrchestrationV2SettleFinishedDelegatesRpc,
   WsOrchestrationV2RewindWithSummaryRpc,
   WsOrchestrationV2SetThreadToolOverridesRpc,
   WsOrchestrationV2ListThreadMcpServersRpc,

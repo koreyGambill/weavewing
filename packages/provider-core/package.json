@@ -127,6 +127,10 @@
       "types": "./src/server/ProviderLatestVersions.ts",
       "import": "./src/server/ProviderLatestVersions.ts"
     },
+    "./server/sessionGrant": {
+      "types": "./src/server/sessionGrant.ts",
+      "import": "./src/server/sessionGrant.ts"
+    },
     "./server/quotedText": {
       "types": "./src/server/quotedText.ts",
       "import": "./src/server/quotedText.ts"

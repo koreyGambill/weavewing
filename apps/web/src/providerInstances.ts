@@ -17,6 +17,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@weave/client-runtime/state/provider-instance-display";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -256,6 +257,8 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
+  const ready = firstReadyAgentSelection(providers, settings, projectId);
+  if (ready !== null) return ready;
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =

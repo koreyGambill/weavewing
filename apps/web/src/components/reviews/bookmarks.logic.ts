@@ -27,6 +27,23 @@ export function bookmarkUpdate(
 }
 
 /**
+ * Brings `bookmark`, as it was before being finished or snoozed, back to that state. Done leaves
+ * a reminder alone; a snooze replaces it, so an earlier one returns if its time is still ahead.
+ */
+export function undoMarkUpdate(
+  bookmark: MessageFollowUp,
+  undone: "done" | "snooze",
+  nowMs: number,
+): MessageFollowUpUpdateInput {
+  if (undone === "done") return bookmarkUpdate(bookmark, "reopen");
+  const { remindAt } = bookmark;
+  return {
+    ...bookmarkUpdate(bookmark, "remind"),
+    ...(remindAt !== undefined && Date.parse(remindAt) > nowMs ? { remindAt } : {}),
+  };
+}
+
+/**
  * The passage bookmark a selection lands on, so the toolbar can offer to remove it. Saved
  * passages are found again in the message's current text, as the tint finds them, so a passage
  * whose text moved is matched where it now is and one that no longer resolves matches nothing.

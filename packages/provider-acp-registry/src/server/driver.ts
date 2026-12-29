@@ -331,6 +331,9 @@ function baseSnapshot(
             canDelete: input.probe.probe.sessionManagement.canDelete,
           },
           configurableProviders: input.probe.probe.sessionManagement.canConfigureProviders,
+          ...(input.probe.probe.acceptsImages === undefined
+            ? {}
+            : { supportsImages: input.probe.probe.acceptsImages }),
         }),
     slashCommands: input.probe?.slashCommands ?? [],
     skills: input.probe?.skills ?? [],

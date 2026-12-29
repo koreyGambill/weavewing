@@ -433,6 +433,7 @@ export function ArcMarks({
   atLeast,
   needsYouText,
   blocked,
+  stopped,
   goals,
   status,
   lastKnown = false,
@@ -442,6 +443,8 @@ export function ArcMarks({
   atLeast?: boolean | undefined;
   needsYouText: string;
   blocked: number;
+  /** What a stop by the user says, while the arc stands at it. */
+  stopped: string | undefined;
   goals: { readonly done: number; readonly total: number };
   /** How the arc is going, in words. */
   status: readonly string[];
@@ -466,6 +469,11 @@ export function ArcMarks({
         lastKnown={lastKnown}
         onClick={onClick}
       />
+      {stopped !== undefined && (
+        <span className="relative z-10 flex shrink-0" onClick={onClick}>
+          <WorkStatusMark status="paused" text={stopped} />
+        </span>
+      )}
       <SidebarArcMark
         goals={goals}
         status={lastKnown ? [...status, LAST_KNOWN] : status}
@@ -478,8 +486,9 @@ export function ArcMarks({
 
 /**
  * An arc on one line, as slim as a folder: its name in the color of its line, and at the end what
- * asks for attention and the ring of its goals. No symbol stands before the name, so one there is
- * always a thread. Closed, its threads' symbols take whatever room the name leaves.
+ * asks for attention and the ring of its goals. The line opens the arc, and the arrow before the name
+ * folds it. No other symbol stands there, so one is always a thread. Closed, its threads' symbols take
+ * whatever room the name leaves.
  */
 export const SidebarArcHeading = memo(function SidebarArcHeading(
   props: HeadingProps & {
@@ -488,6 +497,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     parentRow: string | undefined;
     depth: SidebarFolderDepth;
     fields: SidebarFields;
+    onOpen: (arc: SidebarArc<Thread>) => void;
     onOpenThread: (thread: Thread) => void;
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
   },
@@ -505,6 +515,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     blocked,
     goals: arc.goals,
     paused: group.status === "paused",
+    stopped: asks.stop?.text ?? null,
   }).map(({ text }) => text);
   const lastKnown = isLastKnown(group);
   const details = sidebarArcDetails({
@@ -514,7 +525,8 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   if (lastKnown) details.push(LAST_KNOWN);
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
-  const toggle = () => props.onToggle(arc.id);
+  const open = () => props.onOpen(arc);
+  const rowId = `group:${arc.id}`;
   return (
     <li
       data-testid="sidebar-arc-heading"
@@ -530,7 +542,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     >
       <div
         className={cn(
-          "relative flex h-6 items-center gap-1.5 rounded-md ps-3 pe-2 hover:bg-sidebar-row-hover",
+          "relative flex h-6 items-center gap-1.5 rounded-md ps-5 pe-2 hover:bg-sidebar-row-hover pointer-coarse:ps-8",
           holdsOpenThread && "bg-sidebar-row-active",
           activeThreadBorder(props.openThreadOutline),
         )}
@@ -539,19 +551,32 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           props.onContextMenu(arc, { x: event.clientX, y: event.clientY });
         }}
       >
+        <button
+          type="button"
+          data-sidebar-action-for={rowId}
+          aria-expanded={!collapsed}
+          aria-label={`Threads of ${group.name}`}
+          onClick={() => props.onToggle(arc.id)}
+          // A finger gets the empty space around the line too.
+          className="absolute -start-1 top-0 z-10 flex size-6 cursor-pointer items-center justify-center rounded-md ps-1.5 text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:w-9 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-2 pointer-coarse:after:-bottom-1"
+        >
+          <ChevronDownIcon
+            aria-hidden
+            className={cn("size-3 transition-transform", collapsed && "-rotate-90")}
+          />
+        </button>
         <Tooltip>
           <TooltipTrigger
             render={
               <button
                 type="button"
                 ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
-                data-sidebar-row={`group:${arc.id}`}
+                data-sidebar-row={rowId}
                 data-sidebar-parent={props.parentRow}
-                aria-expanded={!collapsed}
                 aria-current={holdsOpenThread || undefined}
                 aria-description={["Arc", ...summary, ...details].join(". ")}
-                onClick={toggle}
-                // The whole heading is the target; its symbols and marks sit above it.
+                onClick={open}
+                // The whole heading is the target; its arrow, symbols and marks sit above it.
                 className="flex min-w-0 scroll-my-12 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
               />
             }
@@ -574,7 +599,10 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         {/* Only what the name leaves free. A symbol that does not fit wraps out of sight whole. */}
         <span
           data-arc-symbols
-          className="pointer-events-none relative z-10 flex h-5 min-w-0 flex-1 basis-0 flex-wrap justify-end gap-x-1 overflow-hidden"
+          className={cn(
+            "pointer-events-none relative z-10 flex h-5 min-w-0 flex-1 basis-0 flex-wrap justify-end gap-x-1 overflow-hidden",
+            symbols.length === 0 && "-ms-1.5",
+          )}
         >
           <span className="h-5 w-0" />
           {symbols.slice(0, SYMBOLS_SHOWN_ARC).map((symbol) => (
@@ -595,10 +623,11 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           needsYou={needsYou}
           needsYouText={arcNeedsText(needsYou)}
           blocked={blocked}
+          stopped={asks.stop?.text}
           goals={arc.goals}
           status={summary}
           lastKnown={lastKnown}
-          onClick={toggle}
+          onClick={open}
         />
       </div>
     </li>
@@ -764,6 +793,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     blocked,
     goals: { done: 0, total: 0 },
     paused: false,
+    stopped: null,
   });
   const urgent = collapsed ? facts.urgent : null;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];

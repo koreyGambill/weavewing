@@ -115,6 +115,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   {
     refreshTrigger,
     refreshTriggerWindowMs,
+    refreshIntervalMs,
     idleTtlMs,
     staleTimeMs,
     persistence,
@@ -125,6 +126,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshTriggerWindowMs?: number;
+    readonly refreshIntervalMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
@@ -176,6 +178,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     ...(refreshTriggerWindowMs === undefined
       ? {}
       : { refreshTriggerWindowMs: () => refreshTriggerWindowMs }),
+    ...(refreshIntervalMs === undefined ? {} : { refreshIntervalMs }),
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
@@ -1927,6 +1930,39 @@ describe("queryUpdatedAt", () => {
     expect(queryUpdatedAt(AsyncResult.failure(Cause.fail("offline")))).toBe(0);
   });
 });
+
+it.effect("a poll keeps a request slower than its interval, then reads again", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const stats = { started: 0, dropped: 0 };
+    let answer = (_value: string) => {};
+    const harness = yield* makeEnvironmentQueryHarness(
+      Effect.promise(
+        () =>
+          new Promise<string>((resolve) => {
+            stats.started += 1;
+            answer = resolve;
+          }),
+      ).pipe(Effect.onInterrupt(() => Effect.sync(() => (stats.dropped += 1)))),
+      { refreshIntervalMs: 5_000 },
+    );
+    const registry = yield* mountEnvironmentQuery(harness.atom);
+    const advance = (ms: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(ms));
+
+    // The first read, then a poll of a query that already shows an answer.
+    for (const read of [1, 2]) {
+      yield* advance(12_000);
+      expect(stats).toEqual({ started: read, dropped: 0 });
+      answer(`answer ${read}`);
+      yield* advance(0);
+      const result = registry.get(harness.atom);
+      expect(AsyncResult.getOrElse(result, () => null)).toBe(`answer ${read}`);
+      yield* advance(5_000);
+      expect(stats).toEqual({ started: read + 1, dropped: 0 });
+    }
+  }),
+);
 
 describe("refresh trigger windows", () => {
   const WINDOW_MS = 2_000;

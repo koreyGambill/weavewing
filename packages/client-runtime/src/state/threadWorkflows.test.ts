@@ -5,6 +5,8 @@ import {
   canForkProjectedAssistantItem,
   deriveBringBacks,
   deriveThreadQueueWorkflowState,
+  editBlockedByQueue,
+  takeBackBlockedReason,
   resolveLatestMergeBackRun,
   resolveLatestForkableAssistantItem,
   threadSupportsProviderHandoff,
@@ -227,6 +229,76 @@ describe("thread workflows", () => {
         status === "queued" ? ["Saved message"] : [],
       );
     }
+  });
+
+  it.each([
+    ["Stop holds it", [undefined], true],
+    ["a restart held it before it was sent", ["not-sent"], true],
+    ["the agent may have received it", ["maybe-received"], false],
+    ["another message waits beside a doubtful one", ["maybe-received", "not-sent"], true],
+  ])("knows whether Resume has a held message to send when %s", (_name, holds, offered) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      contextTransfers: [],
+      runs: holds.map((heldByRestart, index) => ({
+        id: `held-${index}`,
+        status: "queued",
+        userMessageId: `message-${index}`,
+        ordinal: index + 1,
+        queueHeld: true,
+        heldByRestart,
+      })),
+      messages: [],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+    expect(state.isHeld).toBe(offered);
+    expect(state.queuedRuns).toHaveLength(holds.length);
+  });
+
+  it("joins the messages that wait together, in order, with every file and each sender", () => {
+    const [queued] = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      contextTransfers: [],
+      runs: [
+        {
+          id: "held",
+          status: "queued",
+          userMessageId: "first",
+          inputMessageIds: ["first", "helper", "second"],
+          ordinal: 1,
+          queueHeld: true,
+          heldByRestart: "maybe-received",
+        },
+      ],
+      messages: [
+        { id: "second", text: "Look at this", createdBy: "user", attachments: [{ id: "picture" }] },
+        { id: "first", text: "Fix the export", createdBy: "user", attachments: [{ id: "log" }] },
+        {
+          id: "helper",
+          text: "The import too",
+          createdBy: "agent",
+          origin: { kind: "thread", event: "message", title: "Import helper" },
+          attachments: [],
+        },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never).queuedRuns;
+    expect(queued?.text).toBe("Fix the export\n\nImport helper: The import too\n\nLook at this");
+    expect(queued?.attachments.map(({ id }) => id)).toEqual(["log", "picture"]);
+    expect(queued?.message?.id).toBe("first");
+    expect(takeBackBlockedReason(queued!)).toContain("One of these messages isn't yours");
+    const helper = queued!.messages.filter((message) => message.createdBy === "agent");
+    expect(takeBackBlockedReason({ messages: helper, attachments: [] })).toContain(
+      "This message isn't yours",
+    );
+    const run = { ...queued!.run, inputMessageIds: undefined };
+    expect(editBlockedByQueue(queued!)).toContain("wait together");
+    expect(editBlockedByQueue({ run, message: helper[0] })).toContain("isn't yours");
+    expect(editBlockedByQueue({ run, message: queued!.message })).toBeNull();
   });
 
   it("hides automatic completion delivery from the visible queue", () => {

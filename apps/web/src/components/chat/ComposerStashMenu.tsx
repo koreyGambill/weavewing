@@ -1,12 +1,13 @@
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 
 import { RelativeTime } from "../RelativeTime";
 import { cn } from "~/lib/utils";
 import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
+import { MessageCopyButton } from "./MessageCopyButton";
+import { stashEntryText, useStashThreadClosed } from "./stashThread";
 
 const SNIPPET_MAX_CHARS = 90;
 
@@ -15,11 +16,7 @@ function missingImageCount(entry: PromptStashEntry): number {
 }
 
 export function stashEntrySnippet(entry: PromptStashEntry): string {
-  const trimmed = assistantCitationsToPlainText(
-    replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
-  )
-    .trim()
-    .replace(/\s+/g, " ");
+  const trimmed = readableMessageText(entry.prompt).trim().replace(/\s+/g, " ");
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
     // Never end on a lone high surrogate, the first half of an emoji.
@@ -35,6 +32,21 @@ export function stashEntrySnippet(entry: PromptStashEntry): string {
   }
   const label = imageCount > 0 && fileCount > 0 ? "attachment" : fileCount > 0 ? "file" : "image";
   return `(${attachmentCount} ${label}${attachmentCount === 1 ? "" : "s"})`;
+}
+
+/** The way out for answers whose thread is archived or deleted, as they fit nowhere else. */
+function CopyTextOfClosedThread({ entry }: { entry: PromptStashEntry }) {
+  if (!useStashThreadClosed(entry.thread)) return null;
+  return (
+    <span className="z-10" onPointerDown={(event) => event.preventDefault()}>
+      <MessageCopyButton
+        text={stashEntryText(entry)}
+        label="Copy text"
+        size="icon-xs"
+        variant="ghost"
+      />
+    </span>
+  );
 }
 
 /** Window capture gives the open menu priority over composer key handlers. */
@@ -235,6 +247,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   >
                     <RelativeTime timestamp={entry.createdAt} />
                   </time>
+                  {entry.thread ? <CopyTextOfClosedThread entry={entry} /> : null}
                   <ComposerBanner.Dismiss
                     className="z-10"
                     aria-label="Delete stashed prompt"

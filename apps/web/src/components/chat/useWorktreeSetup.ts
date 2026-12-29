@@ -18,7 +18,10 @@ import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
-import { worktreeSetupAgentStarted } from "@weave/client-runtime/worktree-setup";
+import {
+  newestWorktreeSetup,
+  worktreeSetupAgentStarted,
+} from "@weave/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
 const retryingWorkspacePreparationRunIds = new Set<RunId>();
@@ -86,8 +89,8 @@ export function useWorktreeSetup(input: {
       setHeldSnapshot(null);
     } else if (latestSnapshot) {
       setHeldSnapshot((current) =>
-        current?.threadId === latestSnapshot.threadId && current.sequence > latestSnapshot.sequence
-          ? current
+        current?.threadId === latestSnapshot.threadId
+          ? newestWorktreeSetup(latestSnapshot, current)
           : latestSnapshot,
       );
     }
@@ -98,6 +101,7 @@ export function useWorktreeSetup(input: {
     runStatus: activityRun?.status,
     latest: latestSnapshot,
     held: heldSnapshot,
+    runs: serverProjection?.runs ?? [],
   });
   const worktreeSetup = resolveVisibleWorktreeSetup({
     live: liveSnapshot,

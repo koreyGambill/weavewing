@@ -1,16 +1,25 @@
-import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import { searchExcerpt, searchLine } from "@weave/shared/searchExcerpt";
+import {
+  goalStatusTakesReason,
+  type EnvironmentId,
+  type GroupId,
+  type Group,
+  type GroupProjection,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import { assignmentIsLive } from "@weave/client-runtime/goal-runtime";
+import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
   goalSettled,
-  goalReason,
   goalStripCounts,
   initiativeGoals,
   sameThread,
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { ArcView } from "./arcView.logic";
 
 export function initiativeKey(environmentId: EnvironmentId, group: Group) {
   return JSON.stringify([environmentId, group.id]);
@@ -114,27 +123,80 @@ export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3
 export type InitiativeSection = ReturnType<
   typeof initiativeSections<EnvironmentThreadShell>
 >[number];
-export type InitiativeFilter = "all" | "working" | "finished";
+export type InitiativeFilter = "all" | "needs you" | "working" | "finished";
 
-function matchesGoal({ goal, assignments }: InitiativeGoalRow, query: string) {
-  const matches = (text?: string | null) => text?.toLowerCase().includes(query);
-  return (
-    matches(goal.name) ||
-    matches(goal.notes) ||
-    matches(goalReason(goal)?.reason) ||
-    goal.trackerLinks.some(
-      (link) => matches(link.key) || matches(link.title) || matches(link.url),
-    ) ||
-    assignments.some(({ relation, shell }) => relation === "member" && matches(shell?.title)) ||
-    goal.decisions?.some(
-      (decision) =>
-        !decision.withdrawn &&
-        (matches(decision.choice) ||
-          matches(decision.rationale) ||
-          matches(decision.alternative) ||
-          matches(decision.reconsiderWhen)),
-    )
+/** The words a search finds goals by their status with. "Open" would find nearly all of them. */
+const STATUS_WORDS: ReadonlyArray<readonly [string, WorkStatus]> = [
+  ...(["needs you", "blocked", "broken", "working", "paused", "done", "dropped"] as const).map(
+    (status) => [WORK_STATUS[status].word.toLowerCase(), status] as const,
+  ),
+  ["finished", "done"],
+];
+/** From here on the start of a status word is enough. Shorter ones are the start of many names. */
+const STATUS_PREFIX_LENGTH = 5;
+
+function statusesNamed(query: string): ReadonlySet<WorkStatus> {
+  return new Set(
+    STATUS_WORDS.filter(
+      ([word]) =>
+        word === query || (query.length >= STATUS_PREFIX_LENGTH && word.startsWith(query)),
+    ).map(([, status]) => status),
   );
+}
+
+/** What a search found that a goal's row does not show. */
+export interface FoundReason {
+  /** Names it in one line, such as `Pull request #812`. */
+  readonly line: string;
+  /** The words it was found in, so a row that shows them already need not repeat them. */
+  readonly text: string;
+}
+
+/** Null for a goal found by its name, undefined for one that was not found. */
+function goalFoundBy(
+  { goal, assignments }: InitiativeGoalRow,
+  query: string,
+): FoundReason | null | undefined {
+  const has = (text?: string | null) =>
+    text != null && searchLine(text).toLowerCase().includes(query);
+  if (has(goal.name)) return null;
+  const members = assignments.flatMap(({ relation, shell }) =>
+    relation === "member" && shell ? [shell] : [],
+  );
+  for (const { number, repository, url, snapshot } of members.flatMap(
+    ({ pullRequests }) => pullRequests,
+  )) {
+    const title = snapshot?.title;
+    if (has(`${repository}#${number}`) || has(url) || has(title)) {
+      const line = `Pull request #${number}${title ? `: ${title}` : ""}`;
+      return { line, text: line };
+    }
+  }
+  for (const { key, title, url } of goal.trackerLinks)
+    if (has(key) || has(title) || has(url)) {
+      const line = `Ticket ${key}${title ? `: ${title}` : ""}`;
+      return { line, text: line };
+    }
+  for (const { withdrawn, title, summary, reason, revision, url } of goal.checks ?? []) {
+    if (withdrawn) continue;
+    if (has(title)) return { line: `Check: ${title}`, text: title };
+    if (has(revision)) return { line: `Check: ${title}, revision ${revision}`, text: revision! };
+    const text = [summary, reason, url].find(has);
+    if (text) return { line: `Check: ${title}, ${searchExcerpt(text, query)}`, text };
+  }
+  for (const decision of goal.decisions ?? []) {
+    if (decision.withdrawn) continue;
+    const { choice, rationale, alternative, reconsiderWhen } = decision;
+    if (has(choice)) return { line: `Decision: ${choice}`, text: choice };
+    const text = [rationale, alternative, reconsiderWhen].find(has);
+    if (text) return { line: `Decision: ${choice}, ${searchExcerpt(text, query)}`, text };
+  }
+  if (goalStatusTakesReason(goal.status) && goal.statusReason && has(goal.statusReason))
+    return { line: `Reason: ${searchExcerpt(goal.statusReason, query)}`, text: goal.statusReason };
+  if (has(goal.notes))
+    return { line: `Note: ${searchExcerpt(goal.notes, query)}`, text: goal.notes };
+  const thread = members.find((shell) => has(shell.title));
+  return thread && { line: `Thread: ${thread.title}`, text: thread.title };
 }
 
 export function filterInitiatives(
@@ -142,30 +204,73 @@ export function filterInitiatives(
   onlyThread: boolean,
   filter: InitiativeFilter,
   query: string,
+  /** The arc as its lines show it, asked for only where a status decides. */
+  viewOf: (section: InitiativeSection) => Pick<ArcView, "lines" | "own">,
 ) {
+  const named = statusesNamed(query);
   return sections.flatMap((section) => {
     if (onlyThread && section.relation === null) return [];
     if (filter === "working" && section.working === 0) return [];
     const nameMatches = [section.initiative.name, section.environmentLabel].some((name) =>
       name?.toLowerCase().includes(query),
     );
+    const reasons = new Map<string, FoundReason>();
+    const needing = filter === "needs you";
+    const view = needing || named.size > 0 ? viewOf(section) : null;
+    const lines = new Map(view?.lines.map((line) => [line.row.goal.id, line]));
     const rows = section.rows.filter((row) => {
       const { goal, runtime } = row;
-      if (!nameMatches && !matchesGoal(row, query)) return false;
+      const line = lines.get(goal.id);
+      if (needing && line?.note?.kind !== "ask") return false;
+      if (!nameMatches && !(line && named.has(line.status))) {
+        const found = goalFoundBy(row, query);
+        if (found === undefined) return false;
+        if (found) reasons.set(goal.id, found);
+      }
       if (filter === "finished") return section.closed || goalSettled(goal);
       if (filter === "working") return !goalSettled(goal) && runtime.running + runtime.starting > 0;
       return true;
     });
+    if (needing && rows.length === 0 && (!nameMatches || view!.own.length === 0)) return [];
     if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))
       return [];
-    return [{ section, rows }];
+    return [{ section, rows, reasons }];
+  });
+}
+
+/** The goals only their evidence matches, in the servers' order, to list below the others. */
+export function evidenceRows(
+  within: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  shown: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  hits: readonly { environmentId: EnvironmentId; goalId: GroupId; line: string }[],
+) {
+  const id = ({ environmentId }: InitiativeSection, { goal }: InitiativeGoalRow) =>
+    `${environmentId}:${goal.id}`;
+  const already = new Set(
+    shown.flatMap(({ section, rows }) => rows.map((row) => id(section, row))),
+  );
+  const known = new Map(
+    within.flatMap(({ section, rows }) =>
+      rows.map((row) => [id(section, row), { section, row }] as const),
+    ),
+  );
+  return hits.flatMap(({ environmentId, goalId, line }) => {
+    const key = `${environmentId}:${goalId}`;
+    const found = already.has(key) ? undefined : known.get(key);
+    return found ? [{ ...found, line }] : [];
   });
 }
 
 export function recentInitiativeGoals(
-  matches: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  matches: readonly {
+    section: InitiativeSection;
+    rows: readonly InitiativeGoalRow[];
+    reasons: ReadonlyMap<string, FoundReason>;
+  }[],
 ) {
   return matches
-    .flatMap(({ section, rows }) => rows.map((row) => ({ section, row })))
+    .flatMap(({ section, rows, reasons }) =>
+      rows.map((row) => ({ section, row, found: reasons.get(row.goal.id) })),
+    )
     .sort((a, b) => Date.parse(b.row.goal.updatedAt) - Date.parse(a.row.goal.updatedAt));
 }

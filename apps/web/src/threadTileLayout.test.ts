@@ -48,6 +48,30 @@ describe("thread tile layout", () => {
     );
   });
 
+  it("puts a closed main chat back in its own tile, or in the focused one once tabs changed", () => {
+    const before = applyTileAction(syncTileLayout(undefined, [], ["a"], "a", true), {
+      type: "resize",
+      splitId: "main-split",
+      ratio: 0.4,
+    });
+    const groupOf = (layout: typeof before, tabId: string) =>
+      getTileGroups(layout).find((group) => group.tabs.includes(tabId))?.id;
+    const closed = applyTileAction(before, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+    expect(getTileGroups(closed)).toHaveLength(1);
+    expect(applyTileAction(closed, { type: "reopen-conversation", before }).root).toEqual(
+      before.root,
+    );
+
+    const changed = syncTileLayout(closed, ["a"], ["a", "b"], "b", false);
+    const reopened = applyTileAction(changed, { type: "reopen-conversation", before });
+    expect(groupOf(reopened, CONVERSATION_TAB_ID)).toBe(changed.focusedGroupId);
+    expect(getTileGroups(reopened).flatMap((group) => group.tabs)).toEqual(
+      expect.arrayContaining(["a", "b"]),
+    );
+    // Already open again, so the notice's button changes nothing.
+    expect(applyTileAction(reopened, { type: "reopen-conversation", before })).toBe(reopened);
+  });
+
   it("keeps an unavailable area in its tile until its surface arrives", () => {
     const initial = syncTileLayout(undefined, [], [], null, true);
     const group = getTileGroups(initial)[0]!;

@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  INDEFINITE_THREAD_SNOOZE_UNTIL,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -182,7 +183,11 @@ vi.mock("../../state/threads", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
-import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
+import {
+  dismissThreadUndoNotice,
+  readThreadUndoNotice,
+  snoozedNoticeMessage,
+} from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
@@ -422,8 +427,8 @@ describe("thread reorder connection availability", () => {
 
 describe("thread action undo", () => {
   it.each([
-    ["settleThread", "settle", "Settled", "unsettle"],
-    ["snoozeThread", "snooze", "Snoozed", "unsnooze"],
+    ["settleThread", "settle", "Settled thread", "unsettle"],
+    ["snoozeThread", "snooze", expect.stringMatching(/^Snoozed until .*2099/), "unsnooze"],
   ] as const)(
     "%s keeps the successful request's undo when a duplicate is rejected",
     async (handler, action, notice, inverse) => {
@@ -434,11 +439,23 @@ describe("thread action undo", () => {
       expect(await actions[handler](thread, "2099-01-01T09:00:00.000Z")).toBe(false);
       expect(await first).toBe(true);
       expect(state.requests.map(({ action }) => action)).toEqual([action]);
-      expect(readThreadUndoNotice()?.action).toBe(notice);
+      expect(readThreadUndoNotice()?.message).toEqual(notice);
       await readThreadUndoNotice()!.undo();
       expect(state.requests.map(({ action }) => action)).toEqual([action, inverse]);
     },
   );
+
+  it("says when a snoozed thread comes back", () => {
+    const now = new Date(2026, 11, 27, 14, 5);
+    const says = (...at: [number, number, number, number, number]) =>
+      snoozedNoticeMessage(new Date(...at).toISOString(), now).replace(/\s/gu, " ");
+    expect(says(2026, 11, 27, 15, 5)).toBe("Snoozed until 3:05 PM");
+    expect(says(2026, 11, 28, 9, 0)).toBe("Snoozed until Mon 9:00 AM");
+    expect(says(2027, 0, 9, 9, 0)).toBe("Snoozed until Jan 9, 2027, 9:00 AM");
+    expect(snoozedNoticeMessage(INDEFINITE_THREAD_SNOOZE_UNTIL, now)).toBe(
+      "Snoozed until you wake it",
+    );
+  });
 
   it("keeps the latest unpin undo after concurrent unpin requests", async () => {
     const actions = useThreadListActions();
@@ -447,7 +464,7 @@ describe("thread action undo", () => {
       true,
       true,
     ]);
-    expect(readThreadUndoNotice()?.action).toBe("Unpinned");
+    expect(readThreadUndoNotice()?.message).toBe("Unpinned thread");
     await readThreadUndoNotice()!.undo();
     expect(state.requests.map(({ action }) => action)).toEqual(["unpin", "unpin", "pin"]);
   });
@@ -487,7 +504,7 @@ describe("thread action undo", () => {
     });
     expect(await useThreadListActions().settleThread(thread)).toBe(true);
     const undo = readThreadUndoNotice()!.undo;
-    expect(readThreadUndoNotice()?.action).toBe("Settled");
+    expect(readThreadUndoNotice()?.message).toBe("Settled thread");
     await undo();
     await undo();
     expect(state.requests.map(({ action }) => action)).toEqual([
@@ -508,7 +525,6 @@ describe("thread action undo", () => {
   it("wakes a snoozed thread through the undo action", async () => {
     const thread = makeThread();
     await useThreadListActions().snoozeThread(thread, "2099-01-01T09:00:00.000Z");
-    expect(readThreadUndoNotice()?.action).toBe("Snoozed");
     await readThreadUndoNotice()!.undo();
     expect(state.requests.at(-1)).toMatchObject({
       action: "unsnooze",
@@ -526,7 +542,7 @@ describe("thread action undo", () => {
         snoozedUntil,
       });
       await useThreadListActions().unpinThread(thread);
-      expect(readThreadUndoNotice()?.action).toBe("Unpinned");
+      expect(readThreadUndoNotice()?.message).toBe("Unpinned thread");
       await readThreadUndoNotice()!.undo();
       // 2099 is the unexpired case; 2000 has long passed.
       const restoresSnooze = snoozedUntil === "2099-01-01T09:00:00.000Z";
@@ -631,7 +647,7 @@ describe("thread action undo", () => {
     await actions.settleThread(thread);
     state.failedAction = "archive";
     expect(await actions.archiveThread(thread)).toBe(false);
-    expect(readThreadUndoNotice()?.action).toBe("Settled");
+    expect(readThreadUndoNotice()?.message).toBe("Settled thread");
 
     state.failedAction = null;
     expect(await actions.archiveThread(thread)).toBe(true);

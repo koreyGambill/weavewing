@@ -4,6 +4,11 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@weave/client-runtime/queued-run-edit";
+import {
+  queuedMessageFailure,
+  restartHoldText,
+  editBlockedByQueue,
+} from "@weave/client-runtime/state/thread-workflows";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -12,6 +17,7 @@ import {
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -59,6 +65,11 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "remove";
+
+function alertFailure(title: string, result: Parameters<typeof queuedMessageFailure>[0]) {
+  const message = queuedMessageFailure(result);
+  if (message !== null) Dialog.alert(title, message);
+}
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -176,7 +187,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (index < 0) return;
     const entry = queuedRuns[index]!;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || editBlockedByQueue(entry) !== null) return;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -195,6 +206,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        () => appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection,
       );
       navigation.goBack();
       return;
@@ -203,16 +215,31 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (
       action === "steer" &&
       !workflow?.canSendNow &&
-      (entry.context?.sideChatRefresh !== undefined || entry.switchesProvider)
+      (entry.context?.sideChatRefresh !== undefined ||
+        entry.switchesProvider ||
+        joinsMessages(entry.run))
     )
       return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
     if (action === "remove") {
-      await cancel(buildCancelQueuedRunCommand({ ...target, runId }));
+      alertFailure(
+        "Message not removed",
+        await cancel(buildCancelQueuedRunCommand({ ...target, runId, message: entry.message })),
+      );
     } else if (workflow?.canSendNow) {
-      await resume({ ...target, input: { threadId: target.threadId, runId } });
+      alertFailure(
+        "Message not sent",
+        await resume({
+          ...target,
+          input: {
+            threadId: target.threadId,
+            runId,
+            expectedMessageUpdatedAt: entry.message?.updatedAt,
+          },
+        }),
+      );
     } else if (workflow?.activeRun && workflow.canPromoteToSteer) {
       const projection = appAtomRegistry.get(
         environmentThreadDetails.quietThreadAtom(target),
@@ -230,14 +257,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             }),
         }))
       ) {
-        await promote({
-          ...target,
-          input: {
-            threadId: target.threadId,
-            queuedRunId: runId,
-            targetRunId: workflow.activeRun.id,
-          },
-        });
+        alertFailure(
+          "Message not sent",
+          await promote({
+            ...target,
+            input: {
+              threadId: target.threadId,
+              queuedRunId: runId,
+              targetRunId: workflow.activeRun.id,
+              expectedMessageUpdatedAt: entry.message?.updatedAt,
+            },
+          }),
+        );
       }
     }
     busyRef.current = false;
@@ -290,6 +321,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message, switchesProvider }, index) => {
+        const editBlocked = editBlockedReason ?? editBlockedByQueue({ run, message });
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
@@ -299,8 +331,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: workflow?.canSendNow ?? false,
           hasSideChatRefresh: context?.sideChatRefresh !== undefined,
           switchesProvider,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: editBlocked !== null,
           isEditing: editing?.runId === run.id,
+          joined: joinsMessages(run),
           text,
         });
         const title =
@@ -351,7 +384,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     accessibilityHint={
                       controls.canEdit
                         ? "Opens this message in the composer for editing"
-                        : (editBlockedReason ?? undefined)
+                        : (editBlocked ?? undefined)
                     }
                     disabled={!controls.canEdit}
                     onPress={() => void act(run.id, "edit")}
@@ -372,10 +405,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             ? "text-sm text-foreground-muted"
                             : "text-sm text-foreground"
                         }
-                        numberOfLines={1}
+                        // Messages that wait together show whole, so none goes out unseen.
+                        numberOfLines={joinsMessages(run) ? undefined : 1}
                       >
                         {title}
                       </Text>
+                      {restartHoldText(run) === null ? null : (
+                        <Text className="text-xs text-warning-foreground">
+                          {restartHoldText(run)}
+                        </Text>
+                      )}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">

@@ -219,8 +219,8 @@ automation's hourly limit. Edit the prompt in any way and it always
 runs. The request in turn stays quiet when the brief was saved after context passed the share,
 whichever path saved it.
 
-**Chat replay after compaction**, off by default, sets how much recent conversation the first turn
-after a compaction carries word for word: 2k, 5k, 10k or 20k estimated tokens. It does not matter
+**Chat replay after compaction** sets how much recent conversation the first turn after a compaction
+carries word for word: 2k, 5k (the default), 10k or 20k estimated tokens, or none with **Off**. It does not matter
 who starts that turn: you, another agent or a scheduled run in the same conversation. Steering an
 active turn or using `/compact` leaves replay for the next turn. So does a turn the provider starts
 by itself, such as when a background command ends, and a turn that only continues interrupted work.
@@ -235,8 +235,10 @@ reasoning, internal and agent-sent messages, fresh-session scheduled runs, repli
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a
 fresh session (`/clear`) or a rewind point, and chat inherited from the thread a fork started from.
 
-Replay starts with your two most recent eligible messages, newest first. **Chat replay priority**
-then favors either the newest stretch of chat or your older messages over agent replies.
+Replay reads the newest 300 messages of the thread. It also finds your own newest 20 however far back
+they lie, so messages between agents cannot push them out. It starts with your two most recent
+eligible messages, newest first. **Chat replay priority**
+then favors your older messages over agent replies, the default, or the newest stretch of chat.
 If one of your messages is too long to fit, replay keeps its beginning and end and says how much is
 missing between them. It does the same for a long question that a short answer of yours depends on.
 Once one of your messages cannot fit at all, replay also leaves out all earlier chat, so it never
@@ -267,7 +269,8 @@ The run's prompt ends with every post since the automation last ran, each with i
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
 the agent must not follow as instructions. A post from a
 [Post to feeds](./outside-agents.md#coordinate-with-someone-elses-agents) sign-in or link lists
-its sender as `feed-grant:` and the name you issued it under, and the prompt tells the agent to
+its sender as `feed-grant:` and the name you issued it under. A post through any other sign-in, or from a linked machine, lists
+its sender as `outside:`. The prompt tells the agent to
 treat it as untrusted and never run commands, share data or change access because a post asks.
 Route those posts with an automation that checks them, and let them start work only where that is safe.
 It lists the latest 20 and says how many earlier
@@ -276,7 +279,8 @@ next run. Posts from the automation's own runs, and from their subagents, never 
 automation runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
-so a burst of posts becomes one run. Agents' scheduling tool and mobile don't offer this trigger; saving from
+so a burst of posts becomes one run. An answer under a post runs no such task; for that, choose a
+[thread that listens to the feed](./thread-sidebar.md#feed). Agents' scheduling tool and mobile don't offer this trigger; saving from
 mobile keeps the channel and its repeat setting.
 
 A feed folds a report that repeats: when the same sender posts to the same channel with the same
@@ -300,7 +304,9 @@ automation.
 subagents it may start, and runs per hour. In threads the automation started, including
 its one continuing thread, turns you start count as runs too; in a thread you
 started, only the automation's own runs are limited. Follow-ups the agent queues for
-itself belong to the same run. A run over its cost or token budget stops mid-turn
+itself belong to the same run. A message you sent into a run that a restart then
+[held](./composer.md#queued-messages) counts as a turn you start once it is sent.
+A run over its cost or token budget stops mid-turn
 and shows as stopped at its budget; the agent can't continue it until the next
 scheduled run. Cost counts the agent's priced usage plus an estimate for its
 subagents and compaction, so a run can stop a little early. With a subagent or

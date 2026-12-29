@@ -1,15 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@weave/contracts";
+import type { RunId, RuntimeRequestId, ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails } from "../../state/threads";
+import { messagesHeldForUser } from "./threadQueueControlPresentation";
 
-/** One question, task or approval a thread's screen is asked to open. */
-export interface ThreadAskTarget {
-  readonly kind: "question" | "task" | "approval";
-  readonly id: string;
-}
+/** What a thread's screen is asked to open. */
+export type ThreadAskTarget =
+  | { readonly kind: "question" | "task" | "approval"; readonly id: string }
+  /**
+   * The first open question, or the request the thread has stopped on. `returnTo` is where the user
+   * is answering from, when the thread was opened on top of it: once answered it leaves the thread
+   * again, for the screen below.
+   */
+  | {
+      readonly kind: "questions" | "request";
+      readonly returnTo: "screen" | null;
+    };
 
 const requestedAtom = Atom.make<{
   readonly threadKey: string;
@@ -26,6 +36,56 @@ export function requestThreadAsk(thread: ScopedThreadRef, ask: ThreadAskTarget) 
 
 export function clearRequestedThreadAsk() {
   appAtomRegistry.set(requestedAtom, null);
+}
+
+/**
+ * Gives the way back from the request this thread was opened on, once: where to go when one is
+ * answered, or null to stay, as it does while the thread still waits for something else. A thread
+ * left without an answer forgets it.
+ */
+export function useRequestReturn(thread: ScopedThreadRef | null) {
+  const threadKey = thread === null ? null : scopedThreadKey(thread.environmentId, thread.threadId);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the ask outlives the screen, and a later visit to this thread must not leave it by itself
+  useEffect(
+    () => () => {
+      const requested = appAtomRegistry.get(requestedAtom);
+      if (requested?.threadKey === threadKey && requested.ask.kind === "request")
+        clearRequestedThreadAsk();
+    },
+    [threadKey],
+  );
+  return (answeredId: RuntimeRequestId | RunId) => {
+    const requested = appAtomRegistry.get(requestedAtom);
+    if (thread === null || requested?.threadKey !== threadKey || requested.ask.kind !== "request")
+      return null;
+    // Read now: another request can have arrived while this answer was on its way.
+    const waiting = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(thread));
+    if (
+      waiting === null ||
+      [...waiting.approvals, ...waiting.userInputs].some(
+        ({ requestId }) => requestId !== answeredId,
+      ) ||
+      messagesHeldForUser(
+        appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(thread)),
+      ).some(({ run }) => run.id !== answeredId)
+    )
+      return null;
+    clearRequestedThreadAsk();
+    return requested.ask.returnTo;
+  };
+}
+
+/**
+ * Whether an answered thread leaves for the screen it was opened from. Beside the thread list it
+ * stays, unless the page of waiting threads lies below it, as after the window grew.
+ */
+export function leavesOnceAnswered(
+  state: { readonly index: number; readonly routes: ReadonlyArray<{ readonly name: string }> },
+  returnTo: "screen" | null,
+  usesSplitView: boolean,
+): boolean {
+  if (returnTo === null) return false;
+  return !usesSplitView || state.routes[state.index - 1]?.name === "WaitingThreads";
 }
 
 /** The ask this thread's screen was asked to open, until it is cleared. */

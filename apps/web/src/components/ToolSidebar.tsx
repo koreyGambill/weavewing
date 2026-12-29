@@ -1,6 +1,7 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
+import { useLibraryFileHistory } from "./library/libraryFileHistory";
 import {
   DndContext,
   KeyboardSensor,
@@ -148,6 +149,7 @@ import {
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
+import { HeaderToggle } from "./HeaderToggle";
 import { Button } from "./ui/button";
 import { ChannelRailEntries, ChannelRailToggle } from "./channels/ChannelsView";
 import { Input } from "./ui/input";
@@ -170,6 +172,7 @@ import {
 } from "./ui/menu";
 import { Switch } from "./ui/switch";
 import { useMobileSidebarSheetMounted, useSidebar } from "./ui/sidebar";
+import { isSendingWaitingAnswer } from "./questions/waitingToolState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
   createDockedToolClearanceTargets,
@@ -324,6 +327,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const routePath = useRouterState({ select: (state) => state.matches.at(-1)?.pathname });
   const router = useRouter();
   useArcHistory();
+  useLibraryFileHistory();
   const seenRoute = useRef({ threadKey: routeThreadKey, path: routePath });
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The route's thread, and the thread the side area follows there: a focused side chat's, say.
@@ -600,6 +604,13 @@ function SideArea({
       const outside = pointer.startedOutside;
       pointer.startedOutside = false;
       if (!outside || event.detail === 0 || !isOutside(event)) return;
+      // Sending an answer picked here must not close the list it came from. Read now, because
+      // Send empties the composer before the timeout below.
+      if (
+        useToolSidebarStore.getState().view === "questions" &&
+        isSendingWaitingAnswer(event.target)
+      )
+        return;
       window.clearTimeout(pointer.pending);
       const requests = sideAreaOpenRequests();
       // Clicks in popups opened from inside the side area reach its React tree first, and a click
@@ -783,14 +794,14 @@ function SideArea({
       className={cn(
         "workspace-tools-panel absolute flex min-h-0 min-w-0 flex-col",
         floating
-          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
+          ? "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
           : // Above a tile's browser page, which paints at z-30 from the app root.
             "right-0 bottom-0 z-[31]",
         !floating && wide && motion.active && "workspace-tools-slide",
         !floating &&
           (wide
-            ? "top-0 wco:top-[var(--workspace-topbar-height)]"
-            : "top-[var(--workspace-topbar-height)]"),
+            ? "top-0 wco:top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"
+            : "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"),
         wide && !maximized && "popover-elevation",
         !floating && besideStrip && "right-[var(--side-area-strip-width)]",
         // The tiles under the panel take a view dragged from its grip.
@@ -998,35 +1009,6 @@ function SideArea({
         </div>
       )}
     </aside>
-  );
-}
-
-function HeaderToggle(props: {
-  label: string;
-  hint: string;
-  pressed?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-sm"
-            variant="ghost-toggle"
-            aria-label={props.label}
-            aria-pressed={props.pressed}
-            disabled={props.disabled}
-            onClick={props.onClick}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup>{props.hint}</TooltipPopup>
-    </Tooltip>
   );
 }
 

@@ -170,6 +170,9 @@ export const ThreadTurnOrigin = Schema.Struct({
 /** The system event of a message from a program that no thread speaks for, through the agent API. */
 export const OUTSIDE_PROGRAM_EVENT = "agent API";
 
+/** The system event of a message moved from a computer that did not say who wrote it. */
+export const UNKNOWN_SENDER_EVENT = "sender unknown";
+
 export const TurnOrigin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   ThreadTurnOrigin,
@@ -186,7 +189,15 @@ export const TurnOrigin = Schema.Union([
     /** Set when an agent or a program wrote the task, not the user. Older servers leave it out. */
     writtenBy: Schema.optionalKey(Schema.Literal("agent")),
   }),
-  Schema.Struct({ kind: Schema.Literal("wake"), detail: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("wake"),
+    detail: Schema.String,
+    /**
+     * The thread whose end the wake waited for, which `detail` names only by its title. Absent for
+     * other wakes and from older servers. Not `threadId`, by which clients know a sender.
+     */
+    awaitedThreadId: Schema.optionalKey(ThreadId),
+  }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);
 export type TurnOrigin = typeof TurnOrigin.Type;
@@ -807,6 +818,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Carry choice from a machine move waiting for the first turn on this thread. */
   pendingContextCarry: Schema.optionalKey(OrchestrationV2ContextCarry),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  /**
+   * Work from outside this machine started it: a sign-in other than its own command line, or a
+   * thread or task that such work started. Only the server sets it, and copies and helpers keep it.
+   */
+  startedOutside: Schema.optionalKey(Schema.Literal(true)),
   continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -1153,6 +1169,9 @@ export const OrchestrationV2ApprovedSwitch = Schema.Struct({
 });
 export type OrchestrationV2ApprovedSwitch = typeof OrchestrationV2ApprovedSwitch.Type;
 
+const OrchestrationV2HeldByRestart = Schema.Literals(["not-sent", "maybe-received"]);
+export type OrchestrationV2HeldByRestart = typeof OrchestrationV2HeldByRestart.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1172,6 +1191,11 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /**
+   * Why a restart holds this message: it was never sent, or it was being sent and the agent may have
+   * received it. Absent for any other hold, and meaningless without `queueHeld`.
+   */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1239,7 +1263,10 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   includesSideChatContext: Schema.optional(Schema.Literal(true)),
   /** Exclusive upper bound of the side-chat context selected for this prompt. */
   sideChatContextBefore: Schema.optional(IsoDateTime),
-  /** The compaction whose chat replay the provider accepted in this attempt's prompt. Kept when a later update omits it. */
+  /**
+   * The compaction whose chat replay the provider accepted in this attempt's prompt, or that had no
+   * message of the user's to replay. Kept when a later update omits it.
+   */
   replayedCompactionId: Schema.optional(Schema.String),
   status: Schema.Literals([
     "pending",
@@ -1408,6 +1435,11 @@ export const OrchestrationV2Subagent = Schema.Struct({
   executedModel: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
+  /**
+   * The task whose report is this one's too: one run of the helper answered both. This task then
+   * belongs to that task's parent run, so one message brings the report and settles them together.
+   */
+  sharesReportOf: Schema.optional(NodeId),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
   status: Schema.Literals([
@@ -1821,7 +1853,16 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** The provider confirmed the prompt. Absent proves nothing: most adapters record a turn first. */
+  promptAcknowledged: Schema.optional(Schema.Literal(true)),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+  contextUsageAtEnd: Schema.optional(
+    Schema.Struct({
+      usedTokens: NonNegativeInt,
+      maxTokens: Schema.optional(PositiveInt),
+      updatedAt: Schema.String,
+    }),
+  ),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** Kept when a later update of the turn omits it, like `tokenUsage`. */
   contextBreakdown: Schema.optional(ProviderTurnContextBreakdown),
@@ -2004,6 +2045,24 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("thread_reply"),
       threadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
+    }),
+    /** What several threads answered to one question, in the order they were asked. */
+    Schema.Struct({
+      kind: Schema.Literal("thread_replies"),
+      /** Shared by every message that brings replies to the same question. */
+      ask: Schema.String,
+      replies: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          title: Schema.String,
+          text: Schema.String,
+          /** `text` holds only the start of the answer. */
+          cut: Schema.optional(Schema.Boolean),
+          /** Why there is no text, such as "failed before it answered." */
+          note: Schema.optional(Schema.String),
+        }),
+      ),
+      waitingFor: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
     }),
     SubagentNotificationSource,
     CommandNotificationSource,
@@ -2374,6 +2433,25 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+/** A question the user sent to several threads, on the notice in the thread that gets the replies. */
+export const OrchestrationV2AskedThreads = Schema.Struct({
+  /** The `ask` of the `thread_replies` notifications that answer it. */
+  ask: Schema.String,
+  text: Schema.String,
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      /**
+       * Absent while the thread owes its reply. `answered`: the reply is in and waits for the
+       * others. `replied`: the reply, or why there is none, was passed on.
+       */
+      state: Schema.optional(Schema.Literals(["sending", "unsent", "answered", "replied"])),
+    }),
+  ),
+});
+export type OrchestrationV2AskedThreads = typeof OrchestrationV2AskedThreads.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2533,6 +2611,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2993,6 +3072,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  startedOutside: OrchestrationV2AppThread.fields.startedOutside,
   continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -3008,8 +3088,20 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** When the user's own stop reached the latest run, if that came before the run ended. */
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
+  /** When the user's own stop came after the latest run had ended and cut helpers of it. */
+  latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * A restart cut the latest run off, and nothing continues it by itself. Absent otherwise and from
+   * older servers.
+   */
+  latestRunCutOffByRestart: Schema.optional(Schema.Literal(true)),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
+  /**
+   * The start of the latest run's reply as one plain line, cut short. Only on a thread the user still
+   * has to open: absent once visited, on settled threads and subagents, and from older servers.
+   */
+  unreadReplyLine: Schema.optional(Schema.String),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
@@ -3031,6 +3123,12 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * sent or removed. Absent from older servers.
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
+  /**
+   * Why a message waits for the user to send it: a restart holds the user's own or an agent's in the
+   * queue, or the workspace for the run of the user's own could not be prepared, which reads as not
+   * sent. Absent when none waits so.
+   */
+  heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
@@ -3588,6 +3686,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+    askedThreads: Schema.optional(OrchestrationV2AskedThreads),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3754,6 +3853,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtcFromString),
+  latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtcFromString),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
@@ -3983,9 +4083,15 @@ export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   /** Atomically records the sender's request for this message's terminal reply. */
   replyRequested: Schema.optional(Schema.Boolean),
+  /** The thread that gets the requested reply when it did not write the message itself. */
+  replyThreadId: Schema.optional(ThreadId),
   /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
   idleCheckin: Schema.optional(Schema.Boolean),
+  /** Start a turn now or change nothing: refused while the thread has a turn running or queued. */
+  onlyWhenIdle: Schema.optional(Schema.Boolean),
   advisoryOnly: Schema.optional(Schema.Boolean),
+  /** Refuse the message when the thread is archived or deleted by the time it is recorded. */
+  onlyIfOpen: Schema.optional(Schema.Boolean),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /** Start a new provider session without the thread's earlier context. Never steers. */
@@ -4437,6 +4543,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
     /** Set by the server for a promotion from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
   }),
@@ -4450,6 +4558,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4463,6 +4573,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
@@ -4738,6 +4850,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commentId: CommentId,
     messageId: MessageId,
     outcome: Schema.Literals(["no-verdict", "failed", "waiting", "resumed"]),
+    /** A restart ended the turn: a follow-up that waited for it ends too, so nothing starts by itself. */
+    afterRestart: Schema.optional(Schema.Literal(true)),
   }),
   /** The check's verdict, recorded through `comment_answer`. */
   Schema.Struct({
@@ -5047,6 +5161,8 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  askThreads: "orchestration.askThreads",
+  settleFinishedDelegates: "orchestration.settleFinishedDelegates",
   rewindWithSummary: "orchestration.rewindWithSummary",
   setThreadToolOverrides: "orchestration.setThreadToolOverrides",
   listThreadMcpServers: "orchestration.listThreadMcpServers",
@@ -5718,6 +5834,39 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
 
+export const OrchestrationV2SettleFinishedDelegatesInput = Schema.Struct({
+  threadId: ThreadId,
+  scope: Schema.Literals(["thread", "project"]),
+  selection: Schema.optionalKey(
+    Schema.Struct({ commandId: CommandId, threadIds: Schema.Array(ThreadId) }),
+  ),
+});
+export type OrchestrationV2SettleFinishedDelegatesInput =
+  typeof OrchestrationV2SettleFinishedDelegatesInput.Type;
+
+export const OrchestrationV2SettleFinishedDelegatesResult = Schema.Struct({
+  candidates: Schema.Array(ThreadId),
+  settled: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      activeOrderKey: Schema.NullOr(Schema.String),
+      unsettledAt: Schema.NullOr(IsoDateTime),
+      snoozedUntil: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+  failedCount: NonNegativeInt,
+});
+export type OrchestrationV2SettleFinishedDelegatesResult =
+  typeof OrchestrationV2SettleFinishedDelegatesResult.Type;
+export class OrchestrationV2SettleFinishedDelegatesError extends Schema.TaggedError<OrchestrationV2SettleFinishedDelegatesError>()(
+  "OrchestrationV2SettleFinishedDelegatesError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not check finished delegates.";
+  }
+}
+
 /**
  * The active threads that share the requested thread's `lineage.rootThreadId`: the root, its
  * forks, and their whole subagent trees, in any run state. An unknown thread has an empty family;
@@ -5974,6 +6123,11 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * the transfer again with `workspace: "skip"` moves the conversation alone.
      */
     conversationOnly: Schema.optionalKey(Schema.String),
+    /**
+     * Set when a message was refused because another one already carries these questions' answers,
+     * by question id. An older client shows `message`, which says so too.
+     */
+    answersAlreadySent: Schema.optionalKey(Schema.Array(Schema.String)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -6031,6 +6185,44 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
       case "stop-failed":
         return "Failed to stop the workflow.";
     }
+  }
+}
+
+/** The most threads one message can go to: each idle one starts a turn. */
+export const ASK_THREADS_MAX = 20;
+
+export const OrchestrationV2AskThreadsInput = Schema.Struct({
+  /** The thread that collects the replies. */
+  threadId: ThreadId,
+  threadIds: Schema.Array(ThreadId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ASK_THREADS_MAX),
+  ),
+  text: TrimmedNonEmptyString,
+  /** Made once per message, so a second try reaches only the threads that did not get it. */
+  requestId: Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/)),
+  /** The app the user wrote it in; `web` when left out. */
+  creationSource: Schema.optional(Schema.Literals(["web", "mobile"])),
+});
+export type OrchestrationV2AskThreadsInput = typeof OrchestrationV2AskThreadsInput.Type;
+
+export const OrchestrationV2AskThreadsResult = Schema.Struct({
+  sentThreadIds: Schema.Array(ThreadId),
+  failedThreadIds: Schema.Array(ThreadId),
+});
+export type OrchestrationV2AskThreadsResult = typeof OrchestrationV2AskThreadsResult.Type;
+
+export class OrchestrationV2AskThreadsError extends Schema.TaggedError<OrchestrationV2AskThreadsError>()(
+  "OrchestrationV2AskThreadsError",
+  {
+    reason: Schema.optional(Schema.Literal("collector_closed")),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "collector_closed"
+      ? "The thread that should collect the replies is archived or deleted."
+      : "Could not send the message.";
   }
 }
 
@@ -6634,6 +6826,14 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  askThreads: {
+    input: OrchestrationV2AskThreadsInput,
+    output: OrchestrationV2AskThreadsResult,
+  },
+  settleFinishedDelegates: {
+    input: OrchestrationV2SettleFinishedDelegatesInput,
+    output: OrchestrationV2SettleFinishedDelegatesResult,
   },
   rewindWithSummary: {
     input: OrchestrationV2RewindWithSummaryInput,

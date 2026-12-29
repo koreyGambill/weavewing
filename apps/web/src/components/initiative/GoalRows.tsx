@@ -37,6 +37,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import {
   goalCheckedAt,
+  goalNeed,
   goalReason,
   goalStale,
   goalStatusLabel,
@@ -290,7 +291,13 @@ export function GoalRow({
   /** Recorded orders of the neighbours, offered only where rows show in recorded order. */
   move?: { previousOrder: number | undefined; nextOrder: number | undefined };
   /** Renders one line that opens the goal's details in place. */
-  line?: { expanded: boolean; onToggle: () => void; attribution?: ReactNode };
+  line?: {
+    expanded: boolean;
+    onToggle: () => void;
+    attribution?: ReactNode;
+    /** Names what a search found, where the row does not show it. */
+    found?: string | undefined;
+  };
   /** Without a line, the goal has a panel of its own under this heading. */
   heading?: ReactNode;
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
@@ -641,7 +648,11 @@ export function GoalRow({
                       No longer holds
                     </Badge>
                   )}
-                  <GoalRequestSummary {...{ status, asks, doubts }} onOpen={openAsk} />
+                  <GoalRequestSummary
+                    {...{ status, asks, doubts }}
+                    need={goalNeed(goal)}
+                    onOpen={openAsk}
+                  />
                   {!hideSummary && (
                     <Tooltip>
                       <TooltipTrigger
@@ -704,6 +715,16 @@ export function GoalRow({
                     </Tooltip>
                   )}
                 </>
+              )}
+              {line.found && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<span className="basis-full truncate text-2xs text-muted-foreground" />}
+                  >
+                    {line.found}
+                  </TooltipTrigger>
+                  <TooltipPopup className="max-w-80 break-words">{line.found}</TooltipPopup>
+                </Tooltip>
               )}
               {line.attribution && (
                 <span className="basis-full wrap-anywhere text-2xs text-muted-foreground">

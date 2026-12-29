@@ -1,7 +1,7 @@
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { PullRequestProviderError } from "@weave/source-control-core/server/PullRequestProvider";
-import { SourceControlProviderKind } from "@weave/contracts";
+import { COMMENT_CHECK_MESSAGE_PREFIX, SourceControlProviderKind } from "@weave/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
@@ -53,6 +53,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -8608,7 +8609,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         .pipe(Effect.flip);
 
       assert.equal(error._tag, "OrchestratorDispatchError");
-      assert.equal(error.cause, `Thread ${threadId} is still running. Stop it before settling.`);
+      assert.equal(error.cause, "This thread is still running. Stop it before settling.");
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.runs[0]?.status, "starting");
       assert.isNull(projection.thread.settledOverride);
@@ -8983,7 +8984,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(error._tag, "OrchestratorDispatchError");
       assert.equal(
         error.cause,
-        `Thread ${threadId} has a queued message. Send it or remove it from the queue before settling.`,
+        "This thread has a message waiting to be sent. Send it or remove it before settling.",
       );
       const blocked = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(blocked.thread.settledAt);
@@ -9508,12 +9509,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* settle("early-wake", DateTime.add(now, { seconds: 1 }));
       assert.equal(yield* Queue.take(startedRunIds), (yield* runFor("queued")).id);
-      assert.isUndefined((yield* runFor("queued")).workStartedAt);
+      // A prompt starts work of its own: when it leaves the queue, not when it was written.
+      const queued = yield* runFor("queued");
+      assert.isUndefined((yield* runFor("late-wake")).workStartedAt);
+      assert.isAtLeast(millis(queued.workStartedAt) ?? 0, millis(queued.requestedAt)!);
 
       const queuedStartedAt = DateTime.add(now, { minutes: 10 });
       yield* settle("queued", queuedStartedAt);
       assert.equal(yield* Queue.take(startedRunIds), (yield* runFor("late-wake")).id);
-      assert.equal(millis((yield* runFor("late-wake")).workStartedAt), millis(queuedStartedAt));
+      assert.equal(
+        millis((yield* runFor("late-wake")).workStartedAt),
+        millis(queued.workStartedAt),
+      );
 
       const ordinals = yield* Effect.forEach(
         ["prompt", "early-wake", "queued", "late-wake"],
@@ -9781,6 +9788,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             DateTime.toEpochMillis(followUp.workStartedAt),
             DateTime.toEpochMillis(originalStart),
           );
+        } else if (delivery !== "after-completion") {
+          // Held for three hours, its work still starts now.
+          assert.isDefined(followUp.workStartedAt);
+          const waited =
+            DateTime.toEpochMillis(followUp.workStartedAt) -
+            DateTime.toEpochMillis(followUp.requestedAt);
+          if (delivery === "held-resume") assert.isAtLeast(waited, 3 * 60 * 60_000);
+          else assert.isAtLeast(waited, 0);
         } else {
           assert.isUndefined(followUp.workStartedAt);
         }
@@ -11326,6 +11341,94 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each([
+    { waiting: ["person", "automation"], turns: [["person"], ["automation"]] },
+    { waiting: ["automation", "person"], turns: [["automation"], ["person"]] },
+    { waiting: ["automation", "automation-2"], turns: [["automation"], ["automation-2"]] },
+    // The person's messages stay apart: joined, one of them would jump the prompt.
+    {
+      waiting: ["person", "automation", "person-2"],
+      turns: [["person"], ["automation"], ["person-2"]],
+    },
+    {
+      waiting: ["person", "person-2", "automation"],
+      turns: [["person", "person-2"], ["automation"]],
+    },
+    { waiting: ["report", "automation"], turns: [["report"], ["automation"]] },
+    { waiting: ["automation", "report"], turns: [["automation"], ["report"]] },
+    { waiting: ["person", "check"], turns: [["person"], ["check"]] },
+    { waiting: ["check", "person"], turns: [["check"], ["person"]] },
+  ])(
+    "gives the prompt of an automation or a comment check its own turn: $waiting",
+    ({ waiting, turns }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`runtime-layer-automation-turn:${waiting.join("-")}`);
+        const messageId = (key: string) =>
+          MessageId.make(
+            `${key === "check" ? COMMENT_CHECK_MESSAGE_PREFIX : ""}${threadId}:${key}`,
+          );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Automation beside messages",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        for (const key of ["active", ...waiting]) {
+          const isReport = key === "report";
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: isReport ? { kind: "system", event: "goal update" } : { kind: "user" },
+            createdBy: isReport ? "agent" : key === "check" ? "system" : "user",
+            creationSource: isReport || key === "check" ? "server" : "web",
+            ...(key.startsWith("automation")
+              ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:${key}`) }
+              : {}),
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: messageId(key),
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: key === "active" ? "start_immediately" : "queue_after_active" },
+          });
+        }
+        const delivered: Array<ReadonlyArray<string>> = [];
+        for (let turn = 0; turn <= turns.length; turn++) {
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          const live = runs.find((run) => run.status === "starting");
+          assert.isDefined(live);
+          delivered.push([...(live.inputMessageIds ?? [live.userMessageId])]);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:ended:${turn}`),
+                type: "run.updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...live, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.resumeQueuedRuns;
+        }
+        assert.deepEqual(
+          delivered,
+          [["active"], ...turns].map((keys) => keys.map(messageId)),
+        );
+      }),
+  );
+
   it.effect("combines held queued messages with a new user turn in delivery order", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -11530,6 +11633,115 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           }
         }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
       }),
+  );
+
+  it.effect("tells an open thread list once a turn a restart cut will not go on", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("runtime-layer-continuation-declined");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Continuation declined",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:message`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message`),
+        text: "Work that keeps crashing the server",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const base = {
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+      };
+      yield* eventSink.writeWithEffects({
+        events: [
+          {
+            ...base,
+            id: EventId.make(`${threadId}:cut`),
+            type: "run.updated",
+            payload: { ...run, status: "cancelled", startedAt: now, completedAt: now },
+          },
+          {
+            ...base,
+            id: EventId.make(`${threadId}:notice`),
+            type: "turn-item.updated",
+            payload: {
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
+              type: "system_notice",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: "Server restarted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              message: "Cancelled because the server restarted.",
+            },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:restart-continuation:${run.id}`,
+            commandId: CommandId.make(`${threadId}:crash-recovery`),
+            threadId,
+            request: {
+              type: "provider-runtime.continue",
+              sourceRunId: run.id,
+              // More crashes in a row than a turn is continued after.
+              processLossCount: 9,
+            },
+          },
+        ],
+      });
+      const cutOff = Effect.map(
+        store.getThreadShell(threadId),
+        (shell) => shell?.latestRunCutOffByRestart,
+      );
+      assert.isUndefined(yield* cutOff, "it may still go on");
+      // An open list reads the thread again only when an event of it arrives.
+      const listShows = yield* eventSink
+        .stream({ threadId, afterSequence: yield* orchestrator.getThreadEventSequence(threadId) })
+        .pipe(
+          Stream.mapEffect(() => cutOff),
+          Stream.filter((shown) => shown === true),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+      yield* Effect.yieldNow;
+      yield* worker.drain();
+      assert.isTrue(Option.getOrUndefined(yield* Fiber.join(listShows)));
+    }).pipe(Effect.provide(IdAllocator.layer)),
   );
 
   it.effect.each([false, true])(
@@ -11786,6 +11998,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   status: "running",
                   startedAt: yield* DateTime.now,
                   completedAt: null,
+                  promptAcknowledged: true,
                 },
               },
             ],
@@ -11827,7 +12040,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         for (const [index, run] of queued.entries()) {
           assert.deepEqual(
             held.runs.find((row) => row.id === run.id),
-            { ...run, queueHeld: true, ...(started ? {} : { queuePosition: index + 2 }) },
+            {
+              ...run,
+              queueHeld: true,
+              heldByRestart: "not-sent",
+              ...(started ? {} : { queuePosition: index + 2 }),
+            },
           );
           assert.deepEqual(
             held.messages.find((row) => row.id === run.userMessageId),
@@ -12037,80 +12255,100 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("starts a provider wake queued beside a held queue", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
-      const events = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("queue-hold-provider-wake");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${threadId}:create`),
-        threadId,
-        projectId: ProjectId.make(`${threadId}:project`),
-        title: "Wake beside a held queue",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-      });
-      const send = (index: number, text: string, source: "web" | "provider" | "server" = "web") =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: source === "web" ? "user" : "agent",
-          creationSource: source,
-          commandId: CommandId.make(`${threadId}:message:${index}`),
+  it.effect.each(["restart", "stop"] as const)(
+    "starts a provider wake queued beside a queue held by a %s",
+    (heldBy) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`queue-hold-provider-wake-${heldBy}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
           threadId,
-          messageId: MessageId.make(`${threadId}:message:${index}`),
-          text,
-          attachments: [],
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Wake beside a held queue",
           modelSelection,
-          dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
         });
-      yield* send(0, "Active");
-      yield* send(1, "Queued before the restart");
-      yield* recovery.reconcile("startup");
-      yield* send(2, "First background task completed.", "provider");
-      yield* send(3, "Background task completed.", "provider");
-      yield* send(4, "Continue after the command completed.", "server");
-      const queued = yield* orchestrator.getThreadProjection(threadId);
-      const [held, active, wake] = [queued.runs[1]!, queued.runs[2]!, queued.runs[3]!];
-      assert.equal(active.status, "starting");
-      assert.isTrue(held.queueHeld);
-      assert.equal(wake.status, "queued");
-      assert.notEqual(wake.queueHeld, true);
-      const textContinuation = queued.runs[4]!;
-      assert.isTrue(textContinuation.queueHeld);
-      const now = yield* DateTime.now;
-      yield* events.write({
-        events: [
-          {
-            id: EventId.make(`${threadId}:active-done`),
-            type: "run.updated",
+        const send = (index: number, text: string, source: "web" | "provider" | "server" = "web") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: source === "web" ? "user" : "agent",
+            creationSource: source,
+            commandId: CommandId.make(`${threadId}:message:${index}`),
             threadId,
-            runId: active.id,
-            occurredAt: now,
-            payload: { ...active, status: "completed", completedAt: now },
-          },
-        ],
-      });
-      yield* orchestrator.resumeQueuedRuns;
-      const after = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(after.runs.find((run) => run.id === wake.id)?.status, "starting");
-      assert.deepEqual(
-        after.runs.find((run) => run.id === held.id),
-        held,
-      );
-      // Nobody will resume a server message, so the completed run released it behind the wake.
-      assert.deepEqual(
-        after.runs.find((run) => run.id === textContinuation.id),
-        { ...textContinuation, queueHeld: false },
-      );
-    }),
+            messageId: MessageId.make(`${threadId}:message:${index}`),
+            text,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+          });
+        yield* send(0, "Active");
+        yield* send(1, "Queued before the restart");
+        yield* recovery.reconcile("startup");
+        if (heldBy === "stop") {
+          const { heldByRestart: _, ...run } = (yield* orchestrator.getThreadProjection(threadId))
+            .runs[1]!;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:held-by-stop`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: run,
+              },
+            ],
+          });
+        }
+        yield* send(2, "First background task completed.", "provider");
+        yield* send(3, "Background task completed.", "provider");
+        yield* send(4, "Continue after the command completed.", "server");
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        const [held, active, wake] = [queued.runs[1]!, queued.runs[2]!, queued.runs[3]!];
+        assert.equal(active.status, "starting");
+        assert.isTrue(held.queueHeld);
+        assert.equal(held.heldByRestart !== undefined, heldBy === "restart");
+        assert.equal(wake.status, "queued");
+        assert.notEqual(wake.queueHeld, true);
+        const textContinuation = queued.runs[4]!;
+        // What a restart holds keeps only itself back.
+        assert.equal(textContinuation.queueHeld === true, heldBy === "stop");
+        const now = yield* DateTime.now;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:active-done`),
+              type: "run.updated",
+              threadId,
+              runId: active.id,
+              occurredAt: now,
+              payload: { ...active, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs.find((run) => run.id === wake.id)?.status, "starting");
+        assert.deepEqual(
+          after.runs.find((run) => run.id === held.id),
+          held,
+        );
+        // Nobody will resume a server message, so the completed run released it behind the wake.
+        assert.deepEqual(
+          after.runs.find((run) => run.id === textContinuation.id),
+          heldBy === "stop" ? { ...textContinuation, queueHeld: false } : textContinuation,
+        );
+      }),
   );
 
   it.effect("edits and removes queued runs", () =>

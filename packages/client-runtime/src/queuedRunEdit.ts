@@ -4,7 +4,7 @@
  * once, when the projection reports it, wherever the user is in the app. It also
  * owns the edit's save, because a save outlives the view that started it.
  */
-import type { RunId } from "@weave/contracts";
+import type { MessageId, OrchestrationV2ThreadProjection, RunId } from "@weave/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 export interface QueuedRunStatus {
@@ -61,6 +61,38 @@ export function resolveQueuedEditExit(input: {
   return input.threadDraftEmpty ? "kept" : "discarded";
 }
 
+/** How an edited message left the queue, as far as that is certain. */
+export function howQueuedMessageLeft(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">
+    | null
+    | undefined,
+  edit: { readonly runId: RunId; readonly messageId: MessageId },
+): "sent" | "removed" | "unknown" {
+  const message = projection?.messages.find((candidate) => candidate.id === edit.messageId);
+  const run = projection?.runs.find((candidate) => candidate.id === edit.runId);
+  // A message that joined a running or a shared turn ends its own run as cancelled, too.
+  if (
+    run?.status === "cancelled" &&
+    run.mergedIntoRunId === undefined &&
+    message?.runId === edit.runId
+  )
+    return "removed";
+  const carrier =
+    run?.mergedIntoRunId === undefined
+      ? run
+      : projection?.runs.find((candidate) => candidate.id === run.mergedIntoRunId);
+  // A run can start and still fail to reach the agent. Only these two prove that it did.
+  const sent =
+    carrier?.activeAttemptId != null &&
+    projection?.providerTurns.some(
+      (turn) =>
+        turn.runAttemptId === carrier.activeAttemptId &&
+        (turn.promptAcknowledged === true || turn.status === "completed"),
+    );
+  return sent ? "sent" : "unknown";
+}
+
 /**
  * Why a queued message can't be opened in the composer now, or null when it
  * can. An open question takes the composer over for its answer, so an edit
@@ -72,10 +104,31 @@ export function queuedRunEditBlockedReason(input: {
   return input.openQuestionCount > 0 ? "Answer the question to edit queued messages" : null;
 }
 
+/**
+ * What an edit does with the attachments its message was queued with. A picture belongs to its
+ * mark in the text: it is sent without showing beside the text while it has one, and goes once the
+ * user deleted the last. A picture without a mark for any other reason stays beside the text.
+ */
+export function queuedEditAttachments<A extends { readonly id: string }>(input: {
+  readonly attachments: ReadonlyArray<A>;
+  /** The pictures the text has a mark for now. */
+  readonly markedIds: ReadonlySet<string>;
+  /** The pictures whose last mark the user deleted. */
+  readonly removedIds: ReadonlySet<string>;
+}): { readonly sent: ReadonlyArray<A>; readonly unmarked: ReadonlyArray<A> } {
+  const sent = input.attachments.filter(
+    ({ id }) => input.markedIds.has(id) || !input.removedIds.has(id),
+  );
+  return { sent, unmarked: sent.filter(({ id }) => !input.markedIds.has(id)) };
+}
+
 interface ExitWatch<E> {
   readonly runs: QueuedRunsAtom;
   readonly runId: RunId;
   readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+  readonly delayExit?: ((exit: () => void) => void) | undefined;
+  /** The run left the queue, so the open edit can no longer be saved. */
+  left: boolean;
   cancel: (() => void) | null;
 }
 
@@ -136,11 +189,17 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       if (watches.get(threadKey) !== watch || watch.cancel === null) return;
       if (!runLeftQueue(runs, watch.runId)) return;
       unsubscribe(watch);
-      watches.delete(threadKey);
-      const edit = get(threadKey);
-      if (edit === null || edit.runId !== watch.runId) return;
-      write(threadKey, null);
-      watch.onRunLeftQueue(threadKey, edit);
+      watch.left = true;
+      const exit = () => {
+        if (watches.get(threadKey) !== watch) return;
+        watches.delete(threadKey);
+        const edit = get(threadKey);
+        if (edit === null || edit.runId !== watch.runId) return;
+        write(threadKey, null);
+        watch.onRunLeftQueue(threadKey, edit);
+      };
+      if (watch.delayExit) watch.delayExit(exit);
+      else exit();
     };
     watch.cancel = registry.subscribe(watch.runs, check);
     check(registry.get(watch.runs));
@@ -161,7 +220,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     /**
      * Starts an edit, replacing any edit already open on the thread. When the
      * run leaves the queue the edit is removed and `onRunLeftQueue` receives
-     * it; if the run already left, that happens immediately.
+     * it; if the run already left, that happens immediately. `delayExit` may put
+     * that off: until it calls `exit`, the edit stays open but cannot be saved.
      */
     begin(
       threadKey: string,
@@ -169,11 +229,12 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       watch: {
         readonly runs: QueuedRunsAtom;
         readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+        readonly delayExit?: (exit: () => void) => void;
       },
     ) {
       stopWatch(threadKey);
       write(threadKey, edit);
-      const next: ExitWatch<E> = { ...watch, runId: edit.runId, cancel: null };
+      const next: ExitWatch<E> = { ...watch, runId: edit.runId, left: false, cancel: null };
       watches.set(threadKey, next);
       subscribe(threadKey, next);
     },
@@ -186,14 +247,14 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       write(threadKey, null);
     },
     /**
-     * Claims the open edit for a save, or returns null when there is no edit
-     * or a save is in flight. The exit watch pauses so the save's result decides
+     * Claims the open edit for a save, or returns null when there is no edit,
+     * its run already left the queue, or a save is in flight. The exit watch pauses so the save's result decides
      * the edit's fate. The claim outlives the edit: the server orders saves by
      * arrival, so an overlapping older save could overwrite a newer one.
      */
     startSave(threadKey: string): FinishQueuedRunEditSave | null {
       const watch = watches.get(threadKey);
-      if (watch === undefined || threadKey in registry.get(savingAtom)) return null;
+      if (watch === undefined || watch.left || threadKey in registry.get(savingAtom)) return null;
       setSaving(threadKey, true);
       unsubscribe(watch);
       let settled = false;

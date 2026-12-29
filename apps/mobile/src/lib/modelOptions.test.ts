@@ -475,6 +475,7 @@ describe("mobile model options", () => {
           draftSelection: null,
           projectDefaultSelection: resolveDefaultableModelSelection(changedConfig, selection, null),
           stickySelection: null,
+          readySelection: null,
           modelOptions: options,
         }),
       ).toBe(selection);
@@ -574,6 +575,7 @@ describe("mobile model options", () => {
         draftSelection,
         projectDefaultSelection,
         stickySelection,
+        readySelection: null,
         modelOptions: [providerDefault],
       });
 
@@ -588,9 +590,31 @@ describe("mobile model options", () => {
         draftSelection: null,
         projectDefaultSelection: null,
         stickySelection: null,
+        readySelection: null,
         modelOptions: [unavailable],
       }),
     ).toBeNull();
+  });
+
+  it("starts a new task with the first ready agent only when nothing was chosen", () => {
+    const selection = (instance: string) => ({
+      instanceId: ProviderInstanceId.make(instance),
+      model: "main",
+    });
+    const option = (instance: string) =>
+      ({ selection: selection(instance), isDefault: true }) as ModelOption;
+    const resolve = (stickySelection: ModelSelection | null, offered = true) =>
+      resolveNewTaskModelSelection({
+        draftSelection: null,
+        projectDefaultSelection: null,
+        stickySelection,
+        readySelection: selection("claudeAgent"),
+        modelOptions: offered ? [option("codex"), option("claudeAgent")] : [option("codex")],
+      });
+
+    expect(resolve(null)).toEqual(selection("claudeAgent"));
+    expect(resolve(selection("codex"))).toEqual(selection("codex"));
+    expect(resolve(null, false)).toEqual(selection("codex"));
   });
 
   describe("project-aware enablement", () => {

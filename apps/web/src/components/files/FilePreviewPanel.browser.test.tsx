@@ -1,11 +1,11 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { isMacPlatform } from "~/lib/utils";
 import {
   createWorkspaceFocusController,
@@ -87,7 +87,7 @@ vi.mock(import("~/remoteOpen"), async (original) => ({
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
-  useTheme: () => ({ resolvedTheme: "dark" }) as never,
+  useRenderedAppearance: () => "dark",
 }));
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
@@ -105,12 +105,17 @@ vi.mock(import("./FileBreadcrumbs"), () => ({
   FileBreadcrumbs: ({ relativePath }) => <div data-testid="folder-breadcrumb">{relativePath}</div>,
 }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ cwd }) => (
+  default: ({ cwd, onOpenFile }) => (
     <div role="tree" aria-label={cwd}>
       <button type="button" role="treeitem" data-item-path="src/">
         src
       </button>
-      <button type="button" role="treeitem" data-item-path="server.ts">
+      <button
+        type="button"
+        role="treeitem"
+        data-item-path="server.ts"
+        onClick={() => onOpenFile("server.ts")}
+      >
         server.ts
       </button>
     </div>
@@ -146,6 +151,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { dispatchCommandPalette, useCommandPaletteStore } from "~/commandPaletteStore";
+import ChatMarkdown from "../ChatMarkdown";
 import FilePreviewPanel from "./FilePreviewPanel";
 import {
   selectThreadRightPanelState,
@@ -199,6 +205,7 @@ function filePreview(
   relativePath: string | null,
   workspaceMutationId: string | null = null,
   filesRoot?: string,
+  onOpenFile: (relativePath: string) => void = vi.fn(),
 ) {
   return (
     <FilePreviewPanel
@@ -215,7 +222,7 @@ function filePreview(
       revealLine={null}
       revealEndLine={null}
       revealRequestId={0}
-      onOpenFile={vi.fn()}
+      onOpenFile={onOpenFile}
       onNavigateFolder={vi.fn()}
       onOpenFilesTab={vi.fn()}
       folderTrail={undefined}
@@ -319,7 +326,7 @@ it("waits for the environment platform before offering a Vim command", async () 
 describe("source file focus", () => {
   it.each([false, true])("preserves a disk reload with mixed line endings=%s", async (mixed) => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -356,7 +363,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
@@ -396,12 +403,16 @@ describe("source file focus", () => {
     { canWrite: true, maximized: false, closeButton: true },
     { canWrite: false, maximized: false, closeButton: true },
     { canWrite: true, maximized: true, closeButton: true },
+    { canWrite: true, maximized: false, formatted: true },
+    { canWrite: false, maximized: true, formatted: true },
+    { canWrite: true, maximized: true, closeButton: true, formatted: true },
   ])(
-    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton)",
-    async ({ canWrite, maximized, closeButton }) => {
+    "keeps focus in the file after Escape with write access=$canWrite and maximized=$maximized (close button=$closeButton, formatted=$formatted)",
+    async ({ canWrite, maximized, closeButton, formatted }) => {
       using _settings = setup();
+      localStorage.setItem("weave.renderMarkdown", String(formatted === true));
       state.canWrite = canWrite;
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+      await getSyntaxHighlighterPromise("markdown");
       const style = document.createElement("style");
       style.textContent = appCss;
       document.head.append(style);
@@ -503,14 +514,14 @@ describe("source file focus", () => {
       await userEvent.keyboard(
         isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
       );
-      await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
+      const searchInput = formatted ? 'input[aria-label="Find in file"]' : "input[data-search]";
+      await vi.waitFor(() => expect(deepActiveElement()?.matches(searchInput)).toBe(true));
       const search = deepActiveElement() as HTMLInputElement;
       await userEvent.keyboard("heading");
       expect(search.value).toBe("heading");
       if (closeButton) {
-        await userEvent.click(
-          screen.getByRole("button", { name: canWrite ? "Close" : "Close file find", exact: true }),
-        );
+        const name = formatted ? "Close find" : canWrite ? "Close" : "Close file find";
+        await userEvent.click(screen.getByRole("button", { name, exact: true }));
       } else {
         await userEvent.keyboard("{Escape}");
       }
@@ -565,7 +576,7 @@ describe("source file focus", () => {
 
   it("opens find and replace from a rendered file without changing the saved preview preference", async () => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    await getSyntaxHighlighterPromise("markdown");
     await using screen = await render(markdownPreview(false, "# Find this heading\n"));
     const find = screen.getByRole("button", { name: "Find in file", exact: true });
     await expect.element(find).toBeVisible();
@@ -584,53 +595,241 @@ describe("source file focus", () => {
     using _settings = setup();
     state.canWrite = false;
     await using screen = await render(markdownPreview(false, "# Find this heading\n"));
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
     await userEvent.click(screen.getByRole("button", { name: "Find in file", exact: true }));
     await expect.element(screen.getByText("Find in source", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(deepActiveElement()?.matches("input[data-search]")).toBe(true));
     await userEvent.click(screen.getByRole("button", { name: "Close file find" }));
-    await expect.element(screen.getByRole("heading", { name: "Find this heading" })).toBeVisible();
+    await expect
+      .element(screen.getByText("Find in source", { exact: true }))
+      .not.toBeInTheDocument();
   });
 
-  it("focuses the editor when a file row is clicked or activated with Enter", async () => {
+  it("finds text in a formatted Markdown file, marks it and steps through it", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const filler = Array.from({ length: 60 }, (_, line) => `Line ${line}.`).join("\n\n");
+    await using screen = await render(
+      <div style={{ width: 900, height: 400, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(
+          false,
+          `# The awning\n\nThe **aw**ning is \`awning\`.\n\nA striped   cloth.\n\n${filler}\n\n| Sign |\n| --- |\n| Awning |\n`,
+        )}
+      </div>,
+    );
+    const heading = screen.getByRole("heading", { name: "The awning" });
+    await expect.element(heading).toBeVisible();
+    const view = heading.element().closest<HTMLElement>("[data-file-find-scope]")!;
+    view.focus();
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}f{/${mod}}`);
+    const input = screen.getByRole("searchbox", { name: "Find in file" });
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("awning");
+    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    // The formatted view stays, and a match may span bold and plain text.
+    await expect.element(heading).toBeVisible();
+    const marked = (name: string) =>
+      [...(CSS.highlights.get(name) ?? [])].map((range) => (range as Range).toString());
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["awning"]);
+    expect(marked("weave-file-find").toSorted()).toEqual(["Awning", "awning", "awning"]);
+
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect.element(screen.getByText("4/4", { exact: true })).toBeVisible();
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["Awning"]);
+    await expect.element(screen.getByRole("cell", { name: "Awning" })).toBeInViewport();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    await expect.element(heading).toBeInViewport();
+
+    // Stepping leaves every other mark alone.
+    const added = vi.spyOn(CSS.highlights.get("weave-file-find")!, "add");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("2/4", { exact: true })).toBeVisible();
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["awning"]);
+    expect(marked("weave-file-find")).toHaveLength(3);
+    expect(added).toHaveBeenCalledOnce();
+
+    // The page shows a run of spaces as one.
+    await userEvent.fill(input, "striped cloth");
+    await expect.poll(() => marked("weave-file-find-active")).toEqual(["striped   cloth"]);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(view);
+    expect([...marked("weave-file-find"), ...marked("weave-file-find-active")]).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    await expect.element(heading).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { where: "the side panel", area: workspaceAreaProps("panel", 1, "Workspace panel") },
+    // A tile belongs to no workspace area.
+    { where: "a tile", area: { "data-tile-content": "" } },
+  ])(
+    "focuses the editor when a file row is clicked or activated with Enter in $where",
+    async ({ area }) => {
+      using _settings = setup();
+      localStorage.setItem("weave.fileExplorerOpen", "true");
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      const read = (relativePath: string) => {
+        state.file = {
+          relativePath,
+          contents: "const server = 1;\n",
+          byteLength: 18,
+          truncated: false,
+        };
+      };
+      read("other.ts");
+      // A file opens in a tab of its own, and the tab it was opened from stays hidden behind it.
+      function Tabs() {
+        const [paths, setPaths] = useState(["other.ts"]);
+        const open = (path: string) => {
+          read(path);
+          setPaths((current) => (current.includes(path) ? current : [...current, path]));
+        };
+        return paths.map((path) => (
+          <div key={path} hidden={path !== paths.at(-1)} data-right-panel-surface-content>
+            {filePreview(path, null, undefined, open)}
+          </div>
+        ));
+      }
+      await using screen = await render(
+        <>
+          <div hidden>
+            <div data-file-content-focus data-file-path="server.ts" tabIndex={-1} />
+          </div>
+          <div {...area} style={{ width: 900 }}>
+            <Tabs />
+          </div>
+        </>,
+      );
+      using _focus = {
+        [Symbol.dispose]: startWorkspaceFocus(),
+      };
+      const editorHasFocus = () =>
+        expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
+      // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
+      await expect
+        .element(screen.getByRole("separator", { name: "Resize file explorer" }))
+        .toHaveAttribute("aria-valuemax", "560");
+      const folderRow = screen.getByRole("treeitem", { name: "src" });
+      const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
+
+      (folderRow.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      expect(document.activeElement).toBe(folderRow.element());
+
+      await userEvent.click(fileRow);
+      await vi.waitFor(editorHasFocus);
+
+      // The new tab has an explorer too, whose row belongs to the file already open.
+      (fileRow.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(editorHasFocus);
+    },
+  );
+
+  it.each([
+    { path: "server.ts", contents: "const server = 1;\n" },
+    { path: "notes.md", contents: "# Release notes\n" },
+  ])(
+    "gives the view of $path the keyboard when an answer's link opens it",
+    async ({ path, contents }) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      const previous = useRightPanelStore.getState().byThreadKey;
+      using _panels = {
+        [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: previous }),
+      };
+      state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
+      function OpenedFile() {
+        const panel = useRightPanelStore((store) =>
+          selectThreadRightPanelState(store.byThreadKey, threadRef),
+        );
+        const file = panel.surfaces.find((surface) => surface.kind === "file");
+        return file ? (
+          <div data-tile-content="" tabIndex={-1} style={{ width: 900 }}>
+            {filePreview(file.relativePath)}
+          </div>
+        ) : null;
+      }
+      await using screen = await render(
+        <>
+          <div {...workspaceAreaProps("composer", 1)}>
+            <textarea aria-label="Message" />
+          </div>
+          <ChatMarkdown text={`See [${path}](${path}).`} cwd="/workspace" threadRef={threadRef} />
+          <OpenedFile />
+        </>,
+      );
+      using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+      const view = () => screen.container.querySelector("[data-file-find-scope]");
+      const link = screen.getByRole("link", { name: path });
+      await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
+
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(document.activeElement).toBe(view()));
+
+      // Going on to type must not change the file, which saves by itself.
+      await userEvent.keyboard("x");
+      expect(state.optimistic).toBeNull();
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+      );
+      await vi.waitFor(() => {
+        expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement);
+        expect(view()!.contains(document.activeElement)).toBe(true);
+      });
+
+      await userEvent.click(screen.getByRole("textbox", { name: "Message" }));
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(document.activeElement).toBe(view()));
+    },
+  );
+
+  it("keeps the focus in a file that turns out too long to edit", async () => {
     using _settings = setup();
     localStorage.setItem("weave.fileExplorerOpen", "true");
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const tile = () => (
+      <div data-tile-content="" tabIndex={-1} style={{ width: 900 }}>
+        {filePreview("server.ts")}
+      </div>
+    );
+    await using screen = await render(tile());
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
+    await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("File contents"),
+    );
     state.file = {
       relativePath: "server.ts",
       contents: "const server = 1;\n",
-      byteLength: 18,
-      truncated: false,
+      byteLength: 1_200_000,
+      truncated: true,
     };
-    await using screen = await render(
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
-        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
-      </div>,
-    );
-    using _focus = {
-      [Symbol.dispose]: startWorkspaceFocus(),
-    };
-    const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-    // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
-    await expect
-      .element(screen.getByRole("separator", { name: "Resize file explorer" }))
-      .toHaveAttribute("aria-valuemax", "560");
-    const folderRow = screen.getByRole("treeitem", { name: "src" });
-    const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
+    await screen.rerender(tile());
+    const view = screen.container.querySelector<HTMLElement>("[data-file-find-scope]")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(view));
 
-    (folderRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    expect(document.activeElement).toBe(folderRow.element());
-
-    await userEvent.click(fileRow);
-    await vi.waitFor(editorHasFocus);
-
-    (fileRow.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(editorHasFocus);
+    await userEvent.click(screen.getByRole("treeitem", { name: "server.ts" }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(view));
   });
 });
 
@@ -641,7 +840,7 @@ describe("source file scroll", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };

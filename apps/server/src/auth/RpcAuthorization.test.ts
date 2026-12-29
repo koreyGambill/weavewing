@@ -1,4 +1,5 @@
 import {
+  ChannelId,
   requiredScopesForServerSettingsPatch,
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -12,6 +13,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   CommandId,
   GroupId,
+  MessageId,
   GroupDocumentLinkId,
   ProviderDriverKind,
   ProjectId,
@@ -62,6 +64,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.channelsPosts,
       WS_METHODS.groupsSubscribe,
       WS_METHODS.groupsHistory,
+      WS_METHODS.groupsSearch,
       WS_METHODS.groupsOpenGoals,
       WS_METHODS.groupsTicketStates,
       WS_METHODS.groupsGoalPhases,
@@ -75,6 +78,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.linksSearch,
       WS_METHODS.linksOccurrences,
       WS_METHODS.librarySearch,
+      WS_METHODS.libraryCounts,
+      WS_METHODS.libraryPinsList,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.threadDefaultContextItem)).toBe(
@@ -401,6 +406,66 @@ describe("RPC scope middleware", () => {
       expect(handled).toEqual([]);
     }),
   );
+});
+
+it.effect("a message to several threads asks exactly what the composer's send asks", () => {
+  const { dispatchCommand, askThreads } = ORCHESTRATION_V2_WS_METHODS;
+  type Tested = typeof dispatchCommand | typeof askThreads;
+  type Untested = Exclude<keyof typeof RPC_REQUIRED_SCOPES, Tested>;
+  const isUntested = (tag: string): tag is Untested =>
+    tag !== dispatchCommand && tag !== askThreads;
+  const untested = [...WsRpcGroup.requests.keys()].filter(isUntested);
+  const group = WsRpcGroup.omit(...untested);
+  const threadId = ThreadId.make("thread-1");
+  const every = [...new Set(Object.values(RPC_REQUIRED_SCOPES))];
+  const sessions: ReadonlyArray<ReadonlyArray<AuthEnvironmentScope>> = [
+    [],
+    every,
+    ...every.map((scope) => [scope]),
+    ...every.map((scope) => every.filter((other) => other !== scope)),
+  ];
+  return Effect.gen(function* () {
+    const allowed: Array<boolean> = [];
+    for (const scopes of sessions) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(dispatchCommand, () => Effect.succeed({ sequence: 1 })),
+            group.toLayerHandler(askThreads, () =>
+              Effect.succeed({ sentThreadIds: [], failedThreadIds: [] }),
+            ),
+            RpcAuthorization.layer(scopes),
+          ),
+        ),
+      );
+      const send = yield* Effect.isSuccess(
+        client[dispatchCommand]({
+          type: "message.dispatch",
+          commandId: CommandId.make("command-1"),
+          threadId,
+          messageId: MessageId.make("message-1"),
+          origin: { kind: "user" },
+          text: "Are you done?",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      );
+      const ask = yield* Effect.isSuccess(
+        client[askThreads]({
+          threadId,
+          threadIds: [ThreadId.make("thread-2")],
+          text: "Are you done?",
+          requestId: "ask-1",
+        }),
+      );
+      expect(ask, scopes.join(", ")).toBe(send);
+      allowed.push(ask);
+    }
+    expect(allowed).toContain(true);
+    expect(allowed).toContain(false);
+  }).pipe(Effect.scoped);
 });
 
 it.effect("lets a read-only token see a thread's decisions but not withdraw or restore one", () =>
@@ -1287,6 +1352,18 @@ it.effect("channel creation requires operate scope on the existing dispatch RPC"
     const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
     yield* operator[method](input);
     expect(seen).toEqual(["channel.create"]);
+    // Letting people outside wake a thread is the owner's call, not every operator's.
+    const outside = {
+      type: "channel.set-listener-outside",
+      channelId: ChannelId.make("00000000-0000-4000-8000-0000000000c1"),
+      threadId: "thread:desk",
+    } as const;
+    expect(yield* operator[method](outside).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthAccessWriteScope,
+    });
+    const owner = yield* clientWith([AuthOrchestrationOperateScope, AuthAccessWriteScope]);
+    yield* owner[method](outside);
+    expect(seen).toEqual(["channel.create", "channel.set-listener-outside"]);
   }),
 );
 

@@ -7,9 +7,11 @@ import {
   threadQuestionAnswerable,
   threadQuestionTitle,
   type ArtifactAnswerContextRecord,
+  type QuestionCorrectionChain,
   type ThreadQuestion,
 } from "@weave/contracts";
 import {
+  questionRecordDisplayRef,
   sanitizeComposerContextLabel,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
@@ -186,6 +188,13 @@ const isQuestionRecordForThread = (threadId: string, record: ArtifactAnswerConte
   record.contextId ===
     (isQuestionAnswer(record) ? answerContextId : commentContextId)(threadId, record.questionId);
 
+export function threadQuestionAnswerLabel(prompt: string, displayRef: string): string {
+  return sanitizeComposerContextLabel(
+    `${displayRef}: ${threadQuestionTitle(prompt)}`,
+    "artifact-answer",
+  );
+}
+
 /**
  * The composer record that carries a question's draft, or null without a draft. Its context id
  * is fixed per question, so a changed draft replaces the chip instead of adding another.
@@ -196,6 +205,7 @@ export function threadQuestionAnswerRecord(
     ThreadQuestion,
     "id" | "prompt" | "options" | "state" | "answer" | "sentInMessageId"
   >,
+  displayRef = question.id,
 ): ArtifactAnswerContextRecord | null {
   const answer = question.answer;
   if (answer === null || !threadQuestionHasDraft(question)) return null;
@@ -204,7 +214,7 @@ export function threadQuestionAnswerRecord(
     version: 1,
     kind: "artifact-answer",
     contextId: answerContextId(threadId, question.id),
-    label: sanitizeComposerContextLabel(title, "artifact-answer"),
+    label: threadQuestionAnswerLabel(question.prompt, displayRef),
     artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
     questionId: question.id,
     answerRevision: answer.draftRevision ?? 0,
@@ -253,6 +263,7 @@ export function sentAnswerChosenOptionIds(
 export function threadQuestionDiscussRecord(
   threadId: string,
   question: Pick<ThreadQuestion, "id" | "prompt" | "state" | "answer" | "sentInMessageId">,
+  displayRef = question.id,
 ): ArtifactAnswerContextRecord | null {
   const note = question.answer?.notes.trim() ?? "";
   if (
@@ -266,7 +277,10 @@ export function threadQuestionDiscussRecord(
     version: 1,
     kind: "artifact-answer",
     contextId: commentContextId(threadId, question.id),
-    label: sanitizeComposerContextLabel(title, "artifact-answer"),
+    label: sanitizeComposerContextLabel(
+      `${displayRef} · discuss: ${threadQuestionTitle(question.prompt)}`,
+      "artifact-answer",
+    ),
     artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
     questionId: question.id,
     answerRevision: question.answer?.draftRevision ?? 0,
@@ -278,10 +292,16 @@ export function threadQuestionDiscussRecord(
   };
 }
 
+const agentHasAnswer = (question: ThreadQuestion) =>
+  question.state === "answered" &&
+  question.answeredBy === "user" &&
+  question.sentInMessageId !== undefined;
+
 /**
- * A composer's question records brought up to date with a workspace snapshot at least as new as
- * each chip's draft: each follows a newer draft or note, and one whose question closed, was sent
- * or emptied leaves, unless `keepAnswers` keeps answers whose chips show that. Null when unchanged.
+ * A composer's question records brought up to date with a snapshot at least as new as each chip's
+ * draft, or null when unchanged. One whose question closed, was sent or emptied leaves, unless
+ * `keepAnswers` keeps answers whose chips show that. An answer the agent received always leaves:
+ * a browser that ended abruptly can bring back a draft that was sent.
  */
 export function syncComposerQuestionAnswers(
   threadId: string,
@@ -296,15 +316,26 @@ export function syncComposerQuestionAnswers(
     // Another tile can hold an older snapshot: one older than the chip's draft changes nothing.
     if (question === undefined || workspace.revision < record.answerRevision) return [record];
     // Null once the question is closed or sent, or its draft no longer carries anything.
+    const displayRef = questionComposerDisplayRef(
+      question.id,
+      workspace.questions,
+      questionRecordDisplayRef(record),
+    );
     const fresh = isQuestionAnswer(record)
-      ? threadQuestionAnswerRecord(threadId, question)
-      : threadQuestionDiscussRecord(threadId, question);
+      ? threadQuestionAnswerRecord(threadId, question, displayRef)
+      : threadQuestionDiscussRecord(threadId, question, displayRef);
     if (fresh === null) {
-      if (options.keepAnswers === true && isQuestionAnswer(record)) return [record];
+      if (options.keepAnswers === true && isQuestionAnswer(record) && !agentHasAnswer(question))
+        return [record];
       changed = true;
       return [];
     }
-    if (fresh.answerRevision <= record.answerRevision) return [record];
+    if (fresh.answerRevision < record.answerRevision) return [record];
+    if (fresh.answerRevision === record.answerRevision) {
+      if (questionRecordDisplayRef(record) === displayRef) return [record];
+      changed = true;
+      return [{ ...record, label: fresh.label }];
+    }
     changed = true;
     return [fresh];
   });
@@ -388,15 +419,38 @@ export function questionComposerDisplayRef(
   return questionCorrectionChains(questions).get(questionId)?.prior[0]?.id ?? fallback;
 }
 
-const CHIP_TITLE_MAX = 28;
+export function submittedCorrectionRef(
+  record: ArtifactAnswerContextRecord,
+  messageId: string,
+  corrections: ReadonlyMap<string, QuestionCorrectionChain>,
+): string | undefined {
+  const chain = corrections.get(record.questionId);
+  if (
+    chain &&
+    [chain.latest, ...chain.prior].some(
+      (question) =>
+        question.id === record.questionId &&
+        question.prompt === record.question &&
+        question.sentInMessageId === messageId,
+    )
+  )
+    return chain.prior[0]?.id;
+}
+
+/** How many characters of the question and of the answer a chip shows. */
+export interface QuestionChipRoom {
+  readonly question: number;
+  readonly answer: number;
+}
+const CHIP_ROOM: QuestionChipRoom = { question: 28, answer: 28 };
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
-function chipText(text: string): string {
+function chipText(text: string, max: number): string {
   const title = text.replace(/\s+/g, " ").trim();
-  if (title.length <= CHIP_TITLE_MAX) return title;
-  const cut = title.slice(0, CHIP_TITLE_MAX);
+  if (title.length <= max) return title;
+  const cut = title.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  const kept = space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut;
+  const kept = space > max / 2 ? cut.slice(0, space) : cut;
   return `${kept.replace(/[\s,;:·]+$/u, "")}…`;
 }
 
@@ -409,32 +463,49 @@ function chipText(text: string): string {
 export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
-  ref = record.questionId,
+  ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
 ): { readonly text: string; readonly note: boolean } | null {
+  const parts = threadQuestionChipParts(record, answer, ref, room);
+  if (parts === null) return null;
+  const { question, answer: said, note } = parts;
+  return { text: said === null ? question : `${question} · ${said}`, note };
+}
+
+/** The label's two halves, for a place that has room to show the answer beside the chip. */
+export function threadQuestionChipParts(
+  record: ArtifactAnswerContextRecord,
+  answer: ComposerQuestionAnswer | null,
+  ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
+): {
+  readonly question: string;
+  readonly answer: string | null;
+  readonly note: boolean;
+} | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${ref} · ${chipText(record.question)}`;
-  const hasNote = (notes: string) => notes.trim() !== "";
-  if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
+  const question = `${ref} · ${chipText(record.question, room.question)}`;
+  const parts = (said: string | null, notes = "") => ({
+    question,
+    answer: said,
+    note: notes.trim() !== "",
+  });
+  if (isQuestionComment(record)) return parts("discuss", record.note);
   if (answer === null || answer.status === "unknown") {
     if (record.choice.trim() !== "")
-      return { text: `${head} · ${chipText(record.choice)}`, note: hasNote(record.note) };
-    return hasNote(record.note)
-      ? { text: `${head} · note only`, note: false }
-      : { text: head, note: false };
+      return parts(chipText(record.choice, room.answer), record.note);
+    return parts(record.note.trim() !== "" ? "note only" : null);
   }
-  if (answer.status === "closed") return { text: `${head} · no longer waiting`, note: false };
-  const { question } = answer;
+  if (answer.status === "closed") return parts("no longer waiting");
+  const asked = answer.question;
   const [chosen, notes] =
     answer.status === "sent"
-      ? [sentAnswerChosenOptionIds(question, record), record.note]
-      : [question.answer?.chosenOptionIds ?? [], question.answer?.notes ?? ""];
-  const picks = question.options.filter((option) => chosen.includes(option.id));
+      ? [sentAnswerChosenOptionIds(asked, record), record.note]
+      : [asked.answer?.chosenOptionIds ?? [], asked.answer?.notes ?? ""];
+  const picks = asked.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
-    return {
-      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "))}`,
-      note: hasNote(notes),
-    };
-  return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
+    return parts(chipText(picks.map((option) => option.label).join(", "), room.answer), notes);
+  return parts(notes.trim() !== "" ? "note only" : "no answer yet");
 }
 
 /** The questions of `threadId` the composer answers, whose drafts Send saves first. */
@@ -467,8 +538,15 @@ export function composerQuestionAnswersForSend(
     const answer = composerQuestionAnswer(threadId, record, workspace?.questions ?? null);
     if (answer === null || answer.status === "unknown") return [record];
     if (workspace !== null && workspace.revision < record.answerRevision) return [record];
+    const displayRef = questionComposerDisplayRef(
+      record.questionId,
+      workspace?.questions ?? [],
+      questionRecordDisplayRef(record),
+    );
     const fresh =
-      answer.status === "draft" ? threadQuestionAnswerRecord(threadId, answer.question) : null;
+      answer.status === "draft"
+        ? threadQuestionAnswerRecord(threadId, answer.question, displayRef)
+        : null;
     if (fresh === null) {
       closed.push(record.questionId);
       return [];

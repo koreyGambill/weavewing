@@ -77,7 +77,8 @@ interface TimelineRewindInput {
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
-function getRewindToReplyDisabledReason({
+/** Why no reply can be rewound to now, or null when it depends on the reply. */
+function rewindToReplyRefusal({
   supportsRewindToReply,
   activeEnvironmentUnavailable,
   serverProjection,
@@ -92,15 +93,20 @@ function getRewindToReplyDisabledReason({
   | "isSendBusy"
   | "isRevertingCheckpoint"
   | "phase"
->): RewindToReply["disabledReason"] {
-  if (!supportsRewindToReply) return () => "Update the environment to rewind to a reply.";
-  if (activeEnvironmentUnavailable) return () => "Reconnect to this environment to rewind.";
-  if (!serverProjection) return () => "Wait for the conversation to load.";
-  const busy = isSendBusy || isRevertingCheckpoint || phase === "running";
-  const threadRefusal = busy
+>): string | null {
+  if (!supportsRewindToReply) return "Update the environment to rewind to a reply.";
+  if (activeEnvironmentUnavailable) return "Reconnect to this environment to rewind.";
+  if (!serverProjection) return "Wait for the conversation to load.";
+  return isSendBusy || isRevertingCheckpoint || phase === "running"
     ? "Finish the current turn and queued work before rewinding."
     : rewindToReplyThreadRefusal(serverProjection);
-  if (threadRefusal !== null) return () => threadRefusal;
+}
+
+function getRewindToReplyDisabledReason(
+  refusal: string | null,
+  projection: ThreadStructure | null,
+): RewindToReply["disabledReason"] {
+  if (refusal !== null || projection === null) return () => refusal;
   // Rows keep this closure; holding only the fields it reads lets replaced structures be collected.
   const {
     thread,
@@ -113,7 +119,7 @@ function getRewindToReplyDisabledReason({
     contextTransfers,
     subagents,
     turnItems,
-  } = serverProjection;
+  } = projection;
   const records = {
     thread,
     runs,
@@ -321,7 +327,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
-  const rewindToReplyDisabledReason = getRewindToReplyDisabledReason({
+  const rewindRefusal = rewindToReplyRefusal({
     supportsRewindToReply,
     activeEnvironmentUnavailable,
     serverProjection,
@@ -329,13 +335,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     isRevertingCheckpoint,
     phase,
   });
+  const rewindRefusedFor = (runId: RunId, messageId: MessageId) =>
+    getRewindToReplyDisabledReason(rewindRefusal, serverProjection)(runId, messageId) !== null;
   const onRewindToReply = useStableCallback(async (runId: RunId, messageId: MessageId) => {
     const api = readLocalApi();
     if (
       !api ||
       !activeThread ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      rewindToReplyDisabledReason(runId, messageId) !== null
+      rewindRefusedFor(runId, messageId)
     )
       return;
 
@@ -379,7 +387,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   });
   const onRewindWithSummary = useStableCallback(async (runId: RunId, messageId: MessageId) => {
     const api = readLocalApi();
-    if (!api || !activeThread || rewindToReplyDisabledReason(runId, messageId) !== null) return;
+    if (!api || !activeThread || rewindRefusedFor(runId, messageId)) return;
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(REWIND_WITH_SUMMARY_CONFIRMATION),
     );
@@ -412,9 +420,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
     }
   });
+  // Every row reads this function. While one refusal holds for all of them, updates of the running
+  // turn keep it the same; the compiler can only do that below the hooks above.
+  const disabledReason = getRewindToReplyDisabledReason(
+    rewindRefusal,
+    rewindRefusal === null ? serverProjection : null,
+  );
   return {
     rewindToReply: {
-      disabledReason: rewindToReplyDisabledReason,
+      disabledReason,
       run: onRewindToReply,
       ...(canRewindWithSummary ? { runWithSummary: onRewindWithSummary } : {}),
     },

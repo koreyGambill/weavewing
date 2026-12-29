@@ -1,4 +1,4 @@
-import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
@@ -62,7 +62,7 @@ export function ArchivedThreadsPanel() {
     );
     const environmentLabels = new Map(
       environments.map((environment) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+        const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
         return [environment.environmentId, secondary ? `${primary} (${secondary})` : primary];
       }),
     );

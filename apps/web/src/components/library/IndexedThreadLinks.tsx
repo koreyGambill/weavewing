@@ -1,15 +1,13 @@
 import { Tabs } from "@base-ui/react/tabs";
+import { useRouter } from "@tanstack/react-router";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { linkDateBounds } from "@weave/client-runtime/state/links";
 import {
   AuthOrchestrationReadScope,
-  type EnvironmentId,
   type LinkEntry,
   type LinkKind,
-  type LinksOccurrencesInput,
-  type LinksOccurrencesResult,
   type LinksSearchInput,
   type ScopedThreadRef,
   type ThreadMark,
@@ -19,22 +17,21 @@ import { LinkIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { getClientSettings } from "../../hooks/useSettings";
+import { observeResize } from "../../lib/observeResize";
 import { useRenderedAppearance } from "../../hooks/useTheme";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
-import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { ThreadOpenLink } from "../ThreadOpenLink";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { LibraryFileLink, useOpenLibraryFile } from "./LibraryFileLink";
+import { isInvalidCursor, LinkMentions } from "./LinkMentions";
 import {
   SideToolCopyButton,
   SideToolEmpty,
   SideToolStrip,
   SideToolTabs,
-  SideToolTime,
   SideToolUtcToggle,
   useSideToolCopy,
   useSideToolPreferences,
@@ -82,6 +79,17 @@ import {
 } from "../ui/menu";
 
 const PAGE_SIZE = 50;
+
+export type LibraryLinksPosition = {
+  readonly threadKey: string;
+  readonly scope: Scope;
+  readonly search: string;
+  readonly kinds: ReadonlyArray<KindFilter>;
+  readonly preset: ChosenRange;
+  readonly customDays: typeof NO_DAYS;
+  readonly pages: { readonly base: string; readonly cursors: ReadonlyArray<string> };
+  readonly scrollTop: number;
+};
 /** How long to wait before searching again while the server is still indexing older messages. */
 const INDEXING_RETRY_MS = 2_000;
 
@@ -167,15 +175,6 @@ function duplicateKeys(target: string) {
   return pr === null ? [sameLink(target)] : [sameLink(target), pr];
 }
 
-function isInvalidCursor(failure: unknown) {
-  return (
-    typeof failure === "object" &&
-    failure !== null &&
-    "reason" in failure &&
-    failure.reason === "invalid-cursor"
-  );
-}
-
 /**
  * Links read from the environment's links index: this thread's or every thread's, filtered by
  * kind, text and time on the server and read a page at a time as the list scrolls. This thread's
@@ -206,21 +205,50 @@ function IndexedLinksList({
   const canReadSources = useAtomValue(
     orchestrationEnvironment.linksOccurrences.permissionAtom(environmentId),
   );
+  const router = useRouter();
+  const threadKey = scopedThreadKey(threadRef);
+  const remembered = router.history.location.state.libraryFileReturn?.links;
+  const saved = remembered?.threadKey === threadKey ? remembered : undefined;
   const preferences = useSideToolPreferences();
   const { copy, isCopied } = useSideToolCopy();
   const theme = useRenderedAppearance();
-  const [scope, setScope] = useState<Scope>("thread");
-  const [search, setSearch] = useState("");
+  const [scope, setScope] = useState<Scope>(saved?.scope ?? "thread");
+  const [search, setSearch] = useState(saved?.search ?? "");
   const query = useDebouncedValue(search.trim(), 250);
-  const [kinds, setKinds] = useState<ReadonlyArray<KindFilter>>([]);
-  const [preset, setPreset] = useState<ChosenRange>(ALL_TIME);
-  const [customDays, setCustomDays] = useState(NO_DAYS);
+  const [kinds, setKinds] = useState<ReadonlyArray<KindFilter>>(saved?.kinds ?? []);
+  const [preset, setPreset] = useState<ChosenRange>(saved?.preset ?? ALL_TIME);
+  const [customDays, setCustomDays] = useState(saved?.customDays ?? NO_DAYS);
   const [laterPages, setLaterPages] = useState<{
     readonly base: string;
     readonly cursors: ReadonlyArray<string>;
     /** When the first page was asked for again; its old cursor waits for the new one. */
     readonly restartedAfter?: number;
-  }>({ base: "", cursors: [] });
+  }>(saved?.pages ?? { base: "", cursors: [] });
+  const list = useRef<HTMLDivElement>(null);
+  const returnScroll = useRef(saved?.scrollTop ?? 0);
+  const openFile = useOpenLibraryFile(() => ({
+    threadKey,
+    scope,
+    search,
+    kinds,
+    preset,
+    customDays,
+    pages: { base: laterPages.base, cursors: laterPages.cursors },
+    scrollTop: list.current ? (scrollParent(list.current)?.scrollTop ?? 0) : 0,
+  }));
+  const restoreScroll = (node: HTMLDivElement | null) => {
+    list.current = node;
+    if (!node || returnScroll.current === 0) return;
+    const scroller = scrollParent(node);
+    if (!scroller) return;
+    const stop = observeResize(node, () => {
+      if (scroller.scrollHeight - scroller.clientHeight < returnScroll.current) return;
+      scroller.scrollTop = returnScroll.current;
+      returnScroll.current = 0;
+      stop();
+    });
+    return stop;
+  };
   useLinksReveal(followsPanelReveal, (threads) => {
     setScope("thread");
     setSearch("");
@@ -352,6 +380,7 @@ function IndexedLinksList({
     isCopied,
     canReadSources,
     restart,
+    openFile,
   };
 
   const filtered = query !== "" || kinds.length > 0 || hasBounds(range);
@@ -499,7 +528,7 @@ function IndexedLinksList({
           </>
         }
       />
-      <Tabs.Panel value={scope}>
+      <Tabs.Panel value={scope} ref={restoreScroll}>
         {preset.choice === "custom" ? (
           <div
             role="group"
@@ -644,6 +673,7 @@ interface IndexedRowContext {
   readonly canReadSources: boolean;
   /** Searches from the first page again, as a page whose cursor has expired needs. */
   readonly restart: () => void;
+  readonly openFile: ReturnType<typeof useOpenLibraryFile>;
 }
 
 function StatusRow({ children }: { children: string }) {
@@ -754,7 +784,7 @@ function IndexedLinkTableRow({ entry, context }: { entry: LinkEntry; context: In
           ? {
               ...row,
               detail: (
-                <LinkSources
+                <LinkMentions
                   // Source cursors belong to the filter they came from.
                   key={JSON.stringify(filter)}
                   input={context.input}
@@ -785,68 +815,58 @@ function indexedLinkRow(
   const { threadRef, showThread, copy } = context;
   const annotation = context.annotations.get(sameLink(entry.target));
   const label = annotation?.name ?? entry.label;
+  const messageLabel = annotation === undefined && label !== entry.target ? label : undefined;
   const service = KIND_SERVICE[entry.kind];
   const ticket = entry.kind === "ticket";
   const file = entry.file;
   const copyLabel = file ? "Copy path" : ticket ? "Copy ticket ID" : "Copy link";
   const source = entry.latest;
-  // A file path belongs to the workspace of the thread that mentioned it, so another thread's
-  // file opens through that thread rather than through this one's workspace.
-  const ownFile = file !== undefined && source.threadId === threadRef.threadId;
+  const threadFile = file
+    ? {
+        source: scopeThreadRef(threadRef.environmentId, source.threadId),
+        path: file.panelPath,
+        range: file.ranges[0],
+      }
+    : null;
   const pullRequest =
     !file && !ticket && sourceControlClients.parseChangeRequestUrl(entry.target) !== null;
   const inWorkspace = !file && !ticket && linkOpensInWorkspace(entry.target);
-  const openFile =
-    file && ownFile
-      ? () =>
-          useRightPanelStore
-            .getState()
-            .openFile(
-              threadRef,
-              file.panelPath,
-              file.ranges[0],
-              getClientSettings().linkTileDestination,
-            )
-      : null;
-  const link = file ? (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <PierreEntryIcon
-        pathValue={file.basename}
-        kind="file"
-        theme={context.theme}
-        className="mt-0.5 size-3.5 shrink-0"
-      />
-      {openFile ? (
-        <button
-          type="button"
+  // A link nobody named has only its address, which then stands alone.
+  const unnamed = !file && !ticket && !annotation?.description && label === entry.target;
+  const shownLabel =
+    unnamed || messageLabel !== undefined
+      ? entry.target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
+      : label;
+  const link =
+    file && threadFile ? (
+      <div className="flex min-w-0 items-center gap-1.5">
+        <PierreEntryIcon
+          pathValue={file.basename}
+          kind="file"
+          theme={context.theme}
+          className="mt-0.5 size-3.5 shrink-0"
+        />
+        <LibraryFileLink
+          {...threadFile}
+          openFile={context.openFile}
+          messageId={source.messageId}
           className={`${linkClass} text-left`}
-          onClick={openFile}
-          aria-label={file.basename}
+          label={file.basename}
         >
           <MiddleTruncate value={file.basename} title={file.panelPath} />
-        </button>
-      ) : (
-        <ThreadOpenLink
-          thread={scopeThreadRef(threadRef.environmentId, source.threadId)}
-          className={linkClass}
-          aria-label={file.basename}
-          title={`Mentioned in ${source.threadTitle}`}
-        >
-          <MiddleTruncate value={file.basename} showTitle={false} />
-        </ThreadOpenLink>
-      )}
-    </div>
-  ) : ticket ? (
-    <span className="block font-mono">
-      <MiddleTruncate value={label} />
-    </span>
-  ) : inWorkspace ? (
-    <PullRequestToolLink href={entry.target} threadRef={threadRef}>
-      {label}
-    </PullRequestToolLink>
-  ) : (
-    <ExternalToolLink href={entry.target}>{label}</ExternalToolLink>
-  );
+        </LibraryFileLink>
+      </div>
+    ) : ticket ? (
+      <span className="block font-mono">
+        <MiddleTruncate value={label} />
+      </span>
+    ) : inWorkspace ? (
+      <PullRequestToolLink href={entry.target} threadRef={threadRef}>
+        {shownLabel}
+      </PullRequestToolLink>
+    ) : (
+      <ExternalToolLink href={entry.target}>{shownLabel}</ExternalToolLink>
+    );
   const mentions = `${entry.occurrenceCount} ${entry.occurrenceCount === 1 ? "mention" : "mentions"}${
     entry.threadCount > 1 ? ` in ${entry.threadCount} threads` : ""
   }`;
@@ -855,14 +875,25 @@ function indexedLinkRow(
   ) : file ? (
     <>
       <MiddleTruncate value={file.panelPath} />
+      {/* A name such as `index.ts:12` says nothing the row does not already show. */}
+      {messageLabel && !messageLabel.startsWith(file.basename) ? (
+        <div className="truncate">{messageLabel}</div>
+      ) : null}
       {showThread ? (
         <div className="truncate text-muted-foreground">{source.threadTitle}</div>
       ) : null}
     </>
   ) : showThread ? (
-    source.threadTitle
+    messageLabel ? (
+      <>
+        <div>{messageLabel}</div>
+        <div className="truncate text-muted-foreground">{source.threadTitle}</div>
+      </>
+    ) : (
+      source.threadTitle
+    )
   ) : ticket ? undefined : (
-    entry.target
+    (messageLabel ?? entry.target)
   );
   const kind = ticket ? "ticket" : file ? "file" : pullRequest ? "pull-request" : "mark";
   return {
@@ -870,8 +901,16 @@ function indexedLinkRow(
     kind,
     service,
     label,
-    link,
-    title,
+    link:
+      unnamed && showThread ? (
+        <>
+          {link}
+          <div className="truncate text-muted-foreground">{source.threadTitle}</div>
+        </>
+      ) : (
+        link
+      ),
+    title: unnamed ? undefined : title,
     added: entry.lastSeenAt,
     state: context.canReadSources ? (
       <Button
@@ -898,7 +937,11 @@ function indexedLinkRow(
       <>
         <MenuItem onClick={() => copy(entry.target)}>{copyLabel}</MenuItem>
         {label !== entry.target ? <MenuItem onClick={() => copy(label)}>Copy name</MenuItem> : null}
-        {openFile ? <MenuItem onClick={openFile}>Open file</MenuItem> : null}
+        {threadFile ? (
+          <MenuItem onClick={() => void context.openFile(threadFile, source.messageId)}>
+            Open file
+          </MenuItem>
+        ) : null}
         {file || ticket ? null : inWorkspace ? (
           <WorkspaceLinkMenuItem href={entry.target} threadRef={threadRef}>
             Open link
@@ -919,151 +962,4 @@ function indexedLinkRow(
       </>
     ),
   };
-}
-
-/** Where one link was mentioned, in the list's order, a page at a time. */
-function LinkSources({
-  input,
-  linkKey,
-  environmentId,
-  utc,
-}: {
-  input: LinksSearchInput;
-  linkKey: string;
-  environmentId: EnvironmentId;
-  utc: boolean;
-}) {
-  const [later, setLater] = useState<{
-    readonly cursors: ReadonlyArray<string>;
-    /** When the first page was asked for again; its old cursor waits for the new one. */
-    readonly restartedAfter?: number;
-  }>({ cursors: [] });
-  const { cursor: _cursor, ...filter } = input;
-  const firstInput: LinksOccurrencesInput = { ...filter, key: linkKey };
-  const first = useEnvironmentQuery(
-    orchestrationEnvironment.linksOccurrences({ environmentId, input: firstInput }),
-  );
-  const restart = () => {
-    setLater({ cursors: [], restartedAfter: first.dataUpdatedAt });
-    first.refresh();
-  };
-  const firstSettled =
-    !first.isPending &&
-    first.error === null &&
-    (later.restartedAfter === undefined || first.dataUpdatedAt > later.restartedAfter);
-  const more = (next: string) =>
-    setLater((current) =>
-      current.cursors.includes(next) ? current : { cursors: [...current.cursors, next] },
-    );
-  return (
-    <ul aria-label="Sources" className="space-y-0.5 py-0.5">
-      <LinkSourcesPage
-        page={first}
-        input={firstInput}
-        environmentId={environmentId}
-        utc={utc}
-        restart={restart}
-        onMore={later.cursors.length === 0 && firstSettled ? more : null}
-      />
-      {later.cursors.map((cursor, index) => (
-        <LaterLinkSourcesPage
-          key={cursor}
-          environmentId={environmentId}
-          input={{ ...firstInput, cursor }}
-          utc={utc}
-          restart={restart}
-          onMore={index === later.cursors.length - 1 ? more : null}
-        />
-      ))}
-    </ul>
-  );
-}
-
-function LaterLinkSourcesPage(props: {
-  environmentId: EnvironmentId;
-  input: LinksOccurrencesInput;
-  utc: boolean;
-  restart: () => void;
-  onMore: ((cursor: string) => void) | null;
-}) {
-  const page = useEnvironmentQuery(
-    orchestrationEnvironment.linksOccurrences({
-      environmentId: props.environmentId,
-      input: props.input,
-    }),
-  );
-  return <LinkSourcesPage page={page} {...props} />;
-}
-
-function LinkSourcesPage({
-  page,
-  environmentId,
-  input,
-  utc,
-  restart,
-  onMore,
-}: {
-  page: EnvironmentQueryView<LinksOccurrencesResult, unknown>;
-  environmentId: EnvironmentId;
-  input: LinksOccurrencesInput;
-  utc: boolean;
-  restart: () => void;
-  onMore: ((cursor: string) => void) | null;
-}) {
-  if (page.error !== null || !page.data) {
-    if (!page.error)
-      return (
-        <li className="text-muted-foreground" role="status">
-          Loading sources…
-        </li>
-      );
-    const expired = isInvalidCursor(page.failure) && input.cursor !== undefined;
-    return (
-      <li role="alert" className="flex items-center gap-2">
-        <span className="min-w-0 flex-1">Could not load sources.</span>
-        <Button size="micro" variant="outline" onClick={expired ? restart : () => page.refresh()}>
-          {expired ? "Start again" : "Retry"}
-        </Button>
-      </li>
-    );
-  }
-  if (input.cursor === undefined && page.data.occurrences.length === 0)
-    return <li className="text-muted-foreground">No mentions remain under these filters.</li>;
-  const next = page.data.nextCursor;
-  return (
-    <>
-      {page.data.occurrences.map(({ source, range }) => (
-        <li
-          key={`${source.messageId}:${range?.line ?? ""}-${range?.endLine ?? ""}`}
-          className="flex min-w-0 items-center gap-1.5"
-        >
-          <ThreadOpenLink
-            thread={{ environmentId, threadId: source.threadId }}
-            className="min-w-0 flex-1 truncate text-primary hover:underline"
-          >
-            {source.threadTitle}
-          </ThreadOpenLink>
-          {range ? (
-            <span className="shrink-0 font-mono text-muted-foreground">
-              L{range.line}
-              {range.endLine ? `–${range.endLine}` : ""}
-            </span>
-          ) : null}
-          <span className="shrink-0 text-muted-foreground">
-            {source.role === "user" ? "You" : "Agent"}
-          </span>
-          <span className="shrink-0 text-muted-foreground">
-            <SideToolTime value={source.occurredAt} utc={utc} />
-          </span>
-        </li>
-      ))}
-      {onMore && next ? (
-        <li>
-          <Button size="micro" variant="ghost-muted" onClick={() => onMore(next)}>
-            More sources
-          </Button>
-        </li>
-      ) : null}
-    </>
-  );
 }

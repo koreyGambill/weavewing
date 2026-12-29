@@ -15,6 +15,86 @@ interface ThreadFindRange {
   readonly range: Range;
 }
 
+/**
+ * Every match of `query` in the text `scope` shows, in reading order. `collapseSpaces` reads a run
+ * of spaces as the one the page shows; the chat's search counts them all, as its message text does.
+ */
+export function collectFindRanges(
+  scope: Element,
+  query: string,
+  { collapseSpaces = false } = {},
+): Range[] {
+  if (query.length === 0) return [];
+  const ranges: Range[] = [];
+  let text = "";
+  let nodes: { node: Node; start: number; end: number; offsets: number[] | null }[] = [];
+  // Searched text turns a CRLF into one space, so ranges map back to the node's own offsets.
+  const nodeOffset = (entry: (typeof nodes)[number], offset: number) =>
+    entry.offsets?.[offset] ?? offset;
+  const flush = () => {
+    let startIndex = 0;
+    let endIndex = 0;
+    for (const offset of findThreadSearchOccurrences(text, query)) {
+      while (startIndex < nodes.length && nodes[startIndex]!.end <= offset) startIndex++;
+      if (endIndex < startIndex) endIndex = startIndex;
+      while (endIndex < nodes.length && nodes[endIndex]!.end < offset + query.length) endIndex++;
+      const start = nodes[startIndex];
+      const end = nodes[endIndex];
+      if (!start || !end) continue;
+      const range = scope.ownerDocument.createRange();
+      range.setStart(start.node, nodeOffset(start, offset - start.start));
+      range.setEnd(end.node, nodeOffset(end, offset + query.length - end.start));
+      ranges.push(range);
+    }
+    text = "";
+    nodes = [];
+  };
+  const visit = (node: Node, inPre = false) => {
+    const element = node.nodeType === 1 ? (node as Element) : null;
+    if (element?.matches("svg")) return;
+    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
+      flush();
+      return;
+    }
+    const tag = element?.tagName.toLowerCase() ?? "";
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      const start = text.length;
+      let offsets: number[] | null = null;
+      if (!inPre && collapseSpaces) {
+        offsets = [];
+        let afterSpace = text.endsWith(" ");
+        for (let index = 0; index < value.length; index++) {
+          const space = " \t\r\n".includes(value[index]!);
+          if (space && afterSpace) continue;
+          afterSpace = space;
+          offsets.push(index);
+          text += space ? " " : value[index];
+        }
+        offsets.push(value.length);
+      } else if (inPre || !value.includes("\r\n")) {
+        text += inPre ? value : value.replace(/\n/g, " ");
+      } else {
+        offsets = [];
+        for (let index = 0; index < value.length; index++) {
+          offsets.push(index);
+          if (value[index] === "\r" && value[index + 1] === "\n") index++;
+          text += value[index] === "\n" ? " " : value[index];
+        }
+        offsets.push(value.length);
+      }
+      nodes.push({ node, start, end: text.length, offsets });
+    }
+    for (const child of node.childNodes) visit(child, inPre || tag === "pre");
+    if (block) flush();
+  };
+  visit(scope);
+  flush();
+  return ranges;
+}
+
 export function collectThreadFindRanges(container: HTMLElement, query: string): ThreadFindRange[] {
   if (query.length === 0) return [];
 
@@ -30,63 +110,11 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
 
-    let text = "";
-    let nodes: { node: Node; start: number; end: number; offsets: number[] | null }[] = [];
-    // Searched text turns a CRLF into one space, so ranges map back to the node's own offsets.
-    const nodeOffset = (entry: (typeof nodes)[number], offset: number) =>
-      entry.offsets?.[offset] ?? offset;
-    const flush = () => {
-      let startIndex = 0;
-      let endIndex = 0;
-      for (const offset of findThreadSearchOccurrences(text, query)) {
-        while (startIndex < nodes.length && nodes[startIndex]!.end <= offset) startIndex++;
-        if (endIndex < startIndex) endIndex = startIndex;
-        while (endIndex < nodes.length && nodes[endIndex]!.end < offset + query.length) endIndex++;
-        const start = nodes[startIndex];
-        const end = nodes[endIndex];
-        if (!start || !end) continue;
-        const range = container.ownerDocument.createRange();
-        range.setStart(start.node, nodeOffset(start, offset - start.start));
-        range.setEnd(end.node, nodeOffset(end, offset + query.length - end.start));
-        const occurrence = occurrenceByRowId.get(rowId) ?? 0;
-        ranges.push({ rowId, occurrence, range });
-        occurrenceByRowId.set(rowId, occurrence + 1);
-      }
-      text = "";
-      nodes = [];
-    };
-    const visit = (node: Node, inPre = false) => {
-      const element = node.nodeType === 1 ? (node as Element) : null;
-      if (element?.matches("svg")) return;
-      if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
-        flush();
-        return;
-      }
-      const tag = element?.tagName.toLowerCase() ?? "";
-      const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-      if (block) flush();
-      if (node.nodeType === 3) {
-        const value = node.nodeValue ?? "";
-        const start = text.length;
-        let offsets: number[] | null = null;
-        if (inPre || !value.includes("\r\n")) {
-          text += inPre ? value : value.replace(/\n/g, " ");
-        } else {
-          offsets = [];
-          for (let index = 0; index < value.length; index++) {
-            offsets.push(index);
-            if (value[index] === "\r" && value[index + 1] === "\n") index++;
-            text += value[index] === "\n" ? " " : value[index];
-          }
-          offsets.push(value.length);
-        }
-        nodes.push({ node, start, end: text.length, offsets });
-      }
-      for (const child of node.childNodes) visit(child, inPre || tag === "pre");
-      if (block) flush();
-    };
-    visit(scope);
-    flush();
+    for (const range of collectFindRanges(scope, query)) {
+      const occurrence = occurrenceByRowId.get(rowId) ?? 0;
+      ranges.push({ rowId, occurrence, range });
+      occurrenceByRowId.set(rowId, occurrence + 1);
+    }
   }
   return ranges;
 }
@@ -109,7 +137,8 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
   return folds;
 }
 
-function revealFolded(range: Range, container: HTMLElement): boolean {
+/** Opens the folds that hide `range`, and says whether there were any. */
+export function revealFolded(range: Range, container: HTMLElement): boolean {
   const folds = foldsHiding(range, container);
   for (const fold of folds) fold.dispatchEvent(new Event("beforematch"));
   return folds.length > 0;
@@ -186,7 +215,7 @@ export function useThreadFindHighlights(input: {
       rangesRef.current = ranges;
       paint(ranges, readSelection());
     };
-    let frame: number | null = null;
+    const scheduled: { frame: number | null } = { frame: null };
     const observer = new MutationObserver((mutations) => {
       // Ignore timer and status mutations outside searchable text and folds.
       const relevant = mutations.filter((mutation) => {
@@ -206,9 +235,9 @@ export function useThreadFindHighlights(input: {
         const row = target?.closest("[data-timeline-row-id]");
         if (row) cache.delete(row);
       }
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
+      if (scheduled.frame !== null) return;
+      scheduled.frame = requestAnimationFrame(() => {
+        scheduled.frame = null;
         repaint();
       });
     });
@@ -230,7 +259,7 @@ export function useThreadFindHighlights(input: {
     repaint();
     return () => {
       observer.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (scheduled.frame !== null) cancelAnimationFrame(scheduled.frame);
       cache.clear();
       paintRef.current = null;
       rangesRef.current = [];

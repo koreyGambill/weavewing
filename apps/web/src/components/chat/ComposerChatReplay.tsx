@@ -16,7 +16,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 
 const PRIORITY_LABELS: Record<ChatReplayPriority, string> = {
   chronological: "Chronological",
-  user_first: "Your messages first (experiment)",
+  user_first: "Your messages first",
 };
 
 const budgetLabel = (tokens: number) => `${tokens / 1_000}k tokens`;
@@ -44,7 +44,9 @@ function replayNotes(preview: ThreadChatReplayPreview | null): ReadonlyArray<str
     ...(preview.inheritedMessages > 0
       ? ["Chat from the thread this one was forked from is never replayed."]
       : []),
-    ...(preview.truncated ? ["Estimates count only the newest 300 messages."] : []),
+    ...(preview.truncated
+      ? ["Estimates count the newest 300 messages and your own newest 20."]
+      : []),
   ];
 }
 
@@ -133,8 +135,8 @@ export function ComposerChatReplay({
       </div>
       <p className="mt-1.5 text-muted-foreground">
         After compaction, the next turn you start can include recent chat as history. Steering an
-        active turn leaves replay for the next turn. Tool activity and attachments stay out. This
-        setting applies to every thread on this connection.
+        active turn leaves replay for the next turn. Tool activity and attachments stay out. It is
+        on by default, and this setting applies to every thread on this connection.
       </p>
       {!canWrite ? (
         <p className="mt-1 text-muted-foreground">This connection cannot change settings.</p>

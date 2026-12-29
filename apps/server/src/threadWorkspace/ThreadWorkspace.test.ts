@@ -30,6 +30,7 @@ import {
   type ThreadWorkspaceError,
   THREAD_FLAG_COPY_MAX_LENGTH,
   ThreadWorkspace as ThreadWorkspaceSchema,
+  type TicketData,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -132,6 +133,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   });
   let closed = false;
   let staleClosed = false;
+  const lastKnown = new Map<string, TicketData>();
   let laneStatus: OrchestrationV2Run["status"] = "running";
   const sends: ThreadManagement.ThreadManagementSendInput[] = [];
   const mirror = { waiting: [] as ReadonlyArray<WaitingItemSummary> };
@@ -183,18 +185,20 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
           : Effect.fail(new GroupError({ reason: "group-not-found" })),
     }),
     Layer.succeed(TicketTracker.TicketTracker, {
-      isClosed: () => Effect.succeed(closed),
-      get: (key, fresh) =>
+      isClosed: (key) => hooks.beforeTicket(key).pipe(Effect.map(() => closed)),
+      lastKnown: (key) => Effect.sync(() => lastKnown.get(key) ?? null),
+      get: (key) =>
         hooks.beforeTicket(key).pipe(
           Effect.map(() => {
-            if (fresh) staleClosed = false;
-            return {
+            const ticket = {
               key,
               title: "Sample ticket",
               stage: closed || staleClosed ? "closed" : "active",
               terminal: closed || staleClosed,
               url: "https://example.com/ticket",
             };
+            lastKnown.set(key, ticket);
+            return ticket;
           }),
         ),
     }),
@@ -224,11 +228,22 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
             attached: message.attachments.length > 0 || (message.context?.records.length ?? 0) > 0,
           };
         }),
-      getThreadRecords: (id) =>
+      getRunOutlines: (id) =>
+        Effect.sync(() =>
+          (id === threadId ? threadRuns : [run()]).map((entry) => ({
+            ...entry,
+            completedAt: entry.completedAt === null ? null : DateTime.formatIso(entry.completedAt),
+          })),
+        ),
+      getThreadRecords: (id, _fields, filter) =>
         hooks.beforeRead(id).pipe(
           Effect.map(() => ({
             ...projection,
-            messages,
+            messages: messages.filter(
+              ({ createdAt }) =>
+                filter?.messagesSince === undefined ||
+                DateTime.formatIso(createdAt) >= filter.messagesSince,
+            ),
             turnItems,
             thread: {
               ...projection.thread,
@@ -700,7 +715,7 @@ it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits"
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("reads and saves the brief while ticket lookups hold other workspace reads", () =>
+it.effect("reads and saves other thread content while ticket lookups are held", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     h.threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
@@ -719,17 +734,42 @@ it.effect("reads and saves the brief while ticket lookups hold other workspace r
       },
       { by: "user" },
     );
-    const bothReading = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    let reads = 0;
-    h.hooks.beforeTicket = () =>
-      Effect.gen(function* () {
-        if (++reads === 2) yield* Deferred.succeed(bothReading, undefined);
-        yield* Deferred.await(release);
+    yield* h.service.artifactWrite({
+      threadId,
+      expectedRevision: 1,
+      id: "report",
+      title: "Report",
+      format: "markdown",
+      content: "Saved report",
+    });
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Ship it?", options: [choice("yes", "Yes"), choice("no", "No")] }],
+    });
+    // What a person reads or answers in a thread, none of which may wait for the tracker.
+    const readAndDraft = Effect.gen(function* () {
+      expect(yield* h.service.get({ threadId })).toMatchObject({
+        items: [{ id: "ticket", state: "handed_off" }],
+        questions: [{ prompt: "Ship it?" }],
+        artifacts: [{ id: "report" }],
       });
-    const full = yield* h.service.get({ threadId }).pipe(Effect.forkScoped);
+      expect((yield* h.service.questionGet({ threadId, id: "Q1" }))?.prompt).toBe("Ship it?");
+      expect((yield* h.service.artifactRead({ threadId, id: "report" })).content).toBe(
+        "Saved report",
+      );
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: ["yes"], notes: "" } },
+      });
+      expect(drafted.questions[0]?.answer?.chosenOptionIds).toEqual(["yes"]);
+    });
+    const listing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(listing, undefined).pipe(Effect.andThen(Deferred.await(release)));
     const listed = yield* h.service.listRead({ threadId }).pipe(Effect.forkScoped);
-    yield* Deferred.await(bothReading);
+    yield* Deferred.await(listing);
+    yield* readAndDraft;
     const unsaved = yield* h.service.get({ threadId, includeBriefSource: true, briefOnly: true });
     expect(unsaved.brief).toBeUndefined();
     expect(unsaved.briefSourceRunId).toBe(RunId.make("r1"));
@@ -745,23 +785,51 @@ it.effect("reads and saves the brief while ticket lookups hold other workspace r
       Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release)));
     const write = yield* h.service
       .update(
-        { threadId, expectedRevision: 2, changes: [{ id: "ticket", state: "done" }] },
+        {
+          threadId,
+          expectedRevision: (yield* h.service.get({ threadId })).revision,
+          changes: [{ id: "ticket", state: "done" }],
+        },
         { by: "user" },
       )
       .pipe(Effect.forkScoped);
     yield* Deferred.await(writing);
+    yield* readAndDraft;
     expect(yield* h.service.get({ threadId, briefOnly: true })).toMatchObject({
       brief: saved,
       briefHasNewerRun: false,
     });
     yield* Deferred.succeed(release, undefined);
-    expect((yield* Fiber.join(full)).items[0]?.linkStates).toMatchObject([
-      { state: "closed", title: "Sample ticket" },
-    ]);
     expect((yield* Fiber.join(listed))[0]?.items[0]?.linkStates).toMatchObject([
       { state: "closed", title: "Sample ticket" },
     ]);
     expect((yield* Fiber.join(write)).items[0]?.state).toBe("done");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses to finish an item when the list changed while its ticket was looked up", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const { revision } = yield* linkedList(h);
+    const asked = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const finish = yield* h.service
+      .update(
+        { threadId, expectedRevision: revision, changes: [{ id: "waiting", state: "done" }] },
+        { by: "user" },
+      )
+      .pipe(failureOf, Effect.forkScoped);
+    yield* Deferred.await(asked);
+    yield* h.service.update(
+      { threadId, expectedRevision: revision, changes: [{ id: "open", details: "Notes" }] },
+      { by: "user" },
+    );
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(finish)).code).toBe("conflict");
+    const { items } = yield* h.service.get({ threadId });
+    expect(items.find((item) => item.id === "waiting")?.state).toBe("handed_off");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -830,9 +898,16 @@ it.effect("requires handed_off while a ticket is open and reads its live state",
       { ...input, changes: [{ ...input.changes[0]!, state: "handed_off" }] },
       { by: "user" },
     );
-    expect((yield* h.service.get({ threadId })).items[0]?.linkStates?.[0]?.state).toBe("open");
+    const listed = h.service.listRead({ threadId }).pipe(Effect.map(([entry]) => entry?.items[0]));
+    const saved = h.service.get({ threadId }).pipe(Effect.map(({ items }) => items[0]));
+    // Nothing was looked up yet, and the workspace does not go and ask.
+    expect((yield* saved)?.linkStates).toBeUndefined();
+    expect((yield* listed)?.linkStates?.[0]?.state).toBe("open");
+    const remembered = [{ target: "BW-1", state: "unknown", label: "Sample ticket" }];
+    expect((yield* saved)?.linkStates).toMatchObject(remembered);
     h.closeTicket();
-    expect((yield* h.service.get({ threadId })).items[0]).toMatchObject({
+    expect((yield* saved)?.linkStates).toMatchObject(remembered);
+    expect(yield* listed).toMatchObject({
       state: "handed_off",
       linkStates: [{ state: "closed", title: "Sample ticket" }],
     });
@@ -892,7 +967,7 @@ it.effect("leaves a completed delegated lane handed_off for review", () =>
       { by: "user" },
     );
     h.finishLane();
-    expect((yield* h.service.get({ threadId })).items[0]).toMatchObject({
+    expect((yield* h.service.listRead({ threadId }))[0]?.items[0]).toMatchObject({
       state: "handed_off",
       linkStates: [{ state: "needs_review", label: "completed" }],
     });
@@ -979,7 +1054,7 @@ it.effect("checks only the items a list write completes against their live links
       { by: "user" },
     );
     expect(completed.items.find((item) => item.id === "waiting")?.state).toBe("done");
-    expect(lookups).toEqual(["BW-2", "BW-2"]);
+    expect(lookups).toEqual(["BW-2"]);
 
     lookups.length = 0;
     const rejected = yield* failureOf(
@@ -1802,7 +1877,7 @@ it.effect("moves questions through their states with ids that are never reused",
         kind: "question",
         ref: "Q1",
         key: "Q1",
-        title: "Which database should the cache use for local…",
+        title: "Which database should the cache use for local development?",
         state: "open",
       },
       { kind: "question", ref: "Q2", key: "Q2", title: "Ship behind a flag?", state: "open" },
@@ -1939,6 +2014,24 @@ const threadRun = (
   contextHandoffId: null,
   ...extra,
 });
+
+it.effect("finds an answer when the clock was set back after the question", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* TestClock.setTime(DateTime.toEpochMillis(at) + 3_600_000);
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Name of the flag?" }] });
+    const drafted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "cache-v2" } },
+    });
+    const revision = drafted.questions[0]!.answer!.draftRevision!;
+    h.messages.push(userMessage("m1", [answerRecord("Q1", revision, "", "cache-v2")]));
+    h.threadRuns.push(threadRun("r1", "m1", "queued"));
+    expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+      sentInMessageId: "m1",
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("counts an answer a queued message carries as sent until its turn starts", () =>
   Effect.gen(function* () {
@@ -2712,7 +2805,14 @@ it.effect("follows messages and runs so a sent answer leaves the count without a
     } as unknown as OrchestrationV2DomainEvent);
     yield* Queue.take(h.changed);
     expect(yield* h.mirrored()).toEqual([
-      { kind: "question", ref: "Q1", key: "Q1", title: "Flag name?", state: "open" },
+      {
+        kind: "question",
+        ref: "Q1",
+        key: "Q1",
+        title: "Flag name?",
+        state: "open",
+        drafted: true,
+      },
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

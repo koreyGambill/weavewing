@@ -39,7 +39,9 @@ or `mod+Enter` in the card, puts your response in your message box, and it goes
 out with your next message, together with anything you type. While it is there
 the button reads **Remove from message**, and picks or note edits on the card
 update the chip. Removing it, from the card or the chip, keeps your choice and
-note on the card as a draft.
+note on the card as a draft. In the phone's **Questions** sheet, **Cancel** and
+**Send 1 answer** take the place of the other buttons then: Cancel removes the
+answer again, and Send sends your message with every answer in it.
 
 A pick, with or without a note, answers the question and closes it when you
 send. A note with nothing picked is a discussion instead: the question stays
@@ -61,7 +63,7 @@ show as they did.
 Paste or drop an image into a question's note to show the agent what you mean.
 The note gets a marker such as `[Q1 image 1]` and the card shows the image. The
 image waits on the card and joins your message only together with the answer:
-**Remove from message**, removing the chip or deferring the question
+**Remove from message**, removing the chip or snoozing the question
 takes it back out, and the card keeps it. Deleting the marker from the note, the
 image's remove button on the card, or removing the image from the message box
 drops the image and its marker. Images follow the message box's limits on type,
@@ -83,7 +85,7 @@ your correction** to read your exact message, or open **Answer history** to
 see who recorded each earlier answer.
 
 Questions also show under **Questions** above the composer, where
-**Add 3 answers to message** puts every draft in your message box. The button also stands above
+**Add 3 to message** puts every draft in your message box. The button also stands above
 the composer while you have answers that are not in your message yet. The hourglass under the composer opens
 a quick look above your draft, with the same tabs as the panel. Open flags add a
 small dot to the hourglass rather than to its number, and a thread with nothing
@@ -98,13 +100,16 @@ since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
-and switches to **All threads** or to another thread. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
+and switches to **All threads** or to another thread. An empty list says how many other threads have something for you. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
 for a question numbered Q4 to find the original exchange. A link to a question opens its
 card in Collaboration at once when that part of the chat isn't loaded. When the question no longer waits, it
 says so and shows your answer or what became of it. Answering in
 Collaboration puts the answer in the originating thread’s composer and opens
 that thread if needed.
-J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**
+J and K open the next or previous row and take the keyboard into it, 1 to 9 choose an option, and N
+snoozes until you reopen, with **Undo** where the question stood. In a text field these keys are
+letters; press Escape to leave it. Any other letter goes into the open question's note. With no
+question open, a number or N first opens one and answers nothing. **Answer N**
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
@@ -186,8 +191,14 @@ pick. To change or cancel a reminder, open **Marks** beside the chat or choose
 Below the composer, **Collaboration** stays beside **Agents**. Open it for snoozed
 questions, discussions, answers still owed, history and other threads waiting on
 you. **Goals** appears here when the thread has goals. On mobile, **Waiting on you**
-at the top of the thread list also gives you access to other threads. Snoozed
-threads leave both its count and the other-threads list until they wake; choose
+at the top of the thread list also gives you access to other threads.
+
+A thread whose agent has stopped until you approve or answer something comes first
+in every list of threads waiting on you. It adds one to the count, beside any open
+questions and tasks, and a helper's or side chat's request counts on the thread it
+works for. In Collaboration these threads sit above **Questions**.
+
+Snoozed threads leave both the count and the other-threads list until they wake; choose
 **Show snoozed threads** to list them, and the entry stays, without a number,
 while only snoozed threads hold something.
 
@@ -207,7 +218,7 @@ rotating a secret or approving an account, it asks it as a task question instead
 of asking in its reply. The card is a question card labeled **Task** beside its
 number, such as **Q4 · Task**, with the answers **Done**, **Done, but…** and
 **Won't do**, plus any the agent adds. Use the note for what is different or
-why. Answer, defer or discuss it as you would any question; your answer
+why. Answer, snooze or discuss it as you would any question; your answer
 goes into the chat like a question's. When what you need to do changes, the
 agent replaces the card with a new one.
 
@@ -235,7 +246,8 @@ settling until you answer or close them; you can still settle it yourself.
 
 **Waiting-on-you cards** in **Settings → Threads** turns all of this on or off,
 and with it the agents' question tools. A machine where **Agent questions** was
-turned off in Labs keeps it off.
+turned off in Labs keeps it off. Threads that have stopped for you still show under
+**Waiting on you**.
 
 ## Agent work
 

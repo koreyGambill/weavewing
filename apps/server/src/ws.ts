@@ -1,12 +1,14 @@
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LibraryPins from "./threadWorkspace/LibraryPins.ts";
 import * as LibrarySearch from "./threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
@@ -83,6 +85,8 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  OrchestrationV2AskThreadsError,
+  OrchestrationV2SettleFinishedDelegatesError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -162,6 +166,8 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
+import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
+import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -280,7 +286,6 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as Tailcat from "./tailcat/Tailcat.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -288,7 +293,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ConnectionAttemptLog from "./auth/ConnectionAttemptLog.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-import { recordPhoneTiming } from "./observability/PhoneTimings.ts";
+import * as PhoneTimings from "./observability/PhoneTimings.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -1596,6 +1601,8 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const calendar = yield* CalendarService.CalendarService;
+      const mcpSignIn = yield* McpServerSignIn.McpServerSignIn;
+      const mcpServerTest = yield* McpServerTest.McpServerTest;
       const notifications = yield* NotificationService.NotificationService;
       const followUps = yield* MessageFollowUpService.MessageFollowUpService;
       const secretRequests = yield* SecretRequests.SecretRequests;
@@ -1644,11 +1651,13 @@ export const layerWsRpc = (
       const threadMarks = yield* ThreadMarks.ThreadMarks;
       const linkIndex = yield* LinkIndex.LinkIndex;
       const library = yield* LibrarySearch.LibrarySearch;
+      const libraryPins = yield* LibraryPins.LibraryPins;
       const contextRecords = yield* ContextRecords.ContextRecords;
       const threadInsights = yield* ThreadInsights.ThreadInsights;
       const defaultContext = yield* DefaultContext.DefaultContext;
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
+      const threadReplies = yield* ThreadReplies.ThreadReplies;
       const chatReplay = yield* ChatReplay.ChatReplay;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const comments = yield* CommentService.CommentService;
@@ -1690,9 +1699,7 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const wingTools = yield* WingTools.WingTools;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const phoneTimingsContext = yield* Effect.context<
-        ServerSettings.ServerSettingsService | BrowserTraceCollector.BrowserTraceCollector
-      >();
+      const phoneTimings = yield* PhoneTimings.PhoneTimings;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -2153,6 +2160,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence, goalPlans }) =>
           changes === true ? groups.subscribeChanges(afterSequence, goalPlans) : groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
+        [WS_METHODS.groupsSearch]: (input) => groups.search(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),
@@ -2217,11 +2225,7 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
+                            ThreadManagementService.asClientCommand(command),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )
@@ -2237,6 +2241,9 @@ export const layerWsRpc = (
                           commandType: command.type,
                           message: detail ?? "Failed to dispatch orchestration V2 command",
                           ...(detail === undefined ? {} : { detail }),
+                          ...(cause._tag === "OrchestratorAnswersAlreadySentError" && {
+                            answersAlreadySent: cause.questionIds,
+                          }),
                           cause,
                         });
                       }),
@@ -2246,6 +2253,21 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread({ ...input, byUser: true }),
+        [ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates]: (input) =>
+          startup
+            .enqueueCommand(threadManagement.reviewDelegateSettlement(input))
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationV2SettleFinishedDelegatesError({ cause }),
+              ),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) =>
+          startup.enqueueCommand(threadReplies.askThreads(input)).pipe(
+            Effect.catchTags({
+              ServerRuntimeStartupError: (cause) =>
+                Effect.fail(new OrchestrationV2AskThreadsError({ cause })),
+            }),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: (input) =>
           threadManagement.rewindWithSummary({
             ...input,
@@ -2604,8 +2626,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.channelsSubscribe]: () => notifications.subscribeChannels(),
         [WS_METHODS.channelsPosts]: (input) => notifications.pageChannel(input),
-        [WS_METHODS.channelsPost]: (input) =>
-          notifications.postChannel(input, { kind: "user", id: "local-user" }),
+        [WS_METHODS.channelsPost]: ({ channelId, requestId, ...input }) =>
+          notifications.postChannel(
+            input,
+            { kind: "user", id: "local-user" },
+            { channelId, requestId },
+          ),
         [WS_METHODS.channelsDispatch]: (input) =>
           notifications.dispatchChannel(input, { kind: "user", id: "local-user" }),
         [WS_METHODS.notificationsSubscribe]: () => notifications.subscribe(),
@@ -2618,6 +2644,10 @@ export const layerWsRpc = (
         [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),
         [WS_METHODS.calendarRefresh]: (input) => calendar.refresh(input),
         [WS_METHODS.calendarAgenda]: (input) => calendar.agenda(input),
+        [WS_METHODS.mcpSignInSubscribe]: () => mcpSignIn.subscribe(),
+        [WS_METHODS.mcpSignInBegin]: (input) => mcpSignIn.begin(input),
+        [WS_METHODS.mcpSignInSignOut]: (input) => mcpSignIn.signOut(input),
+        [WS_METHODS.mcpServerTest]: (input) => mcpServerTest.test(input),
         [WS_METHODS.bitwingTickets]: (input) => bitwing.tickets(input),
         [WS_METHODS.bitwingTicket]: (input) => bitwing.ticket(input),
         [WS_METHODS.bitwingGroups]: (input) => bitwing.groups(input),
@@ -3101,8 +3131,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
-        [WS_METHODS.serverRecordPhoneTiming]: (input) =>
-          recordPhoneTiming(input).pipe(Effect.provideContext(phoneTimingsContext)),
+        [WS_METHODS.serverRecordPhoneTiming]: (input) => phoneTimings.record(input),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
           Ref.update(rpcClientIds, (clientIds) => {
             const next = new Set(clientIds);
@@ -3404,6 +3433,9 @@ export const layerWsRpc = (
         [WS_METHODS.linksSearch]: (input) => linkIndex.search(input),
         [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
         [WS_METHODS.librarySearch]: (input) => library.search(input),
+        [WS_METHODS.libraryCounts]: (input) => library.counts(input),
+        [WS_METHODS.libraryPinsList]: (input) => libraryPins.list(input),
+        [WS_METHODS.libraryPinsUpdate]: (input) => libraryPins.update(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),
@@ -4070,6 +4102,7 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const threadReplies = yield* ThreadReplies.ThreadReplies;
     const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
@@ -4201,6 +4234,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(Layer.succeed(ThreadReplies.ThreadReplies, threadReplies)),
               Layer.provide(
                 Option.match(threadHandoff, {
                   onNone: () => Layer.empty,

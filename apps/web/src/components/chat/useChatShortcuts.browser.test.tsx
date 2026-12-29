@@ -7,7 +7,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useChatShortcuts } from "./useChatShortcuts";
-import { QUESTION_PANEL_KEY_SHORTCUTS } from "../questions/questionKeys.logic";
+import { questionPanelKeyShortcuts } from "../questions/questionKeys.logic";
 
 const shortcutContext = {
   terminalFocus: false,
@@ -140,7 +140,7 @@ it("leaves the question panel's keys to the panel and types other letters into t
   await using _screen = await render(
     <>
       <Chat composerKeys={composerKeys} />
-      <div ref={focusOnMount} tabIndex={-1} aria-keyshortcuts={QUESTION_PANEL_KEY_SHORTCUTS} />
+      <div ref={focusOnMount} tabIndex={-1} aria-keyshortcuts={questionPanelKeyShortcuts(true)} />
     </>,
     options,
   );
@@ -149,6 +149,29 @@ it("leaves the question panel's keys to the panel and types other letters into t
 
   expect(composerKeys).toEqual(["x"]);
 });
+
+it.each([
+  ["note", []],
+  ["composer", ["x", "N"]],
+] as const)(
+  "with the panel's letters meant for the %s, the composer takes %j",
+  async (to, taken) => {
+    const composerKeys: string[] = [];
+    await using _screen = await render(
+      <>
+        <Chat composerKeys={composerKeys} />
+        <div data-tile-content>
+          <div ref={focusOnMount} tabIndex={-1} data-takes-typing={to} />
+        </div>
+      </>,
+      options,
+    );
+
+    await userEvent.keyboard("xN");
+
+    expect(composerKeys).toEqual(taken);
+  },
+);
 
 const ctrlShift = (key: string, command: KeybindingCommand) => ({
   command,

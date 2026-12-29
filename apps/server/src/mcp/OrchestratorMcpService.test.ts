@@ -4879,6 +4879,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly ready?: ServerProvider;
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
@@ -4904,7 +4905,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ? {}
                 : { defaultModelSelection: defaults.environment },
             ),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(defaults.ready ? [defaults.ready] : []),
+            }),
             Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
               list: () => Effect.succeed([]),
             }),
@@ -4994,6 +4997,45 @@ describe("OrchestratorMcpService provider resolution", () => {
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
         );
+      }),
+    );
+
+    it.effect("uses the first ready agent when nobody chose a model", () =>
+      Effect.gen(function* () {
+        const ready = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: null,
+          checkedAt: "2026-12-28T12:00:00.000Z",
+          models: [{ slug: "main", name: "Main", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        } satisfies ServerProvider;
+        const schedulesWith = Effect.fnUntraced(function* (agent?: ServerProvider) {
+          const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(
+                masterRepository,
+                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+                existing,
+                inputs,
+                { project: null, ...(agent ? { ready: agent } : {}) },
+              ),
+            ),
+          );
+          yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+          return (yield* Ref.get(inputs)).map((input) => input.modelSelection);
+        });
+        assert.deepEqual(yield* schedulesWith(ready), [
+          { instanceId: ready.instanceId, model: "main" },
+        ]);
+        const refused = yield* Effect.flip(schedulesWith());
+        assert.include(refused.message, "no provider is ready");
       }),
     );
 
@@ -6596,6 +6638,9 @@ describe("OrchestratorMcpService wakes", () => {
       const inputs = yield* Ref.make<
         ReadonlyArray<ScheduledTaskUpsertInput & { readonly wake: boolean }>
       >([]);
+      const deletions = yield* Ref.make<ReadonlyArray<{ readonly byAgent?: boolean } | undefined>>(
+        [],
+      );
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -6638,8 +6683,9 @@ describe("OrchestratorMcpService wakes", () => {
             const saved = { ...input, wake: options?.wake === true };
             return Ref.update(inputs, (all) => [...all, saved]).pipe(Effect.as({ task }));
           },
-          delete: ({ id }) =>
+          delete: ({ id }, options) =>
             Ref.update(tasks, (all) => all.filter((task) => task.id !== id)).pipe(
+              Effect.andThen(Ref.update(deletions, (all) => [...all, options])),
               Effect.as({ id }),
             ),
         }),
@@ -6648,7 +6694,12 @@ describe("OrchestratorMcpService wakes", () => {
         Effect.flatMap((mcp) => Effect.exit(program(mcp))),
         Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
       );
-      return { result, inputs: yield* Ref.get(inputs), tasks: yield* Ref.get(tasks) };
+      return {
+        result,
+        inputs: yield* Ref.get(inputs),
+        tasks: yield* Ref.get(tasks),
+        deletions: yield* Ref.get(deletions),
+      };
     });
 
   it.effect("sets a wake on the caller's own thread at a time or on an event", () =>
@@ -6760,6 +6811,26 @@ describe("OrchestratorMcpService wakes", () => {
         tasks.map((task) => task.id),
         [wake.id],
       );
+    }),
+  );
+
+  it.effect("changes and deletes a task as an agent, which a feed's listener refuses", () =>
+    Effect.gen(function* () {
+      const task = stored("feed-listener:reports", {
+        wake: false,
+        schedule: { type: "interval", everyMs: 3_600_000 },
+      });
+      const { result, inputs, deletions } = yield* run([task], (mcp) =>
+        mcp
+          .updateScheduledTask(scope, { scheduledTaskId: task.id, enabled: false })
+          .pipe(Effect.andThen(mcp.deleteScheduledTask(scope, { scheduledTaskId: task.id }))),
+      );
+      assert.isTrue(Exit.isSuccess(result));
+      assert.deepEqual(
+        inputs.map((input) => input.createdBy),
+        ["agent"],
+      );
+      assert.deepEqual(deletions, [{ byAgent: true }]);
     }),
   );
 

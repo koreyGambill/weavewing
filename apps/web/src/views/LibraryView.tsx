@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { FilesIcon, LinkIcon, SearchIcon } from "lucide-react";
 
 import { IndexedThreadLinks } from "../components/library/IndexedThreadLinks";
-import { LibraryEverything } from "../components/library/LibraryEverything";
+import { LibraryList } from "../components/library/LibraryList";
 import { SideToolEmpty } from "../components/SideToolFrame";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { ThreadArtifacts, ThreadLinks } from "../components/ThreadToolViews";
@@ -20,16 +20,19 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 /**
  * One thread's Library: Links gathers what the thread points to, and Artifacts holds what agents
- * wrote for it. Everything searches all threads of every connected computer. The side panel remembers its tab; a tile names its own.
+ * wrote for it. Everything is all of it in one list, for this thread or for every thread. The side
+ * panel remembers its tab; a tile names its own.
  */
 export function LibraryView({
   threadRef,
   host,
+  tileId,
   tab: tileTab,
   onTabChange,
 }: {
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
+  tileId?: string | undefined;
   tab?: LibraryTab | undefined;
   onTabChange?: ((tab: LibraryTab) => void) | undefined;
 }) {
@@ -53,6 +56,14 @@ export function LibraryView({
     >
       <div className="shrink-0 px-2.5 pt-2 pb-1.5">
         <Tabs.List aria-label="Library tabs" className={VIEW_TAB_LIST_CLASS}>
+          <Tabs.Tab
+            value="links:everything"
+            data-view-tab="links:everything"
+            className={VIEW_TAB_CLASS}
+          >
+            <SearchIcon aria-hidden />
+            Everything
+          </Tabs.Tab>
           <Tabs.Tab value="links:links" data-view-tab="links:links" className={VIEW_TAB_CLASS}>
             <LinkIcon aria-hidden />
             Links
@@ -73,14 +84,6 @@ export function LibraryView({
               </span>
             ) : null}
           </Tabs.Tab>
-          <Tabs.Tab
-            value="links:everything"
-            data-view-tab="links:everything"
-            className={VIEW_TAB_CLASS}
-          >
-            <SearchIcon aria-hidden />
-            Everything
-          </Tabs.Tab>
         </Tabs.List>
       </div>
       <Tabs.Panel
@@ -94,7 +97,7 @@ export function LibraryView({
             followsPanelReveal={host === "panel"}
           />
         ) : tab === "links:everything" ? (
-          <LibraryEverything threadRef={threadRef} />
+          <LibraryList threadRef={threadRef} tile={tileId ?? null} />
         ) : (
           <ThreadArtifacts
             key={`${threadRef.environmentId}:${threadRef.threadId}`}

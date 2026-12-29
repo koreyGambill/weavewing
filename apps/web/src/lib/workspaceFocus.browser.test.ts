@@ -328,6 +328,36 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("stays in the side panel, never the composer, after a control there unmounts", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const list = fixture
+      .append(
+        '<aside data-side-area="open"><div tabindex="-1"><ul><li><button>Snooze</button></li><li>Next question</li></ul></div></aside>',
+      )
+      .querySelector<HTMLElement>("div")!;
+    list.querySelector("button")!.focus();
+    list.querySelector("li")!.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(list));
+  });
+
+  it("goes back to the side panel when a menu opened there closes and its button is off", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const list = fixture
+      .append(
+        '<aside data-side-area="open"><div tabindex="-1"><button id="snooze">Snooze</button></div></aside>',
+      )
+      .querySelector<HTMLElement>("div")!;
+    const menu = fixture.append(
+      '<div role="menu" aria-labelledby="snooze"><button role="menuitem">Until I reopen it</button></div>',
+    );
+    menu.querySelector("button")!.focus();
+    list.querySelector("button")!.disabled = true;
+    menu.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(list));
+  });
+
   it("recovers into a tile's new content after its area chooser unmounts", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
@@ -341,6 +371,25 @@ describe("workspace area focus", () => {
     group.querySelector("[data-tile-chooser]")!.remove();
     browser.hidden = false;
     await vi.waitFor(() => expect(document.activeElement).toBe(browser));
+  });
+
+  it("moves into a tab that covers the chat its opening control was in", async () => {
+    using fixture = setup();
+    const chat = fixture.append(
+      '<section data-tile-content="conversation" data-tile-hover-id="g1" tabindex="-1"></section>',
+    );
+    const composer = fixture.area("composer", 2, chat);
+    const diff = fixture.append(
+      '<section data-tile-content="diff" data-tile-hover-id="g1" tabindex="-1" hidden>Diff</section>',
+    );
+    const beside = fixture.append(
+      '<section data-tile-content="side-chat:1" data-tile-hover-id="g2" tabindex="-1"></section>',
+    );
+    fixture.area("composer", 3, beside);
+    composer.button.focus();
+    chat.hidden = true;
+    diff.hidden = false;
+    await vi.waitFor(() => expect(document.activeElement).toBe(diff));
   });
 
   it("keeps focus on a control that remounts inside a file tile", async () => {

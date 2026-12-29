@@ -1057,6 +1057,16 @@ describe("V2 session presentation", () => {
       [supersededAttemptId, "superseded"],
       [activeAttemptId, "running"],
     ]);
+    // Items of an earlier page come without their nodes.
+    const withoutNodes = (known: typeof attempts) =>
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+        attempts: known,
+        nodes: [],
+      }).map((entry) => entry.attempt?.id);
+    expect(withoutNodes(attempts)).toEqual([undefined, activeAttemptId]);
+    expect(withoutNodes(attempts.slice(1))).toEqual([activeAttemptId, activeAttemptId]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = {

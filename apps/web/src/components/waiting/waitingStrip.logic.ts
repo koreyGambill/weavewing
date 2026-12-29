@@ -204,6 +204,13 @@ export function groupWaitingItems(
  */
 export function waitingAttentionLabel(attention: ThreadWaitingAttention): string {
   const parts = [
+    attention.request === null
+      ? null
+      : attention.request === "approval"
+        ? "1 approval"
+        : attention.request === "held"
+          ? "1 message held back"
+          : "1 answer needed to go on",
     attention.questions > 0 ? plural(attention.questions, "question", "questions") : null,
     attention.answers > 0 ? trackedAnswerCountLabel(attention.answers, "to read") : null,
     attention.tasks > 0 ? plural(attention.tasks, "task", "tasks") : null,

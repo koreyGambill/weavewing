@@ -26,6 +26,8 @@ import {
   type EnvironmentId,
   type GoalCompletionRef,
   type GroupHistoryInput,
+  type GroupSearchInput,
+  MAX_GROUP_SEARCH_HITS,
   type GroupThreadSource,
   type OrchestrationV2DomainEvent,
   RunId,
@@ -33,6 +35,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { searchExcerpt, searchLine } from "@weave/shared/searchExcerpt";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -322,6 +325,71 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
     nextBeforeSequence: rows.length > limit ? (entries.at(-1)?.sequence ?? null) : null,
   };
 });
+
+const decodeFoundReport = Schema.decodeUnknownEffect(Schema.fromJsonString(GoalEvidenceReport));
+
+/**
+ * The newest report on each goal that holds the text, unless a later one corrected it. The events
+ * are read once: goals are few, and an index of every report would cost each write.
+ */
+export const searchGoalEvidence = Effect.fn("GroupStore.searchGoalEvidence")(function* (
+  sql: SqlClient.SqlClient,
+  { query }: GroupSearchInput,
+  /** Reports already logged as unreadable; a search runs too often to repeat them. */
+  loggedUnreadable: Set<number>,
+) {
+  const text = query.toLowerCase();
+  const pattern = `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+  const rows = yield* sql<{
+    readonly goalId: string;
+    readonly report: string;
+    readonly newest: number;
+  }>`
+    WITH evidence AS MATERIALIZED (
+      SELECT sequence, json_extract(payload_json, '$.evidence.goalId') AS goal_id,
+        json_extract(payload_json, '$.evidence.report') AS report
+      FROM orchestration_group_events
+      WHERE json_type(payload_json, '$.evidence.report') = 'object'
+    )
+    SELECT goal_id AS "goalId", report, max(sequence) AS newest FROM evidence
+    WHERE lower(coalesce(report ->> 'summary', '') || char(10) || coalesce(report ->> 'subject', '')
+        || char(10) || coalesce(report ->> 'name', '') || char(10) || coalesce(report ->> 'revision', '')
+        || char(10) || coalesce(report ->> 'destination', '') || char(10) || coalesce(report ->> 'url', '')) LIKE ${pattern} ESCAPE '\\'
+      AND sequence NOT IN (
+        SELECT report ->> 'correctsSequence' FROM evidence
+        WHERE report ->> 'correctsSequence' IS NOT NULL
+      )
+      AND goal_id IN (SELECT group_id FROM orchestration_group_projection WHERE kind = 'goal')
+    GROUP BY goal_id ORDER BY newest DESC LIMIT ${MAX_GROUP_SEARCH_HITS}
+  `.pipe(NodeSqliteClient.readOnly);
+  const hits = yield* Effect.forEach(rows, ({ goalId, report, newest }) =>
+    decodeFoundReport(report).pipe(
+      Effect.map((found) => [{ goalId: GroupId.make(goalId), line: evidenceLine(found, text) }]),
+      Effect.catch(() => {
+        if (loggedUnreadable.has(newest)) return Effect.succeed([]);
+        loggedUnreadable.add(newest);
+        return Effect.logWarning("Search skips an unreadable evidence report", {
+          goalId,
+          sequence: newest,
+        }).pipe(Effect.as([]));
+      }),
+    ),
+  );
+  return hits.flat();
+});
+
+/** What was found, first the part that holds the text, so a cut end still shows it. */
+function evidenceLine(report: GoalEvidenceReport, text: string) {
+  const has = (value: string | undefined) => value?.toLowerCase().includes(text) === true;
+  const { summary, subject, name, revision, destination, url } = report;
+  const words = has(summary)
+    ? searchExcerpt(summary, text)
+    : has(revision)
+      ? `revision ${revision}, ${summary}`
+      : `${[subject, name, destination, url].find(has) ?? report.kind}, ${summary}`;
+  const line = searchLine(`Evidence: ${words}`);
+  return line.length > 240 ? `${line.slice(0, 239).toWellFormed().trimEnd()}…` : line;
+}
 
 /**
  * The turn of a local thread's own run, by primary key. Undefined when the run is unknown here or

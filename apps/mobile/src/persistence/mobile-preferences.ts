@@ -1,3 +1,4 @@
+import { Persistence } from "@weave/client-runtime/platform";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -181,6 +182,10 @@ export interface Preferences {
   /** Thread row item ids in the chosen order; unset or empty for the default order. */
   readonly threadRowItemOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
+  /** Servers whose removal has begun; the next start deletes what is left of them. */
+  readonly pendingEnvironmentRemovals?: readonly Persistence.PendingEnvironmentRemoval[];
+  /** Attachment files by server that could not be deleted, because nothing else names them now. */
+  readonly undeletedAttachmentFiles?: Readonly<Record<string, readonly string[]>>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
   /**
@@ -229,6 +234,8 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@weave/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
+const isPendingRemoval = Schema.is(Persistence.PendingEnvironmentRemoval);
+const isFilesByEnvironment = Schema.is(Schema.Record(Schema.String, Schema.Array(Schema.String)));
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
@@ -281,6 +288,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowItems?: Readonly<Record<string, string>>;
     threadRowItemOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
+    pendingEnvironmentRemovals?: readonly Persistence.PendingEnvironmentRemoval[];
+    undeletedAttachmentFiles?: Readonly<Record<string, readonly string[]>>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
     overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
@@ -481,6 +490,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.threadRowItemOrder = parsed.threadRowItemOrder.filter(
       (id): id is string => typeof id === "string",
     );
+  }
+  if (Array.isArray(parsed.pendingEnvironmentRemovals)) {
+    preferences.pendingEnvironmentRemovals =
+      parsed.pendingEnvironmentRemovals.filter(isPendingRemoval);
+  }
+  if (isFilesByEnvironment(parsed.undeletedAttachmentFiles)) {
+    preferences.undeletedAttachmentFiles = parsed.undeletedAttachmentFiles;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

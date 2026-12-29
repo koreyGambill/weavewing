@@ -20,8 +20,10 @@
     "goal-refs": "node goal-refs/run.ts",
     "codex-direct-tools": "node codex-direct-tools/run.ts",
     "goal-look": "node goal-look/run.ts",
+    "unknown-senders": "node unknown-senders/run.ts",
     "assistant-endurance": "node assistant-endurance/run.ts",
     "long-project": "node long-project/run.ts",
+    "library": "node library/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },

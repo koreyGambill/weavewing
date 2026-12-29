@@ -157,8 +157,13 @@ harness.threads = [
   },
 ];
 
-function render(over: Partial<Group> = {}, memberships: GroupProjection["memberships"] = []) {
+function render(
+  over: Partial<Group> = {},
+  memberships: GroupProjection["memberships"] = [],
+  arc: Partial<Group> = {},
+) {
   const shown = { ...goal, ...over };
+  const lead = { ...initiative, ...arc };
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -167,10 +172,10 @@ function render(over: Partial<Group> = {}, memberships: GroupProjection["members
       <MobileGoalsSheet
         goals={{
           kind: "lead",
-          initiatives: [initiative],
+          initiatives: [lead],
           goals: [shown],
           environmentId,
-          projection: { ...projection, groups: [initiative, shown], memberships },
+          projection: { ...projection, groups: [lead, shown], memberships },
         }}
         onClose={() => {}}
       />,
@@ -410,6 +415,28 @@ describe("MobileGoalsSheet", () => {
     } finally {
       harness.threads = threads;
       sheet.unmount();
+    }
+  });
+
+  it("says that the user stopped the arc's lead", () => {
+    const threads = harness.threads;
+    const leadThread = { environmentId, threadId: ThreadId.make("writer") };
+    harness.threads = [
+      {
+        ...(threads[0] as object),
+        latestRun: { status: "interrupted", completedAt: "2026-12-09T01:00:01.000Z" },
+        latestRunStoppedByUserAt: "2026-12-09T01:00:00.000Z",
+      },
+    ];
+    const sheet = render({}, [], { leadThread });
+    harness.threads = threads;
+    const before = render({}, [], { leadThread });
+    try {
+      expect(sheet.count("Stopped by you")).toBe(1);
+      expect(before.count("Stopped by you")).toBe(0);
+    } finally {
+      sheet.unmount();
+      before.unmount();
     }
   });
 

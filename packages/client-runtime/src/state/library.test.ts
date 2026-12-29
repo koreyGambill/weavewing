@@ -193,3 +193,33 @@ it("sorts rows into a list nobody touched without taking any away", () => {
     "laptop 5",
   ]);
 });
+
+it("shows what changed about a row, and moves it only while nobody reads the list", () => {
+  const old = new Map([[desk, first(desk, [50, 40], null)]]);
+  const { rows } = arrangeLibrary(old, [], true);
+  const [top, below] = first(desk, [50, 40], null).entries;
+  const newer = { ...below!, title: "Second version", at: at(55) };
+  const sources = new Map([[desk, { ...old.get(desk)!, entries: [newer, top!] }]]);
+  const titles = (held: boolean) =>
+    arrangeLibrary(sources, rows, held).rows.map(({ title }) => title);
+  expect(titles(true)).toEqual([top!.title, "Second version"]);
+  expect(titles(false)).toEqual(["Second version", top!.title]);
+});
+
+it("drops a row its computer no longer lists, and leaves the others where they are", () => {
+  const { rows } = arrangeLibrary(new Map([[desk, first(desk, [50, 40, 30, 20], null)]]), [], true);
+  // Asked again, it goes back to 30 and has more after that, which may still hold 20.
+  const again = new Map([[desk, first(desk, [50, 30], "2")]]);
+  expect(names(arrangeLibrary(again, rows, true).rows)).toEqual(["desk 50", "desk 30", "desk 20"]);
+  const none = new Map([[desk, first(desk, [], null)]]);
+  expect(arrangeLibrary(none, rows, true).rows).toEqual([]);
+  // While it is still reading, or gone, nothing says so.
+  for (const change of [
+    { looking: true },
+    { status: "offline" as const },
+    { status: "failed" as const },
+  ])
+    expect(
+      arrangeLibrary(new Map([[desk, { ...none.get(desk)!, ...change }]]), rows, true).rows,
+    ).toHaveLength(4);
+});

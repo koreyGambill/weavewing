@@ -211,7 +211,11 @@ describe("rightPanelStore", () => {
     store.openView(refA, "calendar", refB, "tile-2");
     const [main, beside] = groups();
     expect(main?.tabs).toEqual([CONVERSATION_TAB_ID]);
-    expect(beside?.tabs).toEqual(["view:todos", "view:links:env-1:thread-B", "view:calendar"]);
+    expect(beside?.tabs).toEqual([
+      "view:todos",
+      "view:library-everything:env-1:thread-B",
+      "view:calendar",
+    ]);
     expect(beside?.activeTabId).toBe("view:calendar");
     store.openView(refA, "checklist", null, "tile-2");
     expect(groups()[1]?.activeTabId).toBe("view:todos");
@@ -220,13 +224,18 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
     expect(surfaces()).toEqual([
       { id: "view:todos", kind: "view", viewId: "checklist" },
-      { id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: refB },
+      {
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: refB,
+      },
       { id: "view:calendar", kind: "view", viewId: "calendar" },
     ]);
     await reloadRightPanelStore();
     expect(surfaces().map((surface) => surface.id)).toEqual([
       "view:todos",
-      "view:links:env-1:thread-B",
+      "view:library-everything:env-1:thread-B",
       "view:calendar",
     ]);
   });
@@ -247,8 +256,13 @@ describe("rightPanelStore", () => {
       "view:todos",
     ]);
     expect(
-      viewTab({ id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: refB }),
-    ).toEqual(["notes", "view:links:env-1:thread-B"]);
+      viewTab({
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: refB,
+      }),
+    ).toEqual(["notes", "view:library-everything:env-1:thread-B"]);
     expect(viewTab({ id: "view:related", kind: "view", viewId: "related" })).toEqual([
       "notes",
       "view:links",
@@ -257,7 +271,12 @@ describe("rightPanelStore", () => {
       { id: "view:retired", kind: "view", viewId: "retired" },
       { id: "view:todos", kind: "view" },
       { id: "view:todos:x", kind: "view", viewId: "todos" },
-      { id: "view:links:env-1:thread-B", kind: "view", viewId: "links", threadRef: "thread-B" },
+      {
+        id: "view:library-everything:env-1:thread-B",
+        kind: "view",
+        viewId: "links",
+        threadRef: "thread-B",
+      },
       { id: "view:status:env-1:thread-B", kind: "view", viewId: "status", threadRef: refB },
     ]) {
       expect(viewTab(invalid)).toEqual(["notes"]);
@@ -390,7 +409,7 @@ describe("rightPanelStore", () => {
     }
   });
 
-  it("opens related threads beside the main chat and keeps them in the current browser session", async () => {
+  it("opens related threads beside the main chat and keeps them, with their tiles, across a reload", async () => {
     const store = useRightPanelStore.getState();
     const agentRef = scopeThreadRef("env-2" as EnvironmentId, refB.threadId);
     store.add(refA, "notes");
@@ -409,15 +428,14 @@ describe("rightPanelStore", () => {
     expect(main?.activeTabId).toBe(tabs[0]!.id);
     await reloadRightPanelStore();
     const restored = useRightPanelStore.getState().byThreadKey;
-    expect(
-      selectThreadRightPanelState(restored, refA).surfaces.map((surface) => surface.kind),
-    ).toEqual(["notes"]);
-    expect(
-      getTileGroups(selectThreadTileLayout(restored, refA)).flatMap((group) => group.tabs),
-    ).toContain(CONVERSATION_TAB_ID);
+    expect(selectThreadRightPanelState(restored, refA)).toEqual(panel);
+    expect(selectThreadTileLayout(restored, refA)).toEqual(
+      selectThreadTileLayout(byThreadKey, refA),
+    );
 
     // Passing a link destination places related threads and side chats in that tile (e.g. tile-2).
     const freshStore = useRightPanelStore.getState();
+    for (const tab of tabs) freshStore.closeSurface(refA, tab.id);
     freshStore.openRelatedThread(refA, refB, "subagent", "Subagent", "tile-2");
     freshStore.openSideChat(refA, ThreadId.make("thread-C"), "tile-2");
     const groups = getTileGroups(
@@ -427,6 +445,25 @@ describe("rightPanelStore", () => {
     expect(groups[0]?.tabs).toContain(CONVERSATION_TAB_ID);
     expect(groups[1]?.tabs).toContain(`related-thread:${scopedThreadKey(refB)}`);
     expect(groups[1]?.tabs).toContain("side-chat:thread-C");
+  });
+
+  it("drops only a damaged thread tab when a saved layout loads", () => {
+    const store = useRightPanelStore.getState();
+    store.openRelatedThread(refA, refB, "thread", "Thread B", "tile-2");
+    const key = scopedThreadKey(refA);
+    const saved = useRightPanelStore.getState().byThreadKey[key]!;
+    const restored = migratePersistedRightPanelState({
+      byThreadKey: {
+        [key]: {
+          ...saved,
+          surfaces: [
+            { id: "related-thread:broken", kind: "related-thread", title: "No thread" },
+            ...saved.surfaces,
+          ],
+        },
+      },
+    });
+    expect(restored.byThreadKey[key]?.surfaces).toEqual(saved.surfaces);
   });
 
   it("keeps one tab per thread whether it opens as a related thread or a side chat", () => {

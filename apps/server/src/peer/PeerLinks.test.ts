@@ -460,7 +460,10 @@ it.effect("links at Post to feeds only with a FEEDS code, under the name its iss
 const FeedPostToolkit = Toolkit.make(ThreadToolkit.tools.weave_channel_post);
 
 /** B with the real feed post handler, over its own notifications. */
-const serveFeedsB = (descriptor: ExecutionEnvironmentDescriptor) =>
+const serveFeedsB = (
+  descriptor: ExecutionEnvironmentDescriptor,
+  database: Layer.Layer<SqlClient.SqlClient> = Layer.orDie(Sqlite.layerMemory),
+) =>
   servePeer(
     descriptor,
     McpHttpServer.toolkitRegistration(
@@ -472,7 +475,7 @@ const serveFeedsB = (descriptor: ExecutionEnvironmentDescriptor) =>
       Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(NotificationService.layer),
       Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
-      Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+      Layer.provide(Layer.merge(database, NodeCrypto.layer)),
     ),
   );
 
@@ -510,6 +513,35 @@ it.effect(
         const removed = yield* post("shared-work").pipe(Effect.flip);
         expect(removed.message).toContain("may post only to releases, not shared-work");
         expect(yield* post("releases")).toMatchObject({ postedThrough: { name: "Laptop" } });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([{ access: "post-to-feeds" }, { access: "full-access" }] as const)(
+  "a post over a $access link is stored as written outside this machine",
+  ({ access }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const database = yield* Layer.build(Sqlite.layerMemory);
+        const b = yield* serveFeedsB(box, Layer.succeedContext(database));
+        const a = yield* makeA(laptop);
+        const code = yield* b.auth.issuePairingCredential(
+          access === "full-access"
+            ? undefined
+            : { label: "Laptop", access, feedChannels: ["shared-work"] },
+        );
+        yield* a.links.link({ url: b.url, pairingCode: code.credential, access });
+        yield* a.peer.call({
+          environmentId: box.environmentId,
+          tool: "weave_channel_post",
+          arguments: { name: "shared-work", title: "@sam please look" },
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: ChannelPost,
+        });
+        const sql = Context.get(database, SqlClient.SqlClient);
+        expect(
+          yield* sql`SELECT json_extract(source_json, '$.origin') AS origin FROM notifications`,
+        ).toEqual([{ origin: "outside" }]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -7,6 +7,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type TurnOrigin,
+  UNKNOWN_SENDER_EVENT,
 } from "@weave/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@weave/shared/composerContextReferences";
 
@@ -15,7 +16,9 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
+  nonUserMessageOrigin,
   senderCardDetails,
+  systemSenderName,
 } from "./userMessage.ts";
 
 describe("resolveUserMessageGrouping", () => {
@@ -377,6 +380,38 @@ describe("senderCardDetails", () => {
     });
   });
 
+  it("shows a comment's check as Weavewing's, by what it asks and not by its first line", () => {
+    const message = {
+      id: "message:comment-check:fork:1",
+      role: "user",
+      createdBy: "system",
+      origin: { kind: "user" },
+      text: "## Comments\nThis is the first comment.\n\n## Your task\nYou are a background check for comment #3. A fast model gave the answer.",
+    } as const;
+    expect(resolveUserMessagePresentation(message).attribution).toBe("weave");
+    expect(senderCardDetails(nonUserMessageOrigin(message)!, message.text, receiver, null)).toEqual(
+      {
+        label: "Weavewing · comment check",
+        preview: "Check the answer to comment #3",
+      },
+    );
+    expect(nonUserMessageOrigin({ ...message, id: "message:reply" })).toBeNull();
+    // A client may pick any id, but never writes as the system.
+    const forged = { ...message, createdBy: "user" } as const;
+    expect(nonUserMessageOrigin(forged)).toBeNull();
+    expect(resolveUserMessagePresentation(forged).attribution).toBeNull();
+  });
+
+  it("never puts Weavewing's name on a message whose writer nobody knows", () => {
+    const unknown = { kind: "system", event: UNKNOWN_SENDER_EVENT } as const;
+    expect(senderCardDetails(unknown, "Yes, deploy.", receiver, null)).toEqual({
+      label: "Unknown sender",
+      preview: "Yes, deploy.",
+    });
+    expect(systemSenderName(unknown)).toBe("Unknown sender");
+    expect(systemSenderName({ kind: "system", event: "goal update" })).toBe("Weavewing");
+  });
+
   it("labels non-thread senders without a thread chip", () => {
     expect(
       senderCardDetails(
@@ -388,7 +423,19 @@ describe("senderCardDetails", () => {
     ).toEqual({ label: "Automation", name: "Daily audit", preview: "Check it." });
     expect(
       senderCardDetails({ kind: "wake", detail: "Resume work" }, "Go on.", receiver, null),
-    ).toEqual({ label: "Wake", name: "Resume work", preview: "Go on." });
+    ).toEqual({ label: "Agent's own wake", name: "Resume work", preview: "Go on." });
+    // The thread it waited for did not send it.
+    const wake = {
+      kind: "wake",
+      detail: "thread “Price list” finished",
+      awaitedThreadId: ThreadId.make("awaited"),
+    } as const;
+    const { sender, attribution } = resolveUserMessagePresentation({
+      role: "user",
+      text: "Go on.",
+      origin: wake,
+    });
+    expect([sender, attribution]).toEqual([undefined, "weave"]);
     expect(senderCardDetails({ kind: "system", event: "agent API" }, " ", receiver, null)).toEqual({
       label: "Program outside Weavewing",
       preview: "",

@@ -238,8 +238,7 @@ it.effect.each([
       expect(sent).toHaveLength(1);
       expect(sent[0]?.origin).toEqual({
         kind: "wake",
-        detail:
-          schedule.type === "once" ? input.title : "delegated task step 3 finished (completed)",
+        detail: schedule.type === "once" ? input.title : "delegated task “step 3” finished",
       });
       expect((yield* service.list()).tasks).toEqual([]);
     }).pipe(Effect.provide(f.layer));
@@ -400,6 +399,36 @@ it.effect("hands a scheduled message back on delete, sends it now, and refuses e
         Effect.flip,
       );
       expect(agentRun.message).toContain("wake");
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("takes a message for a time under a minute ahead, but no wake and no past time", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("10 minutes");
+      const at = (runAt: string, message?: typeof scheduledMessage) =>
+        decode({
+          ...input,
+          commandId: `at-${runAt}-${message !== undefined}`,
+          schedule: { type: "once", runAt },
+          ...(message === undefined ? {} : { message }),
+        }).pipe(
+          Effect.flatMap((decoded) =>
+            service.upsert(decoded, message === undefined ? { wake: true } : {}),
+          ),
+        );
+      // One minute, minus the way here.
+      yield* at("1970-01-01T00:10:59Z", scheduledMessage);
+      const past = yield* at("1970-01-01T00:09:59Z", scheduledMessage).pipe(Effect.flip);
+      expect(past.message).toContain("has passed");
+      const wake = yield* at("1970-01-01T00:10:59Z").pipe(Effect.flip);
+      expect(wake.message).toContain("at least a minute");
+      yield* TestClock.adjust("59 seconds");
+      yield* f.tick;
+      expect(yield* Ref.get(f.sends)).toHaveLength(1);
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -682,6 +711,46 @@ it.effect.each([
         expect((yield* service.list()).tasks).toEqual([expect.objectContaining(spent)]);
       }).pipe(Effect.provide(f.layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { status: "completed", title: "Price list", detail: "thread “Price list” finished" },
+  { status: "failed", title: "Price list", detail: "thread “Price list” ended (failed)" },
+  {
+    status: "completed",
+    title: "x".repeat(500),
+    detail: `thread “${"x".repeat(119)}…” finished`,
+  },
+])("names the thread a wake waited for: $detail", ({ status, title, detail }) =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+      VALUES ('thread:child', 'project', ${title}, 'codex', 'full-access', 'default', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z', '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('child-run', 'thread:child', 1, 'codex', ${status}, '1970-01-01T00:00:00Z', '{}')`;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decode({
+          ...input,
+          schedule: {
+            type: "interval",
+            everyMs: 60_000,
+            wakeWhen: { type: "thread_finished", threadId: "thread:child" },
+          },
+        }),
+        { wake: true },
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* f.tick;
+      expect((yield* Ref.get(f.sends))[0]?.origin).toEqual({
+        kind: "wake",
+        detail,
+        awaitedThreadId: "thread:child",
+      });
+    }).pipe(Effect.provide(f.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("arms a spent wake set again on a new condition, without its old error", () =>

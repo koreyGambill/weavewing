@@ -19,6 +19,11 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
+/** Whether the prompt could name a skill, so that finding the installed ones is worth the time. */
+export function mentionsClaudeSkill(prompt: string): boolean {
+  return prompt.search(SKILL_MENTION_PATTERN) >= 0;
+}
+
 export function planClaudeSkillDispatch(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,

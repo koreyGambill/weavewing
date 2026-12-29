@@ -1,6 +1,19 @@
-import type { EnvironmentId, ThreadId, WaitingCounts, WaitingItemSummary } from "@weave/contracts";
+import { threadRequest } from "@weave/client-runtime/waiting-attention";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  WaitingCounts,
+  WaitingItemSummary,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  waitingBadge,
+  waitingFilterThreads,
+  waitingToolLists,
+} from "../../questions/waitingTool.logic";
+import { sidebarThreadNeed } from "../../sidebar/sidebarArcs.logic";
 import {
   machineLabels,
   sameWaitingThreads,
@@ -45,6 +58,66 @@ const thread = (
 
 const ids = (entries: ReadonlyArray<{ readonly ref: { readonly threadId: string } }>) =>
   entries.map((entry) => entry.ref.threadId);
+
+describe("a thread stopped on a request", () => {
+  const cards = { waiting: [row("question", "Q1")] };
+  const samples: ReadonlyArray<{
+    readonly source: WaitingThreadSource;
+    readonly status: Parameters<typeof sidebarThreadNeed>[1];
+    /** How many things it holds, for the lists that count things. */
+    readonly things: number;
+  }> = [
+    { source: thread("quiet", 9, undefined), status: "ready", things: 0 },
+    { source: thread("card", 8, counts({ question: 1 }), cards), status: "ready", things: 1 },
+    {
+      source: thread("approval", 1, undefined, { hasPendingApprovals: true }),
+      status: "approval",
+      things: 1,
+    },
+    {
+      source: thread("both", 2, counts({ question: 1 }), { ...cards, hasPendingUserInput: true }),
+      status: "input",
+      things: 2,
+    },
+    {
+      source: thread("helper", 3, undefined, { pendingSubagentRequest: "approval" }),
+      status: "approval",
+      things: 1,
+    },
+  ];
+  const sources = samples.map(({ source }) => source);
+
+  it("lists first and once, also where waiting cards are off", () => {
+    expect(ids(selectWaitingThreads(sources, [ENV]).waiting)).toEqual([
+      "helper",
+      "both",
+      "approval",
+      "card",
+    ]);
+    expect(ids(selectWaitingThreads(sources, []).waiting)).toEqual(["helper", "both", "approval"]);
+  });
+
+  it("is one thread to the list, the sidebar and its F8 step, and the Collaboration badge", () => {
+    const listed = new Set(ids(selectWaitingThreads(sources, [ENV]).waiting));
+    const lists = waitingToolLists(
+      sources.map((source) => ({
+        ...source,
+        projectId: "project" as ProjectId,
+        running: false,
+        request: threadRequest(source),
+      })),
+      [ENV],
+    );
+    const counted = waitingFilterThreads(lists).map(({ ref }) => ref.threadId);
+    expect(new Set(counted)).toEqual(listed);
+    expect(waitingBadge(lists).count).toBe(samples.reduce((sum, { things }) => sum + things, 0));
+    for (const { source, status, things } of samples) {
+      const need = sidebarThreadNeed(source, status, true);
+      expect(need !== null).toBe(listed.has(source.id));
+      expect(need === null ? 0 : 1 + need.more).toBe(things);
+    }
+  });
+});
 
 describe("selectWaitingThreads", () => {
   it("names a design group once and subtracts each of its choices from the row's '+N more'", () => {
@@ -180,6 +253,22 @@ describe("splitSnoozedWaitingThreads", () => {
     expect(awake.onAgent).toEqual([]);
     expect(ids(snoozed.waiting)).toEqual(["dozing"]);
     expect(ids(snoozed.onAgent)).toEqual(["talking"]);
+  });
+
+  it("leaves a snoozed thread asleep when a restart holds its message", () => {
+    const held = selectWaitingThreads(
+      [
+        thread("held", 2, counts({}), { heldByRestart: "not-sent" }),
+        thread("held asleep", 1, counts({}), {
+          heldByRestart: "not-sent",
+          snoozedUntil: "2026-12-15T13:00:00.000Z",
+        }),
+      ],
+      [],
+    );
+    const { awake, snoozed } = splitSnoozedWaitingThreads(held, NOW);
+    expect(awake.waiting.map(({ request }) => request?.text)).toEqual(["Not sent"]);
+    expect(ids(snoozed.waiting)).toEqual(["held asleep"]);
   });
 
   it("returns the threads themselves while none is snoozed at the clock", () => {

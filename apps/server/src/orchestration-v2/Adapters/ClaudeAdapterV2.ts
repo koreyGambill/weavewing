@@ -1,3 +1,6 @@
+import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
+import { withSessionGrant } from "@weave/shared/waitingApprovals";
+import { describeClaudeSessionGrant } from "./claudeSessionGrant.ts";
 import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -47,6 +50,7 @@ import {
   claudeLedgerDelta,
   claudeModelLedger,
   claudeReportedContextWindows,
+  claudeResumedLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
   type ClaudeLedgerUsage,
@@ -198,6 +202,7 @@ import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
+  mentionsClaudeSkill,
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -4884,10 +4889,12 @@ export function claudeApprovalPresentation(input: {
     Parameters<CanUseTool>[2],
     "decisionReason" | "matchedAskRule" | "suppressAlwaysAllowRule"
   >;
+  /** What "Always allow this session" sends back to Claude. */
+  readonly sessionUpdates: ReadonlyArray<PermissionUpdate>;
 }): {
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
-  readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  readonly options: ReadonlyArray<ProviderApprovalOption>;
 } {
   // The reason can carry terminal escapes from the CLI's own prompt renderer.
   const reason = NodeUtil.stripVTControlCharacters(
@@ -4905,9 +4912,13 @@ export function claudeApprovalPresentation(input: {
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    ...(input.callbackOptions.suppressAlwaysAllowRule === true
-      ? { options: CLAUDE_NO_STANDING_GRANT_OPTIONS }
-      : {}),
+    options:
+      input.callbackOptions.suppressAlwaysAllowRule === true
+        ? CLAUDE_NO_STANDING_GRANT_OPTIONS
+        : withSessionGrant({
+            allows: describeClaudeSessionGrant(input.sessionUpdates),
+            lasts: sessionGrantLasts(),
+          }),
   };
 }
 
@@ -4941,12 +4952,7 @@ export function permissionResultFromDecision(input: {
         input.decision === "acceptForSession" ? "user_permanent" : "user_temporary",
       ...(input.decision === "acceptForSession"
         ? {
-            updatedPermissions: toSessionPermissionUpdates(
-              input.toolName,
-              input.managedCeiling === true
-                ? input.suggestions?.filter((suggestion) => suggestion.type !== "setMode")
-                : input.suggestions,
-            ),
+            updatedPermissions: claudeSessionUpdates(input),
           }
         : {}),
     };
@@ -4976,10 +4982,18 @@ export function permissionResultFromDecision(input: {
   };
 }
 
-function toSessionPermissionUpdates(
-  toolName: string,
-  suggestions: ReadonlyArray<PermissionUpdate> | undefined,
-): Array<PermissionUpdate> {
+/** What "Always allow this session" sends back to Claude; the card describes this same list. */
+export function claudeSessionUpdates(input: {
+  readonly toolName: string;
+  readonly suggestions?: ReadonlyArray<PermissionUpdate> | undefined;
+  /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
+  readonly managedCeiling?: boolean;
+}): Array<PermissionUpdate> {
+  const { toolName } = input;
+  const suggestions =
+    input.managedCeiling === true
+      ? input.suggestions?.filter((suggestion) => suggestion.type !== "setMode")
+      : input.suggestions;
   const updates = (suggestions ?? []).map((suggestion): PermissionUpdate => ({
     ...suggestion,
     destination: "session",
@@ -5017,7 +5031,12 @@ export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecisio
 const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "cancel", label: "Cancel" },
   { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
+  {
+    decision: "acceptForSession",
+    label: "Always allow this session",
+    allows: "Approves the same message from this app again without asking you.",
+    lasts: sessionGrantLasts("this session closes"),
+  },
   { decision: "accept", label: "Approve" },
 ];
 
@@ -5691,7 +5710,9 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // The instruction notice this turn's prompt carries, recorded once Claude Code accepts the prompt.
   instructionUpdate: ClaudeInstructionUpdate | null;
-  // Run and cleared once Claude Code shows it read the prompt.
+  // Set once Claude Code shows it read the prompt.
+  promptAcknowledged: boolean;
+  // Run and cleared at the same time.
   onPromptAcknowledged: Effect.Effect<void> | null;
 }
 
@@ -5745,8 +5766,11 @@ interface ClaudeLiveQueryContext {
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
-  // The SDK's per-process model ledger at the last result; a new process starts at zero.
+  // The SDK's model ledger at the last result. It starts at zero with a new session, not with a
+  // process that resumes one.
   modelLedger: ClaudeModelLedger | undefined;
+  // No result yet has shown whether the resumed session's total came back.
+  resumedLedger: boolean;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
   // was launched in, and a later turn's cwd can differ.
   readonly taskOutputRoot: string | undefined;
@@ -6189,6 +6213,8 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+const CLAUDE_SESSION_LEDGERS_KEPT = 1_000;
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -6211,6 +6237,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   let modelCatalog = yield* loadModelCatalog;
   // Results report the window Claude Code compacts against; outside the catalog it is the only source.
   const reportedContextWindows = new Map<string, number>();
+  // What each native session had used at its last result, newest last. A process that resumes the
+  // session counts on from there, and idle release forgets everything kept per open session.
+  // Only the process that opened a session last keeps its total; one it replaced knows less.
+  const sessionLedgers = new Map<
+    string,
+    {
+      readonly owner: ClaudeLiveQueryContext["closed"];
+      readonly ledger: ClaudeModelLedger | undefined;
+    }
+  >();
+  const keepSessionLedger = (nativeThreadId: string, process: ClaudeLiveQueryContext) => {
+    sessionLedgers.delete(nativeThreadId);
+    sessionLedgers.set(nativeThreadId, { owner: process.closed, ledger: process.modelLedger });
+    const [oldest] = sessionLedgers.keys();
+    if (sessionLedgers.size > CLAUDE_SESSION_LEDGERS_KEPT && oldest !== undefined)
+      sessionLedgers.delete(oldest);
+  };
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     reportedContextWindows.get(
@@ -6433,6 +6476,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+  // The search reads every skill folder. Attachment notes add file names to the text, so a message
+  // with attachments always searches.
+  const skillsNamedIn = (
+    text: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+    cwd: string | null,
+  ) =>
+    attachments.length > 0 || mentionsClaudeSkill(text)
+      ? userInvocableSkills(cwd)
+      : Effect.undefined;
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -7018,6 +7071,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const acknowledgePrompt = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
           const acknowledged = context.onPromptAcknowledged;
           context.onPromptAcknowledged = null;
+          if (!context.promptAcknowledged) {
+            context.promptAcknowledged = true;
+            yield* emitProviderEvent({
+              type: "provider_turn.updated",
+              driver: CLAUDE_PROVIDER,
+              providerTurn: providerTurnPayload({
+                context,
+                status: "running",
+                completedAt: null,
+              }),
+            });
+          }
           if (acknowledged !== null) yield* acknowledged;
         });
 
@@ -7722,6 +7787,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.context.promptAcknowledged ? { promptAcknowledged: true as const } : {}),
           ...(input.context.executedModel === undefined
             ? {}
             : { model: input.context.executedModel }),
@@ -9947,6 +10013,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (yield* Ref.get(queryContext))?.promptEchoMode ?? "unknown",
             )
           ) {
+            // The turn's end, written below, records it.
+            requested.context.promptAcknowledged = true;
             yield* acknowledgePrompt(requested.context);
           }
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -13119,6 +13187,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const purpose = claudeApprovalPurpose(nativeToolInput, prompt);
+          const sessionGrant = {
+            toolName,
+            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
+            ...(callbackOptions.suggestions === undefined
+              ? {}
+              : { suggestions: callbackOptions.suggestions }),
+          };
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
@@ -13130,6 +13205,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               permissionMode: context.queryPolicy.permissionMode,
               prompt,
               callbackOptions,
+              sessionUpdates: claudeSessionUpdates(sessionGrant),
             }),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
@@ -13178,14 +13254,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
 
           return permissionResultFromDecision({
-            toolName,
+            ...sessionGrant,
             ...resolvedDecision,
             toolInput,
             toolUseID: callbackOptions.toolUseID,
-            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
-            ...(callbackOptions.suggestions === undefined
-              ? {}
-              : { suggestions: callbackOptions.suggestions }),
           });
         });
 
@@ -13947,7 +14019,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (subagent) => subagent.task.status === "running",
               ),
             ),
-            modelLedger: new Map(),
+            // Unknown after a server restart: the first result then only sets the baseline.
+            resumedLedger: shouldResume,
+            modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId)?.ledger : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
               adapterOptions.environment,
               path,
@@ -13960,6 +14034,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             openedForAttempt: turnInput.attemptId,
             openingNotice: null,
           };
+          keepSessionLedger(nativeThreadId, context);
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
             if (replaced !== null) {
@@ -14000,6 +14075,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message.session_id.length > 0 &&
                     message.session_id !== context.nativeThreadId
                   ) {
+                    if (clearedNativeSessions.get(context.nativeThreadId) !== message.session_id) {
+                      // Claude's running total starts again with /clear.
+                      context.modelLedger = new Map();
+                      context.resumedLedger = false;
+                      keepSessionLedger(message.session_id, context);
+                    }
                     clearedNativeSessions.set(context.nativeThreadId, message.session_id);
                     // A cleared session starts its own system prompt from this process's append.
                     pendingInstructionUpdates.delete(message.session_id);
@@ -14017,13 +14098,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   if (message.type === "result") {
                     const ledger = claudeModelLedger(message.modelUsage);
-                    const growth = claudeLedgerDelta(context.modelLedger, ledger);
-                    if (growth !== undefined) resultLedgerUsage.set(message, growth);
-                    context.modelLedger = nextClaudeModelLedger(
-                      context.modelLedger,
-                      ledger,
-                      growth,
-                    );
+                    const session =
+                      clearedNativeSessions.get(context.nativeThreadId) ?? context.nativeThreadId;
+                    if (message.session_id && message.session_id !== session) {
+                      // A late result of the session before /clear counts in another total.
+                    } else if (
+                      ledger === undefined &&
+                      (context.resumedLedger || context.modelLedger?.size === 0)
+                    ) {
+                      // An error or abort before any count. The next result's total includes it.
+                      resultLedgerUsage.set(message, {
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        costUsd: 0,
+                      });
+                    } else {
+                      const baseline = context.resumedLedger
+                        ? claudeResumedLedgerBaseline(context.modelLedger, ledger, message)
+                        : context.modelLedger;
+                      context.resumedLedger = false;
+                      const growth = claudeLedgerDelta(baseline, ledger);
+                      if (growth !== undefined) resultLedgerUsage.set(message, growth);
+                      context.modelLedger = nextClaudeModelLedger(baseline, ledger, growth);
+                      if (sessionLedgers.get(session)?.owner === context.closed)
+                        keepSessionLedger(session, context);
+                    }
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {
@@ -14172,7 +14271,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : skillsNamedIn(
+                      turnText,
+                      turnInput.message.attachments,
+                      turnInput.runtimePolicy.cwd,
+                    ),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -14320,6 +14423,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerUuids: new Set(),
               executedModel: undefined,
               instructionUpdate: instructionUpdate ?? null,
+              promptAcknowledged: false,
               onPromptAcknowledged: turnInput.onPromptAcknowledged ?? null,
             };
             const attachTurn = Effect.gen(function* () {
@@ -14788,6 +14892,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 existing.openedPermissionMode === currentTurn.queryPolicy.permissionMode)
                 ? steerSelection
                 : undefined;
+            const skills = yield* skillsNamedIn(
+              turnInput.message.text,
+              turnInput.message.attachments,
+              currentTurn.input.runtimePolicy.cwd,
+            );
             const userMessage = yield* makeClaudeUserMessageWithAttachments({
               text: applyClaudePromptEffortPrefix(
                 turnInput.message.text,
@@ -14802,7 +14911,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+              ...(skills === undefined ? {} : { skills }),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

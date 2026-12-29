@@ -93,9 +93,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { searchableSetting } from "../settings/settingsSearch";
 import {
-  settingsScopeEnvironmentLabel,
-  settingsScopeEnvironmentLabels,
-} from "../settings/settingsScopeAxis";
+  distinctEnvironmentLabel,
+  distinctEnvironmentLabels,
+} from "@weave/client-runtime/environment-labels";
 import { DraftProjectName } from "./DraftProjectName";
 import { ComposerControl } from "./ComposerControl";
 import { useProjectPickerBrowse, useProjectPickerHomes } from "./useProjectPickerBrowse";
@@ -323,7 +323,7 @@ export function DraftProjectPicker({
                     scratchEnvironmentId: id,
                     label:
                       allMachines && env
-                        ? `Start in ${folder} on ${settingsScopeEnvironmentLabel(env, environments)}`
+                        ? `Start in ${folder} on ${distinctEnvironmentLabel(env, environments)}`
                         : `Start in ${folder}`,
                   },
                 ];
@@ -363,7 +363,7 @@ export function DraftProjectPicker({
   const machineLabel = (id: EnvironmentId) => {
     const env = environments.find((candidate) => candidate.environmentId === id);
     return {
-      ...(env ? settingsScopeEnvironmentLabels(env, environments) : { primary: id, secondary: "" }),
+      ...(env ? distinctEnvironmentLabels(env, environments) : { primary: id, secondary: "" }),
       detail: id === threadEnvironmentId ? "current" : id === environmentId ? "selected" : null,
     };
   };

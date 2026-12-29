@@ -274,13 +274,59 @@ async function mountArcs(
   return { lead, loose, asideHelper, router, arcs, folder, groupCommands, snapshot, stuck };
 }
 
+const foldArrow = (arc: string) =>
+  page.getByRole("button", { name: `Threads of ${arc}`, exact: true });
+const foldArc = (arc: string) => act(() => (foldArrow(arc).element() as HTMLElement).click());
+
+it("opens an arc from its name and folds it from its arrow, with the pointer and the keyboard", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => {
+    useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  });
+  const { lead, arcs, router } = await mountArcs(stack);
+  const name = page.getByRole("button", { name: "Led arc", exact: true });
+  const arrow = foldArrow("Led arc");
+  const isListed = () => document.querySelector(`li[data-thread-item*="${lead.id}"]`) !== null;
+  const shownArc = () => {
+    const { view, arc, revealSection } = useToolSidebarStore.getState();
+    return view === "work-map" && JSON.stringify([arc, revealSection]).includes(arcs[0]!.id);
+  };
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "true");
+  const { width, height } = arrow.element().getBoundingClientRect();
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(24);
+  const thread = router.state.location.pathname;
+
+  await act(() => (arrow.element() as HTMLElement).click());
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(isListed).toBe(false);
+  expect(shownArc()).toBe(false);
+
+  // The arrow keys fold from the name, which stays focused, and from the arrow.
+  await act(() => (name.element() as HTMLElement).focus());
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "true");
+  await expect.element(name).toHaveFocus();
+  await act(() => (arrow.element() as HTMLElement).focus());
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "false");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "true");
+  expect(shownArc()).toBe(false);
+
+  await act(() => (name.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(shownArc).toBe(true);
+  await expect.element(arrow).toHaveAttribute("aria-expanded", "true");
+  expect(router.state.location.pathname).toBe(thread);
+});
+
 it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
   await using stack = new AsyncDisposableStack();
   const { lead, loose, router } = await mountArcs(stack, { fields: { closedNeed: true } });
   const headings = page.getByTestId("sidebar-arc-heading");
   const rowUnder = (name: string) => {
     const heading = [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find(
-      (item) => item.querySelector("button")?.textContent === name,
+      (item) => item.querySelector("[data-sidebar-row]")?.textContent === name,
     );
     return heading?.nextElementSibling?.getAttribute("data-thread-item") ?? null;
   };
@@ -323,7 +369,7 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
   // Closed, the arc keeps to its one line whatever a saved setting asks for, and says the question
   // in its description. Its thread opens from its symbol.
   const heading = page.getByRole("button", { name: "Second led arc", exact: true });
-  await act(() => (heading.element() as HTMLElement).click());
+  await foldArc("Second led arc");
   await expect.element(heading).toHaveAccessibleDescription(/Thread lead: Waiting for your answer/);
   await expect
     .element(page.getByRole("button", { name: "Waiting for your answer", exact: true }))
@@ -343,7 +389,7 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
 function readArcLine() {
   const heading = [
     ...document.querySelectorAll<HTMLElement>('[data-testid="sidebar-arc-heading"]'),
-  ].find((item) => item.querySelector("button")?.textContent === "Led arc")!;
+  ].find((item) => item.querySelector("[data-sidebar-row]")?.textContent === "Led arc")!;
   const line = heading.firstElementChild as HTMLElement;
   const box = line.getBoundingClientRect();
   const inside = (element: Element | null | undefined) => {
@@ -359,11 +405,11 @@ function readArcLine() {
       right <= clip.right + 0.5
     );
   };
-  const name = line.querySelector<HTMLElement>("button span")!;
+  const name = line.querySelector<HTMLElement>("[data-sidebar-row] span")!;
   const symbols = [...line.querySelectorAll("[data-arc-symbols] button")];
   return {
     height: Math.round(heading.getBoundingClientRect().height * 10) / 10,
-    first: line.firstElementChild!.textContent,
+    first: line.textContent!.slice(0, "Led arc".length),
     nameStart: name.getBoundingClientRect().left - box.left,
     symbols: symbols.filter(inside).length,
     number: inside(line.querySelector("[data-arc-count] > :last-child")),
@@ -387,11 +433,11 @@ it("keeps an arc on one line as slim as a folder, and lets go of symbols, number
   const list = arc.element().closest<HTMLElement>(".\\@container\\/thread-list")!;
   const seen: string[] = [];
   for (const state of ["open", "closed"]) {
-    if (state === "closed") await act(() => (arc.element() as HTMLElement).click());
+    if (state === "closed") await foldArc("Led arc");
     for (let width = 420; width >= 130; width -= 10) {
       list.style.width = `${width}px`;
       const line = readArcLine();
-      expect(line).toMatchObject({ height: slim, first: "Led arc", nameStart: 12 });
+      expect(line).toMatchObject({ height: slim, first: "Led arc", nameStart: 20 });
       expect(line.marks).toEqual(["needs you", "blocked"]);
       expect(line.ringLast).toBe("Arc: 3 need you, 1 blocked, 0 of 3 goals done");
       if (state === "open") expect(line.symbols).toBe(0);
@@ -477,6 +523,8 @@ it("keeps a row's mark in reach under the pointer, away from snooze and settle",
   await expect
     .element(page.getByText("Blocked: Waits for the app store", { exact: true }))
     .toBeVisible();
+  // The shift guard ignores presses on rows that moved in the last 500ms, as this one did on load.
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
   await userEvent.click(mark);
   await expect.poll(() => router.state.location.pathname).toContain(loose.id);
   expect(dispatchedCommands().filter(({ type }) => type === "thread.settle")).toEqual([]);
@@ -534,7 +582,7 @@ it("hides a closed arc's symbols from screen readers while they do not fit", asy
   await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
   const heading = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
   const arc = heading.getByRole("button", { name: "Led arc", exact: true });
-  await act(() => (arc.element() as HTMLElement).click());
+  await foldArc("Led arc");
   const symbols = heading.getByRole("button", { name: /^Open Thread/ });
   const list = arc.element().closest<HTMLElement>(".\\@container\\/thread-list")!;
   list.style.width = "420px";
@@ -593,10 +641,7 @@ it("shows a blocked goal on its thread's row, and on the arc once no row or symb
   await expect
     .element(row.getByRole("img", { name: "Blocked: Waits for the app store" }))
     .toBeVisible();
-  const arc = page
-    .getByTestId("sidebar-arc-heading")
-    .getByRole("button", { name: "Led arc", exact: true });
-  await act(() => (arc.element() as HTMLElement).click());
+  await foldArc("Led arc");
   await expect
     .element(page.getByRole("button", { name: /^Open Thread loose, blocked/ }))
     .toBeVisible();
@@ -660,7 +705,7 @@ it("counts an arc's offered reviews apart from what it needs, and opens them", a
   await userEvent.keyboard("{Escape}");
   // The press did not fold the arc.
   await expect.element(arc).toBeVisible();
-  expect(arc.element().getAttribute("aria-expanded")).toBe("true");
+  await expect.element(foldArrow("Led arc")).toHaveAttribute("aria-expanded", "true");
   await expect
     .element(page.getByRole("button", { name: /offered, open$/ }).nth(1))
     .not.toBeInTheDocument();
@@ -732,7 +777,9 @@ it("forks into the arc that lists the thread when another arc's lead is pinned",
     [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find((heading) =>
       heading.nextElementSibling?.getAttribute("data-thread-item")?.includes(loose.id),
     );
-  await expect.poll(() => listing()?.querySelector("button")?.textContent).toBe("Led arc");
+  await expect
+    .poll(() => listing()?.querySelector("[data-sidebar-row]")?.textContent)
+    .toBe("Led arc");
   const fork = page.getByRole("button", { name: "Fork from this response" });
   await expect.element(fork).toBeInTheDocument();
   await act(() => (fork.element() as HTMLElement).click());

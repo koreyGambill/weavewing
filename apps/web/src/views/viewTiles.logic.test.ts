@@ -28,7 +28,7 @@ describe("view tiles", () => {
     });
     const locked = viewSurface("links", owner, other);
     expect(locked).toEqual({
-      id: "view:links:env:other",
+      id: "view:library-everything:env:other",
       kind: "view",
       viewId: "links",
       threadRef: other,
@@ -39,6 +39,13 @@ describe("view tiles", () => {
     const usage = viewSurface("usage", owner, other);
     expect(usage).toEqual({ id: "view:usage", kind: "view", viewId: "usage" });
     expect(viewTileThread(usage, owner)).toBeNull();
+  });
+
+  it("opens a new Library tile on the whole list, and a saved one on what it showed", () => {
+    expect(viewTileTab(viewSurface("links", owner, owner))).toBe("links:everything");
+    const saved = { id: "view:links", kind: "view", viewId: "links" };
+    const restored = restoreViewSurface(saved);
+    expect(restored && viewTileTab(restored)).toBe("links:links");
   });
 
   it("titles a view tab with the locked thread only when it shows another thread", () => {

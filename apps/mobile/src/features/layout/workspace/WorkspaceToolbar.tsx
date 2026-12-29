@@ -1,7 +1,7 @@
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
-import { use, useCallback, useEffect, useRef } from "react";
+import { useIsFocused, useNavigationState } from "@react-navigation/native";
+import { use, useCallback, useRef } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -17,6 +17,7 @@ import {
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useNativeSearchRestore } from "./useNativeSearchRestore";
 import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
@@ -124,19 +125,20 @@ export function WorkspaceToolbar(props: {
       }
     }
   };
-  useFocusEffect(
-    useCallback(() => {
-      const frame = requestAnimationFrame(restoreSearch);
-      return () => cancelAnimationFrame(frame);
-    }, [restoreSearch]),
-  );
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- schedules a frame to restore the native search bar's text and focus when its tab becomes active
-  useEffect(() => {
-    if (!tabActive) return;
-    const frame = requestAnimationFrame(restoreSearch);
-    return () => cancelAnimationFrame(frame);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Moving the search bar to the bottom toolbar restores its focus and query.
-  }, [restoreSearch, tabActive, bottomSearch]);
+  useNativeSearchRestore({
+    // Without the query: writing it back while the user types would overwrite the letters since.
+    shown: [
+      focused,
+      selectedTab,
+      tab.searchMode,
+      searchHostVisible,
+      searchVisible,
+      duoSearch,
+      bottomSearch,
+    ].join(),
+    inUse: focused || tabActive,
+    restore: restoreSearch,
+  });
   const composeButton = nativeToolbarCompose ? (
     <Toolbar.Button
       identifier="workspace-compose"

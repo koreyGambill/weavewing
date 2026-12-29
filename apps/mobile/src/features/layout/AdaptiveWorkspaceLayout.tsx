@@ -647,6 +647,7 @@ function AdaptiveWorkspaceLayoutContent(
               saved?.lastThreadProject,
             )
           : undefined,
+        filteredEnvironmentId: listEnvironmentId,
         lastProject: saved?.lastThreadProject,
       }),
     );

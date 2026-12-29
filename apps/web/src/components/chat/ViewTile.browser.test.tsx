@@ -16,6 +16,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { librarySearchOf, resetLibrarySearchForTests } from "../library/librarySearchStore";
 import { ThreadDetailsSlot } from "../ThreadToolViews";
 import { ThreadDetailsConversations, ThreadDetailsDestination } from "./ThreadDetailsDestination";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -222,7 +223,9 @@ it("keeps a view promoted from a panel locked elsewhere on that thread, then mov
   const { stack, screen } = await mountApp(THREADS);
   await using _app = stack;
   await act(() => {
-    useToolSidebarStore.getState().dispatch({ type: "show", view: "links" });
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" });
     useToolSidebarStore.getState().dispatch({ type: "lock", thread: refOf(elsewhere) });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -583,6 +586,43 @@ it("keeps Library's Links and Artifacts as separate tiles, opening the side pane
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   expect(state().surfaces).toHaveLength(2);
   expect(state().activeSurfaceId).toBe("view:artifacts");
+});
+
+it("takes the Library's search along to a tile and back to the side panel", async () => {
+  const { stack, screen } = await mountApp(THREADS);
+  await using _app = stack;
+  resetLibrarySearchForTests();
+  stack.defer(resetLibrarySearchForTests);
+  const range = { choice: "7d" as const, bounds: { since: "2026-12-01T00:00:00.000Z" } };
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:everything" }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: "All threads", exact: true }));
+  await panel.getByRole("searchbox", { name: "Search the Library" }).fill("late orders");
+  await act(() => librarySearchOf(null).store.setState({ kinds: ["ticket"], range }));
+
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(panel).not.toBeInTheDocument();
+  const search = (within: typeof panel) =>
+    within.getByRole("searchbox", { name: "Search the Library" });
+  const tile = screen.getByRole("region", { name: "Library", exact: true });
+  await expect.element(search(tile)).toHaveValue("late orders");
+  await expect.element(tile.getByRole("button", { name: "Kinds: Tickets" })).toBeVisible();
+  await expect
+    .element(tile.getByRole("button", { name: "All threads", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(tile.getByText("Last 7 days")).toBeVisible();
+
+  await search(tile).fill("refunds");
+  await userEvent.click(screen.getByRole("toolbar", { name: /^Move tile: Everything/ }), {
+    button: "right",
+  });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
+  await expect.element(search(panel)).toHaveValue("refunds");
+  await expect.element(panel.getByRole("button", { name: "Kinds: Tickets" })).toBeVisible();
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {

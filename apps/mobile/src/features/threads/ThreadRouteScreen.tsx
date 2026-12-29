@@ -36,6 +36,8 @@ import {
   MessageId,
   ThreadId,
   type ProjectScript,
+  type RunId,
+  type RuntimeRequestId,
 } from "@weave/contracts";
 import {
   projectScriptCwd,
@@ -56,10 +58,13 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  leavesOnceAnswered,
   clearRequestedThreadAsk,
   requestedApproval,
   useRequestedThreadAsk,
+  useRequestReturn,
 } from "./requestedThreadAsk";
+import { questionAnswersInComposer } from "./questions/questionComposer";
 import { beginThreadSubmission } from "../../state/thread-submission";
 import { PhoneTimings } from "../../lib/phoneTimings";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -529,6 +534,11 @@ function ThreadRouteContent(
   const focused = useIsFocused();
   const requestedAsk = useRequestedThreadAsk(
     selectedThread ? scopedThreadKey(selectedThread.environmentId, selectedThread.id) : null,
+  );
+  const requestReturn = useRequestReturn(
+    selectedThread
+      ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+      : null,
   );
   const rewindRun =
     selectedThread &&
@@ -1252,10 +1262,21 @@ function ThreadRouteContent(
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   const waitingThreadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   // Only the screen in front answers a request, so a thread open twice shows one sheet.
+  const questionsAsk =
+    focused && (requestedAsk?.kind === "question" || requestedAsk?.kind === "questions")
+      ? requestedAsk
+      : null;
   const questionsSheet =
-    focused && requestedAsk?.kind === "question"
-      ? { threadKey: waitingThreadKey, startQuestionId: requestedAsk.id }
-      : questionsSheetFor;
+    questionsAsk === null
+      ? questionsSheetFor
+      : {
+          threadKey: waitingThreadKey,
+          startQuestionId: questionsAsk.kind === "question" ? questionsAsk.id : null,
+        };
+  const closeQuestions = () => {
+    if (questionsAsk !== null) clearRequestedThreadAsk();
+    setQuestionsSheetFor(null);
+  };
   const requestedTask = focused && requestedAsk?.kind === "task" ? requestedAsk.id : null;
   const chosenApproval = requestedApproval({
     approvals: requests.activePendingApprovals,
@@ -1263,14 +1284,36 @@ function ThreadRouteContent(
     summaryRequestId: selectedThread.source.pendingRuntimeRequest?.id ?? null,
     loaded: selectedThreadDetail !== null,
   });
+  /** Leaves a thread opened from a list of waiting ones for that list again. */
+  const returnToWaiting = (returnTo: "screen" | null) => {
+    const state = navigation.getState();
+    if (state && leavesOnceAnswered(state, returnTo, layout.usesSplitView)) navigation.goBack();
+  };
+  const leaveOnceAnswered = <Result extends { readonly _tag: string }>(
+    result: Result | undefined,
+    answeredId: RuntimeRequestId | RunId | undefined,
+  ) => {
+    if (result?._tag === "Success" && answeredId !== undefined && navigation.isFocused())
+      returnToWaiting(requestReturn(answeredId));
+    return result;
+  };
   const respondToApproval: typeof requests.onRespondToApproval = async (requestId, ...answer) => {
     const result = await requests.onRespondToApproval(requestId, ...answer);
-    if (requestedAsk?.id === requestId && result?._tag === "Success") clearRequestedThreadAsk();
+    // The agent answers a discussed approval in this chat.
+    if (answer[0] !== "discuss") leaveOnceAnswered(result, requestId);
+    if (
+      requestedAsk?.kind === "approval" &&
+      requestedAsk.id === requestId &&
+      result?._tag === "Success"
+    )
+      clearRequestedThreadAsk();
     return result;
   };
   const renderThreadRouteBody = () => (
     <>
-      {chosenApproval.gone && requests.respondingApprovalId !== requestedAsk?.id ? (
+      {chosenApproval.gone &&
+      requestedAsk?.kind === "approval" &&
+      requests.respondingApprovalId !== requestedAsk.id ? (
         <View className="absolute inset-x-3 z-[100]" style={{ top: barInset + 8 }}>
           <Toast message="This approval is no longer waiting" onDismiss={clearRequestedThreadAsk} />
         </View>
@@ -1371,9 +1414,18 @@ function ThreadRouteContent(
                   }),
               })}
           onQuestionsSheetClose={() => {
-            if (requestedAsk?.kind === "question") clearRequestedThreadAsk();
-            setQuestionsSheetFor(null);
+            closeQuestions();
+            // Answers still in the message box need this thread's Send, so the user stays with them.
+            if (
+              questionsAsk?.kind === "questions" &&
+              questionAnswersInComposer({
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              }).size === 0
+            )
+              returnToWaiting(questionsAsk.returnTo);
           }}
+          onQuestionsSheetShowChat={closeQuestions}
           contentPresentation={contentPresentation}
           screenTone={connectionTone(routeConnectionState)}
           connectionError={routeConnectionError}
@@ -1440,10 +1492,11 @@ function ThreadRouteContent(
           projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
           threadCwd={selectedThreadCwd}
           selectedThreadQueueCount={composer.selectedThreadQueueCount}
+          joiningQueueCount={composer.joiningQueueCount}
           queuedMessages={
             selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
-              ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]
-              : composer.selectedThreadQueuedMessages
+              ? [selectedThreadCreation.message, ...composer.chatPendingMessages]
+              : composer.chatPendingMessages
           }
           dispatchingMessageId={composer.dispatchingQueuedMessageId}
           layoutVariant={layout.variant}
@@ -1460,14 +1513,27 @@ function ThreadRouteContent(
           onResumeQueue={composer.canResume ? handleResumeQueue : null}
           onFreshSession={composer.onFreshSession}
           onSendMessage={composer.onSendMessage}
+          omittedAnswerCount={composer.omittedAnswerCount}
+          onAddOmittedAnswers={composer.addOmittedAnswers}
           offersSideChat={composer.sideChatUnavailableReason === null}
           onReconnectEnvironment={handleReconnectEnvironment}
           canSwitchThreadProvider={composer.canSwitchThreadProvider}
           onRespondToApproval={respondToApproval}
           onSelectUserInputOption={requests.onSelectUserInputOption}
           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmitUserInput={requests.onSubmitUserInput}
-          onDismissUserInput={requests.onDismissUserInput}
+          onSubmitUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onSubmitUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
+          onAnswerHeldMessage={(runId) => leaveOnceAnswered({ _tag: "Success" }, runId)}
+          onDismissUserInput={async () =>
+            leaveOnceAnswered(
+              await requests.onDismissUserInput(),
+              requests.activePendingUserInput?.requestId,
+            )
+          }
         />
       </>
     </>

@@ -140,12 +140,19 @@ weavewing thread list
 `.` means the project that contains the current folder, or a git worktree of
 its repository; a project id also works. A new thread uses the project's
 default model and permission mode, and runs in the project folder unless you
-pass `--worktree <base-branch>`. `send` never interrupts: a busy thread gets
-the message as its next turn. Pass `-` as the message to read it from stdin.
+pass `--worktree <base-branch>`. Without a default model it uses the first agent
+that is ready: Codex, then Claude, then any other. `send` never interrupts: a busy
+thread gets the message as its next turn. Pass `-` as the message to read it from stdin.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
 2 when the agent waits for an answer you give in the app. Add `--json` for a
 result that always includes the thread id.
+
+Work that an outside agent starts stays marked as outside: its threads and tasks, their helpers and
+copies, and what an agent in them starts or posts with `weavewing`. The command learns which thread
+runs it from `WEAVE_THREAD_ID`, which Weavewing sets in its agents' shells. An agent that may run
+commands can unset it, and what it then starts counts as local. So the mark helps you tell where work
+came from, but it does not hold back an agent that means harm. Limit that with the access you approve.
 
 ## Coordinate with someone else's agents
 
@@ -189,6 +196,8 @@ What the sign-in can do:
   by its slug, and a failure it reports shows as a warning, never an urgent alert.
 - It may post 30 times an hour across its channels, within each channel's own
   limits and the usual size limits on a post.
+- It cannot read or answer posts, and its posts don't wake a thread that
+  [listens to the feed](./thread-sidebar.md#feed) unless you allow it there.
 - Agents here treat its posts as untrusted: channel reads frame them as data,
   and a [channel-triggered task](./project-settings.md) names them as from
   outside this machine.

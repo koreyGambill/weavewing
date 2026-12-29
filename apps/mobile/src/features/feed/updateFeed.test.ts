@@ -20,6 +20,8 @@ it("keeps failed background read updates quiet while reporting failed user actio
     false,
   );
   expect(Alert.alert).not.toHaveBeenCalled();
+  await updateFeed(environmentId, { type: "channel.mark-read", channelId, postId: 1 }, false);
+  expect(Alert.alert).toHaveBeenCalledOnce();
   expect(
     await updateFeed(environmentId, { type: "channel.rename", channelId, name: "Reports" }),
   ).toBe(false);

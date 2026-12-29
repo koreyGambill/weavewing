@@ -8,7 +8,14 @@ import {
 import type { CommentId, MessageId, ScopedThreadRef } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { MessageSquareIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
@@ -22,7 +29,12 @@ import {
 } from "~/state/comments";
 import { Popover, PopoverPopup } from "../../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { CommentCard } from "./CommentCard";
+import { COMMENT_CARD_WIDTH_REM, CommentCard } from "./CommentCard";
+import {
+  commentPopoverPosition,
+  observeCommentPosition,
+  type CommentPosition,
+} from "./commentPosition";
 import { useCommentPopOut } from "./useCommentPopOut";
 
 const HIGHLIGHT = {
@@ -137,7 +149,6 @@ export function MessageComments({
     readonly placed: ReadonlyArray<Placed>;
     readonly detached: ReadonlyArray<CommentView>;
   }>({ placed: [], detached: [] });
-  const markerRefs = useRef(new Map<number, HTMLButtonElement>());
   const openId = open?.threadKey === threadKey ? open.commentId : null;
   const openView = views.find((view) => view.comment.id === openId) ?? null;
   // Changes only when a passage or its paint changes, not on every answer token.
@@ -150,25 +161,7 @@ export function MessageComments({
   const currentViews = useEffectEvent(() => views);
   // The open card's passage, read when the popover measures its anchor.
   const openRangeRef = useRef<Range | null>(null);
-  const [cardAnchor] = useState(() => ({
-    getBoundingClientRect: () => {
-      const marker = rootRef.current
-        ?.querySelector('[data-comment-marker][aria-expanded="true"]')
-        ?.getBoundingClientRect();
-      const line = openRangeRef.current
-        ? Array.from(openRangeRef.current.getClientRects()).find((rect) => rect.height > 0)
-        : undefined;
-      // The marker's own width keeps it uncovered when the card flips to the text's side.
-      return marker !== undefined
-        ? new DOMRect(
-            marker.left,
-            line?.top ?? marker.top,
-            marker.width,
-            line?.height ?? marker.height,
-          )
-        : new DOMRect(line?.right ?? 0, line?.top ?? 0, 0, line?.height ?? 0);
-    },
-  }));
+  const [cardPosition, setCardPosition] = useState<CommentPosition | null>(null);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- paints commented passages with the CSS highlight registry and measures their lines for the gutter
   useEffect(() => {
@@ -195,13 +188,14 @@ export function MessageComments({
             event.clientY <= rect.bottom,
         ),
       );
-      if (hit) setOpen({ threadKey, commentId: hit.view.comment.id });
+      if (hit) {
+        openRangeRef.current = hit.range;
+        setOpen({ threadKey, commentId: hit.view.comment.id });
+      }
     };
     root.addEventListener("click", onClick);
     return () => root.removeEventListener("click", onClick);
   }, [placement, rootRef, setOpen, threadKey]);
-
-  if (views.length === 0) return null;
 
   // Placement holds the views it measured; render the newest ones for the same comments.
   const fresh = (view: CommentView) =>
@@ -225,7 +219,31 @@ export function MessageComments({
   );
   const openMarker = openMarkerIndex === -1 ? null : markers[openMarkerIndex]!;
 
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks the open card's tile and passage geometry as the layout resizes
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (root && openId !== null && openMarkerIndex !== -1)
+      return observeCommentPosition(
+        root,
+        COMMENT_CARD_WIDTH_REM,
+        () => {
+          const rect = openRangeRef.current?.getBoundingClientRect();
+          return rect?.height ? rect : undefined;
+        },
+        () =>
+          root
+            .querySelector('[data-comment-marker][aria-expanded="true"]')
+            ?.getBoundingClientRect(),
+        setCardPosition,
+      );
+  }, [openId, openMarkerIndex, rootRef]);
+
+  if (views.length === 0) return null;
+
   const openComment = (view: CommentView) => {
+    openRangeRef.current =
+      placement.placed.find(({ view: placed }) => placed.comment.id === view.comment.id)?.range ??
+      null;
     setOpen({ threadKey, commentId: view.comment.id });
     markRevisionSeen(setSeen, seen, view.comment);
   };
@@ -251,10 +269,6 @@ export function MessageComments({
               <TooltipTrigger
                 render={
                   <button
-                    ref={(node) => {
-                      if (node) markerRefs.current.set(index, node);
-                      else markerRefs.current.delete(index);
-                    }}
                     type="button"
                     data-comment-marker=""
                     aria-label={label}
@@ -295,7 +309,7 @@ export function MessageComments({
           );
         })}
       </div>
-      {openView !== null && openMarker !== null ? (
+      {openView !== null && openMarker !== null && cardPosition !== null ? (
         <Popover
           open
           onOpenChange={(next, details) => {
@@ -309,11 +323,7 @@ export function MessageComments({
           <PopoverPopup
             aria-label={`Comment #${openView.number}`}
             padding="none"
-            side="right"
-            align="start"
-            sideOffset={10}
-            collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "end" }}
-            anchor={cardAnchor}
+            {...commentPopoverPosition(cardPosition)}
             // The card grows while open (replies, streamed answers, a long draft). Base UI's viewport
             // fixes the positioner at the size measured on open, so the card would run past the window;
             // without it the positioner follows the card and collision handling keeps it on screen.

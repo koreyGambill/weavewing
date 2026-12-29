@@ -4,7 +4,9 @@ import type {
   RuntimeRequestId,
 } from "@weave/contracts";
 import {
-  APPROVAL_ANSWER_HELP,
+  approvalAnswerHelp,
+  approvalGrantNotes,
+  approvalStatusHelp,
   APPROVAL_DISCUSS_HELP,
   APPROVAL_KIND_COPY,
   APPROVAL_STATUS_COPY,
@@ -15,15 +17,17 @@ import {
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { useLargeText } from "../../components/ui/useLargeText";
 import { cn } from "../../lib/cn";
 import type { PendingApproval } from "../../lib/threadActivity";
+import { useChatFormField } from "./chatFormField";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -35,6 +39,8 @@ export interface PendingApprovalCardProps {
   readonly respondingApprovalId: RuntimeRequestId | null;
   /** A `Failure` result means the answer was refused, so a Discuss note is kept for another try. */
   readonly onRespond: ApprovalResponder;
+  /** Where the answers end, measured from the top of the card. */
+  readonly onAnswersLayout?: (end: number) => void;
   /** Tells the screen the Discuss box holds the keyboard, as other cards' inputs do. */
   readonly onInputFocusChange?: (focused: boolean) => void;
 }
@@ -51,6 +57,10 @@ const KIND_ICONS = {
 const STATUS_TONES = {
   waiting: { pill: "bg-adaptive-amber-500-a12-a16", text: "text-adaptive-amber-700-300" },
   approved: { pill: "bg-adaptive-emerald-500-a12-a16", text: "text-adaptive-emerald-700-300" },
+  "always-allowed": {
+    pill: "bg-adaptive-emerald-500-a12-a16",
+    text: "text-adaptive-emerald-700-300",
+  },
   "discussion-queued": { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussing: { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussed: { pill: "bg-subtle", text: "text-foreground-secondary" },
@@ -59,13 +69,20 @@ const STATUS_TONES = {
 } satisfies Record<ThreadApprovalStatus, { readonly pill: string; readonly text: string }>;
 
 /** An approval's status chip, which reads out what the status means. */
-export function ApprovalStatusChip({ status }: { readonly status: ThreadApprovalStatus }) {
+export function ApprovalStatusChip({
+  status,
+  options,
+}: {
+  readonly status: ThreadApprovalStatus;
+  /** The answers the card offered, which say what a standing one allowed. */
+  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+}) {
   const tone = STATUS_TONES[status];
   const copy = APPROVAL_STATUS_COPY[status];
   return (
     <View
       accessible
-      accessibilityLabel={`${copy.label}. ${copy.help}`}
+      accessibilityLabel={`${copy.label}. ${approvalStatusHelp(status, options)}`}
       className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}
     >
       <Text className={cn("font-weave-bold text-2xs", tone.text)}>{copy.label}</Text>
@@ -80,6 +97,7 @@ export function ApprovalStatusChip({ status }: { readonly status: ThreadApproval
  */
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { approval } = props;
+  const largeText = useLargeText();
   const kind = APPROVAL_KIND_COPY[approval.requestKind];
   const { approve, decline, prominent, menu } = approvalAnswers(approval);
   const warnings = [approve, decline, ...prominent, ...menu].flatMap((option) =>
@@ -91,6 +109,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const blocked = !answerable || props.respondingApprovalId === approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [discussNote, setDiscussNote] = useState<string | null>(null);
+  const form = useChatFormField(answerable && discussNote !== null);
+  const measureAnswers = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
+    props.onAnswersLayout?.(layout.y + layout.height);
   const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
     if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
   };
@@ -98,7 +119,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     <Button
       key={option.decision}
       label={option.label}
-      accessibilityHint={option.warning ?? APPROVAL_ANSWER_HELP[option.decision]}
+      accessibilityHint={approvalAnswerHelp(option)}
       icon={option.warning ? { ios: "exclamationmark.triangle", android: "error" } : undefined}
       tone={primary ? "primary" : "secondary"}
       size="compact"
@@ -112,13 +133,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       accessibilityLabel={props.source ? `${kind.label} from ${props.source}` : kind.label}
       className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
     >
-      <View className="flex-row items-center gap-2">
+      <View className={cn("flex-row items-center gap-2", largeText && "flex-wrap")}>
         <SymbolView
           name={KIND_ICONS[approval.requestKind]}
           size={16}
           tintColorClassName="accent-icon-muted"
         />
-        <Text accessibilityRole="header" className="min-w-0 flex-1 font-weave-bold text-sm">
+        <Text
+          accessibilityRole="header"
+          className={cn("min-w-0 font-weave-bold text-sm", largeText ? "grow basis-4/5" : "flex-1")}
+        >
           <Text className="text-foreground">{kind.label}</Text>
           {props.source ? (
             <Text className="font-sans text-foreground-muted"> · {props.source}</Text>
@@ -138,6 +162,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       >
         {approval.detail || kind.label}
       </Text>
+      {answerable
+        ? approvalGrantNotes(approval).map(({ label, text }) => (
+            <Text
+              key={label}
+              selectable
+              className="font-sans text-xs leading-normal text-foreground-muted"
+            >
+              <Text className="font-weave-medium">{label}:</Text> {text}
+            </Text>
+          ))
+        : null}
       {approval.appName ? (
         <Text className="font-sans text-xs text-foreground-muted">{approval.appName}</Text>
       ) : null}
@@ -174,7 +209,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </Text>
       ) : null}
       {answerable && discussNote !== null ? (
-        <View className="gap-2">
+        <View className="gap-2" onLayout={measureAnswers}>
           <TextInput
             accessibilityLabel={`What to ask about this ${kind.detailLabel.toLowerCase()}`}
             placeholder="What do you want to know? (optional)"
@@ -184,10 +219,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             multiline
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={setDiscussNote}
-            onFocus={() => props.onInputFocusChange?.(true)}
-            onBlur={() => props.onInputFocusChange?.(false)}
+            onFocus={() => {
+              form.field.onFocus();
+              props.onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              form.field.onBlur();
+              props.onInputFocusChange?.(false);
+            }}
           />
-          <View className="flex-row flex-wrap items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-2" {...form.actions}>
             <Button
               label="Discuss"
               accessibilityHint={APPROVAL_DISCUSS_HELP}
@@ -214,7 +255,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </View>
         </View>
       ) : answerable ? (
-        <View className="flex-row flex-wrap items-center gap-2">
+        <View className="flex-row flex-wrap items-center gap-2" onLayout={measureAnswers}>
           {approve ? optionButton(approve, true) : null}
           {approval.supportsDiscuss ? (
             <Button

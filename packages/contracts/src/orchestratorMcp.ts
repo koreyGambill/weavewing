@@ -76,6 +76,7 @@ import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
+  ASK_THREADS_MAX,
   ThreadTurnOrigin,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -601,6 +602,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** Set when nobody confirmed what the thread brought from another computer. */
+  unconfirmed: Schema.optional(Schema.String),
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
@@ -648,6 +651,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  /** Who sent a `user_message` that the user did not write, or may not have written. */
+  sender: Schema.optional(Schema.String),
   /** Task wake provenance for linked followers that collect the run's answers. */
   taskAnswerOrigin: Schema.optional(
     Schema.Union([
@@ -1023,7 +1028,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     reason: Schema.optionalKey(
       GoalStatusReason.annotate({
         description:
-          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
+          "Required for a paused or blocked goal: what it waits on or why it stopped. With needs_you: what you need from the user. With dropped: why. Omit otherwise and for arcs.",
       }),
     ),
     waitsForGoalId: Schema.optionalKey(
@@ -1058,23 +1063,24 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   origin: Schema.optional(ThreadTurnOrigin),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
-  message: OrchestratorMcpPrompt,
-  replyTo: Schema.optional(
-    Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-      description: "The current turn's <weave_origin> n you are answering.",
-    }),
+  alsoTo: Schema.optional(
+    Schema.Array(ThreadId)
+      .check(Schema.isMaxLength(ASK_THREADS_MAX - 1))
+      .annotate({
+        description: "Up to 19 more threads here to ask the same. Replies arrive together.",
+      }),
   ),
+  message: OrchestratorMcpPrompt,
+  replyTo: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Start a new provider session without the thread's earlier context, like /clear. Never steers.",
+      description: "New session without the thread's earlier context, like /clear. Never steers.",
     }),
   ),
   reply: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Default true: ask for a reply. false skips it. Your own delegated tasks still report completion here.",
+      description: "Default true: ask for a reply.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -1096,6 +1102,18 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   waitingApproval: Schema.optional(Schema.String),
   /** What a send that could have steered waits for instead. */
   queuedUntil: Schema.optional(Schema.String),
+  /** What became of the message in each thread of `alsoTo`. */
+  others: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        link: Schema.optional(Schema.String),
+        delivery: Schema.optional(Schema.Literals(["started", "queued", "steered", "restarted"])),
+        reply: Schema.optional(Schema.Boolean),
+        error: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -1118,6 +1136,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
+  /** Requests this run acknowledged. Only returned to the linked environment that asked. */
+  acknowledgedReplyMessageIds: Schema.optionalKey(Schema.Array(MessageId)),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),

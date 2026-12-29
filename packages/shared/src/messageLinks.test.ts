@@ -6,6 +6,30 @@ const reply = (text: string, cwd = "/repo") =>
   messageLinkMentions(text, { cwd, userMessage: false });
 
 describe("messageLinkMentions", () => {
+  it("indexes local pictures and distinct labels without retaining picture credentials", () => {
+    const mentions = reply(
+      [
+        "![Menu in dark mode](screens/menu.png)",
+        "![plain.png][plain]",
+        "",
+        "[plain]: screens/plain.png",
+        "",
+        "[Build guide](https://example.com/docs?key=fixture-doc-key)",
+        "![Signed picture](https://images.example.com/red.png?token=fixture-image-token)",
+        "![Signed local asset](/api/assets/fixture-key/hidden.png)",
+        "[Signed asset](https://example.com/api/assets/fixture-key/hidden.png)",
+        "![Private picture](https://images.example.com/opaque-fixture-key)",
+        '<img src="https://images.example.com/raw.png?key=fixture-html-key" />',
+      ].join("\n"),
+    );
+    expect(mentions.map(({ target, label }) => [target, label])).toEqual([
+      ["https://example.com/docs?key=fixture-doc-key", "Build guide"],
+      ["screens/menu.png", "Menu in dark mode"],
+      ["screens/plain.png", undefined],
+    ]);
+    expect(JSON.stringify(mentions)).not.toContain("fixture-key");
+  });
+
   it("lists web links by service and file links by workspace path with their ranges", () => {
     expect(
       reply(
@@ -81,5 +105,27 @@ describe("messageLinkMentions", () => {
     const text = "[a](src/Main.ts) and [b](src/main.ts)";
     expect(reply(text, "C:\\repo").map((m) => m.identity)).toEqual(["src/main.ts"]);
     expect(reply(text).map((m) => m.identity)).toEqual(["src/Main.ts", "src/main.ts"]);
+  });
+
+  it("reads a table four times as long in about four times the time", () => {
+    // A blocking parse runs past the test limit unnoticed, so this compares CPU time. A step that is
+    // quadratic in the length makes the ratio about forty.
+    const cost = (length: number) => {
+      const row = "| a | b |\n";
+      const text = `| File | Done |\n| --- | --- |\n${row.repeat(length / row.length)}\n[end](docs/end.md)`;
+      const runs = Array.from({ length: 2 }, () => {
+        const start = process.cpuUsage();
+        expect(reply(text).map(({ target }) => target)).toEqual(["docs/end.md"]);
+        return process.cpuUsage(start).user;
+      });
+      return Math.min(...runs);
+    };
+    const short = cost(20_000);
+    expect(cost(80_000) / short).toBeLessThan(15);
+  });
+
+  it("finds the last link of a long task list", () => {
+    const text = `${"- [ ] a\n  - [x] b\n".repeat(2_000)}\nSee [the end](docs/end.md).`;
+    expect(reply(text).map(({ target }) => target)).toEqual(["docs/end.md"]);
   });
 });

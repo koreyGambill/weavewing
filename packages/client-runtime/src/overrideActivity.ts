@@ -95,7 +95,11 @@ function fieldChanges(
   entry: ThreadRecordEntry,
   before: ThreadRecordEntry | undefined,
 ): ReadonlyArray<OverrideFieldChange> {
-  const fields = Object.keys(FIELD_NAMES) as Array<OverrideFieldChange["field"]>;
+  // A receipt already says the title and the end, so they repeat only to show how they changed.
+  const fields: ReadonlyArray<OverrideFieldChange["field"]> =
+    action === "updated" && before !== undefined
+      ? ["label", "text", "appliesTo", "until"]
+      : ["text", "appliesTo"];
   if (action === "ended")
     return fields.flatMap((field) =>
       entry[field] === undefined ? [] : [{ field, name: FIELD_NAMES[field], before: entry[field] }],

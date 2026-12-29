@@ -4,6 +4,7 @@ import type { GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import {
   goalBroken,
   goalNow,
+  goalNeed,
   goalReason,
   goalSettled,
   goalStripCounts,
@@ -43,7 +44,7 @@ export function goalLineDetail(row: Parameters<typeof goalNow>[0]) {
       kind: null,
       text:
         row.status.kind === "marked"
-          ? "marked needs you, no question tagged"
+          ? (goalNeed(row.goal) ?? "marked needs you, no question tagged")
           : `${row.status.count} ${row.status.count === 1 ? "question" : "questions"} on you`,
       tone: "warning" as const,
       at: null,

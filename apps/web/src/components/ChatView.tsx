@@ -91,6 +91,7 @@ import {
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isProviderNativeSubagentThread,
   isStableForkRun,
   type EnvironmentId,
@@ -118,6 +119,7 @@ import {
   deriveThreadActivityRun,
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
+  finishedRunTimes,
   limitRecoveryOwnsSnooze,
 } from "@weave/client-runtime/state/thread-execution";
 import {
@@ -169,6 +171,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 import { projectScriptCwd, resolveProjectScripts } from "@weave/shared/projectScripts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@weave/shared/orchestrationV2ThreadError";
@@ -268,6 +271,7 @@ import {
   RelatedThreadWorkspaceContext,
   resolveThreadOpenRoute,
   revealWorkspaceThread,
+  showThreadConversation,
   ThreadOpenerContext,
   type InlineSideChatExpansion,
   type SideChatParentPanel,
@@ -289,7 +293,11 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
-import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  draftModelSelectionApplies,
+  threadAgentIsUnchosen,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -400,8 +408,12 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
-import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
-import { restoreMessageDraft } from "./chat/queuedMessageEdit";
+import {
+  QueuedRunsControl,
+  type QueuedRunsControlHandle,
+  type TakeBackQueuedRun,
+} from "./chat/QueuedRunsControl";
+import { restoreMessageDraft, takeBackIntoDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -416,7 +428,7 @@ import { useThreadWaiting } from "./waiting/useThreadWaiting";
 import { ComposerLocalControls } from "./chat/ComposerLocalControls";
 import { ComposerOverrideReceipts } from "./threadRecord/OverrideReceipts";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
-import { questionDismissalEntries } from "./questions/questionDismissals.logic";
+import { questionDismissals as deriveQuestionDismissals } from "@weave/client-runtime/state/question-dismissals";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
@@ -434,6 +446,7 @@ import {
 } from "./chat/draftHeroTransition";
 import {
   buildLocalDraftThread,
+  deriveAcknowledgedServerUserMessageIds,
   deriveCommittedServerUserMessageIds,
   deriveTimelineWorking,
   dismissBranchMismatchForSession,
@@ -496,7 +509,7 @@ const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
-const EMPTY_QUESTION_DISMISSALS: ReturnType<typeof questionDismissalEntries> = [];
+const EMPTY_QUESTION_DISMISSALS: ReturnType<typeof deriveQuestionDismissals> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
@@ -677,15 +690,10 @@ export default function ChatView(props: ChatViewProps) {
     };
   })() as MessagesTimelineHistoryControls | undefined;
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
+  const serverAcknowledgedUserMessageIds = deriveAcknowledgedServerUserMessageIds(
+    committedServerMessageIds,
+    serverProjection,
+  );
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -738,6 +746,15 @@ export default function ChatView(props: ChatViewProps) {
         : null
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
+  const goalLinkKey = useLocation({
+    select: ({ search, state, href }) =>
+      "focusGoal" in search && search.focusGoal !== undefined ? (state.__TSR_key ?? href) : null,
+  });
+  const linkInChat = embedded ? null : (citationRequest?.key ?? goalLinkKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link to a message or goal arrives in the URL, also with a reload, and its target sits in a chat another tab may cover
+  useEffect(() => {
+    if (linkInChat !== null) showThreadConversation(scopeThreadRef(environmentId, threadId));
+  }, [linkInChat, environmentId, threadId]);
   const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
@@ -970,7 +987,21 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
-  const activeThread = isServerThread ? serverThread : localDraftThread;
+  // The server opens the first thread before it knows which agent is ready.
+  const unchosenAgent =
+    serverThread !== null && threadAgentIsUnchosen(serverThread)
+      ? (resolveProjectDefaultProviderModelSelection(
+          providersByEnvironment.get(serverThread.environmentId) ?? [],
+          settings,
+          serverThread.projectId,
+        ) ?? serverThread.modelSelection)
+      : null;
+  const activeThread =
+    serverThread === null
+      ? localDraftThread
+      : unchosenAgent === null
+        ? serverThread
+        : { ...serverThread, modelSelection: unchosenAgent };
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -987,10 +1018,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(resumeReleases) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -1193,8 +1221,11 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  // The timeline already shows these with their own actions, and a banner would cover the message.
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null ||
+      serverRuntime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) &&
+    visibleThreadError === serverRuntime?.lastError
       ? null
       : visibleThreadError;
 
@@ -1607,6 +1638,7 @@ export default function ChatView(props: ChatViewProps) {
     activeLatestRun,
     latestUserMessageId:
       serverProjection?.messages.findLast((message) => message.role === "user")?.id ?? null,
+    messages: serverProjection?.messages ?? null,
     phase,
     activePendingApproval: activePendingApproval?.requestId ?? null,
     activePendingUserInput: activePendingUserInput?.requestId ?? null,
@@ -1751,7 +1783,7 @@ export default function ChatView(props: ChatViewProps) {
         ],
   );
   const questionDismissals = settings.waitingCardsEnabled
-    ? questionDismissalEntries(serverProjection?.thread.waiting)
+    ? deriveQuestionDismissals(serverProjection?.thread.waiting)
     : EMPTY_QUESTION_DISMISSALS;
   const timelineEntriesInput = {
     environmentId,
@@ -1793,6 +1825,10 @@ export default function ChatView(props: ChatViewProps) {
   );
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
+  const besideScrollPositionKey =
+    relatedWorkspace === null
+      ? undefined
+      : JSON.stringify([scopedThreadKey(relatedWorkspace), displayedTimelineKey]);
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);
@@ -2346,6 +2382,7 @@ export default function ChatView(props: ChatViewProps) {
     legendListRef,
     composerTimelineInset,
     routeThreadKey,
+    scrollPositionKey: besideScrollPositionKey,
     activeThreadKey,
     isServerThread,
     serverProjection,
@@ -2835,6 +2872,21 @@ export default function ChatView(props: ChatViewProps) {
   const composerHasDraft = useComposerDraftStore((store) =>
     composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
+  // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
+  // also when the status of another one arrives later.
+  const agentToKeep =
+    !composerHasDraft || composerSelectedModelSelection !== null
+      ? null
+      : isServerThread
+        ? unchosenAgent
+        : draftDefaultModelSelection === null
+          ? (draftModelResolution?.selection ?? null)
+          : null;
+  const setComposerModelSelection = useComposerDraftStore((store) => store.setModelSelection);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from many places, and provider statuses arrive from the server
+  useEffect(() => {
+    if (agentToKeep !== null) setComposerModelSelection(composerDraftTarget, agentToKeep);
+  }, [agentToKeep, composerDraftTarget, setComposerModelSelection]);
   const restoreScheduledMessage = (target: ScopedThreadRef, message: ScheduledTaskMessage) => {
     restoreMessageDraft({
       target,
@@ -2845,6 +2897,13 @@ export default function ChatView(props: ChatViewProps) {
     if (scopedThreadKey(target) === routeThreadKey) scheduleComposerFocusStable();
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
+  const takeBackQueuedMessage = (message: Parameters<TakeBackQueuedRun["restore"]>[0]) => {
+    const undo = takeBackIntoDraft(message);
+    if (typeof message.target !== "string" && scopedThreadKey(message.target) === routeThreadKey)
+      scheduleComposerFocusStable();
+    return undo;
+  };
+  const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =
     pendingUserInputs.length > 0
       ? "Answer or dismiss the question first."
@@ -3015,10 +3074,11 @@ export default function ChatView(props: ChatViewProps) {
     const step = stepThreadBookmark(threadKey, direction);
     if (step) void navigate(bookmarkInPlaceNavigation(step.environmentId, step.bookmark));
   };
+  const relatedPaneKey = relatedWorkspace === null ? null : routeThreadKey;
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
-    relatedPaneKey: relatedWorkspace === null ? null : routeThreadKey,
+    relatedPaneKey,
     composerElement: composerOverlayElement,
     keybindings,
     scriptKeybindings,
@@ -3080,7 +3140,7 @@ export default function ChatView(props: ChatViewProps) {
     },
   });
 
-  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef, relatedPaneKey);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
@@ -3427,6 +3487,11 @@ export default function ChatView(props: ChatViewProps) {
         })}
         onEditQueuedRun={queuedRunEdit.beginEdit}
         onCancelEdit={queuedRunEdit.cancelEdit}
+        takeBack={{
+          blockedReason: scheduledEditBlockedReason,
+          target: composerDraftTarget,
+          restore: takeBackQueuedMessageStable,
+        }}
         timestampFormat={timestampFormat}
         onOpenThread={onOpenRelatedThreadStable}
         onImageExpand={onExpandDraftImage}
@@ -4130,6 +4195,7 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
+                  runTimes={serverProjection ? finishedRunTimes(serverProjection.runs) : undefined}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                   announcedRunReactionOnly={
                     activeThreadShell?.latestRunReactionOnly === true &&
@@ -4146,6 +4212,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
+                  scrollPositionKey={besideScrollPositionKey}
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.
@@ -4580,6 +4647,7 @@ export default function ChatView(props: ChatViewProps) {
                               onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachmentStable}
                               editingQueuedAttachments={queuedRunEdit.editingAttachments}
+                              onQueuedImageMarksChange={queuedRunEdit.noteImageMarks}
                               onRemoveEditingQueuedAttachment={
                                 queuedRunEdit.removeEditingAttachment
                               }

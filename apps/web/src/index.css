@@ -133,6 +133,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
+  /* Room the page leaves below its top bar while the urgent alert banner stands there. */
+  --urgent-alert-row: 0px;
   --workspace-overlay-radius: 10px;
   --workspace-overlay-surface: color-mix(
     in srgb,
@@ -457,7 +459,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
 /* Paint find results without changing rendered markdown or copied text. Every highlight below names
    the rows it can appear in: without that, the browser works out each highlight's style for every
    element of the app, which made drawing any screen take three times as long. */
-:where([data-timeline-row-id]) *::highlight(weave-thread-find) {
+:where([data-timeline-row-id]) *::highlight(weave-thread-find),
+:where([data-file-find-text]) *::highlight(weave-file-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -467,7 +470,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   }
 }
 
-:where([data-timeline-row-id]) *::highlight(weave-thread-find-active) {
+:where([data-timeline-row-id]) *::highlight(weave-thread-find-active),
+:where([data-file-find-text]) *::highlight(weave-file-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -1720,9 +1724,15 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   }
 }
 
+[data-tile-theme] {
+  --appearance-contrast-target: light-dark(black, white);
+  color: var(--contrast-foreground);
+}
+
 /* Recompute contrast wherever a subtree owns its own semantic color palette. */
 :root,
-[data-app-sidebar] {
+[data-app-sidebar],
+[data-tile-theme] {
   --contrast-toolbar-foreground: color-mix(
     in oklab,
     color-mix(
@@ -2432,6 +2442,19 @@ code {
   overflow-wrap: break-word;
 }
 
+/* In a narrow chat, fitting the lane would break most cells into many short lines. Columns
+   take their natural width up to a cap and the table scrolls, as in the phone app. */
+@container chat-canvas (max-width: 40rem) {
+  .chat-markdown table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .chat-markdown :is(th, td) {
+    max-width: 15rem;
+  }
+}
+
 /* Formula cells keep their natural width and scroll with the table. */
 .chat-markdown :is(th, td):has([data-markdown-math]) {
   max-width: none;
@@ -2872,6 +2895,7 @@ code {
   border-start-end-radius: inherit;
 }
 .workspace-tools-titlebar {
+  margin-bottom: var(--urgent-alert-row);
   padding-top: var(--workspace-controls-top);
   padding-inline-start: calc(var(--side-area-header-left, 0px) + 0.375rem);
   padding-inline-end: calc(var(--side-area-header-right, 0px) + 0.5rem);
@@ -2881,6 +2905,9 @@ code {
   border-start-start-radius: var(--workspace-overlay-radius);
   border-end-start-radius: var(--workspace-overlay-radius);
   background: var(--workspace-canvas-base);
+}
+.wco .workspace-tools-titlebar {
+  margin-bottom: 0;
 }
 .wco .workspace-tools-rail {
   top: var(--workspace-topbar-height);
@@ -3222,6 +3249,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 }
 
 [data-thread-tiling][data-shared-tile-titlebar] [data-top-edge-tile] {
+  --tile-titlebar-gap: var(--urgent-alert-row);
   --tile-titlebar-height: var(--workspace-topbar-height);
 }
 [data-sidebar-state="expanded"] .workspace-tile-frame[data-overlapping-window-chrome] {

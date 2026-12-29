@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId } from "@weave/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 
@@ -56,6 +56,7 @@ vi.mock("../state/session", () => ({
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
+  isAttachmentUploadMoving,
   readAttachmentUpload,
   refreshExpiredAttachmentUploads,
   releaseAttachmentUpload,
@@ -469,6 +470,31 @@ describe("attachmentUploadQueue", () => {
       { environmentId: secondEnvironment, input: { attachmentId: "persisted-file" } },
       expect.anything(),
     );
+  });
+
+  it("counts an upload as moving until 30 seconds pass without progress", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const image = makeImage("stalling");
+    expect(isAttachmentUploadMoving(image.id)).toBe(false);
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const request = TestXmlHttpRequest.requests[0]!;
+
+    vi.advanceTimersByTime(29_000);
+    // Too little for the progress bar to change, but the file still moves.
+    request.progress(1, 1_000);
+    vi.advanceTimersByTime(29_000);
+    expect(isAttachmentUploadMoving(image.id)).toBe(true);
+    vi.advanceTimersByTime(1_000);
+    expect(isAttachmentUploadMoving(image.id)).toBe(false);
+
+    request.progress(2, 1_000);
+    expect(isAttachmentUploadMoving(image.id)).toBe(true);
+    const settled = awaitAttachmentUploads([image.id]);
+    request.complete();
+    await settled;
+    expect(isAttachmentUploadMoving(image.id)).toBe(false);
   });
 
   it("uploads images immediately and sends attachment references", async () => {

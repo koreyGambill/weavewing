@@ -20,11 +20,13 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { isTestCopy } from "./environment/ServerEnvironmentLabel.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
   readonly token: string;
   readonly pairingUrl: string;
+  readonly testCopy: boolean;
 }
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
@@ -201,14 +203,14 @@ const ADD_COMPUTER_PATH =
 
 /**
  * The links for one pairing code, each with where to use it, likeliest first.
- *
- * `appUrl` is the server's own address for a development server, whose web address refuses calls
- * from the desktop app. Such a server gets no `weave://` link, because that opens the installed
- * app and never the development window.
+ * `appUrl` is a development server's own address, because its web address refuses the desktop app.
+ * Such a server gets no `weave://` link, which opens the installed app, never the development
+ * window. A test copy gets none either: its threads would sit among the real ones there.
  */
 export const formatPairingLinks = (input: {
   readonly pairingUrl: string;
   readonly appUrl?: string | undefined;
+  readonly testCopy: boolean;
 }): ReadonlyArray<string> => {
   const url = new URL(input.pairingUrl);
   const throughTailcat = getPairingTailcatAddressFromUrl(url) !== null;
@@ -244,8 +246,14 @@ export const formatPairingLinks = (input: {
       : `To connect a web browser, open this link in that browser. To connect an app window, paste it into that window (${ADD_COMPUTER_PATH}):`,
     `  ${input.pairingUrl}`,
     "",
-    "To connect the installed Weavewing app, open this link on its computer:",
-    `  ${buildPairingAppLink(input.pairingUrl)}`,
+    ...(input.testCopy
+      ? [
+          "There is no link for the installed Weavewing app, because this server is a test copy of another one.",
+        ]
+      : [
+          "To connect the installed Weavewing app, open this link on its computer:",
+          `  ${buildPairingAppLink(input.pairingUrl)}`,
+        ]),
     "",
     once,
     ...qrCode,
@@ -278,5 +286,6 @@ export const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessI
     connectionString,
     token: issued.credential,
     pairingUrl: buildPairingUrl(connectionString, issued.credential),
+    testCopy: yield* isTestCopy(serverConfig.stateDir),
   } satisfies HeadlessServeAccessInfo;
 });

@@ -1,5 +1,5 @@
 import { HTML_RENDER_DEFAULT_FONTS, htmlRenderTheme } from "@weave/shared/htmlRender";
-import { useSyncExternalStore } from "react";
+import { use, useSyncExternalStore } from "react";
 
 import { appearanceFontStack } from "../appearanceFonts";
 import {
@@ -13,6 +13,7 @@ import {
   type ThemeHalves,
   type ThemePreference,
 } from "../themePalette";
+import { TileAppearanceContext } from "./tileAppearance";
 import { useClientSettings } from "./useSettings";
 import { useTheme } from "./useTheme";
 
@@ -29,10 +30,12 @@ function resolveActiveThemeColors(
 
 export function useHtmlRenderTheme() {
   const { displayTheme, resolvedTheme, displayThemeHalves } = useTheme();
+  const tile = use(TileAppearanceContext);
+  const scheme = tile?.scheme ?? resolvedTheme;
   // Custom and published palettes can be edited in place, under an unchanged preference.
   const colors = useSyncExternalStore(
     subscribeToCustomThemes,
-    () => resolveActiveThemeColors(displayTheme, displayThemeHalves, resolvedTheme),
+    () => tile?.colors ?? resolveActiveThemeColors(displayTheme, displayThemeHalves, resolvedTheme),
     () => getStandardThemeColors(resolvedTheme),
   );
   const sans = useClientSettings((settings) => settings.fontFamilySans);
@@ -42,7 +45,7 @@ export function useHtmlRenderTheme() {
     Object.fromEntries(
       Object.entries(colors).map(([role, color]) => [role, themeColorToHex(color) ?? color]),
     ) as typeof colors,
-    resolvedTheme,
+    scheme,
     {
       sans: appearanceFontStack(sans, HTML_RENDER_DEFAULT_FONTS.sans),
       mono: appearanceFontStack(mono, HTML_RENDER_DEFAULT_FONTS.mono),

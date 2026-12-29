@@ -201,7 +201,7 @@ it("answers every drafted choice of a design group, including ones past the list
     />,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Answer G1" }));
+  await userEvent.click(screen.getByRole("button", { name: /message: G1$/ }));
   await vi.waitFor(() =>
     expect(
       (useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? []).map(

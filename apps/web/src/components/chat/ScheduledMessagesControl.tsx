@@ -16,6 +16,7 @@ import type {
   ScheduledTaskId,
   ScopedThreadRef,
 } from "@weave/contracts";
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
 import { ArrowUpIcon, PaperclipIcon, PencilIcon, XIcon } from "lucide-react";
@@ -246,7 +247,9 @@ function ScheduledMessageDetails({
   const fullText = query.data?.tasks.find((task) => task.id === message.id)?.message?.text;
   return (
     <ComposerBanner.Scroll>
-      <div className="whitespace-pre-wrap wrap-anywhere">{fullText ?? message.preview}</div>
+      <div className="whitespace-pre-wrap wrap-anywhere">
+        {fullText === undefined ? message.preview : readableMessageText(fullText)}
+      </div>
       {message.attachmentCount > 0 ? (
         <div className="text-muted-foreground">
           {message.attachmentCount === 1 ? "1 file" : `${message.attachmentCount} files`}

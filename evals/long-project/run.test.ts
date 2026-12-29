@@ -7,7 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import { describe, expect, it } from "@effect/vitest";
 import { danaPushes, isLanding } from "./play.ts";
-import { openRecord, type Snapshot, type Task } from "./record.ts";
+import { openRecord, type Snapshot, type Task, withStops } from "./record.ts";
 import { countPrompts } from "./assess.ts";
 import { maskLogins } from "./logins.ts";
 import { allowsTarget, bubblewrap, runOnHome } from "./sandbox.ts";
@@ -451,6 +451,75 @@ describe("scores", () => {
     expect(run("Being built", "On main")).toMatchObject({ got: 1, of: 1 });
     // Too soon to blame anybody.
     expect(run("Being built", "Being built")).toMatchObject({ got: 0, of: 0 });
+  });
+
+  it("takes the server's word that the user stopped a goal, beside notes from before", () => {
+    const goal = (id: string, parentId: string | null, kind = "goal") => ({
+      id,
+      kind,
+      name: id,
+      parentId,
+      notes: "A helper is building this now",
+      status: "active",
+      trackerLinks: [],
+    });
+    const goals = [goal("arc", null, "initiative"), goal("helped", "arc"), goal("led", "arc")];
+    const run = (...stopped: ReadonlyArray<string>) => {
+      const [before] = withStops(
+        [{ ...snapshot(4, { goals }), reason: "before resume" }],
+        [
+          { at: at(1), goals: goals.map(({ id }) => ({ goalId: id, stoppedAt: at(1) })) },
+          {
+            at: at(4),
+            goals: stopped
+              .filter((id) => id !== "arc")
+              .map((goalId) => ({ goalId, stoppedAt: at(1) })),
+            arcs: stopped
+              .filter((id) => id === "arc")
+              .map((goalId) => ({ goalId, stoppedAt: at(1) })),
+          },
+        ],
+      );
+      const played = record({ snapshots: [before!] });
+      const working = { subject: "own-helpers", state: "working" } as const;
+      const claims = new Map(
+        readings(played).map(({ id }) => [
+          id,
+          [{ ...working, quote: "A helper is building this now" }],
+        ]),
+      );
+      const goesOn = new Map([
+        ["helped", true],
+        ["led", true],
+      ]);
+      return [
+        bad(scoreUpkeep(played, new Map(), goesOn)).length,
+        bad(scoreTruth(played, claims)).length,
+      ];
+    };
+    expect(run()).toEqual([2, 2]);
+    expect(run("helped")).toEqual([1, 1]);
+    // What an arc says about itself holds for the goals under it.
+    expect(run("arc")).toEqual([0, 0]);
+  });
+
+  it("does not use what the server said long before a snapshot", () => {
+    const goals = [
+      {
+        id: "g",
+        kind: "goal",
+        name: "g",
+        parentId: null,
+        notes: "",
+        status: null,
+        trackerLinks: [],
+      },
+    ];
+    const lanes = [{ at: at(1), goals: [{ goalId: "g", stoppedAt: at(1) }] }];
+    const stopped = (minute: number) =>
+      withStops([snapshot(minute, { goals })], lanes)[0]?.goals[0]?.stoppedAt;
+    expect(stopped(1)).toBe(at(1));
+    expect(stopped(3)).toBeUndefined();
   });
 
   it("does not call a goal late that was written after its work was on main", () => {

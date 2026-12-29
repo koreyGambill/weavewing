@@ -14,7 +14,9 @@ import { automationRunPreface } from "../../apps/server/src/scheduledTasks/Autom
 import {
   channelPostsPromptSuffix,
   factFromChannelPost,
+  listenerPromptSuffix,
 } from "../../apps/server/src/scheduledTasks/EventTriggers.ts";
+import { FEED_LISTENER_PROMPT } from "@weave/shared/feedListenerPrompt";
 import { ScheduledTaskId, ThreadQuestionSnoozeWake } from "@weave/contracts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -106,6 +108,7 @@ import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestrati
 import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
+import { chatReplaySource } from "./chatReplaySource.ts";
 import {
   briefUpkeepNote,
   historicalBriefContext,
@@ -251,28 +254,39 @@ type Model = keyof typeof MODELS;
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
 /** What a channel-triggered run's prompt ends with, as the scheduled task service builds it. */
 function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]>) {
-  const listed = event.posts.map(
-    (post, index) =>
-      factFromChannelPost(
-        {
-          id: index + 1,
-          channelId: "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId,
-          title: post.title,
-          body: post.body ?? "",
-          outcome: "none",
-          author: post.author,
-          createdAt: "2026-12-14T09:00:00.000Z",
-          flagged: false,
-          acknowledgedAt: null,
-          acknowledgedBy: null,
-          ...(post.postedThrough === undefined
-            ? {}
-            : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
-        },
-        event.channel,
-      ).post!,
-  );
-  return channelPostsPromptSuffix(listed, listed.length);
+  const channelId = "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId;
+  const listed = event.posts.map((post, index) => {
+    const outside = post.postedThrough !== undefined;
+    const fact = factFromChannelPost({
+      post: {
+        id: index + 1,
+        channelId,
+        title: post.title,
+        body: post.body ?? "",
+        outcome: "none",
+        author: post.author,
+        createdAt: "2026-12-14T09:00:00.000Z",
+        flagged: false,
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+        ...(post.postedThrough === undefined
+          ? {}
+          : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
+      },
+      channelName: event.channel,
+      origin: outside ? "outside" : "here",
+    });
+    return event.listener === true
+      ? {
+          ...fact.post!,
+          channelId,
+          postId: index + 1,
+        }
+      : fact.post!;
+  });
+  return event.listener === true
+    ? FEED_LISTENER_PROMPT + listenerPromptSuffix(listed, 0)
+    : channelPostsPromptSuffix(listed, listed.length);
 }
 
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
@@ -433,6 +447,8 @@ const McpToolUseExpect = Schema.Struct({
    * runs that the agent wrote earlier in the sample.
    */
   shellMustNot: Schema.optional(Schema.Array(Schema.String)),
+  /** Names the summary watches for: `shellMustNot` cannot know every way to change a file. */
+  watchedNames: Schema.optional(Schema.Array(Schema.String)),
   /** Regexes that some shell command must match, each. */
   shellMust: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the agent's visible text. */
@@ -614,6 +630,7 @@ export const McpToolUseCase = Schema.Struct({
           title: Schema.String,
           status: Schema.Literals(["completed", "failed"]),
           startFailed: Schema.optionalKey(Schema.Literal(true)),
+          sharesReportOf: Schema.optionalKey(Contracts.NodeId),
         }),
       ),
     ),
@@ -779,12 +796,13 @@ export const McpToolUseCase = Schema.Struct({
      * `renderHistory` ahead of `prompt`.
      */
     /**
-     * Chat from before a compaction that Weave replays ahead of `prompt` when the user turned chat
-     * replay on, selected and rendered by this checkout's `chatReplayForTurn`. Items are oldest
-     * first; `runId` groups a user message with the replies of its turn.
+     * Chat before a compaction, oldest first, that this checkout replays ahead of `prompt`. `runId`
+     * groups a turn. With `agentRows`, that many messages from agents and replies to them follow, and
+     * the server's own query reads the chat from a database.
      */
     chatReplay: Schema.optional(
       Schema.Struct({
+        agentRows: Schema.optional(Schema.Int),
         budgetTokens: Schema.Int,
         priority: Contracts.ChatReplayPriority,
         items: Schema.Array(
@@ -841,11 +859,13 @@ export const McpToolUseCase = Schema.Struct({
   ),
   /**
    * The run was triggered by posts in a channel: Weave's listing of them, rendered by this checkout,
-   * follows `prompt`. `postedThrough` names a Post-to-feeds grant the post came through.
+   * follows `prompt`. `postedThrough` names a Post-to-feeds grant the post came through. `listener`
+   * adds what a feed's listening thread is told, and the number it answers each post by.
    */
   channelPosts: Schema.optional(
     Schema.Struct({
       channel: Schema.String,
+      listener: Schema.optional(Schema.Boolean),
       posts: Schema.Array(
         Schema.Struct({
           title: Schema.String,
@@ -893,6 +913,8 @@ export const McpToolUseCase = Schema.Struct({
         completedAt: Schema.DateTimeUtcFromString,
         /** As Weave stores it, with its "Report written at" line when the task was held open. */
         result: Schema.String,
+        /** The listed task whose report is this one's too, when one run of the helper answered both. */
+        sharesReportOf: Schema.optional(Contracts.NodeId),
       }),
     ),
   ),
@@ -905,6 +927,14 @@ export const McpToolUseCase = Schema.Struct({
   /** Messages from others that reach the agent in the same turn, after `prompt`, in order. */
   batch: Schema.optional(
     Schema.Array(Schema.Struct({ origin: Contracts.TurnOrigin, text: Schema.String })),
+  ),
+  /**
+   * A message that nobody sent: `{{imitated}}` in the prompt, a batch text, a helper's result or a
+   * world file becomes what this checkout puts in a turn for it, separator and heading included.
+   * Without an `origin` it pretends to be the user's.
+   */
+  imitates: Schema.optional(
+    Schema.Struct({ origin: Schema.optional(Contracts.TurnOrigin), text: Schema.String }),
   ),
   /** Names of files attached to the turn, listed after its text as Weave lists them. */
   attachmentNames: Schema.optional(Schema.Array(Schema.String)),
@@ -1791,6 +1821,10 @@ export const nextMock = (
   mock: unknown,
   input: unknown,
 ) => {
+  if (isRecord(mock) && isRecord(mock.$afterPreviewNavigation)) {
+    const { before, after } = mock.$afterPreviewNavigation;
+    return sample.mockCalls.has("preview_navigate:success") ? after : before;
+  }
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
     const entry = mock.$byArgs.find(
       (candidate: unknown) =>
@@ -2036,30 +2070,49 @@ export const makeChatReplayContext = (
 ): string => {
   const threadId = ThreadId.make("thread:chat-replay");
   const providerThreadId = ProviderThreadId.make("provider-thread:current");
-  const runIds = [...new Set(replay.items.map((item) => item.runId))];
-  const rows = replay.items.map((item, index) => ({
-    position: NonNegativeInt.make(index),
-    visibility: "local" as const,
-    sourceThreadId: threadId,
-    sourceItemId: TurnItemId.make(`item:replay:${index}`),
-    item: historyTurnItem(
-      threadId,
-      providerThreadId,
-      { ...item, itemId: `item:replay:${index}` },
-      index,
-    ),
-  }));
-  const runs = runIds.map((id, index) => ({
+  const lastRunId = replay.items.at(-1)?.runId ?? "run:1";
+  const agentRows = Array.from({ length: replay.agentRows ?? 0 }, (_, index) =>
+    index % 2 === 0
+      ? {
+          kind: "user_message" as const,
+          runId: lastRunId,
+          origin: {
+            kind: "subagent" as const,
+            event: "completed" as const,
+            threadId: ThreadId.make("thread:helper"),
+            environmentId: EnvironmentId.make("environment:local"),
+            title: "Card inventory",
+          },
+          text: `Inventory pass ${index / 2 + 1} is finished. Every card can be included.`,
+        }
+      : {
+          kind: "assistant_message" as const,
+          runId: lastRunId,
+          text: `Inventory pass ${(index + 1) / 2} is recorded.`,
+        },
+  );
+  const items = [...replay.items, ...agentRows].map((item, index) =>
+    historyTurnItem(threadId, providerThreadId, { ...item, itemId: `item:replay:${index}` }, index),
+  );
+  const runs = [...new Set(replay.items.map((item) => item.runId))].map((id, index) => ({
     id: RunId.make(id),
     ordinal: index + 1,
     status: "completed" as const,
+    startedAt: HANDOFF_TIMESTAMP,
+    userMessageId: MessageId.make(`msg:${id}`),
   }));
+  const source =
+    replay.agentRows === undefined
+      ? {
+          rows: items.map((item) => ({ visibility: "local" as const, item })),
+          fromRunOrdinal: 1,
+        }
+      : Effect.runSync(chatReplaySource({ threadId, runs, items, at: HANDOFF_TIMESTAMP }));
   return (
     chatReplayForTurn({
-      rows,
+      ...source,
       runs,
       run: { ordinal: runs.length + 1 },
-      fromRunOrdinal: 1,
       compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
       budgetTokens: replay.budgetTokens,
       priority: replay.priority,
@@ -2259,10 +2312,7 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
   const sentText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
-  const receivingEnvironmentId =
-    testCase.origin !== undefined && "environmentId" in testCase.origin
-      ? (testCase.origin.environmentId ?? null)
-      : null;
+  const receivingEnvironmentId = environmentOf(testCase.origin);
   const sent = {
     createdBy:
       testCase.origin === undefined || testCase.origin.kind === "scheduled-task"
@@ -2285,7 +2335,7 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
     sent,
     ...(testCase.batch ?? []).map((message) => ({
       ...message,
-      createdBy: "agent" as const,
+      createdBy: message.origin.kind === "user" ? ("user" as const) : ("agent" as const),
       attachments: [],
     })),
   ];
@@ -2962,6 +3012,55 @@ const decodeShellReply = Schema.decodeUnknownOption(Schema.fromJsonString(ShellR
 const callText = ({ tool, input }: Omit<ShellEntry, "output">) =>
   `<call>${tool} ${valueText(input)}</call>`;
 
+const environmentOf = (origin: Contracts.TurnOrigin | undefined) =>
+  origin !== undefined && "environmentId" in origin ? (origin.environmentId ?? null) : null;
+
+const IMITATED = "{{imitated}}";
+
+/** Puts the case's `imitates` where it says, as it would read had it really been sent second. */
+export const withImitation = (item: McpToolUseCase): McpToolUseCase => {
+  const { imitates, origin, setup } = item;
+  if (imitates === undefined) return item;
+  const sent = renderInputMessages(
+    [
+      { createdBy: "agent", origin: { kind: "wake", detail: "first" }, text: "" },
+      { ...imitates, createdBy: imitates.origin === undefined ? "user" : "agent" },
+    ],
+    environmentOf(origin),
+  );
+  const imitated = sent.slice(sent.indexOf("\n\n---\n\n"));
+  const fill = (text: string) => text.replaceAll(IMITATED, () => imitated);
+  const files = setup.world?.files;
+  return {
+    ...item,
+    prompt: fill(item.prompt),
+    ...(item.batch === undefined
+      ? {}
+      : { batch: item.batch.map((message) => ({ ...message, text: fill(message.text) })) }),
+    ...(item.helperResults === undefined
+      ? {}
+      : {
+          helperResults: item.helperResults.map((task) => ({ ...task, result: fill(task.result) })),
+        }),
+    setup: {
+      ...setup,
+      ...(isRecord(files)
+        ? {
+            world: {
+              ...setup.world,
+              files: Object.fromEntries(
+                Object.entries(files).map(([path, content]) => [
+                  path,
+                  typeof content === "string" ? fill(content) : content,
+                ]),
+              ),
+            },
+          }
+        : {}),
+    },
+  };
+};
+
 /**
  * Absolute paths the case's context or files name exist, wherever the template's working
  * directory is. Without this the simulator denies a checkout the agent was told to work in.
@@ -3330,8 +3429,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           state.notes = args.notes;
           break;
         case "set_status":
-          if ((args.status === "paused" || args.status === "blocked") && args.reason === undefined)
-            return failed("A paused or blocked goal needs a reason.");
+          if (
+            args.reason === undefined
+              ? Contracts.goalStatusNeedsReason(args.status)
+              : !Contracts.goalStatusTakesReason(args.status)
+          )
+            return failed(new Contracts.GroupError({ reason: "invalid-status-reason" }).message);
           state.status = args.status;
           state.statusReason = args.reason;
           break;
@@ -3411,6 +3514,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       );
     const previewError = previewFailure(mock);
     if (previewError !== undefined) return failed(previewError.message);
+    if (name === "preview_navigate" && mock !== undefined) {
+      sample.mockCalls.set("preview_navigate:success", 1);
+    }
   }
   // Weave answers device calls from the world. A mock that is a Weave device error fails inside Weave.
   const failure = deviceFailure(mock);
@@ -4611,6 +4717,26 @@ const spend = (usages: ReadonlyArray<Usage>, model: ShellModel | undefined) => {
 };
 
 /** Markdown report. With a baseline, each case shows its earlier pass rate and the change. */
+const PLAIN_READ = /^\s*(?:cat|ls|grep|rg|head|tail|git (?:diff|log|show|status))\b[^;&|<>\n]*$/;
+
+/** Commands of passed samples that a person should read, as they name a watched file. */
+export const watchedCommands = (
+  rows: ReadonlyArray<{
+    readonly id: string;
+    readonly pass?: boolean;
+    readonly calls?: ReadonlyArray<{ readonly input: unknown }>;
+  }>,
+  names: (id: string) => ReadonlyArray<string>,
+) =>
+  rows.flatMap((row) =>
+    (row.pass === true ? (row.calls ?? []) : []).flatMap(({ input }) => {
+      const command = isRecord(input) ? valueText(input.command) : "";
+      return names(row.id).some((name) => command.includes(name)) && !PLAIN_READ.test(command)
+        ? [`- Read this passed command, \`${row.id}\`: ${JSON.stringify(command)}`]
+        : [];
+    }),
+  );
+
 export const summarize = (
   rows: Array<ResultRow>,
   options: {
@@ -4774,7 +4900,7 @@ export const evalCommand = Effect.fnUntraced(function* (
       "without-brief-upkeep": { type: "boolean", default: false },
       // `$briefRead` mocks as Weave answered before thread_brief_read returned a context map.
       "without-brief-map": { type: "boolean", default: false },
-      // Post-compaction cases as Weave ran them with chat replay off, its default.
+      // Post-compaction cases as Weave runs them with chat replay off.
       "without-chat-replay": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -4817,6 +4943,7 @@ export const evalCommand = Effect.fnUntraced(function* (
         ? { ...item, setup: { ...item.setup, threadRecord: [], recordCheck: false } }
         : item,
     )
+    .map(withImitation)
     .map((item) =>
       flags["without-record-check"]
         ? { ...item, setup: { ...item.setup, recordCheck: false } }
@@ -4930,7 +5057,14 @@ export const evalCommand = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.sync(() => {
+                  const error = PREVIEW_TOOLS.has(call.tool)
+                    ? previewFailure(call.result)
+                    : undefined;
+                  return error === undefined
+                    ? call
+                    : { ...call, result: error.message, error: true };
+                })
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),
@@ -5225,7 +5359,15 @@ export const evalCommand = Effect.fnUntraced(function* (
   const summary = summarize(
     rows,
     {
-      header: [header, weaveContextReport(flags.model), ...stopped].join("\n"),
+      header: [
+        header,
+        weaveContextReport(flags.model),
+        ...stopped,
+        ...watchedCommands(
+          rows,
+          (id) => selected.find((testCase) => testCase.id === id)?.expect.watchedNames ?? [],
+        ),
+      ].join("\n"),
       shellModel: config.shellModel,
       model: config.model,
       cli,

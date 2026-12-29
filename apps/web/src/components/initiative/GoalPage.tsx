@@ -19,6 +19,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { ThreadSymbol } from "../ThreadTitle";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
+import { Clip } from "./ArcList";
 import { AnswerRow, GoalAge, GoalChecks, GoalYou, RunningThreads } from "./GoalAnswers";
 import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
@@ -41,6 +42,7 @@ import { GroupDocuments } from "./GroupDocuments";
 import { openReviewsOf } from "./goalReviews";
 import { PastReviews } from "./GoalReviewDialog";
 import { goalPhasesQuery, type useGoalMutation } from "./state";
+import { StartGoalWork, useCanStartGoalWork } from "./StartGoalWork";
 import { TrackerLink } from "./TrackerLink";
 
 const TABS = ["Phases", "Decisions", "Evidence", "Threads", "Documents", "Flagged"] as const;
@@ -79,6 +81,7 @@ function Now({
   status,
   statusAt,
   reason,
+  onEvidence,
 }: {
   brief: GoalBrief;
   /** A dropped goal has no result; its notes can be from before it was dropped. */
@@ -87,8 +90,10 @@ function Now({
   status: string;
   statusAt: string | null;
   reason: ReactNode;
+  onEvidence: () => void;
 }) {
   const { now, threads, active, ran, closed, asks } = brief;
+  const failed = closed ? [] : brief.checks.filter((check) => check.status === "failed");
   const stopped = closed ? undefined : asks.find(({ kind }) => kind !== "question");
   return (
     <AnswerRow label={dropped ? "Last note" : closed ? "Result" : "Now"}>
@@ -128,6 +133,16 @@ function Now({
           <p className="text-destructive-foreground">
             <ThreadLink thread={ran.thread} title={ran.title} /> {ran.label} <GoalAge at={ran.at} />
           </p>
+        )}
+        {failed[0] && (
+          <button
+            type="button"
+            className="flex max-w-full cursor-pointer items-baseline gap-1 rounded-sm text-start text-destructive-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={onEvidence}
+          >
+            <Clip text={`Check failed: ${failed[0].title}`} className="truncate" />
+            {failed.length > 1 && <span className="shrink-0">+{failed.length - 1}</span>}
+          </button>
         )}
       </dd>
     </AnswerRow>
@@ -236,6 +251,7 @@ export function GoalPage({
 }) {
   const { goal, links, unavailable, unreadable } = row;
   const groupId = goal.id;
+  const canStart = useCanStartGoalWork(initiative, brief, environmentId);
   const id = useId();
   const [chosen, setChosen] = useState<Tab>("Phases");
   const [showChanges, setShowChanges] = useState(false);
@@ -278,6 +294,7 @@ export function GoalPage({
     Documents: (goal.documentLinks?.length ?? 0) + goal.trackerLinks.length + documents.length,
     Flagged: flags.length,
   };
+  const failedChecks = brief.checks.filter((check) => check.status === "failed").length;
   const tabs = TABS.filter((name) => name !== "Flagged" || hasFlags);
   // Flagged leaves when its last passage is read, perhaps while it shows.
   const tab = tabs.includes(chosen) ? chosen : "Phases";
@@ -347,6 +364,7 @@ export function GoalPage({
             status={summary}
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
+            onEvidence={() => setChosen("Evidence")}
           />
           <GoalKeepChecking {...{ goal, initiative, environmentId }} />
           {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
@@ -363,6 +381,11 @@ export function GoalPage({
             />
           )}
         </dl>
+        {canStart && (
+          <div className="pt-3">
+            <StartGoalWork {...{ goal, initiative, brief, environmentId }} />
+          </div>
+        )}
       </div>
       <div className="mt-3.5 flex items-center gap-1 border-b border-border">
         <div
@@ -390,6 +413,12 @@ export function GoalPage({
               onClick={() => setChosen(name)}
             >
               {name}
+              {name === "Evidence" && failedChecks > 0 && (
+                <span className="ms-1 text-xs tabular-nums text-destructive-foreground">
+                  {failedChecks}
+                  <span className="sr-only"> failed</span>
+                </span>
+              )}
               {counts[name] ? (
                 <span className="ms-1 text-xs tabular-nums text-muted-foreground">
                   {counts[name]}
@@ -421,9 +450,16 @@ export function GoalPage({
               loading
             ) : phases.length === 0 && planned.length === 0 && !next ? (
               <Quiet>
-                {goalFinished(goal.status)
-                  ? "No agent's work was recorded for this goal."
-                  : "No work yet. Phases appear here once an agent works on this goal."}
+                {goalFinished(goal.status) ? (
+                  "No agent's work was recorded for this goal."
+                ) : canStart && !brief.active ? (
+                  <>
+                    No work yet. Press <strong className="font-medium">Start work</strong> to write
+                    to an agent. What it does appears here.
+                  </>
+                ) : (
+                  "No work yet. Phases appear here once an agent works on this goal."
+                )}
               </Quiet>
             ) : (
               <GoalPhaseList

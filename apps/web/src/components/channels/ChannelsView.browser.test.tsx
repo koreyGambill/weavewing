@@ -2,14 +2,20 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   GroupId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
   WS_METHODS,
   type Channel,
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelPostsInput,
+  type ScheduledTask,
+  type ScheduledTaskUpsertInput,
 } from "@weave/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@weave/contracts/settings";
 import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,7 +39,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
-import { openChannels, useChannelSelection } from "./channelNavigation";
+import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
@@ -113,6 +119,7 @@ async function mountFeed(
   posts: readonly ChannelPost[],
   thread = threadWithHistory("feed-host", 1),
   others: ReadonlyArray<ReturnType<typeof threadWithHistory>> = [],
+  environment?: Parameters<typeof installFakeEnvironment>[1],
 ) {
   const stack = new AsyncDisposableStack();
   try {
@@ -174,7 +181,7 @@ async function mountFeed(
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
-    stack.use(installFakeEnvironment([thread, ...others]));
+    stack.use(installFakeEnvironment([thread, ...others], environment));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -263,10 +270,21 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   const mounted = await mountFeed(
     [feed],
     [
-      post(1, { title: "Archive completed", author: { kind: "system", id: `task:${taskId}` } }),
+      post(1, {
+        title: "Archive completed",
+        author: { kind: "system", id: `task:${taskId}` },
+        origin: "here",
+      }),
       post(2, { title: "Release verified", author: { kind: "agent", id: threadId } }),
       post(3, { title: "Old report", author: { kind: "agent", id: "thread:deleted" } }),
       post(4, { title: "Backup approved", author: { kind: "user", id: "Ada Rivera" } }),
+      // A program that signed in under a task's name does not pass for the task.
+      post(5, {
+        title: "Archive skipped",
+        author: { kind: "system", id: `task:${taskId}` },
+        origin: "outside",
+      }),
+      post(6, { title: "Archive from before", author: { kind: "system", id: "weave" } }),
     ],
     { ...threadWithHistory(threadId, 1), title: "Release engineer" },
   );
@@ -283,6 +301,11 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
   await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();
   expect(task.element().textContent).not.toContain(taskId);
+  const program = mounted.feed.getByRole("article").filter({ hasText: "Archive skipped" });
+  await expect.element(program.getByText("Outside", { exact: true })).toBeVisible();
+  expect(program.element().textContent).not.toContain("Nightly archive");
+  const unrecorded = mounted.feed.getByRole("article").filter({ hasText: "Archive from before" });
+  await expect.element(unrecorded.getByText("Unknown sender", { exact: true })).toBeVisible();
   using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await task.getByRole("button", { name: "Actions for Archive completed" }).click();
   await page.getByRole("menuitem", { name: "Copy sender ID" }).click();
@@ -340,6 +363,139 @@ it("keeps a post's answers folded until opened and sends one with Enter", async 
   await expect.element(field).toHaveValue(" One more thing");
 });
 
+it("says who took a post, and lets a paused listener go on", async () => {
+  const mounted = await mountFeed(
+    [{ ...feed, listenerPausedAfter: 10 }],
+    [
+      post(1, {
+        title: "Which columns does it have?",
+        taken: { threadId: "feed-host", passedTo: "export-lead" },
+      }),
+      post(2, { title: "@sam from a careful agent", refusedBy: "feed-host" }),
+    ],
+    { ...threadWithHistory("feed-host", 1), title: "Front desk" },
+    [{ ...threadWithHistory("export-lead", 1), title: "Invoice export" }],
+  );
+  await using _app = mounted.stack;
+  await expect
+    .element(mounted.feed.getByText("Front desk took this and passed it to Invoice export."))
+    .toBeVisible();
+  await expect
+    .element(
+      mounted.feed.getByText(
+        "Didn’t wake Front desk: its permissions are wider than this agent’s.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(mounted.feed.getByText(/paused after 10 messages/)).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Let it go on" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.resume-listener",
+      channelId: feed.id,
+    }),
+  );
+});
+
+it("says why messages wait for a thread without a folder and opens it", async () => {
+  const desk = { ...threadWithHistory("front-desk", 1), title: "Front desk" };
+  const mounted = await mountFeed(
+    [{ ...feed, listenerWithoutFolder: "front-desk" }],
+    [],
+    threadWithHistory("feed-host", 1),
+    [desk],
+  );
+  await using _app = mounted.stack;
+  await expect
+    .element(mounted.feed.getByText(/Front desk can’t start, because its folder could not be/))
+    .toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Open thread" }).click();
+  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
+  await vi.waitFor(() =>
+    expect(
+      JSON.stringify(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+      ),
+    ).toContain("front-desk"),
+  );
+  await mounted.emitChannels([feed]);
+  await expect.element(page.getByText(/Messages wait\./)).not.toBeInTheDocument();
+});
+
+it("keeps outside messages from waking a listener until the owner allows it", async () => {
+  const saved: ScheduledTaskUpsertInput[] = [];
+  const listener: ScheduledTask = {
+    id: ScheduledTaskId.make(`feed-listener:${feed.id}`),
+    title: `Listens to ${feed.name}`,
+    prompt: "Answer or pass it on.",
+    enabled: true,
+    schedule: { type: "event", event: "channel_post", channelId: feed.id, listen: "addressed" },
+    projectId: ProjectId.make("project-feeds"),
+    threadId: ThreadId.make("feed-host"),
+    threadMode: "continue",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  };
+  using _tasks = answerRpc(WS_METHODS.scheduledTasksUpsert, (input: ScheduledTaskUpsertInput) =>
+    Effect.sync(() => {
+      saved.push(input);
+      return { task: listener };
+    }),
+  );
+  using _settings = answerRpc(WS_METHODS.serverUpdateSettings, () =>
+    Effect.succeed(DEFAULT_SERVER_SETTINGS),
+  );
+  using tasks = answerStream(WS_METHODS.scheduledTasksSubscribe);
+  await tasks.emit({ tasks: [listener] });
+  const mounted = await mountFeed(
+    [feed],
+    [],
+    { ...threadWithHistory("feed-host", 1), title: "Front desk" },
+    [],
+    { feedListeners: true },
+  );
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  await expect
+    .element(dialog.getByText("Without your name this thread hears nothing."))
+    .toBeVisible();
+  const outside = dialog.getByRole("checkbox", { name: "Let messages from outside wake it" });
+  await expect.element(outside).not.toBeChecked();
+  // A listener without a name does not keep the feed's other settings from saving.
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(mounted.dispatched.map(({ type }) => type)).toContain("channel.set-settings");
+  expect(saved).toEqual([]);
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect.element(dialog.getByText(/They could then start work in this thread/)).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Your name in feeds" }).fill("@Sam");
+  await outside.click();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.set-listener-outside",
+      channelId: feed.id,
+      threadId: "feed-host",
+    }),
+  );
+  expect(saved).toMatchObject([{ id: listener.id, threadId: "feed-host" }]);
+  await tasks.emit({ tasks: [] });
+});
+
 it("marks a muted channel in the channel list", async () => {
   const muted: Channel = {
     ...feed,
@@ -367,6 +523,9 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
   const alert = post(7, {
     channelId: alerts.id,
     title: "Disk almost full",
+    body: "Nine of ten gigabytes are used.",
+    link: "https://example.com/disk",
+    linkLabel: "Open the report",
     alert: {
       importance: "important",
       threadId: null,
@@ -394,6 +553,15 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     ].map((node) => node.textContent?.trim());
   expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
   expect(amber("Disk cleaned")).toEqual([]);
+  // The buttons follow the whole message, so it reads in one piece.
+  const text = mounted.feed
+    .getByRole("article", { name: "Disk almost full" })
+    .element().textContent;
+  const places = ["Nine of ten", "Open the report", "Acknowledge"].map((part) =>
+    text.lastIndexOf(part),
+  );
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  expect(places[0]).toBeGreaterThan(0);
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await mounted.feed
     .getByRole("article", { name: "Disk almost full" })
@@ -409,6 +577,42 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     );
     expect(actions).toEqual(["acknowledge", "snooze"]);
   });
+});
+
+it("says which message a due reminder means and opens it there", async () => {
+  const saved = { ...threadWithHistory("saved-thread", 1), title: "Price check" };
+  const messageId = MessageId.make("saved-message");
+  const reminder = (id: number, excerpt?: string) =>
+    post(id, {
+      title: "Reminder: saved message",
+      author: { kind: "system", id: `bookmark:${id}` },
+      reminder: { messageId, ...(excerpt === undefined ? {} : { excerpt }) },
+      alert: {
+        importance: "important",
+        threadId: saved.id,
+        dismissedAt: null,
+        snoozedUntil: null,
+        repeatCount: 0,
+      },
+    });
+  const mounted = await mountFeed(
+    [{ ...feed, kind: "alerts", slug: "alerts", name: "Alerts" }],
+    [reminder(1), reminder(2, "Two products were rounded wrongly.")],
+    undefined,
+    [saved],
+  );
+  await using _app = mounted.stack;
+  // One raised before reminders carried the message's start still names its thread.
+  await expect
+    .element(page.getByRole("button", { name: "Open message in Price check", exact: true }))
+    .toBeVisible();
+  await userEvent.click(
+    page.getByRole("button", {
+      name: "Open message in Price check: Two products were rounded wrongly.",
+    }),
+  );
+  await expect.poll(() => mounted.router.state.location.pathname).toContain(saved.id);
+  expect(mounted.router.state.location.hash).not.toBe("");
 });
 
 it("keeps the channel switcher compact and exposes creation and display in a narrow Feed", async () => {
@@ -439,6 +643,40 @@ it("keeps the channel switcher compact and exposes creation and display in a nar
   await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Clear Flagged filter" }).click();
   await expect.element(mounted.feed.getByText("Backup report 1", { exact: true })).toBeVisible();
+});
+
+it("shows a long channel name in the rail and compact Feed selector", async () => {
+  const name = "Release readiness and deployment verification for the customer support platform";
+  const mounted = await mountFeed([{ ...feed, name }], []);
+  await using _app = mounted.stack;
+  const expanded = useChannelRail.getState().expanded;
+  mounted.stack.defer(async () => {
+    await act(() => useChannelRail.setState({ expanded }));
+  });
+  await page.viewport(1440, 900);
+  await act(() => {
+    useChannelRail.setState({ expanded: false });
+    useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 });
+  });
+  await page.getByRole("button", { name: "Show view names" }).click();
+  await page.getByRole("button", { name: "Show channels" }).click();
+
+  const expectWholeName = async (control: Locator) => {
+    const label = control.getByText(name, { exact: true });
+    await expect.element(label).toBeVisible();
+    const element = label.element();
+    expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
+    const labelBounds = element.getBoundingClientRect();
+    const controlBounds = control.element().getBoundingClientRect();
+    expect(labelBounds.top).toBeGreaterThanOrEqual(controlBounds.top);
+    expect(labelBounds.bottom).toBeLessThanOrEqual(controlBounds.bottom);
+  };
+
+  await expectWholeName(page.getByRole("button", { name, exact: true }));
+  const selector = mounted.feed.getByRole("button", { name: /^Switch channel:/ });
+  await expectWholeName(selector);
+  await page.viewport(390, 844);
+  await expectWholeName(selector);
 });
 
 it("shows how often a folded report was posted and when it was last seen", async () => {
@@ -879,6 +1117,7 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
           key: `${ENVIRONMENT_ID}:feed-host`,
           ref: { environmentId: ENVIRONMENT_ID, threadId: "feed-host" as never },
           title: "Feed host",
+          request: null,
           counts: [{ kind: "question", count: 1 }],
           items: [],
           discussing: 0,

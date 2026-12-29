@@ -1,11 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@weave/client-runtime/state/threads";
-import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+} from "@weave/contracts";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
@@ -16,11 +23,26 @@ import { page, userEvent } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
+  commands: [] as Array<unknown>,
+  settled: undefined as Promise<void> | undefined,
+  failure: undefined as string | undefined,
+  refused: true,
 }));
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
   ...(await importOriginal()),
-  deriveThreadQueueWorkflowState: (() => state.workflow) as never,
+  deriveThreadQueueWorkflowState: (() => {
+    const workflow = state.workflow as { queuedRuns: Array<{ message?: unknown }> } | null;
+    return (
+      workflow && {
+        ...workflow,
+        queuedRuns: workflow.queuedRuns.map((queued) => ({
+          messages: queued.message === undefined ? [] : [queued.message],
+          ...queued,
+        })),
+      }
+    );
+  }) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -74,7 +96,23 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => undefined) as never,
+  useAtomCommand: (() => async (input: unknown) => {
+    state.commands.push(input);
+    await state.settled;
+    return state.failure === undefined
+      ? { _tag: "Success" }
+      : AsyncResult.failure(
+          Cause.fail(
+            state.refused
+              ? new OrchestrationV2DispatchCommandError({
+                  commandId: CommandId.make("command:refused"),
+                  commandType: "queued-run.cancel",
+                  message: state.failure,
+                })
+              : new Error(state.failure),
+          ),
+        );
+  }) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -89,12 +127,22 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/thre
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+import { ToastProvider, toastManager } from "../ui/toast";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 function setup() {
+  // Toasts raised without a provider wait for the next one, where they would cover its buttons.
+  toastManager[" subscribe"](() => {})();
   state.workflow = null;
+  state.commands = [];
+  state.settled = undefined;
+  state.failure = undefined;
+  undo.mockClear();
 }
+
+const target = { environmentId: "environment:test", threadId: "thread:test" } as never;
+const undo = vi.fn();
 
 const baseProps = {
   environmentId: "environment:test" as never,
@@ -104,6 +152,7 @@ const baseProps = {
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
   onCancelEdit: () => undefined,
+  takeBack: { blockedReason: null, target, restore: () => () => undefined },
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
@@ -465,4 +514,233 @@ it("does not re-render while assistant text streams into the thread", async () =
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
   expect(renders).toBeGreaterThan(settled);
+});
+
+const heldUpdatedAt = DateTime.makeUnsafe("2026-10-27T12:05:00.000Z");
+const heldByRestart = (reason: "not-sent" | "maybe-received", attachments: unknown[] = []) => ({
+  isHeld: true,
+  activeRun: null,
+  canSendNow: true,
+  queuedRuns: [
+    {
+      run: {
+        id: "run:held",
+        userMessageId: "message:held",
+        queueHeld: true,
+        heldByRestart: reason,
+      },
+      text: "Fix the export",
+      attachments,
+      message: {
+        id: "message:held",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: DateTime.makeUnsafe("2026-10-27T12:00:00.000Z"),
+        updatedAt: heldUpdatedAt,
+      },
+    },
+  ],
+});
+
+it.each([
+  ["not-sent", "Weavewing restarted before this was sent."],
+  ["maybe-received", "Weavewing restarted while sending this. The agent may have received it."],
+] as const)("says why a restart holds a message: %s", async (reason, text) => {
+  setup();
+  state.workflow = heldByRestart(reason);
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText(text)).toBeVisible();
+  await expect.element(page.getByText("Paused, not sent")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Send now" }).click();
+  expect(state.commands).toEqual([
+    {
+      environmentId: "environment:test",
+      input: {
+        threadId: "thread:test",
+        runId: "run:held",
+        expectedMessageUpdatedAt: heldUpdatedAt,
+      },
+    },
+  ]);
+});
+
+it.each([
+  ["the server refused", true],
+  ["the connection was lost, so the message may be gone", false],
+])(
+  "saves the draft before it takes a message back, and says why it failed: %s",
+  async (_name, refused) => {
+    setup();
+    state.workflow = heldByRestart("not-sent");
+    state.failure = "This message was edited in the meantime.";
+    state.refused = refused;
+    const restore = vi.fn(() => {
+      expect(state.commands).toHaveLength(0);
+      return undo;
+    });
+    await using _screen = await renderUi(
+      <ToastProvider>
+        <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />
+      </ToastProvider>,
+    );
+    await page.getByRole("button", { name: "Take back" }).click();
+    await expect.element(page.getByText(state.failure)).toBeVisible();
+    expect(state.commands).toMatchObject([{ input: { expectedMessageUpdatedAt: heldUpdatedAt } }]);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(undo).toHaveBeenCalledTimes(refused ? 1 : 0);
+  },
+);
+
+it("takes a held message back only into a free composer", async () => {
+  setup();
+  state.workflow = heldByRestart("maybe-received");
+  const restore = vi.fn(() => undo);
+  const screen = await renderQueue({
+    takeBack: { blockedReason: "Send or clear the composer's draft first.", target, restore },
+  });
+  const takeBack = page.getByRole("button", { name: "Take back" });
+  await takeBack.hover({ force: true });
+  await expect.element(page.getByText("Send or clear the composer's draft first.")).toBeVisible();
+  await takeBack.click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  expect(restore).not.toHaveBeenCalled();
+  await screen.rerender(
+    <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />,
+  );
+  await takeBack.click();
+  await vi.waitFor(() =>
+    expect(restore).toHaveBeenCalledWith({
+      target,
+      text: "Fix the export",
+      context: undefined,
+      trackedAsks: [],
+    }),
+  );
+  expect(state.commands).toHaveLength(1);
+});
+
+it("takes a message back to the thread it was pressed in, even when another one opens first", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent");
+  let finishCancel = () => {};
+  state.settled = new Promise((resolve) => (finishCancel = resolve));
+  const restore = vi.fn(() => undo);
+  const screen = await renderQueue({ takeBack: { blockedReason: null, target, restore } });
+  await page.getByRole("button", { name: "Take back" }).click();
+  const other = { environmentId: "environment:test", threadId: "thread:other" } as never;
+  await screen.rerender(
+    <QueuedRunsControl
+      {...baseProps}
+      threadId={"thread:other" as never}
+      takeBack={{ blockedReason: null, target: other, restore }}
+    />,
+  );
+  finishCancel();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+  expect(restore.mock.calls[0]?.at(0)).toMatchObject({ target, text: "Fix the export" });
+});
+
+it("does not take back a message with files, which the composer cannot hold", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent", [
+    { type: "file", id: "file", name: "notes.txt", mimeType: "text/plain", sizeBytes: 1 },
+  ]);
+  await using _screen = await renderQueue();
+  await page.getByRole("button", { name: "Take back" }).click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeEnabled();
+});
+
+it("shows messages that wait together as one, which only goes out or away as a whole", async () => {
+  setup();
+  const held = heldByRestart("maybe-received");
+  const own = held.queuedRuns[0]!.message;
+  const helper = {
+    ...own,
+    id: "message:helper",
+    createdBy: "agent",
+    origin: { kind: "thread", event: "message", title: "Helper", threadId: "thread:helper" },
+  };
+  state.workflow = {
+    ...held,
+    queuedRuns: [
+      {
+        ...held.queuedRuns[0]!,
+        run: {
+          ...held.queuedRuns[0]!.run,
+          inputMessageIds: ["message:held", "message:helper"],
+        },
+        text: "Fix the export\n\nHelper: The import too",
+        messages: [own, helper],
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText(/Helper: The import too/)).toBeVisible();
+  await expect.element(page.getByText(/One of these messages isn't yours/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+  await page.getByRole("button", { name: "Take back" }).click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  await page.getByRole("button", { name: "Send now" }).click();
+  expect(state.commands).toMatchObject([{ input: { runId: "run:held" } }]);
+  await expect.element(page.getByRole("button", { name: "Remove queued message" })).toBeEnabled();
+});
+
+it("only sends or removes a single message from an agent", async () => {
+  setup();
+  const held = heldByRestart("maybe-received");
+  const helper = {
+    ...held.queuedRuns[0]!.message,
+    createdBy: "agent",
+    creationSource: "mcp",
+    origin: { kind: "thread", event: "message", title: "Helper", threadId: "thread:helper" },
+  };
+  state.workflow = {
+    ...held,
+    queuedRuns: [{ ...held.queuedRuns[0]!, message: helper, messages: [helper] }],
+  };
+  await using _screen = await renderQueue();
+  await expect
+    .element(
+      page.getByText("This message isn't yours. You can send or remove it, but not take it back."),
+    )
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Remove queued message" })).toBeEnabled();
+});
+
+it("names a file that is no picture, unless the text already does", async () => {
+  setup();
+  const file = (name: string) => ({
+    type: "file",
+    id: `attachment:${name}`,
+    name,
+    mimeType: "application/pdf",
+    sizeBytes: 1,
+  });
+  const held = heldByRestart("maybe-received", [file("report.pdf"), file("notes.pdf")]);
+  state.workflow = {
+    ...held,
+    queuedRuns: [{ ...held.queuedRuns[0]!, text: "Compare with notes.pdf" }],
+  };
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText("report.pdf", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Compare with notes.pdf", { exact: true })).toBeVisible();
+});
+
+it("removes nothing when the draft could not be saved, and says why", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent");
+  await using _screen = await renderUi(
+    <ToastProvider>
+      <QueuedRunsControl
+        {...baseProps}
+        takeBack={{ blockedReason: null, target, restore: () => null }}
+      />
+    </ToastProvider>,
+  );
+  await page.getByRole("button", { name: "Take back" }).click();
+  await expect.element(page.getByText(/no space left to save it as a draft/)).toBeVisible();
+  expect(state.commands).toHaveLength(0);
 });

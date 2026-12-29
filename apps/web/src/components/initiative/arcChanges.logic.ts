@@ -1,5 +1,5 @@
 import { goalNoteLead } from "@weave/client-runtime/goal-brief";
-import { goalFinished, goalReason } from "@weave/client-runtime/goals";
+import { goalFinished, goalNeed, goalReason } from "@weave/client-runtime/goals";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import type { Group, GroupHistoryPage } from "@weave/contracts";
 
@@ -37,7 +37,8 @@ function describe(
   if (before === null) return { kind: "plain", lead: "Added", text: aim ? null : note };
   if (before.status !== after.status || before.statusReason !== after.statusReason) {
     if (after.status === "done") return { kind: "done", lead: "Finished", text: note };
-    if (after.status === "dropped") return { kind: "dropped", lead: "Dropped", text: note };
+    if (after.status === "dropped")
+      return { kind: "dropped", lead: "Dropped", text: after.statusReason ?? note };
     const halted = goalReason(after);
     if (halted) return { kind: halted.status, lead: halted.label, text: halted.reason };
     if (after.status === "blocked" || after.status === "paused")
@@ -46,6 +47,8 @@ function describe(
         lead: after.status === "blocked" ? "Blocked" : "Paused",
         text: note,
       };
+    const need = goalNeed(after);
+    if (need) return { kind: "plain", lead: "Needs you", text: need };
     if (goalFinished(before.status)) return { kind: "plain", lead: "Reopened", text: note };
     if (before.status === "blocked" || before.status === "paused")
       return { kind: "plain", lead: "Resumed", text: note };

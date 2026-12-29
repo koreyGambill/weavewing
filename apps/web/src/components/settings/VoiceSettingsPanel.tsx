@@ -692,16 +692,15 @@ function useVoiceModels(prepared: PreparedConnection | null) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- polls progress while a local request or the environment reports an active download
   useEffect(() => {
     if (!prepared || !downloading) return;
-    let cancelled = false;
-    let timer: number | undefined;
+    const polling: { cancelled: boolean; timer?: number } = { cancelled: false };
     const poll = async () => {
       await refresh(prepared, "progress");
-      if (!cancelled) timer = window.setTimeout(() => void poll(), 1_000);
+      if (!polling.cancelled) polling.timer = window.setTimeout(() => void poll(), 1_000);
     };
     void poll();
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      polling.cancelled = true;
+      window.clearTimeout(polling.timer);
     };
   }, [downloading, prepared, refresh]);
 

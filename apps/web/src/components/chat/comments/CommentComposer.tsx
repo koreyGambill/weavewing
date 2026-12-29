@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { COMMENT_TEXT_MAX_LENGTH, type ScopedThreadRef } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 
 import {
   commentDraftAtom,
@@ -11,21 +11,18 @@ import {
   useWarmComments,
   whenThreadComments,
 } from "~/state/comments";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
 import { Popover, PopoverPopup } from "../../ui/popover";
 import { Textarea } from "../../ui/textarea";
 
-// Read when the popover measures, so the anchor object never changes between renders.
-const draftAnchor = {
-  getBoundingClientRect: () => {
-    const rect = appAtomRegistry.get(commentDraftAtom)?.rect;
-    return rect === undefined
-      ? new DOMRect()
-      : new DOMRect(rect.x, rect.y, rect.width, rect.height);
-  },
-};
+import {
+  commentPopoverPosition,
+  observeCommentPosition,
+  type CommentPosition,
+} from "./commentPosition";
+
+const DRAFT_WIDTH_REM = 20;
 
 /** Writes a new comment on the selected passage; Enter sends, Shift+Enter adds a line. */
 export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
@@ -39,6 +36,25 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const active = draft?.threadKey === threadKey ? draft : null;
+  const [placement, setPlacement] = useState<{
+    readonly draft: NonNullable<typeof active>;
+    readonly position: CommentPosition;
+  } | null>(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tracks the selected passage and its tile as the layout resizes
+  useLayoutEffect(() => {
+    if (!active) return;
+    const initial = active.range.getBoundingClientRect();
+    return observeCommentPosition(
+      active.source,
+      DRAFT_WIDTH_REM,
+      () => {
+        const rect = active.range.getBoundingClientRect();
+        return rect.height ? rect : initial;
+      },
+      () => undefined,
+      (position) => setPlacement({ draft: active, position }),
+    );
+  }, [active]);
 
   const opened = active !== null;
   const warmThread = useEffectEvent(() => warm(threadRef));
@@ -47,7 +63,8 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
     if (opened) warmThread();
   }, [opened]);
 
-  if (active === null) return null;
+  if (active === null && placement !== null) setPlacement(null);
+  if (active === null || placement?.draft !== active) return null;
   const cancel = () => {
     setDraft(null);
     setText("");
@@ -87,14 +104,12 @@ export function CommentComposer({ threadRef }: { threadRef: ScopedThreadRef }) {
       <PopoverPopup
         aria-label="New comment"
         padding="none"
-        side="right"
-        align="start"
-        sideOffset={12}
-        collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "end" }}
-        anchor={draftAnchor}
+        {...commentPopoverPosition(placement.position)}
+        keepMounted
       >
         <form
-          className="flex w-[min(20rem,calc(100vw-2rem))] flex-col gap-2 p-3"
+          className="flex max-w-[calc(var(--available-width)-2px)] flex-col gap-2 p-3"
+          style={{ width: `min(${DRAFT_WIDTH_REM}rem, calc(100vw - 2rem))` }}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();

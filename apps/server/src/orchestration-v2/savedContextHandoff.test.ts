@@ -353,7 +353,7 @@ it("marks attachments where they were left out and counts messages from other se
   );
   assert.include(
     text,
-    "2 messages from other agents, schedules, the system or failed turns are left out.",
+    "2 messages from other agents, unknown senders, schedules, the system or failed turns are left out.",
   );
 });
 

@@ -5,6 +5,7 @@ import { GroupId } from "./groups.ts";
 import {
   ThreadQuestionSnoozeWake,
   questionCorrectionChains,
+  threadQuestionListTitle,
   threadQuestionTitle,
   type ListItem,
   type ThreadDesignGroup,
@@ -44,6 +45,8 @@ export const WaitingItemSummary = Schema.Struct({
   settledBy: Schema.optional(Schema.Literals(["user", "agent"])),
   /** A user message carries its answer and its turn has not finished, so it waits on nobody. */
   sent: Schema.optional(Schema.Literal(true)),
+  /** Question only: the user picked or wrote something that no message carries yet. */
+  drafted: Schema.optional(Schema.Literal(true)),
   /** Question only: discussed after the user deferred it, so the agent hears both. */
   deferred: Schema.optional(Schema.Literal(true)),
   /** Question only: when a deferred question the user snoozed comes back. */
@@ -219,6 +222,7 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.state === b.state &&
   a.settledBy === b.settledBy &&
   a.sent === b.sent &&
+  a.drafted === b.drafted &&
   a.deferred === b.deferred &&
   JSON.stringify(a.snooze) === JSON.stringify(b.snooze) &&
   a.userChangedAt === b.userChangedAt &&
@@ -247,6 +251,11 @@ export const sameWaitingAnswers = (
     );
   });
 
+const holdsDraft = (answer: ThreadQuestion["answer"]) =>
+  answer !== null &&
+  answer.submittedAt === null &&
+  (answer.chosenOptionIds.length > 0 || answer.notes.trim() !== "");
+
 /**
  * A thread workspace's questions as waiting rows: every open or deferred one, marked sent while
  * a user message carries its answer and discussing while the user took it into chat, plus each
@@ -266,7 +275,7 @@ export const questionWaitingItems = (workspace: {
       kind: "question" as const,
       ref: corrections.get(question.id)?.prior[0]?.id ?? question.id,
       key: question.id,
-      title: threadQuestionTitle(question.prompt),
+      title: threadQuestionListTitle(question.prompt),
       since: question.createdAt,
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
       ...(question.design ? { group: question.design.groupId } : {}),
@@ -279,6 +288,11 @@ export const questionWaitingItems = (workspace: {
           ...common,
           state: question.discussedInMessageId ? "discussing" : question.state,
           ...(question.sentInMessageId ? { sent: true as const } : {}),
+          ...(!question.sentInMessageId &&
+          !question.discussedInMessageId &&
+          holdsDraft(question.answer)
+            ? { drafted: true as const }
+            : {}),
           ...(question.discussedInMessageId && question.state === "deferred"
             ? { deferred: true as const }
             : {}),

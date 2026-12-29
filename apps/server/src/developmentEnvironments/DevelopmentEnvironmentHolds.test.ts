@@ -1,7 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, XwingEnvironmentId, XwingOperationFailedError } from "@weave/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2DomainEvent,
+  XwingEnvironmentId,
+  XwingOperationFailedError,
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -150,3 +158,54 @@ it("keys each thread once and maps keys back to their thread", () => {
   assert.equal(DevelopmentEnvironmentHolds.holdThread(key, ["thread-2", "thread-1"]), "thread-1");
   assert.isNull(DevelopmentEnvironmentHolds.holdThread(key, ["thread-2"]));
 });
+
+it.effect("reconciles when a helper ends, not when an ended one is saved again", () =>
+  Effect.gen(function* () {
+    let passes = 0;
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const passesAfter = Effect.fnUntraced(function* (...statuses: ReadonlyArray<string>) {
+      const before = passes;
+      for (const status of statuses)
+        yield* Queue.offer(events, {
+          type: "subagent.updated",
+          payload: { id: "helper-1", status },
+        } as unknown as OrchestrationV2DomainEvent);
+      yield* TestClock.adjust("10 seconds");
+      return passes - before;
+    });
+    yield* Effect.gen(function* () {
+      const holds = yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
+      yield* holds.follow(Stream.fromQueue(events)).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(passes, 1);
+
+      assert.equal(yield* passesAfter("running"), 0);
+      assert.equal(yield* passesAfter("completed"), 1);
+      assert.equal(yield* passesAfter("completed", "completed"), 0);
+      assert.equal(yield* passesAfter("running", "completed"), 1);
+
+      // A change that was missed still heals.
+      yield* TestClock.adjust(DevelopmentEnvironmentHolds.RECONCILE_INTERVAL);
+      assert.equal(passes, 4);
+    }).pipe(
+      Effect.provide(
+        DevelopmentEnvironmentHolds.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(XwingOperations.XwingOperations)({
+                listHolds: () => Effect.sync(() => ((passes += 1), [])),
+              }),
+              Layer.mock(ServerEnvironmentIdentity)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("server-1")),
+              }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                listDevelopmentEnvironmentHoldBindings: () => Effect.succeed([]),
+              }),
+              Layer.mock(XwingEnvironments.XwingEnvironments)({ list: () => Effect.succeed([]) }),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
+);

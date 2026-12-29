@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -9,6 +10,7 @@ import {
   viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
+import { carryLibrarySearch } from "../library/librarySearchStore";
 import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
@@ -75,6 +77,17 @@ function carryContextTab(owner: ScopedThreadRef, surfaceId: string, viewId: View
   useRightPanelStore.getState().setViewContextTab(owner, surfaceId, contextTab);
 }
 
+/** Names a tile across threads, as what it keeps outside the layout needs. */
+export const viewTileId = (owner: ScopedThreadRef, surfaceId: string) =>
+  `${scopedThreadKey(owner)} ${surfaceId}`;
+
+/** A Library tile opened from an open side panel goes on with the panel's search. */
+function carryLibrary(owner: ScopedThreadRef, surfaceId: string, tab: ViewTab | undefined) {
+  const side = useToolSidebarStore.getState();
+  if (tab === "links:everything" && side.open && side.view === "links")
+    carryLibrarySearch(null, viewTileId(owner, surfaceId));
+}
+
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
 function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   const side = useToolSidebarStore.getState();
@@ -94,6 +107,7 @@ export function promoteViewToTile(
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   carryInitiative(owner, surfaceId, viewId, tab);
   carryContextTab(owner, surfaceId, viewId);
+  carryLibrary(owner, surfaceId, tab);
   finishPromotion(surfaceId, motion);
 }
 
@@ -110,6 +124,7 @@ export function placeDroppedView(
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
   carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
   carryContextTab(owner, surfaceId, drag.viewId);
+  carryLibrary(owner, surfaceId, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
@@ -125,6 +140,7 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
     surface.viewId === "details"
       ? (surface.contextTab ?? DEFAULT_CONTEXT_TAB)
       : viewTileTab(surface);
+  if (tab === "links:everything") carryLibrarySearch(viewTileId(owner, surface.id), null);
   const section = (tab === "work-map:initiative" ? surface.initiative : undefined) ?? tab;
   side.dispatch({
     type: "show",

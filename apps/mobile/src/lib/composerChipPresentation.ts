@@ -1,6 +1,17 @@
+import {
+  isThreadQuestionRecord,
+  type QuestionChipRoom,
+  threadQuestionChipParts,
+} from "@weave/client-runtime/state/thread-questions";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
+import {
+  formatComposerContextHref,
+  replaceComposerContextReferences,
+  sanitizeComposerContextLabel,
+} from "@weave/shared/composerContextReferences";
 import { imageMimeType } from "@weave/shared/image";
 import { videoMimeType } from "@weave/shared/video";
+import { THREAD_QUESTION_COMMENTS_ARTIFACT_ID, type ComposerContextRecord } from "@weave/contracts";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -34,8 +45,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
     icon: "mouse-pointer-click",
   },
   "review-comment": { accent: "#8a70dd", icon: "message-circle" },
-  // An answer to an agent question, or a comment on one; it reads like a review comment.
-  "artifact-answer": { accent: "#8a70dd", icon: "message-circle" },
+  // An answer to an agent question; a discussion of one keeps the review comment's glyph.
+  "artifact-answer": { accent: "#8a70dd", icon: "circle-question-mark" },
   "pull-request": {
     accent: "#7079e4",
     icon: "git-pull-request-arrow",
@@ -97,6 +108,62 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
   icon: "circle-dashed",
 };
 
+/** A line of the message box holds less than the web's chip, and the answer matters most. */
+const COMPOSER_QUESTION_ROOM = { question: 10, answer: 24 };
+/** In a sent message the answer is text beside the chip, which goes on in the next line. */
+const SENT_QUESTION_ROOM = { question: 12, answer: Number.POSITIVE_INFINITY };
+
+function questionChipParts(record: ComposerContextRecord | undefined, room: QuestionChipRoom) {
+  if (record?.kind !== "artifact-answer" || !("questionId" in record)) return null;
+  if (!isThreadQuestionRecord(record)) return null;
+  const parts = threadQuestionChipParts(record, null, undefined, room);
+  if (parts === null) return null;
+  const answer = [parts.answer, parts.note ? "note" : null].filter((part) => part !== null);
+  return { question: parts.question, answer: answer.join(" · ") };
+}
+
+/** What a chip says for its record, where that is more than its stored label: a question's answer. */
+export function contextRecordChipLabel(record: ComposerContextRecord | undefined): string | null {
+  const parts = questionChipParts(record, COMPOSER_QUESTION_ROOM);
+  if (parts === null) return null;
+  return parts.answer === "" ? parts.question : `${parts.question} · ${parts.answer}`;
+}
+
+/** A line that starts a list item, quote, heading or table row, which a line break would end. */
+const MARKDOWN_BLOCK_LINE = /^\s*(?:[-*+]\s|\d+[.)]\s|>|#{1,6}\s|\|)/u;
+
+/**
+ * A sent message with each question's chip on a line of its own, followed by the answer. Inside a
+ * list item, quote, heading or table row the chip stays in its line, and code stays as written.
+ */
+export function sentQuestionLines(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): string {
+  // Marks where a line of ours begins and ends, so that the user's own line breaks stay.
+  const edge = "\uE000";
+  const inCode = (at: number) =>
+    (text.slice(0, at).match(/^ {0,3}(?:```|~~~)/gmu)?.length ?? 0) % 2 === 1;
+  const edges = new RegExp(` *${edge}(?: *${edge})* *`, "gu");
+  return replaceComposerContextReferences(text, (ref) => {
+    const record = records?.find((entry) => entry.contextId === ref.contextId);
+    const parts = inCode(ref.start) ? null : questionChipParts(record, SENT_QUESTION_ROOM);
+    if (parts === null || record === undefined)
+      return `[${ref.label}${record ? "" : " (unavailable)"}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
+    const chip = `[${sanitizeComposerContextLabel(parts.question, ref.kind)}](${formatComposerContextHref(ref.kind, ref.contextId)})`;
+    const answer = parts.answer.replace(/[\\`*_[\]<>#|~]/gu, "\\$&");
+    return `${edge}${chip}${answer === "" ? "" : ` ${answer}`}${edge}`;
+  })
+    .split("\n")
+    .map((line) => {
+      if (!line.includes(edge)) return line;
+      return MARKDOWN_BLOCK_LINE.test(line)
+        ? line.replace(edges, " ").trimEnd()
+        : line.replace(edges, "\n").replace(/^\n|\n$/gu, "");
+    })
+    .join("\n");
+}
+
 export function composerChipSizeSuffix(record?: {
   readonly kind?: string;
   readonly sizeBytes?: number;
@@ -119,6 +186,7 @@ export function contextChipPresentation(
     readonly name?: string;
     readonly mimeType?: string;
     readonly sectionId?: string;
+    readonly artifactId?: string;
     readonly pullRequest?: {
       readonly state?: string;
       readonly isDraft?: boolean;
@@ -148,6 +216,11 @@ export function contextChipPresentation(
       return PULL_REQUEST_CHIP_PRESENTATIONS[state as keyof typeof PULL_REQUEST_CHIP_PRESENTATIONS];
     }
   }
+  if (
+    presentationKind === "artifact-answer" &&
+    record?.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID
+  )
+    return CONTEXT_CHIP_PRESENTATIONS["review-comment"];
   return Object.hasOwn(CONTEXT_CHIP_PRESENTATIONS, presentationKind)
     ? CONTEXT_CHIP_PRESENTATIONS[presentationKind as keyof typeof CONTEXT_CHIP_PRESENTATIONS]
     : UNAVAILABLE_CONTEXT_CHIP_PRESENTATION;

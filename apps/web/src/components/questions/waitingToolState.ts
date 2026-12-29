@@ -1,22 +1,34 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
-import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
+import {
+  threadRequest,
+  threadWaitingAttention,
+  waitingListShell,
+} from "@weave/client-runtime/waiting-attention";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
 
 import {
+  ALL_THREADS_SCOPE,
+  CURRENT_THREAD_SCOPE,
   openerThreadScope,
+  provideOpeningScope,
   setPanelThreadScope,
   type PanelThreadScope,
 } from "../../panelThreadScope";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
+import { composerHoldsQuestionResponse } from "./questionComposer";
 import {
+  filterWaitingLists,
   hasWaitingItems,
   sameWaitingLists,
   splitSnoozedThreads,
+  WAITING_TABS,
+  waitingTabCount,
   waitingToolLists,
   type WaitingRowTab,
   type WaitingTab,
@@ -31,9 +43,11 @@ import {
  */
 export const waitingToolListsAtom = Atom.make((get) => {
   const enabled = get(waitingCardsEnvironmentIdsAtom);
+  const underParent = get(environmentThreadShells.delegatedUnderParentAtom);
   const next = waitingToolLists(
     get(environmentThreadShells.quietThreadShellsAtom)
-      .filter(hasWaitingItems)
+      .map((shell) => waitingListShell(shell, underParent))
+      .filter((shell) => hasWaitingItems(shell) || threadRequest(shell) !== null)
       .map((shell) => ({
         environmentId: shell.environmentId,
         id: shell.id,
@@ -45,10 +59,9 @@ export const waitingToolListsAtom = Atom.make((get) => {
         waiting: shell.waiting,
         waitingAnswers: shell.waitingAnswers,
         waitingFlags: shell.waitingFlags,
-        snoozedUntil:
-          shell.snoozedUntil != null && !threadRaisedHandWhileSnoozed(shell)
-            ? shell.snoozedUntil
-            : null,
+        request:
+          threadWaitingAttention(shell, false).request === null ? null : threadRequest(shell),
+        snoozedUntil: shell.snoozedUntil,
       })),
     enabled,
   );
@@ -62,6 +75,7 @@ export const waitingToolListsAtom = Atom.make((get) => {
  */
 export function useSnoozedThreadsSplit(lists: WaitingToolLists) {
   const clockMs = useSnoozeWakeClock([
+    ...lists.requests,
     ...lists.questions,
     ...lists.deferred,
     ...lists.answers,
@@ -84,6 +98,10 @@ interface WaitingToolState {
   } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
+  /** The row, or the thread's open row, whose card takes the keyboard once its content is there. */
+  readonly focusCardKey: string | null;
+  /** The thread whose message box takes the keyboard once it is on screen, to send an answer. */
+  readonly focusComposerKey: string | null;
   /** Every-thread lists include snoozed threads' rows; off, they wait until the thread wakes. */
   readonly showSnoozed: boolean;
 }
@@ -94,8 +112,28 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
   openKey: null,
   openChoice: null,
   focusThreadKey: null,
+  focusCardKey: null,
+  focusComposerKey: null,
   showSnoozed: false,
 }));
+
+// The tool registers the thread of its open row while mounted, since only it knows its rows.
+let openRowThread: (() => ScopedThreadRef | null) | null = null;
+
+export function registerWaitingToolOpenRow(read: () => ScopedThreadRef | null): () => void {
+  openRowThread = read;
+  return () => {
+    if (openRowThread === read) openRowThread = null;
+  };
+}
+
+/** Whether a click lands in a composer while the open row's answer waits there to be sent. */
+export function isSendingWaitingAnswer(target: EventTarget | null): boolean {
+  if (!(target instanceof Element) || !target.closest('[data-chat-composer-stack="true"]'))
+    return false;
+  const thread = openRowThread?.() ?? null;
+  return thread !== null && composerHoldsQuestionResponse(thread);
+}
 
 /**
  * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on
@@ -124,6 +162,25 @@ export function focusWaitingThread(
       target.tab === "questions" && row?.questionId === undefined ? scopedThreadKey(thread) : null,
   });
 }
+
+/** Gives the card that opens for `thread` the keyboard, until the user presses or clicks elsewhere. */
+export function focusOpenQuestionCard(thread: ScopedThreadRef) {
+  useWaitingToolStore.setState({ focusCardKey: scopedThreadKey(thread) });
+}
+
+/** Whether anything waits on the user in `lists`, whichever tab shows it. */
+const somethingWaits = (lists: WaitingToolLists) =>
+  WAITING_TABS.some((tab) => waitingTabCount(lists, tab) > 0);
+
+// A thread with nothing waiting would open an empty list beside a badge that counts the others.
+provideOpeningScope("questions", (attached) => {
+  if (attached === null) return CURRENT_THREAD_SCOPE;
+  const lists = appAtomRegistry.get(waitingToolListsAtom);
+  if (somethingWaits(filterWaitingLists(lists, scopedThreadKey(attached))))
+    return CURRENT_THREAD_SCOPE;
+  const { awake } = splitSnoozedThreads(lists, new Date().toISOString());
+  return somethingWaits(awake) ? ALL_THREADS_SCOPE : CURRENT_THREAD_SCOPE;
+});
 
 /** Changes which threads the tool lists, from its filter, and closes the open row with it. */
 export function chooseWaitingScope(scope: PanelThreadScope) {

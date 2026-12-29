@@ -19,6 +19,7 @@ import {
 import {
   nonUserMessageOrigin,
   resolveUserMessagePresentation,
+  systemSenderName,
 } from "@weave/client-runtime/user-message";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { useQuietThreadShell } from "../../state/entities";
@@ -99,7 +100,8 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
-import { localQuestionAnswers, submittedCorrectionRef } from "../questions/questionPlacement.logic";
+import { localQuestionAnswers } from "../questions/questionPlacement.logic";
+import { submittedCorrectionRef } from "@weave/client-runtime/state/thread-questions";
 import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
   SentContextBlocks,
@@ -307,7 +309,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
   return origin ? (
     <>
       <MessageAuthorHeading>
-        {"title" in origin ? origin.title : APP_BASE_NAME}
+        {"title" in origin ? origin.title : systemSenderName(origin)}
       </MessageAuthorHeading>
       <SenderCard
         text={resolveUserMessagePresentation(row.message).text}

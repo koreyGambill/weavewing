@@ -1,7 +1,9 @@
 import { defineConfig } from "vite-plus";
+import { nodeTestSetupFiles } from "../../vite-test.config.ts";
 
-// Astro reads astro.config.mjs. This file only configures `vp run` tasks.
+// Astro reads astro.config.mjs.
 export default defineConfig({
+  test: { setupFiles: nodeTestSetupFiles },
   run: {
     tasks: {
       // `astro check` regenerates .astro/*.d.ts and then reads them, which

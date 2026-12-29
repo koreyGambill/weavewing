@@ -144,7 +144,7 @@ export function TestReportEditor({
             ["relevance", "Relevance"],
           ] as const
         ).map(([name, label]) => (
-          <label key={name} className="grid gap-1">
+          <label key={name} className="relative grid gap-1">
             {label}
             <Select name={name} defaultValue={prior?.[name] ?? "unknown"} disabled={busy || stale}>
               <SelectTrigger aria-label={label}>

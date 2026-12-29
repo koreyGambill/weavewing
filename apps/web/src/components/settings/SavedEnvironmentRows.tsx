@@ -37,6 +37,7 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "~/state/server";
+import { DeleteSavedDataAction } from "./environments/DeleteSavedDataAction";
 import { savedBackendStatus } from "./SavedEnvironmentRows.logic";
 import { ServerRevision } from "./ServerRevision";
 import {
@@ -241,6 +242,11 @@ export function SavedBackendListRow({
               expanded={diagnosisOpen}
               onToggle={() => setDiagnosisOpen((open) => !open)}
             />
+          ) : null}
+          {enabled && status.deleteData ? (
+            <div className="mt-1">
+              <DeleteSavedDataAction environmentId={environmentId} label={environment.label} />
+            </div>
           ) : null}
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">

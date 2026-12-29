@@ -1,5 +1,6 @@
 /** Android handoffs report background; deferred work must wait to avoid tearing down active flows. */
 let activeHandoffs = 0;
+let lastEndedAt = 0;
 
 /** Returns an idempotent end function; call it when the handoff resolves. */
 export function beginForegroundHandoff(): () => void {
@@ -9,9 +10,14 @@ export function beginForegroundHandoff(): () => void {
     if (ended) return;
     ended = true;
     activeHandoffs -= 1;
+    lastEndedAt = Date.now();
   };
 }
 
 export function isForegroundHandoffActive(): boolean {
   return activeHandoffs > 0;
 }
+
+/** When the user last came back from a picker, or now while one is open. */
+export const foregroundHandoffEndedAt = (): number =>
+  activeHandoffs > 0 ? Date.now() : lastEndedAt;

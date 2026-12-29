@@ -1,4 +1,5 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import {
   flatToMarkdown,
   flatToPm,
@@ -69,7 +70,11 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
         : [editor.schema.text(edit.text)];
       if (acceptsReference && edit.text.startsWith(" ")) content.unshift(editor.schema.text(" "));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const caret = editor.state.selection;
       const tr = editor.state.tr.replaceWith(from, replaceEnd, content);
+      // Replacing the space behind the caret would leave the caret in front of the references.
+      if (caret.from >= from && caret.to <= replaceEnd)
+        tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(replaceEnd, 1)));
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,

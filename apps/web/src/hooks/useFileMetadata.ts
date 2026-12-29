@@ -21,12 +21,7 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQueryData } from "../state/query";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
-export function getFileMetadataQueryAtom(
-  environmentId: EnvironmentId,
-  path: string,
-  cwd?: string,
-  threadRef?: ScopedThreadRef | null,
-) {
+export function fileMetadataPath(path: string, cwd?: string) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = splitFilePathPosition(path).path;
   const targetPath = normalizeProjectPathForComparison(
@@ -37,19 +32,27 @@ export function getFileMetadataQueryAtom(
         : resolvePathLinkTarget(hostPath, cwd),
   );
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
-  return (
-    // Servers stat what they are asked about, and a network path leaks the
-    // Windows user's NTLM credentials to its host before any chip is clicked.
-    absolute && !isNetworkPath(targetPath) && targetPath.length <= 512
-      ? projectEnvironment.fileMetadata({
-          environmentId,
-          input: {
-            path: targetPath,
-            ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
-          },
-        })
-      : null
-  );
+  // Servers stat what they are asked about, and a network path leaks the
+  // Windows user's NTLM credentials to its host before any chip is clicked.
+  return absolute && !isNetworkPath(targetPath) && targetPath.length <= 512 ? targetPath : null;
+}
+
+export function getFileMetadataQueryAtom(
+  environmentId: EnvironmentId,
+  path: string,
+  cwd?: string,
+  threadRef?: ScopedThreadRef | null,
+) {
+  const targetPath = fileMetadataPath(path, cwd);
+  return targetPath === null
+    ? null
+    : projectEnvironment.fileMetadata({
+        environmentId,
+        input: {
+          path: targetPath,
+          ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
+        },
+      });
 }
 
 export function useFileMetadata(

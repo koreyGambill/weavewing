@@ -26,7 +26,9 @@ import {
 } from "./goalRuntime.ts";
 import {
   goalBroken,
+  goalDropText,
   goalFinished,
+  goalNeed,
   goalReason,
   goalSettled,
   goalStale,
@@ -558,11 +560,14 @@ export function goalWorkStatusText(
   const { count, kind } = row.status;
   const agents = goalRuntimeLabel(row.runtime);
   const halted = goalReason(row.goal);
+  const said = goalNeed(row.goal);
   switch (status) {
     case "needs you": {
       const need =
         kind === "marked"
-          ? `${word}, without saying why`
+          ? said
+            ? `${word}: ${said}`
+            : `${word}, without saying why`
           : count > 0
             ? `${word}: ${count} ${count === 1 ? "question" : "questions"}`
             : `${word}: a thread waits for your answer`;
@@ -579,6 +584,8 @@ export function goalWorkStatusText(
       return `${word}: an agent is on it, but not running`;
     case "working":
       return agents ? `${word}: ${agents}` : word;
+    case "dropped":
+      return goalDropText(row.goal);
     default:
       return word;
   }
@@ -599,6 +606,7 @@ function outdatesAt({ state, at, startedAt }: GoalWorker) {
  */
 export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const { goal } = row;
+  const need = goalNeed(goal);
   const closed = goal.status === "done" || goal.status === "dropped";
   const { workers, unknown, archived } = goalWorkers(row, context);
   const asks = goalAsks(row, context);
@@ -640,7 +648,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const empty = lead === "" && ran === null ? "there is no note yet" : null;
   const line = (text: string, at: string | null = null, quiet = false) => ({ text, at, quiet });
   const current = closed
-    ? line(recorded === "done" ? "Finished" : "Dropped", goal.statusChangedAt)
+    ? line(recorded === "done" ? "Finished" : goalDropText(goal), goal.statusChangedAt)
     : stopped
       ? line(
           halted
@@ -707,8 +715,10 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     note,
     threads,
     asks,
+    /** What the goal says it needs from the user, beside what its threads ask. */
+    need,
     /** Marked as needing the user, with nothing that says what for. */
-    unexplained: row.status.kind === "marked" && asks.length === 0,
+    unexplained: row.status.kind === "marked" && asks.length === 0 && need === null,
     /** Some questions cannot be read, so an empty list is not a promise. */
     unsure: !closed && (row.unavailable.length > 0 || row.unreadable !== null),
     /** Most pressing first: failed, running and pending ahead of what already passed. */
@@ -840,9 +850,11 @@ function statusStep(
     case "done":
       return "Finished";
     case "dropped":
-      return "Dropped";
-    case "needs_you":
-      return "Marked as needing you";
+      return goalDropText(after);
+    case "needs_you": {
+      const need = goalNeed(after);
+      return need ? `Needs you: ${need}` : "Marked as needing you";
+    }
     default:
       if (goalFinished(before?.status ?? null)) return "Reopened";
       return before?.status === "blocked" || before?.status === "paused" ? "Resumed" : null;

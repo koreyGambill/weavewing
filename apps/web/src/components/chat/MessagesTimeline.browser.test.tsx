@@ -31,6 +31,8 @@ import {
   createRef,
   Profiler,
   StrictMode,
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
   type ReactElement,
@@ -70,8 +72,12 @@ import { parseMarkdownWithMath } from "@weave/shared/markdownMath";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
 import type { CitedHistory } from "./citationProcedure";
-import type { TimelineNavigation } from "./timelineViewport";
-import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import type { TimelineNavigation, TimelineViewport } from "./timelineViewport";
+import {
+  readStoredTimelinePositions,
+  readTimelinePosition,
+  rememberTimelinePosition,
+} from "./timelineScrollAnchoring";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -452,6 +458,17 @@ function outOfPlace(painted: ReadonlyArray<PaintedRows>) {
     );
     return fromEnd > 1 || gap > 60 || moved > 1 ? [{ frame, fromEnd, gap, moved }] : [];
   });
+}
+
+/** Calls `onShow` in the commit that shows another thread, before anything of it is painted. */
+function OnShow({ thread, onShow }: { thread: string; onShow: () => void }) {
+  const shown = useRef(thread);
+  useLayoutEffect(() => {
+    if (shown.current === thread) return;
+    shown.current = thread;
+    onShow();
+  }, [thread, onShow]);
+  return null;
 }
 
 async function click(element: HTMLElement) {
@@ -1159,6 +1176,123 @@ describe("MessagesTimeline messages", () => {
     expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 
+  it("loads back to the row the reader left before showing the thread there", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-left-in-older-history`;
+    rememberTimelinePosition(
+      threadKey,
+      { rowId: "entry-previous-20", offsetWithinRow: 24, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    window.dispatchEvent(new Event("pagehide"));
+    expect(
+      readStoredTimelinePositions(sessionStorage.getItem("weave:timeline-positions:v1")).get(
+        threadKey,
+      ),
+    ).toMatchObject({ rowId: "entry-previous-20", offsetWithinRow: 24 });
+
+    const older = (from: number) =>
+      Array.from({ length: 15 }, (_, index) =>
+        message(`Earlier ${from + index} ${"history ".repeat(80)}`, {}, `previous-${from + index}`),
+      );
+    const pages = [pendingHistoryLoad(), pendingHistoryLoad()];
+    onLoadEarlier.mockReturnValueOnce(pages[0]!.promise).mockReturnValueOnce(pages[1]!.promise);
+    await using screen = await renderElement(timeline({ threadKey }));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    const nearer = [...older(30), ...entries];
+    await screen.rerender(
+      timeline({ threadKey, items: nearer, history: { historyCursor: "second" } }),
+    );
+    await act(() => pages[0]!.finish());
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(2));
+
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: [...older(15), ...nearer],
+        history: { hasMoreHistory: true, historyCursor: "third" },
+      }),
+    );
+    await act(() => pages[1]!.finish());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-previous-20"]');
+      expect(
+        viewport.getBoundingClientRect().top - (row?.getBoundingClientRect().top ?? Infinity),
+      ).toBeCloseTo(24, -0.5);
+    });
+    // The row is there, so older pages stay unloaded.
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a reader's scroll in a thread that still loads back to the row they left", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-scrolled-while-loading`;
+    rememberTimelinePosition(
+      threadKey,
+      { rowId: "entry-previous-5", offsetWithinRow: 24, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    const page = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValueOnce(page.promise);
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(timeline());
+    await screen.rerender(timeline({ threadKey }));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+    await painted.next(4);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+    viewport.scrollTop += 400;
+    await painted.next(4);
+    const [chosen, chosenTop] = [...painted.frames.at(-1)!.tops][1]!;
+
+    const older = Array.from({ length: 15 }, (_, index) =>
+      message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
+    );
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: [...older, ...entries],
+        history: { historyCursor: "second" },
+      }),
+    );
+    await act(() => page.finish());
+    await painted.next(12);
+    const { tops } = painted.frames.at(-1)!;
+    expect(tops.has("entry-previous-5")).toBe(false);
+    expect(Math.abs(tops.get(chosen)! - chosenTop)).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps the saved place when a press comes before a thread that still loads was seen", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-pressed-while-loading`;
+    const place = { rowId: "entry-previous-5", offsetWithinRow: 24, scrollOffset: 0 };
+    rememberTimelinePosition(threadKey, { ...place, atEnd: false }, false);
+    onLoadEarlier.mockReturnValue(pendingHistoryLoad().promise);
+    const withPress = (thread: string, items = entries) => (
+      <>
+        {timeline({ threadKey: thread, items })}
+        <OnShow
+          thread={thread}
+          onShow={() =>
+            props.listRef
+              .current!.getScrollableNode()!
+              .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+          }
+        />
+      </>
+    );
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(withPress(props.routeThreadKey));
+    await screen.rerender(withPress(threadKey));
+    await painted.next(4);
+    // A new message changes the size, and with it the app looks again at where the thread stands.
+    await screen.rerender(withPress(threadKey, [...entries, message("New", {}, "history-new")]));
+    await painted.next(8);
+    expect(readTimelinePosition(threadKey)).toMatchObject(place);
+  });
+
   it("keeps history requests separate from animated row reveals", async () => {
     const { props, timeline, onLoadEarlier } = historyScrollFixture();
     await using _screen = await renderElement(timeline());
@@ -1739,6 +1873,250 @@ describe("MessagesTimeline messages", () => {
       expect(row.top).toBeGreaterThanOrEqual(view.top);
       expect(row.bottom).toBeLessThan(view.bottom);
     });
+  });
+
+  /** Switches from a short thread to one the reader left in its middle, 10 pixels into a row. */
+  async function switchToThreadLeftInItsMiddle(
+    lineCounts: ReadonlyArray<number>,
+    width: number,
+    { atEnd = false, onShow = (_viewport: HTMLElement) => {} } = {},
+  ) {
+    setup();
+    const base = baseProps();
+    const first = "environment-local:thread-before";
+    const other = `environment-local:thread-left-in-its-middle-${width}-${atEnd}`;
+    const entriesOf = (id: string, counts: ReadonlyArray<number>) =>
+      counts.map((count, index) =>
+        message(lines(Math.abs(count)), count < 0 ? { role: "assistant" } : {}, `${id}-${index}`),
+      );
+    const saved = `entry-other-${Math.floor(lineCounts.length / 2)}`;
+    if (!atEnd) {
+      rememberTimelinePosition(
+        other,
+        { rowId: saved, offsetWithinRow: 10, scrollOffset: 0, atEnd: false },
+        false,
+      );
+    }
+    const show = () => onShow(base.listRef.current!.getScrollableNode()!);
+    const timeline = (
+      thread: string,
+      timelineEntries: Entry[],
+      props: Partial<TimelineProps> = {},
+    ) => (
+      <div style={{ width, height: 600, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline
+          {...base}
+          routeThreadKey={thread}
+          timelineEntries={timelineEntries}
+          {...props}
+        />
+        <OnShow thread={thread} onShow={show} />
+      </div>
+    );
+    const screen = await renderElement(timeline(first, entriesOf("first", [3, -40, 2, -30])));
+    const painted = recordPaintedRows(base.listRef);
+    await screen.rerender(
+      timeline(other, entriesOf("other", lineCounts), { liveFollowEnabled: atEnd }),
+    );
+    const viewport = base.listRef.current!.getScrollableNode()!;
+    return {
+      viewport,
+      painted,
+      key: other,
+      /**
+       * How far each frame has scrolled into the saved row, its largest gap, and whether it still
+       * mixes in the thread before, from the first frame that shows the thread. A frame without the
+       * saved row has no number.
+       */
+      shown: () => {
+        const shows = ({ tops }: PaintedRows, id: string) =>
+          [...tops.keys()].some((row) => row.startsWith(`entry-${id}-`));
+        const first = painted.frames.findIndex((frame) => shows(frame, "other"));
+        return painted.frames.slice(first === -1 ? painted.frames.length : first).map((frame) => ({
+          above: Math.round(
+            viewport.getBoundingClientRect().top - (frame.tops.get(saved) ?? Number.NaN),
+          ),
+          filled: frame.gap <= 60,
+          mixed: shows(frame, "first"),
+          fromEnd: Math.round(frame.fromEnd),
+        }));
+      },
+      [Symbol.asyncDispose]: async () => {
+        painted[Symbol.dispose]();
+        await screen[Symbol.asyncDispose]();
+      },
+    };
+  }
+
+  it.each(
+    [900, 360].flatMap((width) =>
+      RECORDED_MESSAGE_MIXES.map((lineCounts, mix) => ({ width, mix, lineCounts })),
+    ),
+  )(
+    "shows a thread where the reader left it from its first frame, recorded mix $mix at $width px",
+    async ({ lineCounts, width }) => {
+      await using thread = await switchToThreadLeftInItsMiddle(lineCounts, width);
+      await thread.painted.next(12);
+      const shown = thread.shown();
+      expect(shown.length).toBeGreaterThan(5);
+      for (const frame of shown) {
+        expect(frame).toMatchObject({ above: 10, filled: true, mixed: false });
+      }
+    },
+  );
+
+  it.each([
+    { left: "in its middle", atEnd: false, place: { above: 10 } },
+    { left: "at its end", atEnd: true, place: { fromEnd: 0 } },
+  ])(
+    "shows a thread left $left in its place while a scroll in the thread before still runs",
+    async ({ atEnd, place }) => {
+      // Trackpad momentum: more of these arrive after the reader has opened another thread.
+      const begunBefore = Array.from(
+        { length: 3 },
+        () => new WheelEvent("wheel", { deltaY: -40, bubbles: true }),
+      );
+      await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900, {
+        atEnd,
+        onShow: (viewport) => {
+          for (const event of begunBefore) viewport.dispatchEvent(event);
+        },
+      });
+      await thread.painted.next(12);
+      const shown = thread.shown();
+      expect(shown.length).toBeGreaterThan(5);
+      for (const frame of shown) expect(frame).toMatchObject({ ...place, filled: true });
+      expect(readTimelinePosition(thread.key)?.atEnd ?? true).toBe(atEnd);
+    },
+  );
+
+  it.each([
+    { left: "in its middle", atEnd: false, kept: { rowId: "entry-other-11", offsetWithinRow: 10 } },
+    { left: "at its end", atEnd: true, kept: undefined },
+  ])(
+    "does not take where it stopped for the place of a thread left $left that was never shown",
+    async ({ atEnd, kept }) => {
+      await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900, {
+        atEnd,
+        // A press ends the restore at once, here before the thread is painted.
+        onShow: (viewport) =>
+          viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })),
+      });
+      const { viewport } = thread;
+      await thread.painted.next(12);
+      const place = () => readTimelinePosition(thread.key);
+      if (kept) expect(place()).toMatchObject(kept);
+      else expect(place()).toBeUndefined();
+
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 200, bubbles: true }));
+      viewport.scrollTop += 200;
+      const chosen = viewport.scrollTop;
+      await vi.waitFor(() => expect(place()).toMatchObject({ scrollOffset: chosen }));
+    },
+  );
+
+  it("remembers where a scrollbar held since before the first view was dragged to", async () => {
+    const press = (viewport: HTMLElement) => {
+      const { right, top } = viewport.getBoundingClientRect();
+      viewport.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: right - 2, clientY: top + 20 }),
+      );
+    };
+    await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900, {
+      onShow: press,
+    });
+    const { viewport } = thread;
+    await thread.painted.next(4);
+    viewport.scrollTop += 300;
+    const dragged = viewport.scrollTop;
+    await vi.waitFor(() =>
+      expect(readTimelinePosition(thread.key)).toMatchObject({ scrollOffset: dragged }),
+    );
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  });
+
+  it("hears a scroll in a thread shorter than the window, also when it was empty first", async () => {
+    setup();
+    const base = baseProps();
+    const heard = vi.fn();
+    const timeline = (thread: string, timelineEntries: Entry[]) => (
+      <MessagesTimeline
+        {...base}
+        routeThreadKey={thread}
+        timelineEntries={timelineEntries}
+        onViewportAttach={(viewport) => viewport.subscribe(({ source }) => heard(source))}
+      />
+    );
+    const short = (id: string) => [message("Short", {}, id)];
+    const scrollUntilHeard = () =>
+      vi.waitFor(() => {
+        base.listRef
+          .current!.getScrollableNode()!
+          .dispatchEvent(new WheelEvent("wheel", { deltaY: 10, bubbles: true }));
+        expect(heard).toHaveBeenCalledWith("wheel");
+      });
+    await using screen = await renderElement(timeline("environment-local:a", short("a")));
+    await screen.rerender(timeline("environment-local:b", short("b")));
+    await scrollUntilHeard();
+
+    await screen.rerender(timeline("environment-local:c", []));
+    expect(base.listRef.current).toBeNull();
+    heard.mockClear();
+    const begunBefore = new WheelEvent("wheel", { deltaY: 10, bubbles: true });
+    await screen.rerender(timeline("environment-local:c", short("c")));
+    base.listRef.current!.getScrollableNode()!.dispatchEvent(begunBefore);
+    expect(heard).not.toHaveBeenCalledWith("wheel");
+    await scrollUntilHeard();
+  });
+
+  it.each([
+    { state: "holds other things but no messages", loading: false, hears: true },
+    { state: "is still loading its messages", loading: true, hears: false },
+  ])("a thread that $state hears a scroll at once: $hears", async ({ loading, hears }) => {
+    setup();
+    const base = baseProps();
+    let viewport: TimelineViewport | undefined;
+    const timeline = (thread: string, timelineEntries: Entry[]) => (
+      <MessagesTimeline
+        {...base}
+        routeThreadKey={thread}
+        timelineEntries={timelineEntries}
+        footer={<div style={{ height: 2000 }}>Queued messages</div>}
+        hideEmptyPlaceholder={loading}
+        onViewportAttach={(attached) => {
+          viewport = attached;
+          return () => {};
+        }}
+      />
+    );
+    await using screen = await renderElement(
+      timeline("environment-local:a", [message("Short", {}, "a")]),
+    );
+    await screen.rerender(timeline("environment-local:b", []));
+    for (let frame = 0; frame < 8; frame += 1) {
+      // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- the rule counts frames, and without rows nothing else tells of one
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(viewport?.hasBeenSeen()).toBe(hears);
+  });
+
+  it("leaves a thread to a reader who scrolls while it is still finding its place", async () => {
+    await using thread = await switchToThreadLeftInItsMiddle(RECORDED_MESSAGE_MIXES[1]!, 900);
+    const { viewport } = thread;
+    // Only a reader who has seen the thread can mean it.
+    await vi.waitFor(() => expect(thread.shown().length).toBeGreaterThan(1));
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+    const from = viewport.scrollTop;
+    expect(from).toBeGreaterThan(300);
+    viewport.scrollTop = from - 300;
+    // Scrolling up mounts and measures rows above, which moves the saved row's place in the list.
+    await thread.painted.next(12);
+    expect(
+      thread
+        .shown()
+        .slice(-10)
+        .map(({ above }) => above),
+    ).toEqual(Array.from({ length: 10 }, () => -290));
   });
 
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {
@@ -4181,6 +4559,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
             requestId: approval.requestId,
             requestKind: approval.requestKind,
             prompt: approval.detail,
+            options: [
+              {
+                decision: "acceptForSession" as const,
+                label: "Always allow this session",
+                allows: "Allows every use of the “tabs” tool.",
+              },
+            ],
           },
         })),
       ],
@@ -4326,6 +4711,23 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Discussed", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Declined", { exact: true })).toBeVisible();
+
+  await screen.rerender(
+    ui({
+      pendingApprovals: [],
+      timelineEntries: entries(true),
+      isWorking: false,
+      approvalStatuses: new Map([
+        [commandRequest, "approved"],
+        [appRequest, "always-allowed"],
+      ]),
+    }),
+  );
+  await screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }).click();
+  await screen.getByRole("button", { name: "Open the current tab", exact: true }).click();
+  await expect
+    .element(screen.getByText("Allows every use of the “tabs” tool.", { exact: true }))
+    .toBeVisible();
 });
 
 describe("question cards of a turn", () => {
@@ -4436,6 +4838,74 @@ describe("question cards of a turn", () => {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
   });
+
+  it.each(["message", "question"])(
+    "holds a %s it jumped to while a row above it grows, until the reader scrolls",
+    async (kind) => {
+      setup({ questions: [askedQuestion] });
+      const props = baseProps();
+      const filler = (prefix: string, count: number) =>
+        Array.from({ length: count }, (_, index) =>
+          message(`${prefix} ${index}`, {}, `${prefix}-${index}`),
+        );
+      const [asked] = entries("").filter((entry) => entry.kind === "thread-questions");
+      const target =
+        kind === "message" ? message("the cited answer", { role: "assistant" }, "cited") : asked!;
+      const rowId = kind === "message" ? "entry-cited" : "questions-q1";
+      await using screen = await renderElement(
+        <MessagesTimeline
+          {...props}
+          // The chat stops following the end as soon as a jump starts.
+          liveFollowEnabled={false}
+          timelineEntries={[...filler("before", 30), target, ...filler("after", 2)]}
+          {...(kind === "message"
+            ? { citationRequest: CITATION_REQUEST, citationHistory: { _tag: "found" as const } }
+            : {})}
+        />,
+      );
+      const row = (id: string) =>
+        screen.container.querySelector<HTMLElement>(`[data-timeline-row-id="${id}"]`);
+      const top = () => Math.round(row(rowId)?.getBoundingClientRect().top ?? Number.NaN);
+      const list = props.listRef.current!;
+      const viewportTop = list.getScrollableNode()!.getBoundingClientRect().top;
+      // Wait for the jump itself: the row can stand still between two frames of a smooth scroll.
+      if (kind === "question") {
+        using scroll = vi.spyOn(list, "scrollToIndex");
+        revealQuestionInChat(props.routeThreadKey, askedQuestion.id);
+        await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
+        await scroll.mock.results.at(-1)!.value;
+      } else {
+        await vi.waitFor(() =>
+          expect(row(rowId)?.querySelector("[data-citation-highlighted]")).toBeTruthy(),
+        );
+      }
+      const viewportBottom = viewportTop + list.getScrollableNode()!.clientHeight;
+      // Too near the end to reach the top of the viewport, so rows above it stay in view.
+      let landed = Number.NaN;
+      await vi.waitFor(() => {
+        const previous = landed;
+        landed = top();
+        expect(landed).toBe(previous);
+        expect(landed).toBeLessThan(viewportBottom);
+        const bottom = row("entry-before-29")?.getBoundingClientRect().bottom;
+        expect(bottom).toBeGreaterThan(viewportTop);
+      });
+      const above = row("entry-before-29")!;
+
+      const height = above.offsetHeight;
+      above.style.minHeight = `${height + 500}px`;
+      const measured = () =>
+        list.getState().sizeAtIndex(list.getState().indexByKey("entry-before-29")!);
+      await vi.waitFor(() => expect(measured()).toBeGreaterThan(500));
+      await vi.waitFor(() => expect(Math.abs(top() - landed)).toBeLessThanOrEqual(1));
+
+      // The reader's own scroll lets go.
+      const scroller = list.getScrollableNode()!;
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true }));
+      scroller.scrollTop -= 60;
+      await vi.waitFor(() => expect(top() - landed).toBeGreaterThan(50));
+    },
+  );
 
   it("keeps submitted corrections on the original card across separate timeline calls", async () => {
     const submitted = (notes: string) => ({

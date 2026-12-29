@@ -202,10 +202,12 @@ export class VcsProcessOutputReadError extends Schema.TaggedError<VcsProcessOutp
   {
     ...VcsProcessBoundaryErrorFields,
     stream: Schema.Literals(["stdout", "stderr", "exitCode"]),
+    detail: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.detail !== undefined) return this.detail;
     return `VCS process failed to read ${this.stream} in ${this.operation}: ${this.command} (${this.cwd})`;
   }
 }

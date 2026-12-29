@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, useLayoutEffect } from "react";
+import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
@@ -213,10 +213,15 @@ function setup() {
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
+  let opens: EnvironmentProject | null = null;
   function Probe() {
     const value = useNewTaskFlow();
     useLayoutEffect(() => {
       current = value;
+    });
+    useEffect(() => {
+      if (opens !== null) value.setProject(opens);
+      opens = null;
     });
     return null;
   }
@@ -227,6 +232,10 @@ function setup() {
     checkout(branch: string, isRepo = true) {
       checkout = branch;
       checkoutIsRepo = isRepo;
+    },
+    /** The screen picks this project in its first effect, as New chat does. */
+    opensProject(target: EnvironmentProject) {
+      opens = target;
     },
     holdStatus() {
       holdStatus = true;
@@ -331,6 +340,18 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
+it("keeps the draft of the project the screen opens, not one for the first project", async () => {
+  using screen = setup();
+  screen.opensProject(screen.projects[2]!);
+  await screen.render(true);
+  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+  expect(screen.snapshot(screen.current.draftKey!).project).toEqual({
+    environmentId: "two",
+    projectId: "b",
+  });
+  expect(mocks.createDraft).toHaveBeenCalledOnce();
+});
+
 it("does not persist a provisional workspace default after releasing inactive status", async () => {
   using screen = setup();
   await screen.render(true);
@@ -382,6 +403,39 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
   await screen.render(true);
   act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
 }
+
+it("keeps the agent a draft began with when another one turns ready", async () => {
+  using screen = setup();
+  const agent = (instanceId: string, ready: boolean) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    status: ready ? "ready" : "warning",
+    auth: { status: ready ? "authenticated" : "unknown" },
+    models: [
+      { slug: "main", name: instanceId, isCustom: false, isDefault: true, capabilities: null },
+    ],
+    slashCommands: [],
+    skills: [],
+  });
+  const report = async (codex: boolean, claude: boolean) => {
+    mocks.serverConfig.mockReturnValue({
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [agent("codex", codex), agent("claudeAgent", claude)],
+    });
+    await screen.render(true);
+  };
+  await report(false, false);
+  act(() => screen.current.setProject(screen.projects[0]!));
+  expect(screen.current.selectedModel?.instanceId).toBe("codex");
+  await report(false, true);
+  expect(screen.current.selectedModel?.instanceId).toBe("claudeAgent");
+
+  act(() => screen.current.setPrompt("Start here"));
+  await report(true, true);
+  expect(screen.current.selectedModel?.instanceId).toBe("claudeAgent");
+});
 
 it("takes a triage draft's session along when its machine changes", async () => {
   using screen = setup();

@@ -43,7 +43,9 @@ describe("mobile connection catalog storage", () => {
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
 
+      expect(yield* catalog.isComplete).toBe(true);
       expect((yield* catalog.read).targets).toEqual([]);
+      expect(yield* catalog.isComplete).toBe(false);
       expect(memory.deleted).toEqual([CONNECTION_CATALOG_KEY]);
     }),
   );

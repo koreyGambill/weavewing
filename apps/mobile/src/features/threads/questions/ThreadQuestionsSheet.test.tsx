@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, ThreadId, type WaitingItemSummary } from "@weave/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -10,6 +10,7 @@ const harness = vi.hoisted(() => ({
   workspace: null as { questions: ReadonlyArray<Question> } | null,
   error: null as string | null,
   readDenied: false,
+  inComposer: new Map<string, "answer">(),
   visibleRows: undefined as number | undefined,
   refresh: vi.fn(),
 }));
@@ -55,13 +56,20 @@ vi.mock("../../../components/ui/Sheet", () => ({
     children,
     backLabel,
     onBack,
+    open,
+    onClose,
   }: {
+    open?: boolean;
+    onClose: () => void;
     title: string;
     children: ReactNode;
     backLabel?: string;
     onBack?: () => void;
   }) => (
-    <section aria-label={title}>
+    <section aria-label={title} data-open={open}>
+      <button type="button" onClick={onClose}>
+        Dismissed
+      </button>
       {backLabel && (
         <button type="button" onClick={onBack}>
           {backLabel}
@@ -79,6 +87,8 @@ vi.mock("../../../state/thread-questions", () => ({
     refresh: harness.refresh,
   }),
 }));
+vi.mock("../../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("./questionComposer", () => ({ useQuestionsInComposer: () => harness.inComposer }));
 vi.mock("../../../state/session", () => ({
   useEnvironmentScopeDenied: () => harness.readDenied,
 }));
@@ -114,25 +124,32 @@ const pressButton = (container: HTMLElement, label: string) =>
       ?.click(),
   );
 
-async function renderSheet(onClose = () => {}, startQuestionId?: string) {
+async function renderSheet(
+  onClose = () => {},
+  startQuestionId?: string,
+  waiting?: ReadonlyArray<WaitingItemSummary>,
+) {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => {
     root.render(
       <ThreadQuestionsSheet
+        threadTitle="Fix the shop"
         threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
+        waiting={waiting}
         workspaceRoot={null}
         composerActionsDisabled={false}
         {...(startQuestionId === undefined ? {} : { startQuestionId })}
         onSend={async () => null}
         onClose={onClose}
+        onShowChat={() => {}}
       />,
     );
   });
   return { container, unmount: () => act(async () => root.unmount()) };
 }
 
-it("opens on the queue of open questions and closes once it sent", async () => {
+it("opens on the queue of open questions, and is dismissed before it closes once it sent", async () => {
   harness.enabled = true;
   harness.error = null;
   harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
@@ -142,6 +159,9 @@ it("opens on the queue of open questions and closes once it sent", async () => {
     expect(container.querySelector("[data-queue]")?.getAttribute("data-queue")).toBe("Q1");
     expect(container.querySelector("[data-card]")).toBeNull();
     await pressButton(container, "Send answers");
+    expect(container.querySelector("section")?.getAttribute("data-open")).toBe("false");
+    expect(onClose).not.toHaveBeenCalled();
+    await pressButton(container, "Dismissed");
     expect(onClose).toHaveBeenCalledOnce();
   } finally {
     await unmount();
@@ -225,6 +245,65 @@ it.each([
   } finally {
     await unmount();
   }
+});
+
+it("shows the question the list already has while the rest loads", async () => {
+  harness.enabled = true;
+  harness.workspace = null;
+  harness.error = null;
+  const asked = (key: string, title: string, state: "open" | "deferred" = "open") => ({
+    kind: "question" as const,
+    ref: key.toUpperCase(),
+    key,
+    title,
+    state,
+  });
+  const waiting = [
+    asked("q1", "Snoozed?", "deferred"),
+    asked("q2", "In the message?"),
+    asked("q3", "Who may reset a password?"),
+  ];
+  harness.inComposer = new Map([["q2", "answer"]]);
+  const text = async (startQuestionId?: string) => {
+    const { container, unmount } = await renderSheet(() => {}, startQuestionId, waiting);
+    const shown = container.textContent;
+    await unmount();
+    return shown;
+  };
+  try {
+    expect(await text()).toContain("Q3 Who may reset a password?");
+    expect(await text("q2")).toContain("Q2 In the message?");
+    harness.error = "Unknown method";
+    expect(await text()).not.toContain("Who may reset a password?");
+  } finally {
+    harness.error = null;
+    harness.inComposer = new Map();
+  }
+});
+
+it("opens the question the list named, not one the agent still discusses", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  const row = (key: string, state: "open" | "discussing") => ({
+    kind: "question" as const,
+    ref: key,
+    key,
+    title: `${key}?`,
+    state,
+  });
+  const waiting = [row("Q1", "discussing"), row("Q2", "open")];
+  const start = async (questions: ReadonlyArray<Question>, asked?: string) => {
+    harness.workspace = { questions };
+    const { container, unmount } = await renderSheet(() => {}, asked, waiting);
+    const queue = container.querySelector("[data-queue]")?.getAttribute("data-queue");
+    await unmount();
+    return queue;
+  };
+  const question = (id: string, state = "open") => ({ id, state, closedAt: null });
+  expect(await start([question("Q1"), question("Q2")])).toBe("Q2");
+  expect(await start([question("Q1"), question("Q2")], "Q1")).toBe("Q1");
+  // Another device has settled it since, so the queue picks the next one.
+  expect(await start([question("Q1"), question("Q2", "deferred")])).toBe("first");
 });
 
 it("offers a retry when the questions cannot be read", async () => {

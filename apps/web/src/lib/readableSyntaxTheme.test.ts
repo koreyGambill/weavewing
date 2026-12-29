@@ -1,5 +1,7 @@
+import { getResolvedOrResolveTheme } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveDiffThemeName } from "./diffRendering";
 import { readableOnLightCode, readableSyntaxColor } from "./readableSyntaxTheme";
 
 function luminance(hex: string): number {
@@ -50,4 +52,23 @@ describe("readableOnLightCode", () => {
     expect(readableOnLightCode("#d5a91080")).toMatch(/80$/);
     expect(readableOnLightCode("var(--x)")).toBe("var(--x)");
   });
+});
+
+it("keeps dark comments and punctuation readable in Dracula and ordinary dark mode", async () => {
+  const theme = await getResolvedOrResolveTheme(resolveDiffThemeName("dark"), "highlights");
+  const syntax = theme.zed!.style.syntax!;
+  for (const [scope, minimum] of [
+    ["comment", 4.5],
+    ["comment.doc", 4.5],
+    ["punctuation.bracket", 3],
+    ["punctuation.delimiter", 3],
+  ] as const) {
+    const token = syntax[scope]!;
+    const ink = typeof token === "string" ? token : token.color!;
+    for (const background of ["#43444b", "#131313"]) {
+      expect(contrast(background, ink), `${scope} on ${background}`).toBeGreaterThanOrEqual(
+        minimum,
+      );
+    }
+  }
 });

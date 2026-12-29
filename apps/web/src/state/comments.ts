@@ -116,12 +116,8 @@ export const openCommentAtom = Atom.make<{
 export const commentDraftAtom = Atom.make<{
   readonly threadKey: string;
   readonly anchor: MessageCommentAnchor;
-  readonly rect: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
+  readonly source: HTMLElement;
+  readonly range: Range;
 } | null>(null);
 
 const SEEN_REVISIONS_KEY = "weave.comments.seenRevisions";

@@ -22,6 +22,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -35,7 +36,7 @@ import { draftModelPickMatchesThread } from "@weave/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
-import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
+import { isQueuedEditDraftKey, isSetAsideEditKey, setAsideEditKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -60,6 +61,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  hasComposerDraftOperations,
 } from "./composerDraftOperations";
 import {
   isNewTaskDraftKey,
@@ -477,6 +479,35 @@ export interface ComposerDraft {
   readonly sideChatRefresh?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** A channel message sent from here whose arrival nobody confirmed; a repeat names its id. */
+  readonly feedRequest?: FeedRequest;
+  /** The waiting message this draft edits, or edited until something interrupted it. */
+  readonly messageEdit?: MessageEdit;
+}
+
+export type InterruptedEditCause = typeof InterruptedEditCause.Type;
+const InterruptedEditCause = Schema.Literals([
+  "sent",
+  "removed",
+  "unknown",
+  "replaced",
+  "restarted",
+]);
+
+interface MessageEdit {
+  readonly originalText: string;
+  /** Pictures and files of the message that the edit took out. */
+  readonly removedAttachmentIds?: ReadonlyArray<string> | undefined;
+  readonly interruptedBy?: InterruptedEditCause | undefined;
+  /** A picture or file was still being prepared, and did not come along. */
+  readonly attachmentMissing?: boolean | undefined;
+}
+
+export interface FeedRequest {
+  readonly id: string;
+  readonly texts: ReadonlyArray<string>;
+  /** Whether the server that got the first try kept its id; an older one left no trace of it. */
+  readonly remembered?: boolean | undefined;
 }
 
 export interface ComposerDraftProject {
@@ -552,6 +583,21 @@ const ComposerDraftSchema = Schema.Struct({
   sideChatRefresh: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  feedRequest: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      texts: Schema.Array(Schema.String),
+      remembered: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  messageEdit: Schema.optional(
+    Schema.Struct({
+      originalText: Schema.String,
+      removedAttachmentIds: Schema.optional(Schema.Array(Schema.String)),
+      interruptedBy: Schema.optional(InterruptedEditCause),
+      attachmentMissing: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -732,7 +778,8 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.freshContext !== true &&
     draft.contextCarry === undefined &&
     draft.sideChatRefresh !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    draft.feedRequest === undefined
   );
 }
 
@@ -778,6 +825,55 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
+/** The message keeps its own pictures and files, so their chips become words in the edit. */
+function interruptedEdit(
+  draft: ComposerDraft,
+  interruptedBy: InterruptedEditCause,
+  attachmentMissing = false,
+): ComposerDraft {
+  const own = new Set(draft.attachments.map(({ id }) => id));
+  const left = new Set(
+    (draft.context?.records ?? [])
+      .filter((record) => "attachmentId" in record && !own.has(record.attachmentId))
+      .map(({ contextId }) => contextId),
+  );
+  const text = replaceComposerContextReferences(draft.text, (reference) =>
+    left.has(reference.contextId) ? reference.label : reference.source,
+  );
+  const context = referencedComposerContext(text, draft.context);
+  return {
+    text,
+    attachments: draft.attachments,
+    ...(context ? { context } : {}),
+    messageEdit: {
+      originalText: draft.text,
+      ...draft.messageEdit,
+      interruptedBy,
+      ...(attachmentMissing ? { attachmentMissing } : {}),
+    },
+  };
+}
+
+/**
+ * Open edits live in memory only, so one found in storage was closed with the app or a sign-out. It
+ * waits as an interrupted edit unless it is surely unchanged; a stored edit without its first text
+ * comes from an older version, and is compared with its message once the thread has loaded.
+ */
+function recoverClosedEdit(
+  key: string,
+  draft: ComposerDraft,
+  at: string,
+): ReadonlyArray<readonly [string, ComposerDraft]> {
+  if (!isQueuedEditDraftKey(key)) return [[key, draft]];
+  if (draft.messageEdit !== undefined && !isEditChanged(draft)) return [];
+  return [[setAsideEditKey(key, at), interruptedEdit(draft, "restarted")]];
+}
+
+export const isEditChanged = ({ text, attachments, messageEdit }: ComposerDraft): boolean =>
+  text !== (messageEdit?.originalText ?? "") ||
+  attachments.length > 0 ||
+  (messageEdit?.removedAttachmentIds?.length ?? 0) > 0;
+
 export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
   readonly stickyModelSelection: ModelSelection | null;
@@ -806,8 +902,7 @@ export function decodePersistedComposerState(value: unknown): {
         )
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
-        // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        .flatMap(([key, draft]) => recoverClosedEdit(key, draft, now)),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -1006,13 +1101,17 @@ function isComposerAttachmentUploadReferenced(
   );
 }
 
+export const attachmentFileUris = (attachments: ReadonlyArray<DraftComposerAttachment>) =>
+  attachments.flatMap(({ fileUri }) => (fileUri === undefined ? [] : [fileUri]));
+
+/** Returns the files that could not be deleted. A file something still uses is not one of them. */
 export async function releaseUnusedComposerAttachmentFiles(
-  attachments: ReadonlyArray<DraftComposerAttachment>,
-): Promise<void> {
+  attachments: ReadonlyArray<
+    Pick<DraftComposerAttachment, "fileUri" | "uploadEnvironmentId" | "uploadedAttachmentId">
+  >,
+): Promise<ReadonlyArray<string>> {
   const candidates = new Set(
-    attachments.flatMap((attachment) =>
-      attachment.fileUri !== undefined ? [attachment.fileUri] : [],
-    ),
+    attachments.flatMap(({ fileUri }) => (fileUri === undefined ? [] : [fileUri])),
   );
   const uploadCandidates = new Map<EnvironmentId, Set<string>>();
   for (const attachment of attachments) {
@@ -1027,7 +1126,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     uploadCandidates.set(attachment.uploadEnvironmentId, ids);
   }
   if (candidates.size === 0 && uploadCandidates.size === 0) {
-    return;
+    return [];
   }
 
   // Hydrate before scanning references; cold-start atoms would otherwise mark owned files unused.
@@ -1035,7 +1134,7 @@ export async function releaseUnusedComposerAttachmentFiles(
   await flushComposerDrafts();
   if (!(await threadOutboxManager.load())) {
     // Unreadable outbox stores may still own files; do not treat them as empty.
-    return;
+    return [...candidates];
   }
   await flushThreadOutbox();
 
@@ -1046,7 +1145,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     ),
   );
   if (allFilesReferenced && allUploadsReferenced) {
-    return;
+    return [];
   }
 
   let incomingShareFileUris: ReadonlySet<string>;
@@ -1064,10 +1163,11 @@ export async function releaseUnusedComposerAttachmentFiles(
     );
   } catch (error) {
     console.warn("[composer-attachments] could not verify incoming share ownership", error);
-    return;
+    return [...candidates];
   }
 
   const { removePersistedComposerAttachmentFile } = await import("../lib/composerImages");
+  const left: string[] = [];
   for (const fileUri of candidates) {
     // Re-check immediately before deletion; restores or edits can acquire ownership after scanning.
     if (
@@ -1076,7 +1176,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     ) {
       continue;
     }
-    await removePersistedComposerAttachmentFile(fileUri);
+    if (!(await removePersistedComposerAttachmentFile(fileUri))) left.push(fileUri);
   }
 
   if (uploadCandidates.size > 0) {
@@ -1099,6 +1199,7 @@ export async function releaseUnusedComposerAttachmentFiles(
       }
     }
   }
+  return left;
 }
 
 export function scheduleUnusedComposerAttachmentCleanup(
@@ -1354,7 +1455,10 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
     }
     updateComposerDrafts((current) => {
       const restored = { ...current };
-      for (const [key, draft] of Object.entries(saved.drafts)) {
+      const recovered = Object.entries(saved.drafts).flatMap(([key, draft]) =>
+        recoverClosedEdit(key, draft, new Date().toISOString()),
+      );
+      for (const [key, draft] of recovered) {
         const existing = current[key];
         const attachmentIds = new Set(existing?.attachments.map((attachment) => attachment.id));
         restored[key] = existing
@@ -1408,7 +1512,88 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
+/** When the text of an open queued edit last changed, to leave it alone while someone types. */
+const queuedEditTypedAt = new Map<string, number>();
+export const readQueuedEditTypedAt = (draftKey: string) => queuedEditTypedAt.get(draftKey) ?? 0;
+
+/** Fills the draft of a queued edit; nobody typed this. */
+export function startQueuedEditDraft(
+  draftKey: string,
+  originalText: string,
+  context: OrchestrationMessageContext | undefined,
+): void {
+  queuedEditTypedAt.delete(draftKey);
+  const draft = { text: originalText, attachments: [], messageEdit: { originalText } };
+  updateComposerDrafts((current) => ({
+    ...current,
+    [draftKey]: context ? { ...draft, context } : draft,
+  }));
+}
+
+/**
+ * Moves an interrupted edit out of the composer, into the thread's empty draft or to wait above it.
+ * Stored before the app shows it. False, changing nothing, when storage refuses.
+ */
+export async function moveInterruptedEdit(
+  draftKey: string,
+  cause: InterruptedEditCause,
+  /** The thread whose draft takes it, or null to wait. */
+  emptyThreadKey: string | null,
+): Promise<boolean> {
+  const key = setAsideEditKey(draftKey, new Date().toISOString());
+  const attachmentMissing = hasComposerDraftOperations(draftKey);
+  const move = (current: Record<string, ComposerDraft>) => {
+    const { [draftKey]: open, ...others } = current;
+    if (!open) return current;
+    const edit = interruptedEdit(open, cause, attachmentMissing);
+    return emptyThreadKey === null
+      ? { ...others, [key]: edit }
+      : mergeComposerDraftContentState(others, emptyThreadKey, edit);
+  };
+  const read = () => appAtomRegistry.get(composerDraftsAtom);
+  try {
+    await waitForComposerDraftsLoaded();
+    // Written again when someone typed meanwhile, so the last letter is stored as well.
+    for (let written; written !== read()[draftKey];) {
+      written = read()[draftKey];
+      await persistenceQueue.run(() =>
+        writePersistedComposerState(
+          move(read()),
+          appAtomRegistry.get(stickyComposerModelSelectionAtom),
+        ),
+      );
+    }
+  } catch (error) {
+    console.warn("[composer-drafts] could not store an interrupted edit", error);
+    return false;
+  }
+  updateComposerDrafts(move);
+  clearComposerDraft(draftKey);
+  return true;
+}
+
+export function noteRemovedMessageAttachment(draftKey: string, attachmentId: string): void {
+  updateComposerDrafts((current) => {
+    const draft = normalizeDraft(current[draftKey]);
+    const edit = draft.messageEdit ?? { originalText: draft.text };
+    const removedAttachmentIds = [...(edit.removedAttachmentIds ?? []), attachmentId];
+    return { ...current, [draftKey]: { ...draft, messageEdit: { ...edit, removedAttachmentIds } } };
+  });
+}
+
+/** Adds an interrupted edit to the thread's draft. False, changing nothing, when its files do not fit. */
+export function takeBackSetAsideEdit(threadKey: string, editKey: string): boolean {
+  const files = [threadKey, editKey].flatMap((key) => getComposerDraftSnapshot(key).attachments);
+  if (files.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return false;
+  updateComposerDrafts((current) => {
+    const { [editKey]: edit, ...others } = current;
+    return edit ? mergeComposerDraftContentState(others, threadKey, edit) : current;
+  });
+  return true;
+}
+
 export function setComposerDraftText(draftKey: string, value: string): void {
+  if (isQueuedEditDraftKey(draftKey)) queuedEditTypedAt.set(draftKey, Date.now());
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
@@ -1665,6 +1850,18 @@ export function updateComposerDraftSettings(
   });
 }
 
+/** Stores the channel message on its way from this draft, or forgets it. */
+export function setComposerDraftFeedRequest(draftKey: string, request: FeedRequest | null): void {
+  updateComposerDrafts((current) => {
+    const { feedRequest: _previous, ...draft } = normalizeDraft(current[draftKey]);
+    return withComposerDraft(
+      current,
+      draftKey,
+      request === null ? draft : { ...draft, feedRequest: request },
+    );
+  });
+}
+
 /** Lets the thread's access level show again once the server answered this pick. */
 export function releaseComposerDraftRuntimeMode(draftKey: string, runtimeMode: RuntimeMode): void {
   updateComposerDrafts((current) => {
@@ -1828,7 +2025,7 @@ export function restoreComposerDraftSnapshotState(
   return next;
 }
 
-function stripAttachmentUploadReference(
+export function stripAttachmentUploadReference(
   attachment: DraftComposerAttachment,
 ): DraftComposerAttachment {
   const { uploadedAttachmentId: _id, uploadEnvironmentId: _environmentId, ...rest } = attachment;
@@ -1959,7 +2156,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.freshContext === b.freshContext &&
     a.contextCarry === b.contextCarry &&
     a.sideChatRefresh === b.sideChatRefresh &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.feedRequest === b.feedRequest
   );
 }
 
@@ -2183,7 +2381,19 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
-export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
+/** How many drafts with something in them `clearComposerDraftsEnvironment` would delete. */
+export function countUnsentDrafts(environmentId: EnvironmentId): number {
+  const current = appAtomRegistry.get(composerDraftsAtom);
+  const next = removeComposerDraftsForEnvironment(current, environmentId);
+  return Object.entries(current).filter(
+    ([draftKey, draft]) => next[draftKey] === undefined && !isEmptyDraft(draft),
+  ).length;
+}
+
+/** Returns the attachment files that could not be deleted. */
+export async function clearComposerDraftsEnvironment(
+  environmentId: EnvironmentId,
+): Promise<ReadonlyArray<string>> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
@@ -2210,7 +2420,11 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );
-  await releaseUnusedComposerAttachmentFiles(removedAttachments);
+  // Removing a server waits for this, and a request to that server would wait for its removal.
+  // The server expires the uploads itself.
+  return releaseUnusedComposerAttachmentFiles(
+    removedAttachments.map(stripAttachmentUploadReference),
+  );
 }
 
 const composerDraftAtom = Atom.family((draftKey: string) =>
@@ -2313,6 +2527,21 @@ const hasComposerDraftAtom = Atom.family((draftKey: string) =>
     const draft = get(composerDraftAtom(draftKey));
     return draft.text.trim().length > 0 || draft.attachments.length > 0;
   }),
+);
+
+export interface SetAsideEdit {
+  readonly key: string;
+  readonly draft: ComposerDraft;
+}
+
+/** The thread's interrupted edits, newest first. */
+export const setAsideEditsAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): ReadonlyArray<SetAsideEdit> =>
+    Object.entries(get(composerDraftsAtom))
+      .filter(([key]) => isSetAsideEditKey(key, threadKey))
+      .map(([key, draft]) => ({ key, draft }))
+      .sort((a, b) => b.key.localeCompare(a.key)),
+  ).pipe(Atom.withEquality(Equal.equals)),
 );
 
 export function useHasComposerDraft(draftKey: string): boolean {

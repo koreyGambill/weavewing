@@ -58,6 +58,7 @@ const fingerprintOf = (text: string) => (text === "" ? "" : `entries of ${text}`
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
+import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -144,6 +145,8 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
+// The replay has its own tests; here it would only add chat to every prompt after a compaction.
+const WITHOUT_REPLAY = { chatReplayTokens: null };
 const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   worktreeProvider: "weave" | "xwing" | "off" = "weave",
@@ -152,7 +155,7 @@ const layerWorktreeLocation = (
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest({ ...settings, worktreeProvider }),
+    ServerSettings.layerTest({ ...WITHOUT_REPLAY, ...settings, worktreeProvider }),
   );
 
 function startWithMissingWorktree(
@@ -540,7 +543,7 @@ it.each([
               baseDir: "/tmp/weave-home",
               worktreesDir: managedWorktreesDir,
             } as ServerConfig.ServerConfig["Service"]),
-            ServerSettings.layerTest(),
+            ServerSettings.layerTest(WITHOUT_REPLAY),
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1339,6 +1342,7 @@ function makeLocalCommandHarness(input: {
   const noteGuidanceDelivery = vi.fn<ThreadRecord["Service"]["noteGuidanceDelivery"]>(
     () => Effect.void,
   );
+  const reusedBaselines: (number | undefined)[] = [];
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
   const goalCurationContext = vi.fn<GroupService["Service"]["goalCurationContext"]>(() =>
     input.goalContextFailure !== undefined
@@ -1767,7 +1771,11 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({
           startRootRun,
-          forkBaseline: () => Effect.succeed(Effect.void),
+          forkBaseline: (baseline) =>
+            Effect.sync(() => {
+              reusedBaselines.push(baseline.reuseOrdinalWithinScope);
+              return Effect.void;
+            }),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
           runStarted: () => Effect.void,
@@ -1803,6 +1811,7 @@ function makeLocalCommandHarness(input: {
     notePromptDelivery,
     noteDecisionDelivery,
     noteGuidanceDelivery,
+    reusedBaselines,
     decisionDelivery,
     goalCurationContext,
     forkThread,
@@ -1867,7 +1876,9 @@ function layerStartEffectWorker(
         Layer.mock(CommentService.CommentService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-        ServerSettings.layerTest(),
+        Layer.mock(EventSink.EventSinkV2)({}),
+        IdAllocator.layer,
+        ServerSettings.layerTest(WITHOUT_REPLAY),
         Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({}),
         SqlitePersistence.layerMemory,
       ),
@@ -2192,7 +2203,7 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
                 harness.setProjection({ ...harness.projection(), providerTurns: [providerTurn] });
               }).pipe(Effect.andThen(Deferred.succeed(turnIngested, undefined)), Effect.as([])),
           }),
-          ServerSettings.layerTest(),
+          ServerSettings.layerTest(WITHOUT_REPLAY),
         ),
       ),
     );
@@ -5168,6 +5179,76 @@ effectIt.effect.each([
   }),
 );
 
+const movedOver = (access: "auto" | "full-access") => ({
+  continuedFrom: {
+    environmentId: EnvironmentId.make("environment:source"),
+    threadId: ThreadId.make("source"),
+    title: "Source",
+    environmentLabel: "Source",
+  },
+  linkOrigin: { sessionId: "source-session", label: "Source", access },
+});
+
+effectIt.effect.each([
+  { case: "on its first turn", access: "auto", said: false, compacted: undefined, says: true },
+  { case: "never again", access: "auto", said: true, compacted: undefined, says: false },
+  {
+    case: "again after a compaction",
+    access: "auto",
+    said: true,
+    compacted: "2026-12-01T11:30:00Z",
+    says: true,
+  },
+  {
+    case: "not over full access",
+    access: "full-access",
+    said: false,
+    compacted: undefined,
+    says: false,
+  },
+] as const)(
+  "tells an agent that nothing in a moved thread is confirmed: $case",
+  ({ access, said, compacted, says }) =>
+    Effect.gen(function* () {
+      // Claude carries channel guidance itself, so this must not depend on that delivery.
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        recordDriver: "claudeAgent",
+        threadRecord: "",
+      });
+      const initial = harness.projection();
+      const [providerThread] = initial.providerThreads;
+      const moved = {
+        ...initial,
+        thread: { ...initial.thread, ...movedOver(access) },
+        // The conversation the harness resumes, so this turn goes on in the same one.
+        providerThreads: [
+          {
+            ...providerThread!,
+            nativeThreadRef: {
+              driver: providerThread!.driver,
+              nativeId: "side-chat-native",
+              strength: "strong" as const,
+            },
+          },
+        ],
+      };
+      harness.setProjection(
+        said
+          ? upkeepProjection(
+              moved,
+              [{ ordinal: 1, attempt: 1, at: "2026-12-01T11:00:00Z", usedTokens: 400 }],
+              2,
+              compacted,
+            )
+          : moved,
+      );
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(prompt.includes(unconfirmedThreadNote(movedOver("auto")))).toBe(says);
+    }),
+);
+
 effectIt.effect.each(["delegated", "no-mcp"] as const)(
   "keeps channel guidance out of a prompt in a %s thread",
   (mode) =>
@@ -5662,6 +5743,20 @@ effectIt.effect("names results that a working group holds back, each once", () =
     expect(named).toContain("failed or was stopped");
     expect(named).not.toContain("their group");
     expect(after).toBe("What's done?");
+    // Tasks that share a report are all named, with one to read; the unread ones do not come up again.
+    const joined = ["cart", "receipt"].map((name) =>
+      task(name, "completed", {
+        completionDelivery: { state: "pending", observedByRunId: null, startFailed: true },
+        sharesReportOf: lost.id,
+      }),
+    );
+    const readOne = { ...lost, completionDelivery: read.completionDelivery };
+    const [shared, later] = yield* prompts([lost, ...joined], [readOne, ...joined]);
+    expect(shared).toContain(
+      '- "review" completed (taskId task:review; the same report also answers task:cart, task:receipt, so read only this one)',
+    );
+    expect(shared!.match(/completed \(/gu)).toHaveLength(1);
+    expect(later).toBe("What's done?");
   }),
 );
 
@@ -6454,8 +6549,7 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
   "starts %s turns from persisted links without waiting for Xwing and isolates sandboxed scratch cwd",
   (runtimeMode) =>
     Effect.gen(function* () {
-      const refreshStarted = yield* Deferred.make<void>();
-      const releaseRefresh = yield* Deferred.make<void>();
+      const order: string[] = [];
       const roots = vi.fn(() => Effect.succeed(["/tmp/linked-worktree"]));
       const harness = makeLocalCommandHarness({
         text: "Continue",
@@ -6463,16 +6557,19 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         scratch: true,
         discovery: {
           refresh: () =>
-            Deferred.succeed(refreshStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseRefresh)),
-            ),
+            Effect.sync(() => order.push("refresh")).pipe(Effect.andThen(Effect.never)),
           writableRoots: roots,
         },
       });
       harness.resolveRuntimePolicy.mockReturnValue(
         Effect.succeed({ cwd: "/home/user/code", runtimeMode, interactionMode: "default" }),
       );
+      // Yields first, so a search that started before the prompt would come first here.
+      harness.startRootRun.mockImplementation(() =>
+        Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void order.push("prompt")))),
+      );
       yield* harness.start;
+      expect(order).toEqual(["prompt", "refresh"]);
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
       expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy).toMatchObject({
         cwd: runtimeMode === "full-access" ? "/home/user/code" : "/tmp/isolated-scratch/thread",
@@ -6483,8 +6580,36 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy.writableRoots).toEqual([
           "/tmp/linked-worktree",
         ]);
-      yield* Deferred.succeed(releaseRefresh, undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("starts from the last turn's checkpoint after a message that never started", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    const initial = harness.projection();
+    const [previous, current] = initial.runs.toSorted(
+      (left, right) => left.ordinal - right.ordinal,
+    );
+    harness.setProjection({
+      ...initial,
+      runs: [
+        { ...previous!, ordinal: 4 },
+        {
+          ...previous!,
+          id: RunId.make("run-skipped"),
+          ordinal: 5,
+          status: "cancelled",
+          startedAt: null,
+        },
+        { ...current!, ordinal: 6 },
+      ],
+    });
+    yield* harness.start;
+    expect(harness.reusedBaselines).toEqual([4]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 effectIt.effect("starts again under a runtime mode the thread changed to during startup", () =>

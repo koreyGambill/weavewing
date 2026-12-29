@@ -41,7 +41,7 @@ const COULD_NOT_LOAD = {
   _tag: "failed",
   title: "Could not load the cited response",
   description:
-    "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.",
+    "Select Load earlier at the top of the chat, then click the citation to try again. Your saved quote is unchanged.",
 } as const;
 
 const UNAVAILABLE = {

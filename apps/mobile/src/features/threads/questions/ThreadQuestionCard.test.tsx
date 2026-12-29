@@ -35,11 +35,18 @@ const harness = vi.hoisted(() => ({
   setText: vi.fn((_key: string, _text: string) => {}),
   update: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
   inComposer: new Map<string, "answer" | "discuss">(),
+  formField: { onFocus: vi.fn(), onBlur: vi.fn() },
+  dismissKeyboard: vi.fn(),
   addResponse: vi.fn((_ref: unknown, _question: ThreadQuestion) => true),
   removeResponse: vi.fn((_ref: unknown, _id: string) => {}),
 }));
 
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: harness.formField, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
+  Keyboard: { dismiss: harness.dismissKeyboard },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -57,10 +64,42 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../CustomSnoozeSheet", () => ({
+  CustomSnoozeSheet: (props: {
+    title: string;
+    confirmLabel: string;
+    dateOnly: boolean;
+    onSnooze: (at: string) => void;
+    onClose: () => void;
+  }) => (
+    <div role="dialog" aria-label={props.title} data-date-only={props.dateOnly}>
+      <button type="button" onClick={props.onClose}>
+        Cancel date
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          props.onSnooze("2099-06-12T09:45:00.000Z");
+          props.onClose();
+        }}
+      >
+        {props.confirmLabel}
+      </button>
+    </div>
+  ),
+}));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { accessibilityLabel: string }) => (
-    <textarea aria-label={props.accessibilityLabel} />
+  AppTextInput: (props: {
+    accessibilityLabel: string;
+    onFocus?: () => void;
+    editable?: boolean;
+  }) => (
+    <textarea
+      disabled={props.editable === false}
+      aria-label={props.accessibilityLabel}
+      onFocus={props.onFocus}
+    />
   ),
 }));
 vi.mock("../../../components/ui/Menu", () => ({
@@ -193,6 +232,8 @@ function setup(input: {
   harness.insert.mockClear();
   harness.setText.mockClear();
   harness.addResponse.mockClear();
+  harness.formField.onFocus.mockClear();
+  harness.dismissKeyboard.mockClear();
   harness.removeResponse.mockClear();
   harness.inComposer = new Map(input.inComposer === true ? [["Q1", "answer"]] : []);
 }
@@ -417,6 +458,7 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
     "For 1 hour",
     "For 4 hours",
     "Until tomorrow morning",
+    "Until this time…",
     "Dismiss",
     "Add to message",
   ]);
@@ -436,7 +478,74 @@ it("adds a note-only answer to a choice question as its answer and stays on the 
   expect(harness.insert).not.toHaveBeenCalled();
 });
 
-it("turns Add to message into Cancel once added, which only takes the chip out", async () => {
+it("tells the chat when the note takes the keyboard, and closes the keyboard once added", async () => {
+  setup({ canAct: true, draftText: null, options: choices, answer: noteOnly });
+  await using card = await framed();
+  await act(async () =>
+    card.container
+      .querySelector("textarea")
+      ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+  );
+  expect(harness.formField.onFocus).toHaveBeenCalledOnce();
+  expect(harness.dismissKeyboard).not.toHaveBeenCalled();
+  await act(async () => card.button("Add to message")?.click());
+  expect(harness.dismissKeyboard).toHaveBeenCalledOnce();
+});
+
+it("puts Cancel and Send in place of the other actions once the answer is in the message", async () => {
+  const onSend = vi.fn();
+  const send = { label: "Send 2 answers", sending: false, onSend };
+  const answered = {
+    canAct: true,
+    draftText: null,
+    options: choices,
+    answer: { chosenOptionIds: ["redis"], notes: "", submittedAt: null },
+  };
+  const footer = (card: Awaited<ReturnType<typeof framed>>) => [
+    ...card.container.querySelectorAll<HTMLButtonElement>("footer button"),
+  ];
+  setup(answered);
+  await using before = await framed({ send });
+  expect(before.button("Send 2 answers")).toBeUndefined();
+  setup({ ...answered, inComposer: true });
+  await using card = await framed({ send });
+  expect(footer(card).map((button) => button.textContent)).toEqual(["Cancel", "Send 2 answers"]);
+  expect(card.container.querySelector("textarea")?.disabled).toBe(false);
+  await act(async () => card.button("Send 2 answers")?.click());
+  expect(onSend).toHaveBeenCalledOnce();
+  expect(harness.removeResponse).not.toHaveBeenCalled();
+  await act(async () => card.button("Cancel")?.click());
+  expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
+  // On its way, neither the answer nor its note can change.
+  await using sending = await framed({ send: { ...send, sending: true } });
+  expect(footer(sending).every((button) => button.disabled)).toBe(true);
+  expect(sending.container.querySelector("textarea")?.disabled).toBe(true);
+});
+
+it("does not send on the second tap of a double tap on Add to message", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const onSend = vi.fn();
+    const answered = { canAct: true, draftText: null, options: choices, answer: noteOnly };
+    setup(answered);
+    await using card = await framed({ send: { label: "Send 1 answer", sending: false, onSend } });
+    harness.addResponse.mockReturnValue(true);
+    await act(async () => card.button("Add to message")?.click());
+    setup({ ...answered, inComposer: true });
+    await card.rerender();
+    // Send stands where Add to message stood.
+    vi.setSystemTime(Date.now() + 300);
+    await act(async () => card.button("Send 1 answer")?.click());
+    expect(onSend).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 700);
+    await act(async () => card.button("Send 1 answer")?.click());
+    expect(onSend).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers Take out outside the queue once added, which only takes the chip out", async () => {
   setup({
     canAct: true,
     draftText: null,
@@ -446,7 +555,7 @@ it("turns Add to message into Cancel once added, which only takes the chip out",
   });
   await using card = await framed();
   expect(card.button("Add to message")).toBeUndefined();
-  await act(async () => card.button("Cancel")?.click());
+  await act(async () => card.button("Take out")?.click());
   expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
   expect(harness.addResponse).not.toHaveBeenCalled();
   expect(harness.update).not.toHaveBeenCalled();
@@ -492,6 +601,36 @@ it.each([
       input: { id: "Q1", state: "deferred", snooze: { wake: { until: "turns", turns: 5 } } },
     });
     expect(harness.removeResponse).toHaveBeenCalledTimes(input.unstaged);
+  },
+);
+
+it.each(["chat", "Questions sheet"] as const)(
+  "anchors the native picker to the question's full action row in the %s",
+  async (surface) => {
+    setup({ canAct: true, draftText: null });
+    harness.update.mockReset();
+    harness.update.mockResolvedValue(AsyncResult.success(undefined));
+    await using card = await (surface === "chat" ? renderCard() : framed());
+
+    const pick = card.button("Until this time…");
+    expect(pick).toBeDefined();
+    await act(() => pick?.click());
+    const picker = card.container.querySelector('[role="dialog"][aria-label="Snooze until"]');
+    expect(picker?.getAttribute("data-date-only")).toBe("true");
+    expect(picker?.parentElement?.contains(card.button("Dismiss") ?? null)).toBe(true);
+    await act(() => card.button("Cancel date")?.click());
+    expect(harness.update).not.toHaveBeenCalled();
+
+    await act(() => card.button("Until this time…")?.click());
+    await act(async () => card.button("Until this time")?.click());
+    expect(harness.update).toHaveBeenCalledTimes(1);
+    expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
+      input: {
+        id: "Q1",
+        state: "deferred",
+        snooze: { wake: { until: "time", at: "2099-06-12T09:45:00.000Z" } },
+      },
+    });
   },
 );
 
@@ -568,6 +707,7 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   expect(harness.addResponse).toHaveBeenCalledWith(
     threadRef,
     expect.objectContaining({ id: "Q3" }),
+    "Q1",
   );
 
   harness.workspace = {

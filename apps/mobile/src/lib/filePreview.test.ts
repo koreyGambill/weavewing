@@ -210,6 +210,7 @@ vi.mock("../state/atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
   return { appAtomRegistry: AtomRegistry.make() };
 });
+vi.mock("../features/threads/chatFormField", () => ({ useChatFormField: () => ({}) }));
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
 vi.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
@@ -240,14 +241,18 @@ vi.mock("../native/SelectableMarkdownText", () => ({
     );
   },
 }));
+const listOpening = vi.hoisted(() => ({ atEnd: undefined as boolean | undefined }));
 vi.mock("@legendapp/list/keyboard", () => ({
   KeyboardAwareLegendList: (props: {
     data: ThreadFeedEntry[];
     renderItem(info: { item: ThreadFeedEntry; index: number }): ReactNode;
-  }) =>
-    props.data.map((item, index) =>
+    initialScrollAtEnd?: boolean;
+  }) => {
+    listOpening.atEnd = props.initialScrollAtEnd;
+    return props.data.map((item, index) =>
       createElement("div", { key: item.id }, props.renderItem({ item, index })),
-    ),
+    );
+  },
 }));
 vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
@@ -1440,6 +1445,110 @@ describe("inline file previews", () => {
 });
 
 describe("ThreadFeed previews", () => {
+  it("invites a first message only while no message is held or waiting", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const render = (hasUnfinishedRun: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(ThreadFeed, {
+            environmentId: EnvironmentId.make("env-1"),
+            threadId: ThreadId.make("thread-1"),
+            detailRef: null,
+            threadTitle: "preview",
+            workspaceRoot: "/repo",
+            feed: [],
+            queuedMessages: [],
+            dispatchingMessageId: null,
+            onEditPendingMessage: null,
+            contentPresentation: { kind: "ready" },
+            latestRun: null,
+            activeWorkStartedAt: null,
+            hasUnfinishedRun,
+            listRef: { current: null },
+            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+            contentInsetEndAdjustment: { value: 0 } as Parameters<
+              typeof ThreadFeed
+            >[0]["contentInsetEndAdjustment"],
+            anchorMessageId: null,
+            keyboardOffset: 0,
+          }),
+        ),
+      );
+    try {
+      await render(true);
+      expect(container.textContent).not.toContain("No conversation yet");
+      await render(false);
+      expect(container.textContent).toContain("No conversation yet");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  // Opening at the end hides rows until they stop changing, which a streaming answer does not do.
+  it("shows the first message of an empty chat at once, and opens any other chat at its end", async () => {
+    const root = createRoot(document.createElement("div"));
+    const message = (id: string): ThreadFeedEntry => ({
+      type: "message",
+      id,
+      createdAt: "2026-12-27T08:00:00.000Z",
+      message: {
+        id: MessageId.make(id),
+        role: "user",
+        text: "Look at the flaky test",
+        attachments: [],
+        createdAt: "2026-12-27T08:00:00.000Z",
+        updatedAt: "2026-12-27T08:00:00.000Z",
+        runId: null,
+        streaming: false,
+        visibility: "local",
+        sourceThreadId: ThreadId.make("thread-1"),
+      },
+    });
+    const opensAtEnd = async (
+      thread: string,
+      kind: "loading" | "ready",
+      feed: ReadonlyArray<ThreadFeedEntry>,
+    ) => {
+      await act(async () =>
+        root.render(
+          createElement(ThreadFeed, {
+            environmentId: EnvironmentId.make("env-1"),
+            threadId: ThreadId.make(thread),
+            detailRef: null,
+            threadTitle: "preview",
+            workspaceRoot: "/repo",
+            feed,
+            queuedMessages: [],
+            dispatchingMessageId: null,
+            onEditPendingMessage: null,
+            contentPresentation: { kind },
+            latestRun: null,
+            activeWorkStartedAt: null,
+            listRef: { current: null },
+            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+            contentInsetEndAdjustment: { value: 0 } as Parameters<
+              typeof ThreadFeed
+            >[0]["contentInsetEndAdjustment"],
+            anchorMessageId: null,
+            keyboardOffset: 0,
+          }),
+        ),
+      );
+      return listOpening.atEnd;
+    };
+    try {
+      expect(await opensAtEnd("loaded-late", "loading", [])).toBe(true);
+      expect(await opensAtEnd("loaded-late", "ready", [message("a"), message("b")])).toBe(true);
+      expect(await opensAtEnd("empty", "loading", [])).toBe(true);
+      expect(await opensAtEnd("empty", "ready", [])).toBe(false);
+      expect(await opensAtEnd("empty", "ready", [message("first")])).toBe(false);
+      expect(await opensAtEnd("loaded-late", "ready", [message("a"), message("b")])).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("does not commit an open preview over a different thread", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const environmentId = EnvironmentId.make("environment-1");

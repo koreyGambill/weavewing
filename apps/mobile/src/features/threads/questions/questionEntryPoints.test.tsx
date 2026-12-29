@@ -34,7 +34,12 @@ const setDraft = (next: Draft) => {
   harness.listeners.forEach((listener) => listener());
 };
 
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
+  Keyboard: { dismiss: () => {} },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -52,6 +57,7 @@ vi.mock("@legendapp/list/react-native", () => ({
 vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: { accessibilityLabel: string }) => (
@@ -93,6 +99,7 @@ vi.mock("./VisualQuestionOptions", () => ({
   VisualGridOptions: () => null,
 }));
 vi.mock("./QuestionSentNotes", () => ({ QuestionSentNotes: () => null }));
+vi.mock("../CustomSnoozeSheet", () => ({ CustomSnoozeSheet: () => null }));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
 vi.mock("./ThreadQuestionQueue", () => ({
   ThreadQuestionQueue: (props: { onShowOthers: () => void }) => (
@@ -236,11 +243,13 @@ async function render(node: ReactNode) {
 const allQuestions = async (onClose = vi.fn()) => {
   const sheet = await render(
     <ThreadQuestionsSheet
+      threadTitle="Fix the shop"
       threadRef={threadRef}
       workspaceRoot={null}
       composerActionsDisabled={false}
       onSend={async () => null}
       onClose={onClose}
+      onShowChat={() => {}}
     />,
   );
   await sheet.press("Show others");
@@ -256,18 +265,19 @@ const pane = (questionId: string, onDone = vi.fn()) =>
       onDone={onDone}
     />,
   );
-const SNOOZE_PRESETS = [
+const SNOOZE_CHOICES = [
   "Until I reopen it",
   "For 5 turns",
   "For 1 hour",
   "For 4 hours",
   "Until tomorrow morning",
+  "Until this time…",
 ];
 
 it("gives a card in All questions the queue's controls and no Discuss, Defer or Answer", async () => {
   setWorkspace([question("Q1")]);
   await using sheet = await allQuestions();
-  expect(sheet.labels()).toEqual([...SNOOZE_PRESETS, "Dismiss", "Add to message"]);
+  expect(sheet.labels()).toEqual([...SNOOZE_CHOICES, "Dismiss", "Add to message"]);
 });
 
 it("adds an answer from All questions as its one chip and leaves the sheet open", async () => {
@@ -276,7 +286,7 @@ it("adds an answer from All questions as its one chip and leaves the sheet open"
   await using sheet = await allQuestions(onClose);
   await sheet.press("Add to message");
   expect(chips()).toEqual(["answer Q1"]);
-  expect(sheet.labels()).toContain("Cancel");
+  expect(sheet.labels()).toContain("Take out");
   expect(onClose).not.toHaveBeenCalled();
 });
 
@@ -350,7 +360,7 @@ it("adds a pane's answer and Cancel takes it back out, without closing the pane"
   await using card = await pane("Q1", onDone);
   await card.press("Add to message");
   expect(chips()).toEqual(["answer Q1"]);
-  await card.press("Cancel");
+  await card.press("Take out");
   expect(chips()).toEqual([]);
   expect(onDone).not.toHaveBeenCalled();
 });
@@ -362,7 +372,7 @@ it("gives a design group's choice the queue's controls and keeps Answer all for 
   expect(card.labels()).toEqual([
     "Previous",
     "Next",
-    ...SNOOZE_PRESETS,
+    ...SNOOZE_CHOICES,
     "Dismiss",
     "Add to message",
     "Answer all",

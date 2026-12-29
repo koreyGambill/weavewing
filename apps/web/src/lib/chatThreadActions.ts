@@ -1,6 +1,12 @@
 import { scopeProjectRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
-import type { EnvironmentId, ModelSelection, ProjectId, ScopedProjectRef } from "@weave/contracts";
+import {
+  DEFAULT_MODEL,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProjectId,
+  type ScopedProjectRef,
+} from "@weave/contracts";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<
@@ -67,6 +73,25 @@ export function threadHasStarted(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "itemCount" | "runtime"> | null | undefined,
 ): boolean {
   return Boolean(thread && (thread.latestRun !== null || thread.itemCount > 0 || thread.runtime));
+}
+
+/**
+ * Whether the thread is the one the server opens by itself in a new project, still with the agent
+ * it falls back to when none was ready yet. Nobody chose that agent.
+ */
+export function threadAgentIsUnchosen(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "latestRun" | "itemCount" | "runtime" | "source" | "modelSelection"
+  >,
+): boolean {
+  return (
+    thread.source.createdBy === "system" &&
+    thread.source.creationSource === "server" &&
+    thread.modelSelection.instanceId === "codex" &&
+    thread.modelSelection.model === DEFAULT_MODEL &&
+    !threadHasStarted(thread)
+  );
 }
 
 /**

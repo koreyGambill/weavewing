@@ -76,6 +76,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/ai";
 import { formatClaudeResumeCompactionQuestion } from "@weave/shared/claudeCompaction";
@@ -1598,6 +1599,7 @@ describe("ClaudeAdapterV2 approval presentation", () => {
         decisionReason: "\u001b[33mDangerous rm on a path built from a variable\u001b[39m",
         suppressAlwaysAllowRule: true,
       },
+      sessionUpdates: [],
     });
     assert.deepEqual(presentation, {
       reason: "Dangerous rm on a path built from a variable",
@@ -1616,17 +1618,55 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       callbackOptions: {
         matchedAskRule: { source: "userSettings", toolName: "Bash", ruleContent: "git push:*" },
       },
+      sessionUpdates: ClaudeAdapterV2.claudeSessionUpdates({ toolName: "Bash" }),
     });
-    assert.deepEqual(presentation, { fullAccessOverride: "ask_rule" });
+    assert.equal(presentation.fullAccessOverride, "ask_rule");
   });
 
-  it("adds nothing to ordinary approvals outside full access", () => {
+  it("says on the card exactly what the session-wide answer then sends back", () => {
+    const grant = {
+      toolName: "Bash",
+      managedCeiling: true,
+      suggestions: [
+        {
+          type: "addRules" as const,
+          rules: [{ toolName: "Bash", ruleContent: "make:*" }],
+          behavior: "allow" as const,
+          destination: "localSettings" as const,
+        },
+        // The ceiling drops this one, so the card must not mention it.
+        { type: "setMode" as const, mode: "acceptEdits" as const, destination: "session" as const },
+      ],
+    };
+    const sessionUpdates = ClaudeAdapterV2.claudeSessionUpdates(grant);
     const presentation = ClaudeAdapterV2.claudeApprovalPresentation({
       permissionMode: "default",
       prompt: "Run make?",
       callbackOptions: { decisionReason: "Run make?" },
+      sessionUpdates,
     });
-    assert.deepEqual(presentation, {});
+    assert.deepEqual(presentation, {
+      options: [
+        { decision: "accept", label: "Approve" },
+        { decision: "decline", label: "Decline" },
+        {
+          decision: "acceptForSession",
+          label: "Always allow this session",
+          allows: "Allows commands that start with “make”.",
+          lasts:
+            "Lasts until the agent's process ends, for example after a restart or at least about 30 minutes without activity.",
+        },
+        { decision: "cancel", label: "Cancel" },
+      ],
+    });
+    const result = ClaudeAdapterV2.permissionResultFromDecision({
+      ...grant,
+      decision: "acceptForSession",
+      toolInput: { command: "make" },
+      toolUseID: "tool-make",
+    });
+    assert.deepEqual(result.behavior === "allow" && result.updatedPermissions, sessionUpdates);
+    assert.lengthOf(sessionUpdates, 1);
   });
 });
 
@@ -4247,6 +4287,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readonly cache_read_input_tokens: number;
     };
     readonly modelUsage?: SDKResultMessage["modelUsage"];
+    readonly resultIndex?: number;
+    readonly sessionId?: string;
   }) =>
     claudeSdkFrame({
       type: "result",
@@ -4267,8 +4309,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       modelUsage: input.modelUsage ?? {},
       permission_denials: [],
       uuid: input.uuid,
-      session_id: WAKE_NATIVE_SESSION,
+      session_id: input.sessionId ?? WAKE_NATIVE_SESSION,
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(input.resultIndex === undefined ? {} : { result_index: input.resultIndex }),
       ...(input.errors === undefined ? {} : { errors: input.errors }),
       ...(input.apiErrorStatus === undefined ? {} : { api_error_status: input.apiErrorStatus }),
       ...(input.terminalReason === null
@@ -5673,6 +5716,164 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
   });
 
+  it.effect("charges a turn that resumes a session only for its own use", () =>
+    Effect.gen(function* () {
+      // Claude reports the use of the whole session so far, also from a process that resumes it.
+      const session = (input: number, output: number, costUSD: number) => ({
+        "claude-opus-5-5": {
+          inputTokens: input,
+          outputTokens: output,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          webSearchRequests: 0,
+          costUSD,
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000,
+        },
+      });
+      const turn = Effect.fnUntraced(function* (
+        harness: Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>,
+        runtime: typeof harness.runtime,
+        events: typeof harness.events,
+        ended: Queue.Dequeue<unknown>,
+        ordinal: number,
+        total: ReturnType<typeof session> | Record<string, never>,
+      ) {
+        yield* runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-session-cost-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Go on.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: `00000000-0000-4000-8000-00000000090${ordinal}`,
+            result: "Done.",
+            usage: {
+              input_tokens: 100,
+              output_tokens: 10,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+            modelUsage: total,
+            resultIndex: 0,
+          }),
+        );
+        yield* Queue.take(ended);
+        const updated = events.findLast((event) => event.type === "provider_turn.updated");
+        return updated?.type === "provider_turn.updated"
+          ? updated.providerTurn.turnTokenUsage
+          : undefined;
+      });
+      const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+      const first = yield* turn(
+        harness,
+        harness.runtime,
+        harness.events,
+        harness.terminalReceipts,
+        1,
+        session(100, 10, 5),
+      );
+      assert.equal(first?.reportedCostUsd, 5);
+
+      // An idle session was released, so the same adapter opens another one.
+      const reopened = yield* harness.adapter.openSession({
+        threadId: harness.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-reopened"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      const events: typeof harness.events = [];
+      const ended = yield* Queue.unbounded<unknown>();
+      yield* reopened.events.pipe(
+        Stream.runForEach((event) => {
+          events.push(event);
+          return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      const resumed = yield* turn(harness, reopened, events, ended, 2, session(200, 20, 5.5));
+      assert.equal(harness.getOpenedOptions()?.resume, WAKE_NATIVE_SESSION);
+      assert.equal(resumed?.reportedCostUsd, 0.5);
+      assert.deepEqual(resumed?.otherUsage, { inputTokens: 0, outputTokens: 0 });
+
+      // The first process answers late. The session's total stays the newer one.
+      yield* Queue.offer(
+        harness.processQueues[0]!,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000909",
+          result: "Late.",
+          modelUsage: session(110, 11, 5.1),
+        }),
+      );
+      const resume = Effect.fnUntraced(function* (
+        ordinal: number,
+        total: ReturnType<typeof session> | Record<string, never>,
+      ) {
+        const runtime = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-claude-${ordinal}`),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => {
+            events.push(event);
+            return event.type === "turn.terminal" ? Queue.offer(ended, event) : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        return yield* turn(harness, runtime, events, ended, ordinal, total);
+      });
+      const third = yield* resume(5, session(300, 30, 5.75));
+      assert.equal(third?.reportedCostUsd, 0.25);
+
+      // A process that fails before it counts anything says nothing about the total.
+      const failed = yield* resume(6, {});
+      assert.isUndefined(failed?.reportedCostUsd);
+      const retried = yield* resume(7, session(400, 40, 6));
+      assert.equal(retried?.reportedCostUsd, 0.25);
+
+      // A restarted server doesn't know the total, so the turn keeps only its own tokens.
+      const restarted = yield* makeWakeHarnessWithOptions();
+      const unknown = yield* turn(
+        restarted,
+        restarted.runtime,
+        restarted.events,
+        restarted.terminalReceipts,
+        3,
+        session(300, 30, 6),
+      );
+      assert.equal(restarted.getOpenedOptions()?.resume, WAKE_NATIVE_SESSION);
+      assert.isUndefined(unknown?.reportedCostUsd);
+      assert.isUndefined(unknown?.otherUsage);
+      assert.equal(unknown?.inputTokens, 100);
+      const known = yield* turn(
+        restarted,
+        restarted.runtime,
+        restarted.events,
+        restarted.terminalReceipts,
+        4,
+        session(400, 40, 6.25),
+      );
+      assert.equal(known?.reportedCostUsd, 0.25);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["auto-accept-edits", "full-access"] as const)(
     "refreshes linked directory permissions between turns in %s",
     (runtimeMode) =>
@@ -5887,6 +6088,99 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(initCwds, ["/workspace", "/workspace"]);
     }).pipe(
       Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps a late result from before /clear out of the new session's cost", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        freshQueueOnReopen: true,
+        close: (queue) => Queue.shutdown(queue),
+      });
+      const cleared = "cleared-native-session";
+      const total = (inputTokens: number, outputTokens: number, costUSD: number) => ({
+        "claude-opus-5-5": {
+          inputTokens,
+          outputTokens,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          webSearchRequests: 0,
+          costUSD,
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000,
+        },
+      });
+      const start = (ordinal: number, text: string, providerThread = harness.providerThread) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread,
+            now: DateTime.makeUnsafe(0),
+            attemptId: RunAttemptId.make(`late-before-clear-${ordinal}`),
+            text,
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+          }),
+        );
+      const lastCost = () => {
+        const event = harness.events.findLast((entry) => entry.type === "provider_turn.updated");
+        return event?.type === "provider_turn.updated"
+          ? event.providerTurn.turnTokenUsage?.reportedCostUsd
+          : undefined;
+      };
+      yield* start(1, "/clear");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          session_id: cleared,
+          uuid: "00000000-0000-4000-8000-000000000511",
+        }),
+      );
+      // It still names the old session, with everything that one had used.
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000512",
+          result: "",
+          modelUsage: total(900, 90, 5),
+          resultIndex: 0,
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isUndefined(lastCost());
+
+      const thread = harness.events.findLast((entry) => entry.type === "provider_thread.updated");
+      yield* start(
+        2,
+        "Go on.",
+        thread?.type === "provider_thread.updated" ? thread.providerThread : undefined,
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000513",
+          result: "Done.",
+          usage: {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          modelUsage: total(120, 12, 0.5),
+          resultIndex: 1,
+          sessionId: cleared,
+        }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.equal(lastCost(), 0.5);
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,
@@ -7456,6 +7750,87 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("searches the skill folders only for a message that names a skill", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "weave-claude-skill-search-" });
+      yield* fs.makeDirectory(path.join(homePath, "skills", "review"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(homePath, "skills", "review", "SKILL.md"),
+        "---\nname: review\n---\nReview it.\n",
+      );
+      const cases: ReadonlyArray<
+        readonly [text: string, searches: number, content: SDKUserMessage["message"]["content"]]
+      > = [
+        ["fix the build", 0, "Ultrathink:\nfix the build"],
+        [
+          "then $review the diff",
+          1,
+          [
+            { type: "text", text: "Ultrathink:\nthen /review the diff" },
+            { type: "text", text: "/review the diff" },
+          ],
+        ],
+      ];
+      for (const [text, searches, content] of cases) {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        });
+        let searched = 0;
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "discoverClaudeSkills") searched += 1;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`skill-search-${searches}`),
+          text,
+          attachments: [],
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+        });
+        yield* harness.runtime.startTurn(input).pipe(Effect.withTracer(tracer));
+        assert.equal(searched, searches);
+        assert.deepEqual(harness.offeredMessages[0]?.message.content, content);
+
+        yield* harness.runtime
+          .steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: `turn:${input.attemptId}`,
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(`skill-search-steer-${searches}`),
+              text,
+              attachments: [],
+            },
+          })
+          .pipe(Effect.withTracer(tracer));
+        assert.equal(searched, searches * 2);
+        assert.deepEqual(harness.offeredMessages[1]?.message.content, content);
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #29750 Claude sets a goal only from a prompt that opens with /goal
   it("keeps a /goal that mentions a skill as one native goal command", () => {
     const message = ClaudeAdapterV2.makeClaudeUserMessage({
@@ -8978,7 +9353,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
-            { decision: "acceptForSession", label: "Always allow this session" },
+            {
+              decision: "acceptForSession",
+              label: "Always allow this session",
+              allows: "Approves the same message from this app again without asking you.",
+              lasts:
+                "Lasts until this session closes, for example after a restart or at least about 30 minutes without activity.",
+            },
             { decision: "accept", label: "Approve" },
           ],
         });
@@ -17818,6 +18199,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         frame === "result" ? "completed" : "failed",
       );
       assert.equal(acknowledged, expected);
+      const turns = harness.events.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn] : [],
+      );
+      assert.isUndefined(turns[0]?.promptAcknowledged);
+      assert.equal(turns.at(-1)?.promptAcknowledged, expected === 1 ? true : undefined);
+      // Stored while the turn runs, so that a restart can tell.
+      assert.lengthOf(
+        turns.filter((turn) => turn.status === "running" && turn.promptAcknowledged),
+        frame === "started" ? 1 : 0,
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

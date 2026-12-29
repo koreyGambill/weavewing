@@ -88,9 +88,9 @@ export function useStartTriage() {
     const requestingRouteHref = router.state.location.href;
     // The palette is already closed, and a slow network can hold up the source
     // lookup, so say something when the draft does not open at once.
-    let pendingToastId: ReturnType<typeof toastManager.add> | undefined;
+    const loading: { toastId?: ReturnType<typeof toastManager.add> } = {};
     const pendingTimer = setTimeout(() => {
-      pendingToastId = toastManager.add({
+      loading.toastId = toastManager.add({
         type: "loading",
         title: "Starting triage…",
         timeout: 0,
@@ -101,7 +101,7 @@ export function useStartTriage() {
       () => router.state.location.href !== requestingRouteHref,
     ).finally(() => {
       clearTimeout(pendingTimer);
-      if (pendingToastId !== undefined) toastManager.close(pendingToastId);
+      if (loading.toastId !== undefined) toastManager.close(loading.toastId);
     });
   };
 }

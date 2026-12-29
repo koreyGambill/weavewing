@@ -28,6 +28,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -110,6 +112,9 @@ const claimed = {
 interface Run {
   readonly userMessageId: MessageId;
   readonly status: string;
+  readonly id?: string;
+  readonly queueHeld?: boolean;
+  readonly inputMessageIds?: ReadonlyArray<MessageId>;
 }
 
 /**
@@ -148,14 +153,21 @@ const withService = <A, E>(
       ...(input.base === undefined ? {} : { bases: [input.base] }),
     };
     const dispatched: Array<CommentCommand> = [];
+    const events = yield* PubSub.unbounded<object>();
     const recovery = yield* Deferred.make<Fiber.Fiber<unknown>>();
     const running = input.runs.find((run) => run.status === "running");
     const deps = Layer.mergeAll(
       Layer.succeed(OrchestratorV2, {
-        streamDomainEvents: Stream.never,
+        streamDomainEvents: Stream.fromPubSub(events),
         dispatch: (command: CommentCommand) =>
           Effect.suspend(() => {
             dispatched.push(command);
+            if ((command as { readonly type: string }).type === "queued-run.cancel")
+              return PubSub.publish(events, {
+                type: "run.updated",
+                threadId: forkId,
+                payload: { status: "cancelled", userMessageId: claimedTurn },
+              }).pipe(Effect.as({ storedEvents: [] }));
             const decision = decideCommentCommand({
               command,
               thread: owner,
@@ -166,7 +178,9 @@ const withService = <A, E>(
             if (isCommentDecisionError(decision))
               return Effect.fail(new Comments.CommentServiceError({ reason: decision.reason }));
             state = {
-              comments: decision.comments.length === 0 ? state.comments : decision.comments,
+              comments: state.comments.map(
+                (comment) => decision.comments.find(({ id }) => id === comment.id) ?? comment,
+              ),
               entries: [...state.entries, ...decision.entries],
               bases:
                 decision.bases === undefined || decision.bases.length === 0
@@ -313,6 +327,83 @@ it.effect.each([
       assert.isUndefined(check().messageId);
       assert.equal(check().state, settled);
     }),
+  ),
+);
+
+it.effect("starts nothing after a restart held a check back, and leaves the user's messages", () =>
+  withService(
+    {
+      // A follow-up waits for the held check, and another comment's check for its slot.
+      state: {
+        comments: [
+          { ...claimed, check: { ...claimed.check, next: { ordinal: 1, requested: true } } },
+          {
+            ...claimed,
+            id: CommentId.make("C2"),
+            check: { state: "queued", forkThreadId: null, ordinal: 0, updatedAt: now },
+          },
+        ],
+        entries: [question],
+      },
+      settings: { commentChecks: "always" },
+      todayCount: 0,
+      runs: [
+        { id: "run-check", userMessageId: claimedTurn, status: "queued", queueHeld: true },
+        {
+          id: "run-user",
+          userMessageId: MessageId.make("message-user"),
+          status: "queued",
+          queueHeld: true,
+        },
+      ],
+      recoverFork: true,
+    },
+    ({ service, check, dispatched, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        // The cancelled run's own event comes back to the service.
+        yield* TestClock.adjust("1 second");
+        assert.isUndefined(check().messageId);
+        assert.isUndefined(check().next);
+        assert.equal(check().state, "failed");
+        assert.deepEqual(
+          (dispatched as ReadonlyArray<{ readonly type: string; readonly runId?: string }>).map(
+            ({ type, runId }) => [type, runId],
+          ),
+          [
+            ["comment.check.settle", undefined],
+            ["queued-run.cancel", "run-check"],
+          ],
+        );
+      }),
+  ),
+);
+
+it.effect("keeps a held turn into which an earlier version put a message of the user", () =>
+  withService(
+    {
+      runs: [
+        {
+          id: "run-check",
+          userMessageId: claimedTurn,
+          inputMessageIds: [claimedTurn, MessageId.make("message-user")],
+          status: "queued",
+          queueHeld: true,
+        },
+      ],
+      recoverFork: true,
+    },
+    ({ service, check, dispatched, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        assert.equal(check().state, "failed");
+        assert.deepEqual(
+          dispatched.map(({ type }) => type),
+          ["comment.check.settle"],
+        );
+      }),
   ),
 );
 

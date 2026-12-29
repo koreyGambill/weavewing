@@ -5,6 +5,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 
+import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { untilLabel } from "./relativeTime.ts";
 
 /** A wake an agent set on this thread: what it waits on, and its time when it has one. */
@@ -130,7 +131,7 @@ export function resolveThreadScheduledMessages(
             {
               id: task.id,
               at: task.schedule.runAt,
-              preview: task.message.preview,
+              preview: readableMessageText(task.message.preview),
               attachmentCount: task.message.attachmentCount,
               failed: task.nextRunAt === null ? (task.wakeError ?? null) : null,
             },

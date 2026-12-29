@@ -104,6 +104,21 @@ function Invoke-LocalUpdateSwap($install, $payload, $rollback, [scriptblock]$Sta
 }
 
 # Only timeouts are worth retrying; any other failure repeats identically, so callers stop at once.
+# WSL keeps a distribution's disk in one growing file, often on another drive than the app.
+function Get-LocalUpdateWindowsDisk($distro, $install, [scriptblock]$Distributions = { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty }, [scriptblock]$FreeBytes = { param($drive) [IO.DriveInfo]::new($drive).AvailableFreeSpace }) {
+  try {
+    $found = @(& $Distributions | Where-Object { $_.DistributionName -eq $distro })
+    if ($found.Count -eq 1 -and $found[0].BasePath -match '^(?:\\\\\?\\)?([A-Za-z]:)\\') {
+      $drive = $Matches[1].ToUpperInvariant()
+      return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $true }
+    }
+  } catch { }
+  try {
+    $drive = (Split-Path $install -Qualifier).ToUpperInvariant()
+    return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $false }
+  } catch { return $null }
+}
+
 function New-LocalUpdateError([string]$Message, [switch]$Transient, $ExitCode = $null) {
   $exception = [Exception]::new($Message)
   $exception.Data['Transient'] = [bool]$Transient
@@ -521,7 +536,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       if ($installedManifest -cne (Get-Content -LiteralPath (Join-Path $root 'installed-digests.json') -Raw).Trim()) { throw 'Installed content changed; prepare again.' }
       $baseline = $installedManifest | ConvertFrom-Json
       $stateFile = Join-Path $root 'activation-state.json'
-      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString() }
+      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString(); windowsDisk = (Get-LocalUpdateWindowsDisk $config.distro $install) }
       $activationState | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $stateFile
       if (Test-Path -LiteralPath (Join-Path $root 'notify-thread')) { $config | Add-Member -NotePropertyName notifyThread -NotePropertyValue (Get-Content -LiteralPath (Join-Path $root 'notify-thread') -Raw).Trim() -Force }
       if ($config.updatePath -eq 'wsl-only') {
@@ -534,6 +549,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         $details.commandSnapshot = Probe-Update 'snapshot-command'
         Save-UpdateStatus 'backing-up'
         $details.wslBackup = Probe-Update 'backup' @() 300
+        if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
         if (@(Get-UpdateProcesses | Where-Object { $_.MainWindowHandle -ne 0 }).Count -ne 1) { throw 'Runtime-only updates require a running desktop supervisor; start the desktop first.' }
         $runtimeRollback = Join-Path $root 'runtime-rollback'
         Save-UpdateStatus 'activating-runtime'
@@ -582,6 +598,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $details.commandSnapshot = Probe-Update 'snapshot-command'
       Save-UpdateStatus 'backing-up'
       $details.wslBackup = Probe-Update 'backup' @() 300
+      if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
       $env:ELECTRON_RUN_AS_NODE = '1'
       try { $details.windowsBackup = Invoke-UpdateProcess (Join-Path $install 'Weavewing.exe') @($worker, '--worker', 'backup-windows', $ConfigPath) 'backup-windows' 300 } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
       Assert-UpdatePayload
@@ -625,7 +642,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           @{ wslToWindows = $wsl; windowsToWsl = $windows }
         }
       }
-      if ($details.links.status -ne 'passed') { $details.warning = 'Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.' }
+      if ($details.links.status -ne 'passed') { $details.warning = "$($details.warning) Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.".Trim() }
       @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
       Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
     } catch {
@@ -678,11 +695,23 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           } else { Remove-Item -LiteralPath $config.backupRootWindows -Recurse -Force }
         } catch { $details.backupRecoveryError = $_.Exception.Message; Save-UpdateStatus $details.status }
       }
+      # Only a verified update removes Linux copies. A cleanup failure cannot undo a healthy install.
+      if ($details.wslBackup) {
+        if ($details.status -eq 'verified') {
+          try {
+            $details.backupCleanup = Probe-Update 'retire-backups'
+            if ($details.wslBackup.databaseBackup) { $details.wslBackup.databaseBackup.summary = 'The update was verified and the copies of this Linux database were removed.' }
+          } catch { $details.warning = "$($details.warning) Linux backup cleanup failed: $($_.Exception.Message)".Trim() }
+        }
+        $kept = @($details.wslBackup.databaseBackup.copies | Where-Object { $_ })
+        if ($kept.Count -and -not $details.backupCleanup) { $details.warning = "$($details.warning) Linux database copy kept until the next verified update removes it: $($kept -join ', ').".Trim() }
+        try { Save-UpdateStatus $details.status } catch { $details.statusError = $_.Exception.Message }
+      }
       if ($config.notifyThread) {
         # Quote-UpdateArgument refuses double quotes and newlines.
         function Format-UpdateNotice($text) {
           $flat = ([string]$text -replace '\s+', ' ') -replace '"', "'"
-          return $flat.Substring(0, [Math]::Min(300, $flat.Length))
+          return $flat.Substring(0, [Math]::Min(600, $flat.Length))
         }
         $reason = ''
         if ($details.error) { $reason += ' Error: ' + (Format-UpdateNotice $details.error) }
@@ -690,7 +719,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         if ($null -ne $details.rollbackHealthy) { $reason += " Relaunched app healthy: $($details.rollbackHealthy)." }
         if ($details.recoveryError) { $reason += ' Recovery error: ' + (Format-UpdateNotice $details.recoveryError) }
         try {
-          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning) $($details.reloadHint)") | Out-Null
+          Probe-Update 'notify' @($(if ($details.status -in @('verified', 'incomplete') -or $details.installed -eq 'candidate') { $config.digest } else { $oldDigest }), "Automated local update result: $($details.status). Commit $($config.commit).$reason Receipt: $($config.output)/receipt.json. $($details.warning -replace '"', "'" -replace '\s+', ' ') $($details.reloadHint)") | Out-Null
           $details.notification = @{ sent = $true }
         } catch {
           $details.notification = @{ sent = $false; error = $_.Exception.Message }

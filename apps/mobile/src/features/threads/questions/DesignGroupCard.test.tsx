@@ -21,7 +21,11 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Pressable: (props: {
     children: ReactNode;
     accessibilityLabel?: string;
@@ -60,6 +64,7 @@ vi.mock("./VisualQuestionOptions", () => ({
   VisualQuestionOptions: () => null,
   VisualGridOptions: () => null,
 }));
+vi.mock("../CustomSnoozeSheet", () => ({ CustomSnoozeSheet: () => null }));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../../state/thread-questions", () => ({

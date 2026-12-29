@@ -1,7 +1,7 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import type { StackHeaderConfigProps } from "react-native-screens";
+import type { StackHeaderConfigProps, StackHeaderMenuElementIOS } from "react-native-screens";
 import { expect, it, vi } from "vite-plus/test";
 
 const bridge = vi.hoisted(() => ({ ios: undefined as StackHeaderConfigProps["ios"] }));
@@ -74,3 +74,73 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
     }
   },
 );
+
+/** Presses the action with this id in the header's current menus, as react-native-screens does. */
+const tap = (id: string) => {
+  const press = (elements: readonly StackHeaderMenuElementIOS[]): void => {
+    for (const element of elements) {
+      if (element.type === "menu") press(element.children ?? []);
+      else if (element.id === id) element.onPress?.();
+    }
+  };
+  press(menuElements());
+};
+const menuElements = (): readonly StackHeaderMenuElementIOS[] =>
+  ((bridge.ios as StackHeaderConfigProps["ios"])?.trailingItems ?? []).flatMap((item) =>
+    item.type === "item" && "menu" in item && item.menu ? [item.menu] : [],
+  );
+const actions = (elements = menuElements()): { id: string; title: string | undefined }[] =>
+  elements.flatMap((element) =>
+    element.type === "menu"
+      ? actions(element.children ?? [])
+      : [{ id: element.id, title: element.title }],
+  );
+
+it("runs the action an open menu showed after the menu changed, or none when it is gone", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const pressed: string[] = [];
+  const action = (label: string, description?: string) => ({
+    type: "action" as const,
+    label,
+    ...(description === undefined ? {} : { description }),
+    onPress: () => pressed.push([label, description].filter(Boolean).join(" ")),
+  });
+  const render = (labels: string[], projects: string[]) =>
+    act(() =>
+      root.render(
+        <V5StackHeader
+          canGoBack={false}
+          options={{
+            unstable_headerRightItems: () => [
+              {
+                type: "menu",
+                label: "More",
+                menu: {
+                  items: [
+                    ...labels.map((label) => action(label)),
+                    {
+                      type: "submenu",
+                      label: "Move to",
+                      items: projects.map((project) => action("sample", project)),
+                    },
+                  ],
+                },
+              },
+            ],
+          }}
+        />,
+      ),
+    );
+  try {
+    render(["Pin", "Flag", "Delete"], ["home", "work"]);
+    const [pin, flag, , , work] = actions().map(({ id }) => id);
+    expect(new Set(actions().map(({ id }) => id)).size).toBe(5);
+    render(["Flag", "Delete"], ["work", "home"]);
+    for (const id of [flag, pin, work]) tap(id!);
+    expect(pressed).toEqual(["Flag", "sample work"]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

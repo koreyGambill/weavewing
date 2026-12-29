@@ -1,3 +1,4 @@
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
 import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
@@ -184,7 +185,7 @@ function DialogPopup({
             : undefined
         }
       >
-        {popup}
+        <TileAppearanceContext value={null}>{popup}</TileAppearanceContext>
       </DialogViewport>
     </DialogPortal>
   );

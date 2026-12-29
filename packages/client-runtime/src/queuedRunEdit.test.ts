@@ -62,6 +62,35 @@ describe("makeQueuedRunEditStore", () => {
     expect(exits).toEqual([{ threadKey: "env:thread", text: "changed" }]);
   });
 
+  it("keeps a delayed edit open but unsavable, until its exit or a newer edit", () => {
+    const { registry, runs, store, exits } = setup();
+    const pending: Array<() => void> = [];
+    const begin = () =>
+      store.begin(
+        "env:thread",
+        { runId: RUN, text: "draft" },
+        {
+          runs,
+          onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }),
+          delayExit: (exit) => pending.push(exit),
+        },
+      );
+    begin();
+    registry.set(runs, queued("running"));
+    expect(store.startSave("env:thread")).toBeNull();
+    store.update("env:thread", (edit) => ({ ...edit, text: "typed since" }));
+    pending[0]!();
+    expect(exits).toEqual([{ threadKey: "env:thread", text: "typed since" }]);
+    expect(store.get("env:thread")).toBeNull();
+
+    begin();
+    registry.set(runs, queued());
+    begin();
+    pending[1]!();
+    expect(exits).toHaveLength(1);
+    expect(store.get("env:thread")).not.toBeNull();
+  });
+
   it("waits while the runs are unknown and treats a vanished run as left", () => {
     const { registry, runs, exits, begin } = setup(null);
     begin();

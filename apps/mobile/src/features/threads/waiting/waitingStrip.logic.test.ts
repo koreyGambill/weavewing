@@ -192,8 +192,9 @@ describe("withQuestionRows", () => {
 });
 
 const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAttention => {
-  const base = { questions: 0, tasks: 0, answers: 0, ...overrides };
-  return { ...base, total: base.questions + base.tasks + base.answers };
+  const base = { request: null, questions: 0, tasks: 0, answers: 0, ...overrides };
+  const total = base.questions + base.tasks + base.answers + (base.request === null ? 0 : 1);
+  return { ...base, total };
 };
 
 describe("waitingAttentionPhrase", () => {
@@ -205,6 +206,12 @@ describe("waitingAttentionPhrase", () => {
 
   it("is empty when nothing needs the user", () => {
     expect(waitingAttentionPhrase(attention({}))).toBe("");
+  });
+
+  it("names a request first, and leaves it to the row's status when it is all there is", () => {
+    const both = attention({ request: "approval", tasks: 2 });
+    expect(waitingBadgeLabel(both)).toBe("3 waiting on you: 1 approval, 2 tasks");
+    expect(waitingBadgeLabel(attention({ request: "input" }))).toBeNull();
   });
 });
 
@@ -370,6 +377,98 @@ describe("waitingThreadRows", () => {
       ["Thread mid", 1],
       ["Thread old", 1],
     ]);
+  });
+
+  it("says the most urgent thing a thread waits for, in at most 20 words", () => {
+    const item = (key: string, title: string, fields: object = {}) => ({
+      kind: "question" as const,
+      ref: key,
+      key,
+      title,
+      state: "open" as const,
+      ...fields,
+    });
+    const long = Array.from({ length: 25 }, (_, index) => `word${index + 1}`).join(" ");
+    const asks = waitingThreadRows(
+      [
+        shell("several", {
+          waitingCounts: counts({ question: 2, task: 1 }),
+          waiting: [item("Q1", "Sent", { sent: true }), item("Q2", "Keep it?"), item("Q3", "Go?")],
+        }),
+        shell("long", { waitingCounts: counts({ question: 1 }), waiting: [item("Q1", long)] }),
+        shell("stopped", {
+          hasPendingApprovals: true,
+          source: { pendingRuntimeRequest: { kind: "command", action: "npm test" } },
+          waitingCounts: counts({ question: 1 }),
+          waiting: [item("Q1", "Keep it?")],
+        }),
+        shell("wordless", { waitingCounts: counts({ answer: 1 }) }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    expect(Object.fromEntries(asks.map((row) => [row.title, [row.stopped, row.ask]]))).toEqual({
+      "Thread several": [false, { text: "Keep it?", more: 2 }],
+      "Thread long": [false, { text: `${long.split(" ").slice(0, 20).join(" ")}…`, more: 0 }],
+      "Thread stopped": [true, { text: "Approve: npm test", more: 1 }],
+      "Thread wordless": [false, undefined],
+    });
+  });
+
+  it("names the question that opens, past the ones the unsent message already answers", () => {
+    const item = (key: string, group?: string) => ({
+      kind: "question",
+      ref: key,
+      key,
+      title: `Prompt ${key}`,
+      state: "open",
+      ...(group === undefined ? {} : { group, groupTitle: "Header design" }),
+    });
+    const named = (waiting: ReadonlyArray<object>, ...answered: string[]) =>
+      waitingThreadRows([shell("a", { waitingCounts: counts({ question: 3 }), waiting })], {
+        waitingCardsEnvironmentIds: [env],
+        answersInMessage: new Map([[`${env}:a`, new Set(answered)]]),
+      })[0]?.ask;
+    const questions = [item("Q5"), item("Q6"), item("Q7")];
+    expect(named(questions)).toEqual({ text: "Prompt Q5", more: 2 });
+    expect(named(questions, "Q5")).toEqual({ text: "Prompt Q6", more: 2 });
+    expect(named(questions, "Q5", "Q6", "Q7")).toEqual({ text: "Prompt Q5", more: 2 });
+
+    const design = [item("Q1", "D1"), item("Q2", "D1"), item("Q3")];
+    expect(named(design, "Q1")?.text).toBe("Header design");
+    expect(named(design, "Q1", "Q2")?.text).toBe("Prompt Q3");
+  });
+
+  it("names a message a restart holds, as what the thread has stopped on", () => {
+    const question = { kind: "question", ref: "Q1", key: "Q1", title: "Keep it?", state: "open" };
+    const rows = waitingThreadRows(
+      [
+        shell("asks", {
+          waitingCounts: counts({ question: 1 }),
+          waiting: [question],
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        }),
+        shell("unsent", { heldByRestart: "not-sent", updatedAt: "2026-01-02T00:00:00.000Z" }),
+        shell("unsure", {
+          heldByRestart: "maybe-received",
+          waitingCounts: counts({ question: 1 }),
+          waiting: [question],
+        }),
+        shell("approval", {
+          heldByRestart: "not-sent",
+          hasPendingApprovals: true,
+          source: { pendingRuntimeRequest: { kind: "command", action: "npm test" } },
+          updatedAt: "2025-12-31T00:00:00.000Z",
+        }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    expect(rows.map((row) => [row.title, row.stopped, row.ask, row.attention.total])).toEqual([
+      ["Thread unsent", true, { text: "Not sent", more: 0 }, 1],
+      ["Thread unsure", true, { text: "Maybe not received", more: 1 }, 2],
+      ["Thread approval", true, { text: "Approve: npm test", more: 0 }, 1],
+      ["Thread asks", false, { text: "Keep it?", more: 0 }, 1],
+    ]);
+    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe("1 message held back, 1 question");
   });
 
   it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {

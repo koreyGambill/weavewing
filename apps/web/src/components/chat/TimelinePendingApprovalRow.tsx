@@ -23,6 +23,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       tabIndex={-1}
       className="docked-tool-clearance py-1 outline-none"
       data-v2-item-type="approval_request"
+      data-attention-card={status === "waiting" ? `approval:${approval.requestId}` : undefined}
     >
       <ApprovalCard
         approval={approval}

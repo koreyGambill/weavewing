@@ -1,4 +1,5 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
+import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveNewThreadModelSelection } from "@weave/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import * as Dialog from "../../components/ui/Dialog";
@@ -350,6 +351,8 @@ export function NewTaskFlowProvider(
     ) {
       return;
     }
+    // The screen's effect runs before this one and may just have bound a draft to the project it opens.
+    if (readNewTaskFlowState(flowKey).draftKey !== null) return;
     // Creates the persistent draft once the project selection is ready; the key must exist before the composer mounts.
     updateNewTaskFlowState(flowKey, {
       draftKey: createNewTaskDraft({
@@ -466,6 +469,13 @@ export function NewTaskFlowProvider(
     draftSelection: draftModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
+    readySelection: selectedEnvironmentServerConfig
+      ? firstReadyAgentSelection(
+          selectedEnvironmentServerConfig.providers,
+          selectedEnvironmentServerConfig.settings,
+          selectedProject?.id ?? null,
+        )
+      : null,
     modelOptions,
   });
   const selectedModel = resolveNewThreadModelSelection({
@@ -530,6 +540,20 @@ export function NewTaskFlowProvider(
   };
 
   const providerGroups = groupByProvider(modelOptions);
+  // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
+  // also when the status of another one arrives later.
+  const modelToKeep =
+    (prompt.length > 0 || attachments.length > 0) &&
+    selectedProjectDraft.modelSelection === undefined &&
+    projectDefaultModelSelection === null &&
+    stickyModelSelection === null
+      ? selectedModel
+      : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from typing, voice, shares and attachments, and agent statuses arrive from the server
+  useEffect(() => {
+    if (selectedProjectDraftKey && modelToKeep)
+      updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: modelToKeep });
+  }, [modelToKeep, selectedProjectDraftKey]);
   const setPrompt = (value: string) => {
     if (!selectedProjectDraftKey) {
       return;

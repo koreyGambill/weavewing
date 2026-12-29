@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -231,6 +232,9 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
+      | "lastVisitedAt"
+      | "settledAt"
+      | "unreadReplyLine"
       | "pullRequests"
       | "automationTaskId"
       | "branch"
@@ -239,8 +243,10 @@ export interface FakeThread {
       | "waiting"
       | "latestUserAuthoredMessageAt"
       | "status"
+      | "latestRunStoppedByUserAt"
       | "activeRunId"
       | "hasQueuedRun"
+      | "heldByRestart"
       | "visibleItemCount"
       | "waitingCounts"
       | "waitingAnswers"
@@ -251,8 +257,15 @@ export interface FakeThread {
       | "tags"
       | "settledOverride"
       | "latestRunCompletedAt"
+      | "lastError"
+      | "lastErrorClass"
+      | "lastErrorCode"
     >
   >;
+  /** Set on a thread deleted earlier, which the server still serves. */
+  readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
+  /** Leaves it out of the shell and of its family, as the server does, but keeps its title. */
+  readonly archived?: true;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -270,6 +283,8 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** The messages runs name, which a queued run needs to show its text. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   /** Agents the thread delegated. */
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -379,7 +394,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     visibleItemCount: thread.items.length,
     createdAt: AT,
     updatedAt: AT,
-    archivedAt: null,
+    archivedAt: thread.archived ? AT : null,
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
     lastVisitedAt: AT,
@@ -419,11 +434,11 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       creationSource: "web",
       createdAt: AT,
       updatedAt: AT,
-      archivedAt: null,
+      archivedAt: thread.archived ? AT : null,
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deletedAt ?? null,
     },
     runs: [...thread.runs],
     attempts: [...(thread.attempts ?? [])],
@@ -433,7 +448,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -463,7 +478,7 @@ const subscribeServerConfig = () =>
     return () => serverConfigSubscribers.delete(queue);
   });
 
-function shellSnapshot(): OrchestrationV2ShellStreamItem {
+function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> {
   return {
     kind: "snapshot",
     snapshot: {
@@ -472,7 +487,10 @@ function shellSnapshot(): OrchestrationV2ShellStreamItem {
       projects,
       threads: threads
         .map(shellOf)
-        .filter((row) => !isOlderSettledThreadShell(row, Number.POSITIVE_INFINITY)),
+        .filter(
+          (row) =>
+            row.archivedAt === null && !isOlderSettledThreadShell(row, Number.POSITIVE_INFINITY),
+        ),
       archivedThreads: [],
     },
   };
@@ -579,7 +597,10 @@ const handlers: Record<string, (input: never) => unknown> = {
     ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
-    if (!thread) return Stream.never;
+    if (!thread) {
+      unknownThreadReads.add(input.threadId);
+      return Stream.never;
+    }
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
@@ -595,13 +616,25 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
+  [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) =>
+    Effect.sync(() =>
+      Object.fromEntries(
+        threads
+          .filter(({ id }) => input.threadIds.includes(id))
+          .map(({ id }) => [id, `Thread ${id}`]),
+      ),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.subagentOf ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
       snapshotSequence: sequence,
       threads: requested
-        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+        ? threads
+            .filter((thread) => !thread.archived && rootOf(thread) === rootOf(requested))
+            .map(shellOf)
         : [],
     });
   },
@@ -627,6 +660,25 @@ const client = new Proxy(handlers, {
 
 let dropped = Deferred.makeUnsafe<never, ConnectionAttemptError>();
 let unreachable: ConnectionAttemptError | null = null;
+let heldSession: { readonly answer: Promise<"later" | "failed">; isAsked: boolean } | null = null;
+
+/**
+ * Keeps back what this client may do, as right after the page loads. The page's own question, which
+ * comes first and without which it shows nothing, is answered. `fail` breaks the answer off, as a
+ * connection that is still coming back does; the next question is answered.
+ */
+export function holdSession(): Disposable & { readonly fail: () => void } {
+  let settle = (_: "later" | "failed") => {};
+  const answer = new Promise<"later" | "failed">((resolve) => {
+    settle = resolve;
+  });
+  heldSession = { answer, isAsked: false };
+  const end = (how: "later" | "failed") => {
+    settle(how);
+    heldSession = null;
+  };
+  return { fail: () => end("failed"), [Symbol.dispose]: () => end("later") };
+}
 
 /** Ends the connection and refuses new ones, as a computer that goes offline, until disposed. */
 export async function goOffline(): Promise<Disposable> {
@@ -678,15 +730,18 @@ export const fakeDriver = {
 export type FakeDriver = typeof fakeDriver;
 
 const realFetch = globalThis.fetch;
+const unknownThreadReads = new Set<ThreadId>();
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
+const encodeHttpShell = Schema.encodeSync(OrchestrationV2ShellHttpSnapshot);
 
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly httpShell?: boolean;
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
@@ -701,14 +756,18 @@ export function installFakeEnvironment(
     readonly summaryHandoffSavedContext?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
+    /** Advertise listening threads for feeds. */
+    readonly feedListeners?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
     readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
-    /** Advertise the search over every thread, so Everything reads `library.search`. */
-    readonly librarySearch?: boolean;
+    /** Advertise `library.search`, or only what a server from before its filters knows. */
+    readonly librarySearch?: boolean | "older";
     readonly goalKeepChecking?: boolean;
+    /** Advertise messages that the server sends later. */
+    readonly scheduledMessages?: boolean;
     readonly xwingEnvironments?: boolean;
     /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
     readonly threadHandoff?: boolean;
@@ -739,6 +798,7 @@ export function installFakeEnvironment(
     options?.summaryHandoffOptions ||
     options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
+    options?.feedListeners ||
     options?.messageBookmarks ||
     options?.notifications ||
     options?.messageBookmarkReminders ||
@@ -748,6 +808,7 @@ export function installFakeEnvironment(
     options?.linksIndex ||
     options?.librarySearch ||
     options?.goalKeepChecking ||
+    options?.scheduledMessages ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
@@ -759,6 +820,7 @@ export function installFakeEnvironment(
         capabilities: {
           ...baseServerConfig.environment.capabilities,
           ...(options.notifications ? { notifications: true } : {}),
+          ...(options.feedListeners ? { feedListeners: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
@@ -774,8 +836,15 @@ export function installFakeEnvironment(
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
-          ...(options.librarySearch ? { librarySearch: true } : {}),
+          ...(options.librarySearch
+            ? {
+                librarySearch: true,
+                libraryFilters: options.librarySearch !== "older",
+                libraryPins: options.librarySearch !== "older",
+              }
+            : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
+          ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },
@@ -813,7 +882,13 @@ export function installFakeEnvironment(
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
     if (url.pathname === "/.well-known/weave/environment") return json(encodedDescriptor);
+    if (options?.httpShell && url.pathname === "/api/orchestration/shell") {
+      return json(encodeHttpShell(shellSnapshot().snapshot));
+    }
     if (url.pathname === "/api/auth/session") {
+      const held = heldSession;
+      if (held?.isAsked && (await held.answer) === "failed") return json({}, 503);
+      if (held) held.isAsked = true;
       return json({
         authenticated: true,
         auth,
@@ -850,7 +925,10 @@ export async function acknowledgePendingCommand(): Promise<void> {
   await Effect.runPromise(Deferred.succeed(pending.reply, { sequence: sequence + 1 }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(
+  message: string,
+  details: { readonly answersAlreadySent?: ReadonlyArray<string> } = {},
+): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -860,6 +938,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...details,
       }),
     ),
   );
@@ -887,13 +966,28 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
-/** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
-  const previous = handlers[method];
-  handlers[method] = handler;
+type RpcHandler = (input: never) => unknown;
+/** The answers tests gave a method, over the one it had before. The last one counts. */
+const answersByMethod = new Map<string, RpcHandler[]>();
+
+/**
+ * Answers one RPC method with `handler` until disposed. Answers may end in any order: a test that
+ * timed out goes on in the background, and must not take away what the next one answers.
+ */
+export function answerRpc(method: string, handler: RpcHandler): Disposable {
+  const usual = handlers[method];
+  const answers = answersByMethod.get(method) ?? (usual ? [usual] : []);
+  answersByMethod.set(method, answers);
+  // Its own function, as two tests may give the same one.
+  const answer: RpcHandler = (input) => handler(input);
+  answers.push(answer);
+  handlers[method] = answer;
   return {
     [Symbol.dispose]: () => {
-      if (previous) handlers[method] = previous;
+      if (!answers.includes(answer)) return;
+      answers.splice(answers.indexOf(answer), 1);
+      const last = answers.at(-1);
+      if (last) handlers[method] = last;
       else delete handlers[method];
     },
   };
@@ -914,6 +1008,11 @@ export function answerStream<A>(
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
   if (terminalMetadataSubscriber === null) throw new Error("No terminal metadata subscription");
   await Effect.runPromise(Queue.offer(terminalMetadataSubscriber, event));
+}
+
+/** Whether the client asked for a thread the environment does not have, such as a draft's. */
+export function wasUnknownThreadRead(threadId: ThreadId): boolean {
+  return unknownThreadReads.has(threadId);
 }
 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
@@ -974,6 +1073,15 @@ export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));
   }
+}
+
+/** Reports new agent statuses, as a finished status check does. */
+export function setFakeProviders(providers: ReadonlyArray<unknown>) {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  setFakeServerSettings({});
 }
 
 export function setFakeAutoLoadRemoteMedia(enabled: boolean) {

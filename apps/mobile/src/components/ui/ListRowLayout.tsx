@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { useLargeText } from "./useLargeText";
 
 export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
@@ -28,8 +29,7 @@ export function ListRowLayout({
   accessory,
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
-  const { fontScale } = useWindowDimensions();
-  const stackDetail = fontScale >= 1.5;
+  const stackDetail = useLargeText();
   return (
     <View
       className={cn(

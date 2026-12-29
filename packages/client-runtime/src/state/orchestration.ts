@@ -200,6 +200,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
     }),
+    askThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:ask-threads",
+      tag: ORCHESTRATION_V2_WS_METHODS.askThreads,
+    }),
+    settleFinishedDelegates: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:settle-finished-delegates",
+      tag: ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates,
+    }),
     rewindWithSummary: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:rewind-with-summary",
       tag: ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
@@ -229,6 +237,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     librarySearch: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:library-search",
       tag: WS_METHODS.librarySearch,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    // Gate on `capabilities.libraryFilters`.
+    libraryCounts: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:library-counts",
+      tag: WS_METHODS.libraryCounts,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

@@ -86,6 +86,8 @@ different value, use **Apply to all** in Settings after it connects.
 Weavewing must start again on that machine;
 the setting does not enable automatic startup. Terminal commands may still be
 interrupted, and threads without saved provider resume state need a new message.
+A message you sent just before the restart, which the agent never got, goes out again by itself; see
+[Queued messages](./composer.md#queued-messages).
 A thread that finished its turn to wait on a subagent, a background task, a Claude
 monitor, or a command or other monitor the agent said it was waiting on is woken and told that this work
 stopped. Other background shells and monitors, such as a dev server and its

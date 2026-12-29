@@ -1,9 +1,13 @@
+import { TileAppearanceContext, type TileAppearance } from "~/hooks/tileAppearance";
 import { OutgoingConversationCheck } from "../../threadHandoff";
 import { tileGutter, useComfyTileSpacing } from "./tileSpacing";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useTileResizeGesture } from "./useTileResizeGesture";
+import { LeaderKeySign } from "./LeaderKeySign";
+import { focusThreadDraft } from "../../lib/sideChatPane";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useTileLayoutMotion } from "./useTileLayoutMotion";
 import { bindTilePinch } from "./tilePinch";
 import {
@@ -18,6 +22,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -100,6 +105,7 @@ import {
   type TileResizeSplit,
   tileGeometry,
   tileDropOrder,
+  visibleTileGroups,
   type TileRect,
 } from "../../threadTileGeometry";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -116,12 +122,14 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import {
   BUILT_IN_THEMES,
+  contextChipVariables,
   environmentThemeDefinitionsAtom,
   getThemeColorsForMode,
   getThemeColorVariable,
   type ThemeColorRole,
 } from "../../themePalette";
 import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
+import { useStartedThreadRef } from "../../state/startedThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
@@ -404,6 +412,25 @@ function TileMenuIconAction({
     >
       {children}
     </MenuItem>
+  );
+}
+
+function TileContent({
+  appearance,
+  children,
+  style,
+  ...props
+}: ComponentProps<"div"> & { readonly appearance: TileAppearance | undefined }) {
+  const colors = appearance?.colors;
+  const scheme = appearance?.scheme;
+  const value = colors && scheme ? { colors, scheme } : null;
+  const chipVariables = colors
+    ? { "--context-chip-message": "initial", ...contextChipVariables(colors) }
+    : undefined;
+  return (
+    <div {...props} style={chipVariables ? { ...style, ...chipVariables } : style}>
+      <TileAppearanceContext value={value}>{children}</TileAppearanceContext>
+    </div>
   );
 }
 
@@ -759,11 +786,13 @@ export function ThreadTileWorkspace(props: {
       if (!theme) return [];
       const matchingColors = getThemeColorsForMode(theme, resolvedTheme);
       const colors = matchingColors ?? theme.colors;
+      const scheme = matchingColors ? resolvedTheme : theme.appearance;
       return [
         [
           group.id,
           {
             id: theme.id,
+            contentAppearance: { colors, scheme },
             terminalPalette: [
               colors.terminalBackground,
               colors.terminalForeground,
@@ -777,7 +806,7 @@ export function ThreadTileWorkspace(props: {
                   value,
                 ]),
               ),
-              colorScheme: matchingColors ? resolvedTheme : theme.appearance,
+              colorScheme: scheme,
               "--workspace-tile-surface": colors.canvas,
               "--tile-group-accent": colors.focus,
             } as CSSProperties,
@@ -839,8 +868,7 @@ export function ThreadTileWorkspace(props: {
   const floatingGroups = compact
     ? []
     : shownGroups.filter((group) => group.floating && !zoomedIds.has(group.id));
-  const compactGroup =
-    shownGroups.find((group) => group.id === layout.focusedGroupId) ?? shownGroups[0]!;
+  const compactGroup = compact ? visibleTileGroups(layout, true)[0]! : shownGroups[0]!;
   const displayGroups = compact
     ? [compactGroup]
     : [...(dockedRoot ? getTileGroups(dockedRoot) : []), ...floatingGroups];
@@ -1031,7 +1059,7 @@ export function ThreadTileWorkspace(props: {
     return keys ? `${label} · ${keys}` : label;
   };
   // Side chats are usually this thread's children, so its relationship shells name their tabs.
-  const relationshipShells = useThreadRelationshipShells(props.threadRef);
+  const relationshipShells = useThreadRelationshipShells(useStartedThreadRef(props.threadRef));
   const sideChatRef = (threadId: ThreadId) =>
     scopeThreadRef(props.threadRef.environmentId, threadId);
   const surfaceThreadTitles = useThreadTitles(
@@ -1197,6 +1225,41 @@ export function ThreadTileWorkspace(props: {
         : after.focusedGroupId,
     );
   };
+  const offerConversationBack = (before: ThreadTileLayout) => {
+    const { threadRef } = props;
+    const { focusedGroupId, root } = currentLayout();
+    const choosing = getTileGroups(root).some(
+      (group) => group.id === focusedGroupId && isNewTab(group.activeTabId),
+    );
+    const newTab = shortcut("workspace.tile.newTab");
+    const areaKey = TILE_AREAS.find((area) => area.label === "Main chat")?.key;
+    const id = toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: "Main chat closed",
+        ...(areaKey && choosing
+          ? { description: `To open it yourself, press ${areaKey.toUpperCase()}.` }
+          : newTab && areaKey
+            ? {
+                description: `To open it yourself, press ${newTab}, then ${areaKey.toUpperCase()}.`,
+              }
+            : {}),
+        actionProps: {
+          children: "Reopen",
+          onClick: () => {
+            toastManager.close(id);
+            useRightPanelStore
+              .getState()
+              .applyTileAction(threadRef, { type: "reopen-conversation", before });
+            focusThreadDraft(threadRef);
+          },
+        },
+        data: { threadRef },
+      }),
+    );
+  };
+  const leaderSignTile =
+    visibleGroups.find((group) => group.id === layout.focusedGroupId) ?? visibleGroups[0];
   const openNewTab = (groupId: string) => {
     apply({ type: "new-tab", groupId, tabId: newTabId(randomUUID()) });
     fillNewTab(groupId);
@@ -1513,7 +1576,11 @@ export function ThreadTileWorkspace(props: {
       },
       "workspace.tile.closeTab": () => {
         const group = currentGroup();
-        if (group) closeTab(group.activeTabId);
+        if (!group) return;
+        const before = currentLayout();
+        closeTab(group.activeTabId);
+        // One key after the leader is easily pressed by accident, and no single key undoes it.
+        if (group.activeTabId === CONVERSATION_TAB_ID) offerConversationBack(before);
       },
       "workspace.tile.closeAllTabs": () => {
         const group = currentGroup();
@@ -3172,6 +3239,14 @@ export function ThreadTileWorkspace(props: {
             const visible = Boolean(placed && group?.activeTabId === tabId);
             const rect = placed?.rect ?? { x: 0, y: 0, width: 1, height: 1 };
             const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
+            const paneThreadRef =
+              tabId === CONVERSATION_TAB_ID
+                ? props.threadRef
+                : surface?.kind === "related-thread"
+                  ? surface.threadRef
+                  : surface?.kind === "side-chat"
+                    ? scopeThreadRef(props.threadRef.environmentId, surface.threadId)
+                    : null;
             const contentVisible =
               visible &&
               !(
@@ -3179,8 +3254,9 @@ export function ThreadTileWorkspace(props: {
                 (dragging !== null || resizing || gestureResize !== null)
               );
             return (
-              <div
+              <TileContent
                 key={tabId}
+                appearance={appearance?.contentAppearance}
                 data-tile-theme={appearance?.id}
                 data-tile-terminal-palette={appearance?.terminalPalette ?? ""}
                 data-tile-content={tabId}
@@ -3203,8 +3279,8 @@ export function ThreadTileWorkspace(props: {
                     : undefined,
                   left: `calc(${rect.x * 100}% + var(--tile-inset) + var(--tile-border-width))`,
                   width: `calc(${rect.width * 100}% - 2 * (var(--tile-inset) + var(--tile-border-width)))`,
-                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height))`,
-                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-border-width))`,
+                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height) + var(--tile-titlebar-gap, 0px))`,
+                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-titlebar-gap, 0px) - var(--tile-border-width))`,
                   display: visible ? undefined : "none",
                   ...appearance?.style,
                 }}
@@ -3221,20 +3297,22 @@ export function ThreadTileWorkspace(props: {
                   });
                 }}
                 onFocusCapture={() => {
-                  if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
+                  // The live layout stops a loop: activating a terminal focuses it, which lands here
+                  // again before the next render. The rendered one keeps this tile from covering a
+                  // tile just opened, when a closing sheet hands its focus back.
+                  if (
+                    group &&
+                    layout.focusedGroupId !== group.id &&
+                    currentLayout().focusedGroupId !== group.id
+                  )
+                    activate(group, tabId);
                 }}
                 onPointerDownCapture={() => {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
                 }}
               >
-                {visible && (tabId === CONVERSATION_TAB_ID || surface?.kind === "side-chat") && (
-                  <ThreadPaneAttention
-                    threadRef={
-                      surface?.kind === "side-chat"
-                        ? { ...props.threadRef, threadId: surface.threadId }
-                        : props.threadRef
-                    }
-                  />
+                {visible && paneThreadRef !== null && (
+                  <ThreadPaneAttention threadRef={paneThreadRef} />
                 )}
                 {tabId === CONVERSATION_TAB_ID
                   ? props.conversation
@@ -3246,7 +3324,7 @@ export function ThreadTileWorkspace(props: {
                         layout.focusedGroupId === group?.id,
                       )
                     : null}
-              </div>
+              </TileContent>
             );
           })}
           {geometry.splits.map((line) => {
@@ -3411,6 +3489,15 @@ export function ThreadTileWorkspace(props: {
               })}
             </div>
           ))}
+          {leaderSignTile && (
+            <LeaderKeySign
+              rect={leaderSignTile.rect}
+              keybindings={props.panels.keybindings}
+              ownsKeys={() =>
+                ownsTileInput(rootRef.current, document.activeElement, props.overlay === true)
+              }
+            />
+          )}
           {gestureResize && (
             <div
               className="fixed inset-0 z-50 cursor-move touch-none select-none"

@@ -1,10 +1,16 @@
-import { ComposerContextRecord, ForwardCompatibleArray } from "@weave/contracts";
+import {
+  ComposerContextRecord,
+  EnvironmentId,
+  ForwardCompatibleArray,
+  ThreadId,
+} from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
 import {
   PersistedComposerFileAttachment,
   PersistedComposerImageAttachment,
+  TrackedAnswerDraft,
 } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 
@@ -26,6 +32,9 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
+  /** Set for an entry with answers, which only this thread can take back. */
+  thread: Schema.optionalKey(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  trackedAnswer: Schema.optionalKey(TrackedAnswerDraft),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 
@@ -150,8 +159,27 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   });
 }
 
+/**
+ * Runs one change of the stash while no other window makes one. Each store call below reads the
+ * stored list again, so all of them belong in here; `change` cannot wait for anything.
+ */
+export async function changePromptStash<T>(change: () => T): Promise<T> {
+  const { locks } = globalThis.navigator as Partial<Navigator>;
+  // Browsers offer locks only over https and on this machine. Over plain http on the network, two
+  // windows that change the stash at the same moment can still overwrite each other.
+  if (!locks) return change();
+  return await locks.request(PROMPT_STASH_STORAGE_KEY, change);
+}
+
+/** Changing calls go through `changePromptStash`. */
 interface PromptStashStoreState {
   entries: ReadonlyArray<PromptStashEntry>;
+  /** An entry to restore in its own thread once that is open. It stays stashed until then. */
+  restoreRequest: {
+    readonly entryId: string;
+    readonly threadKey: string;
+    readonly requestedAt: number;
+  } | null;
   stashEntry: (entry: PromptStashEntry) => {
     evicted: PromptStashEntry | null;
     /** False when the write failed outright (e.g. quota); nothing was kept. */
@@ -159,8 +187,8 @@ interface PromptStashStoreState {
     /** False for failed writes or in-memory fallback; the entry will not survive reload. */
     durable: boolean;
   };
-  /** durable=false means removal was not persisted and reload would restore the entry. */
-  takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
+  /** `entry` is null when another window took it, or when storage refused to remove it. */
+  takeEntry: (entryId: string) => { entry: PromptStashEntry | null; written: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
   finalizeEntryImages: (
     entryId: string,
@@ -174,8 +202,11 @@ interface PromptStashStoreState {
 
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
+  restoreRequest: null,
   stashEntry: (entry) => {
-    const nextEntries = [entry, ...latestEntries(get().entries)];
+    // Two windows can set the same interrupted edit aside, under the same id.
+    const others = latestEntries(get().entries).filter((other) => other.id !== entry.id);
+    const nextEntries = [entry, ...others];
     const evicted = nextEntries.length > MAX_STASH_ENTRIES ? (nextEntries.pop() ?? null) : null;
     const { written, durable } = persistEntries(nextEntries);
     // Failed writes must not duplicate the intact composer; eviction also commits only on success.
@@ -188,12 +219,15 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   takeEntry: (entryId) => {
     const entries = latestEntries(get().entries);
     const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
-    if (!entry) return { entry: null, durable: true };
+    if (!entry) {
+      set(() => ({ entries }));
+      return { entry: null, written: true };
+    }
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
-    const { durable } = persistEntries(nextEntries);
+    if (!persistEntries(nextEntries).written) return { entry: null, written: false };
     unpersistedFinalizedEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
-    return { entry, durable };
+    return { entry, written: true };
   },
   finalizeEntryImages: (entryId, images) => {
     const entries = latestEntries(get().entries);

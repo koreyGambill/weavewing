@@ -304,25 +304,27 @@ export default function SideChatPane(props: {
             {unavailableReason ?? `Add a removable reference to the draft in ${parentTitle}`}
           </TooltipPopup>
         </Tooltip>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Delete side chat"
-          disabled={!canOperate || shell === null || deleting}
-          onClick={() => void deleteSideChat()}
-        >
-          <Trash2Icon />
-        </Button>
-        {props.onClose ? (
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="Close side chat"
-            onClick={props.onClose}
+            aria-label="Delete side chat"
+            disabled={!canOperate || shell === null || deleting}
+            onClick={() => void deleteSideChat()}
           >
-            <XIcon />
+            <Trash2Icon />
           </Button>
-        ) : null}
+          {props.onClose ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Close side chat"
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
+        </div>
       </div>
       {bringBacks !== null && bringBacks.records.length > 0 ? (
         <ul className="flex shrink-0 flex-col gap-0.5 border-b border-border px-3 py-1.5">

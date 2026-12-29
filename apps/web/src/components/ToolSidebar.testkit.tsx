@@ -41,6 +41,7 @@ export async function mountApp(
   path?: string,
   restore?: () => Promise<void>,
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
+  librarySearch: true | "older" = true,
 ) {
   await using stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
@@ -60,7 +61,7 @@ export async function mountApp(
   stack.use(
     installFakeEnvironment(threads, {
       messageBookmarks: true,
-      librarySearch: true,
+      librarySearch,
       ...(scopes ? { scopes } : {}),
     }),
   );

@@ -2,9 +2,11 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   threadQuestionAnswerable,
+  type ArtifactAnswerContextRecord,
   type ComposerContextRecord,
   type MessageId,
   type OrchestrationMessageContext,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -130,6 +132,21 @@ function messageReach(
   return reach;
 }
 
+/** The saved answers a message carries. One its text no longer cites never reaches the agent. */
+function questionAnswers({ context, text }: Pick<Message, "context" | "text">) {
+  const records = (context?.records ?? []).filter(
+    (record): record is ArtifactAnswerContextRecord =>
+      record.kind === "artifact-answer" &&
+      "artifactId" in record &&
+      record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID,
+  );
+  if (records.length === 0) return records;
+  const cited = new Set(
+    collectComposerContextReferences(text).map((occurrence) => occurrence.contextId),
+  );
+  return records.filter((record) => cited.has(record.contextId));
+}
+
 /**
  * Where each answerable question's current draft has gone: the user message carrying an answer
  * record for that draft revision and content, and whether a provider accepted that message's turn. A question whose
@@ -148,11 +165,8 @@ export function questionDeliveries(
     if (answer === null) continue;
     for (const message of messages) {
       if (message.role !== "user" || message.createdBy !== "user") continue;
-      const carries = message.context?.records.some(
+      const carries = questionAnswers(message).some(
         (record) =>
-          record.kind === "artifact-answer" &&
-          "artifactId" in record &&
-          record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID &&
           record.questionId === question.id &&
           record.answerRevision === (answer.draftRevision ?? 0) &&
           // A queued message edited under the same revision carries a different answer.
@@ -171,6 +185,64 @@ export function questionDeliveries(
     }
   }
   return deliveries;
+}
+
+const answerKey = (answer: ArtifactAnswerContextRecord) =>
+  JSON.stringify([answer.questionId, answer.answerRevision, answer.choice, answer.note]);
+
+/**
+ * Whether a message is on its way to the agent, or its turn ran to the end. `runId` names the run
+ * it is on now, which changes when a steer was declined and queued. A turn that was stopped,
+ * failed, taken back or rewound may never have shown it to the agent. Then an answer may go out
+ * twice, which does less harm than holding back one the agent never got.
+ */
+function isTaken(
+  message: Pick<Message, "id" | "runId">,
+  runs: ReadonlyArray<Run & Pick<OrchestrationV2Run, "ordinal">>,
+  rewoundThrough: number,
+): boolean {
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  let run = message.runId === null ? undefined : byId.get(message.runId);
+  for (let depth = 0; run?.mergedIntoRunId !== undefined && depth <= 8; depth++)
+    run = byId.get(run.mergedIntoRunId);
+  return (
+    run !== undefined &&
+    run.ordinal > rewoundThrough &&
+    // A run that was restarted with another message no longer lists the one before.
+    (run.userMessageId === message.id || run.inputMessageIds?.includes(message.id) === true) &&
+    (run.status === "completed" || IN_PROGRESS.has(run.status))
+  );
+}
+
+/**
+ * The questions whose very answer in `message`, by draft revision and content, another of the
+ * user's messages already takes to the agent. A changed answer and one to a reopened question
+ * have a new revision.
+ */
+export function answersAlreadySent(
+  message: Pick<Message, "id" | "context" | "text">,
+  projection: {
+    readonly thread: Pick<OrchestrationV2AppThread, "contextRewind">;
+    readonly messages: ReadonlyArray<Message>;
+    readonly runs: Parameters<typeof isTaken>[1];
+  },
+): ReadonlyArray<string> {
+  const answers = questionAnswers(message);
+  if (answers.length === 0) return [];
+  const keys = new Set(answers.map(answerKey));
+  const rewoundThrough = projection.thread.contextRewind?.runOrdinal ?? 0;
+  const taken = new Set(
+    projection.messages.flatMap((sent) => {
+      if (sent.id === message.id || sent.role !== "user" || sent.createdBy !== "user") return [];
+      const same = questionAnswers(sent)
+        .map(answerKey)
+        .filter((key) => keys.has(key));
+      return same.length > 0 && isTaken(sent, projection.runs, rewoundThrough) ? same : [];
+    }),
+  );
+  return answers
+    .filter((answer) => taken.has(answerKey(answer)))
+    .map((answer) => answer.questionId);
 }
 
 /** A comment the user sent on a waiting question; `clearNote` once its turn took the note. */

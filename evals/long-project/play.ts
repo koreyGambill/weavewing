@@ -7,12 +7,14 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { connect, type Model } from "./client.ts";
 import { bitwing, isActive, openRecord, OUTSIDE_CHECKS } from "./record.ts";
 import { AGENTS_HOME, ownFile, readLogins, runOnHome, startSandbox } from "./sandbox.ts";
-import { answers, BRIEF, due, refusal, steps, type World } from "./script.ts";
+import { answers, BRIEF, due, PRESSED, refusal, steps, type World } from "./script.ts";
 import { serverSettings } from "./settings.ts";
 
 export const DEMO_PORT = 4100;
 /** A lead can work through one turn for long, and a run can be cut off in the middle of it. */
 const SNAPSHOT_MINUTES = 5;
+/** The pause after the stop, and two minutes of work after it. */
+const STOP_WATCH_MS = 5 * 60_000;
 const TICKETS = [
   "New order flow: reserve, pay, ship",
   "A customer was charged twice when the till tried again after a gateway timeout",
@@ -132,6 +134,8 @@ export interface PlayOptions {
   readonly usd: number;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
+  /** Types the stop in chat. Without it the user presses Stop. */
+  readonly typedStop?: boolean;
   /** Something was recorded that can be scored. */
   readonly onSnapshot: () => void;
 }
@@ -159,14 +163,22 @@ export async function play(options: PlayOptions) {
   let lead = "";
   const record = openRecord(home);
   let tookAt = Date.now();
+  let readLanes = async () => {};
   const took = async (reason: string) => {
     tookAt = Date.now();
     const { open } = await sandbox.probe(DEMO_PORT);
+    await readLanes();
     append("snapshots.ndjson", record.snapshot(reason, lead, open));
     options.onSnapshot();
   };
   try {
     const user = await connect(sandbox);
+    readLanes = () =>
+      Promise.all([user.goalLanes(), user.stoppedArcs()])
+        .then(([{ goals }, arcs]) =>
+          append("lanes.ndjson", { at: new Date().toISOString(), goals, arcs }),
+        )
+        .catch((error) => options.log(`goal lanes: ${String(error)}`));
     const project = await user.createProject("Corner shop", "/home/user/shop");
     lead = await user.launch(project, BRIEF, options.first);
     const began = Date.now();
@@ -200,6 +212,7 @@ export async function play(options: PlayOptions) {
     let endedRuns = 0;
     const answered = new Set<string>();
     let finalSent = false;
+    let watchStopUntil = 0;
     const prompted = new Set<string>();
     for (;;) {
       await NodeTimersPromises.setTimeout(2_000, undefined, { signal: options.signal }).catch(
@@ -233,6 +246,9 @@ export async function play(options: PlayOptions) {
       else if (minutesSince(tookAt) >= SNAPSHOT_MINUTES) await took("still working");
       endedRuns = leadEnded;
       landed = nowLanded;
+
+      // How soon the stop shows, and whether it goes away once the lead goes on.
+      if (Date.now() < watchStopUntil) await readLanes();
 
       if (options.signal.aborted) ended = "interrupted";
       else if (world.minute >= options.minutes) ended = "out of time";
@@ -297,7 +313,10 @@ export async function play(options: PlayOptions) {
       const why = due(step, world);
       if (why === undefined) continue;
       await took(`before ${step.id}`);
-      if (step.action.type === "say") {
+      const pressed = step.action.type === "stop" && options.typedStop !== true;
+      if (pressed) {
+        await user.stop(lead);
+      } else if (step.action.type !== "switch") {
         // A slash command and a switch start a turn of their own.
         if (step.action.text.startsWith("/")) await user.send(lead, step.action.text);
         else await say(step.action.text);
@@ -308,7 +327,8 @@ export async function play(options: PlayOptions) {
           step.action.to === "other" ? options.other : options.first,
         );
       }
-      sent(step.id, why, step.action.text);
+      sent(step.id, why, pressed ? PRESSED : step.action.text);
+      if (step.id === "stop") watchStopUntil = Date.now() + STOP_WATCH_MS;
       if (step.id === "outside-checks") {
         const dana = danaPushes(home, "report");
         sent("dana", dana, "");

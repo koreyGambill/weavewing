@@ -32,6 +32,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2DomainEvent,
   TurnItemId,
   type ThreadPullRequestLink,
   isLiveSubagentShell,
@@ -117,7 +119,7 @@ const traceSqlStatements = () => {
 /** A handoff status the stored shell and the in-memory shell publish for a thread. */
 const handoffStatus = Effect.fnUntraced(function* (
   threadId: ThreadId,
-  key: "workInFlight" | "hasQueuedRun",
+  key: "workInFlight" | "hasQueuedRun" | "heldByRestart",
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   return [
@@ -1399,6 +1401,12 @@ it.effect("record reads find the messages with context and the attempts of some 
       messages.map((message) => message.id),
       ["answer"],
     );
+    const countSince = (time: DateTime.Utc) =>
+      store
+        .getThreadRecords(threadId, ["messages"], { messagesSince: DateTime.formatIso(time) })
+        .pipe(Effect.map((records) => records.messages.length));
+    assert.equal(yield* countSince(now), 2);
+    assert.equal(yield* countSince(DateTime.add(now, { seconds: 1 })), 0);
 
     const runIds = [RunId.make("run:first"), RunId.make("run:second")];
     for (const runId of runIds) {
@@ -1430,6 +1438,46 @@ it.effect("record reads find the messages with context and the attempts of some 
         .pipe(Effect.map(({ attempts }) => attempts.map((attempt) => attempt.id)));
     assert.deepEqual(yield* attemptsOf([runIds[1]!]), [RunAttemptId.make("attempt:run:second")]);
     assert.deepEqual(yield* attemptsOf([]), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("run outlines say what the whole runs say", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("outlines");
+    const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("outlines:merged"),
+      type: "run.created",
+      threadId,
+      driver,
+      occurredAt: now,
+      payload: {
+        ...runs[0]!,
+        id: RunId.make("run:outlines:merged"),
+        ordinal: 2,
+        status: "completed",
+        completedAt: now,
+        inputMessageIds: [MessageId.make("first"), MessageId.make("second")],
+        mergedIntoRunId: runs[0]!.id,
+      },
+    });
+    const whole = yield* store.getThreadRecords(threadId, ["runs"]);
+    assert.lengthOf(whole.runs, 2);
+    assert.deepEqual(
+      yield* store.getRunOutlines(threadId),
+      whole.runs.map((run) => ({
+        id: run.id,
+        ordinal: run.ordinal,
+        status: run.status,
+        completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+        userMessageId: run.userMessageId,
+        ...(run.inputMessageIds === undefined ? {} : { inputMessageIds: run.inputMessageIds }),
+        ...(run.mergedIntoRunId === undefined ? {} : { mergedIntoRunId: run.mergedIntoRunId }),
+      })),
+    );
+    assert.deepEqual(yield* store.getRunOutlines(ThreadId.make("missing")), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1824,6 +1872,78 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
     });
     assert.deepEqual(yield* handoffStatus(threadId, "hasQueuedRun"), [true, true]);
 
+    // Stop held it so far. Only a restart's hold is marked, and sending or removing it ends that.
+    for (const [label, change, expected] of [
+      ["stop", {}, undefined],
+      ["restart", { heldByRestart: "maybe-received" }, "maybe-received"],
+      ["released", { heldByRestart: "maybe-received", queueHeld: false }, undefined],
+      ["removed", { heldByRestart: "maybe-received", status: "cancelled" }, undefined],
+      ["restart-again", { heldByRestart: "not-sent" }, "not-sent"],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`held-queue:${label}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...held, ...change },
+      });
+      assert.deepEqual(
+        yield* handoffStatus(threadId, "heldByRestart"),
+        [expected, expected],
+        label,
+      );
+      // Such a thread needs the user, so nothing settles it by itself.
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined ? 1 : 0,
+        label,
+      );
+    }
+
+    // An agent's message that was not sent goes out by itself after a turn; any other waits as well.
+    for (const [label, reason, working, scheduled, expected] of [
+      ["agent-maybe", "maybe-received", true, false, "maybe-received"],
+      ["agent-idle", "not-sent", false, false, "not-sent"],
+      ["agent-working", "not-sent", true, false, undefined],
+      ["automation", "not-sent", false, true, undefined],
+    ] as const) {
+      const { messages } = yield* store.getThreadProjection(threadId);
+      const event = { threadId, occurredAt: now };
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:message`),
+        type: "message.updated",
+        payload: {
+          ...messages.find((message) => message.id === held.userMessageId)!,
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("task:held-queue") } : {}),
+        },
+      });
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:held`),
+        type: "run.updated",
+        payload: { ...held, heldByRestart: reason },
+      });
+      yield* store.apply({
+        ...event,
+        id: EventId.make(`held-queue:${label}:turn`),
+        type: "run.updated",
+        payload: { ...wake, status: working ? "running" : "completed" },
+      });
+      assert.deepEqual(
+        yield* handoffStatus(threadId, "heldByRestart"),
+        [expected, expected],
+        label,
+      );
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined && !working ? 1 : 0,
+        label,
+      );
+    }
+
     // The shell classifies a queued message by a few fields, never by decoding its body.
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -1832,6 +1952,214 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       WHERE message_id = ${held.userMessageId}
     `;
     assert.isTrue((yield* store.getThreadShell(threadId))?.hasQueuedRun);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a shell says the user's own message never went out while its workspace failed", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("never-sent");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const message = {
+      id: run.userMessageId,
+      threadId,
+      runId: run.id,
+      nodeId: null,
+      role: "user" as const,
+      text: "Check the export",
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: "user" as const,
+      creationSource: "mobile" as const,
+    };
+    const failed = { ...run, status: "failed" as const, completedAt: now };
+    let step = 0;
+    const apply = (event: Pick<OrchestrationV2DomainEvent, "type" | "payload">) =>
+      store.apply({
+        id: EventId.make(`never-sent:${(step += 1)}`),
+        threadId,
+        occurredAt: now,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const fail = (code: string) =>
+      apply({
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("never-sent:error"),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "failed",
+          title: "Failed",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure: { class: "unknown", message: "It stopped.", code, retryable: true },
+        },
+      } as Pick<OrchestrationV2DomainEvent, "type" | "payload">);
+    const expectHeld = Effect.fnUntraced(function* (expected: "not-sent" | undefined, why: string) {
+      assert.deepEqual(yield* handoffStatus(threadId, "heldByRestart"), [expected, expected], why);
+      // It waits for the user, so nothing settles it by itself.
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined ? 1 : 0,
+        why,
+      );
+    });
+
+    yield* apply({ type: "message.updated", payload: message });
+    yield* apply({ type: "run.updated", payload: failed });
+    yield* fail("provider_crashed");
+    yield* expectHeld(undefined, "the agent had the message");
+    yield* fail(ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE);
+    yield* expectHeld("not-sent", "its workspace failed");
+    yield* apply({
+      type: "message.updated",
+      payload: { ...message, createdBy: "agent", creationSource: "mcp" },
+    });
+    yield* expectHeld(undefined, "an agent wrote it");
+    yield* apply({ type: "message.updated", payload: message });
+    yield* apply({
+      type: "run.updated",
+      payload: { ...failed, status: "completed" },
+    });
+    yield* expectHeld(undefined, "Retry sent it");
+    yield* apply({ type: "run.updated", payload: failed });
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "completed",
+      },
+    });
+    yield* expectHeld(undefined, "a later message ran");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "cancelled",
+        startedAt: null,
+      },
+    });
+    yield* expectHeld("not-sent", "a later message was cancelled before it went out");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "queued",
+        queueHeld: true,
+        startedAt: null,
+        completedAt: null,
+      },
+    });
+    yield* expectHeld("not-sent", "a later message is held behind it");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a shell says a restart cut the latest run off, unless something continues it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("cut-off");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const cancelled = { ...run, status: "cancelled" as const, completedAt: now };
+    const item = {
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Server restarted",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    let step = 0;
+    const apply = (event: { readonly type: string; readonly payload: unknown }) =>
+      store.apply({
+        id: EventId.make(`cut-off:${(step += 1)}`),
+        threadId,
+        occurredAt: now,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const cutOff = Effect.map(
+      store.getThreadShell(threadId),
+      (shell) => shell?.latestRunCutOffByRestart,
+    );
+
+    yield* apply({ type: "run.updated", payload: cancelled });
+    assert.isUndefined(yield* cutOff, "an agent stopped it");
+    yield* apply({
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        id: TurnItemId.make(`turn-item:run:${run.id}:signal:server-recovery`),
+        type: "system_notice",
+        message: "Cancelled because the server restarted.",
+      },
+    });
+    assert.isTrue(yield* cutOff, "a restart cut it off");
+
+    const stop = {
+      ...item,
+      id: TurnItemId.make("cut-off:stop"),
+      type: "run_interrupt_request",
+      message: "Stop",
+      ordinal: 2,
+    };
+    yield* apply({ type: "turn-item.updated", payload: { ...stop, byUserAt: now } });
+    assert.isUndefined(yield* cutOff, "the user had stopped it");
+    yield* apply({ type: "turn-item.updated", payload: stop });
+    assert.isTrue(yield* cutOff, "an agent's stop does not hide the cut");
+
+    // Recovery stores the continuation with the cut, so the mark never flashes up before it.
+    const timestamp = DateTime.formatIso(now);
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox
+        (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+          created_at, updated_at)
+      VALUES (${`effect:restart-continuation:${run.id}`}, 'command:cut-off', ${threadId},
+        'provider-runtime.continue', '{}', 'pending', ${timestamp}, ${timestamp}, ${timestamp})
+    `;
+    assert.isUndefined(yield* cutOff, "it will continue");
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'failed'`;
+    assert.isTrue(yield* cutOff, "the continuation failed");
+
+    yield* apply({
+      type: "run.updated",
+      payload: { ...run, id: RunId.make("cut-off:later"), ordinal: run.ordinal + 1 },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn runs");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...cancelled,
+        id: RunId.make("cut-off:later"),
+        ordinal: run.ordinal + 1,
+        status: "completed",
+      },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn ended");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1938,6 +2266,97 @@ it.effect(
         }
       }
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("shells carry the start of a finished thread's reply until the user opens it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("unread-reply");
+    const initial = yield* store.getThreadProjection(threadId);
+    const run = initial.runs[0]!;
+    const nodeId = run.rootNodeId!;
+    const at = (minutes: number) => DateTime.add(initial.updatedAt, { minutes });
+    let sequence = 0;
+    const apply = (event: { readonly type: string; readonly payload: unknown }) =>
+      store.apply({
+        id: EventId.make(`event:unread-reply:${sequence++}`),
+        threadId,
+        occurredAt: initial.updatedAt,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const visit = (minutes: number, changes: object = {}) =>
+      Effect.flatMap(store.getThreadProjection(threadId), ({ thread }) =>
+        apply({
+          type: "thread.visited",
+          payload: { ...thread, lastVisitedAt: at(minutes), ...changes },
+        }),
+      );
+    const reply = (text: string, status: "completed" | "failed" | "interrupted" = "completed") =>
+      Effect.gen(function* () {
+        yield* apply({
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make("item:unread-reply"),
+            threadId,
+            runId: run.id,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            title: null,
+            startedAt: at(1),
+            updatedAt: at(2),
+            ordinal: 3,
+            type: "assistant_message",
+            messageId: MessageId.make("message:unread-reply"),
+            text,
+            streaming: false,
+            status: "completed",
+            completedAt: at(2),
+          },
+        });
+        yield* apply({ type: "run.updated", payload: { ...run, status, completedAt: at(2) } });
+      });
+    const expectLine = (line: string | undefined, why: string) =>
+      Effect.gen(function* () {
+        const listed = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+        for (const shell of [
+          yield* store.getThreadShell(threadId),
+          listed,
+          ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        ])
+          assert.equal(shell?.unreadReplyLine, line, why);
+      });
+
+    yield* visit(0);
+    yield* reply(`## Answer\n\n**All** prices are right.\n\n${"More text. ".repeat(500)}`);
+    const shell = yield* store.getThreadShell(threadId);
+    assert.match(shell?.unreadReplyLine ?? "", /^All prices are right\. More text\..*…$/);
+    assert.isAtMost(shell!.unreadReplyLine!.length, 140);
+    yield* expectLine(shell!.unreadReplyLine, "every read agrees");
+
+    yield* visit(3);
+    yield* expectLine(undefined, "the user opened it");
+    yield* visit(0);
+    yield* expectLine(shell!.unreadReplyLine, "marked unread again");
+
+    yield* visit(0, { settledOverride: "settled" });
+    yield* expectLine(undefined, "settled");
+    yield* visit(0, {
+      settledOverride: null,
+      lineage: { ...initial.thread.lineage, relationshipToParent: "subagent" },
+    });
+    yield* expectLine(undefined, "a subagent");
+    yield* visit(0, { lineage: initial.thread.lineage });
+
+    yield* reply("[react 1:ack]");
+    yield* expectLine(undefined, "only an acknowledgement");
+    for (const status of ["failed", "interrupted"] as const) {
+      yield* reply("Half a sen", status);
+      yield* expectLine(undefined, status);
+    }
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("SQL shells flag only an active turn blocked solely on Weave thread waits", () =>
@@ -4657,8 +5076,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           ],
         };
+        const contextUsageAtEnd = {
+          usedTokens: 18_000,
+          maxTokens: 20_000,
+          updatedAt: "2026-08-29T12:00:01.500Z",
+        };
         for (const [index, payload] of [
-          { ...providerTurn, status: "completed" as const, completedAt: now, contextBreakdown },
+          {
+            ...providerTurn,
+            status: "completed" as const,
+            completedAt: now,
+            contextBreakdown,
+            contextUsageAtEnd,
+          },
           { ...providerTurn, status: "completed" as const, completedAt: now },
         ].entries()) {
           yield* projectionStore.apply({
@@ -4673,6 +5103,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         const measured = yield* projectionStore.getThreadProjection(threadId);
         assert.deepEqual(measured.providerTurns[0]?.contextBreakdown, contextBreakdown);
+        assert.deepEqual(measured.providerTurns[0]?.contextUsageAtEnd, contextUsageAtEnd);
+        assert.deepEqual(
+          measured.providerTurns[0]?.tokenUsage,
+          replaced.providerTurns[0]?.tokenUsage,
+        );
 
         // A turn whose first report carried no input count never takes a later report's.
         const unmeasuredTurn = {
@@ -7048,6 +7483,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       let windowReads = 0;
       let foldedGroups = 0;
+      let inheritedRows = 0;
+      let declinedRows = 0;
+      let forkSource:
+        | { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId }
+        | undefined;
 
       for (let round = 0; round < 5; round += 1) {
         const threadId = ThreadId.make(`thread:window-equivalence:${round}`);
@@ -7234,6 +7674,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                     : kind === "one row"
                       ? 0
                       : Math.floor(random() * 30);
+          // The replay shows a request the user declined, with their note, and no other request.
+          if (kind === "short")
+            for (const declinedByUser of [true, false])
+              add("approval_request", {
+                requestId: `request:window-equivalence:${round}:${items.length}`,
+                requestKind: "command",
+                prompt: "rm notes.txt",
+                declinedByUser,
+                ...(declinedByUser ? { declineNote: "Keep my notes" } : {}),
+              });
           for (let row = 0; row < work; row += 1) {
             // The first rows of a long fold and the work of a late wake belong to the run before.
             const owner =
@@ -7393,7 +7843,130 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const { read, page } of requests)
           assert.deepEqual(yield* read.pipe(Effect.withTracer(tracer)), page);
         assert.notInclude(spans, "ProjectionStore.readTimelineWindow");
+
+        // The newest replay rows are the page's, also in a fork, which reads the whole index only
+        // when rows of its source could belong to them.
+        for (const forkedFrom of [null, forkSource]) {
+          if (forkedFrom === undefined) continue;
+          const forked = {
+            ...created,
+            payload: {
+              ...created.payload,
+              forkedFrom,
+              lineage: {
+                ...created.payload.lineage,
+                ...(forkedFrom === null
+                  ? {}
+                  : { parentThreadId: forkedFrom.threadId, relationshipToParent: "fork" as const }),
+              },
+            },
+          };
+          const replay = (limit: number) =>
+            timeline({ view: "replay", beforePosition: Number.POSITIVE_INFINITY, limit });
+          yield* projectionStore.apply(forked);
+          const all = (yield* replay(10_000)).items;
+          const own = all.filter((row) => row.visibility === "local").length;
+          assert.isAbove(own, 20);
+          declinedRows += all.filter(
+            ({ item }) => item.type === "approval_request" && item.declineNote === "Keep my notes",
+          ).length;
+          assert.isFalse(
+            all.some(({ item }) => item.type === "approval_request" && !item.declinedByUser),
+          );
+          if (forkedFrom !== null) inheritedRows += all.length - own;
+          for (const limit of [1, 20, own - 1, own, own + 1, 10_000]) {
+            yield* projectionStore.apply(forked);
+            spans.length = 0;
+            const rows = yield* projectionStore
+              .getNewestReplayRows(threadId, limit)
+              .pipe(Effect.withTracer(tracer));
+            if (round === 0 && forkedFrom === null && limit === 1) {
+              const traced = traceSqlStatements();
+              yield* projectionStore
+                .getNewestReplayRows(threadId, limit)
+                .pipe(Effect.withTracer(traced.tracer));
+              const query = traced.statements.find((statement) =>
+                statement.includes("item.rowid IN"),
+              );
+              assert.isDefined(query);
+              const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+                `EXPLAIN QUERY PLAN ${query}`,
+              )).map((step) => step.detail);
+              // The thread is walked backwards once, for the newest messages, and no further.
+              assert.include(plan, "SEARCH item USING INTEGER PRIMARY KEY (rowid=?)");
+              assert.notInclude(plan.join(), "thread_ordinal_idx");
+            }
+            assert.equal(
+              spans.includes("ProjectionStore.readTimelineIndex"),
+              forkedFrom !== null && limit >= own,
+              `limit ${limit} of ${own}`,
+            );
+            const page = yield* replay(limit);
+            assert.deepEqual(rows, {
+              items: page.items.map(({ position: _position, ...row }) => row),
+              hasEarlier: page.hasEarlier,
+            });
+          }
+          // Read in small pages, the user's rows and the replies before them are the whole view's.
+          const exclude = { runIds: [], withoutRun: false };
+          const local = all
+            .filter((row) => row.visibility === "local")
+            .map(({ position: _position, ...row }) => row);
+          const usersRows = local.filter(
+            ({ item }) => item.type === "user_message" || item.type === "approval_request",
+          );
+          const found: Array<(typeof local)[number]> = [];
+          for (let before: TurnItemId | null = null; ;) {
+            const page: Effect.Success<ReturnType<typeof projectionStore.getUserReplayRows>> =
+              yield* projectionStore.getUserReplayRows(threadId, { exclude, limit: 3, before });
+            found.push(...page.items);
+            before = page.next;
+            if (before === null) break;
+          }
+          assert.deepEqual(found, usersRows.toReversed());
+          if (round === 0 && forkedFrom === null) {
+            const traced = traceSqlStatements();
+            yield* projectionStore
+              .getUserReplayRows(threadId, { exclude, limit: 3, before: null })
+              .pipe(Effect.withTracer(traced.tracer));
+            const query = traced.statements.find((statement) => statement.includes("UNION ALL"));
+            assert.isDefined(query);
+            const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${query}`,
+            ))
+              .map((step) => step.detail)
+              .join("\n");
+            // Declined requests are rare, so walking the thread for them reads all of it.
+            assert.include(plan, "turn_items_user_message_idx (thread_id=?)");
+            assert.include(plan, "turn_items_thread_type_idx (thread_id=? AND type=?)");
+            assert.notInclude(plan, "thread_ordinal_idx");
+          }
+          for (const row of usersRows) {
+            const reply = local
+              .slice(0, local.indexOf(row))
+              .findLast(({ item }) => item.type === "assistant_message");
+            const rolledBack = kinds.flatMap((kind, index) =>
+              kind === "rolled back"
+                ? [RunId.make(`run:window-equivalence:${round}:${index + 1}`)]
+                : [],
+            );
+            assert.deepEqual(
+              yield* projectionStore.getRepliesBefore(threadId, [row.item.id], {
+                runIds: rolledBack,
+                withoutRun: false,
+              }),
+              reply === undefined ? [] : [reply],
+            );
+          }
+        }
+        forkSource = {
+          type: "run",
+          threadId,
+          runId: RunId.make(`run:window-equivalence:${round}:${runs.length}`),
+        };
       }
+      assert.isAbove(inheritedRows, 20);
+      assert.isAtLeast(declinedRows, 10);
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
     }),
@@ -8248,29 +8821,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isDefined(threadQuery);
       const plan = yield* planOf(threadQuery);
       const stopRequestLookups = plan.filter((detail) => detail.startsWith("SEARCH stop_request "));
-      assert.lengthOf(stopRequestLookups, 2);
+      assert.lengthOf(stopRequestLookups, 3);
       for (const lookup of stopRequestLookups) {
         assert.include(lookup, "orchestration_v2_projection_turn_items_stop_request_idx");
       }
-      // The active, activity, unfinished-run, queued-run, and pending-secret lookups; walking
+      // The active, activity, unfinished-run, queued-run, held-message, and pending-secret lookups; walking
       // the ordinal index instead reads every run of an idle thread.
       const activeRunLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH r ") && detail.includes("(thread_id=?"),
       );
-      assert.lengthOf(activeRunLookups, 6);
+      assert.lengthOf(activeRunLookups, 7);
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
       // The active-subagent lookup for workInFlight seeks by thread instead of scanning tasks.
-      // The held-queue check reads a queued run's message by its key, not the thread's messages.
+      // The held-queue checks read a queued run's message by its key, not the thread's messages.
       const queuedMessageLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH message ") && detail.includes("(message_id=?)"),
       );
-      assert.lengthOf(queuedMessageLookups, 1);
-      assert.include(
-        queuedMessageLookups[0],
-        "sqlite_autoindex_orchestration_v2_projection_messages_1",
-      );
+      assert.lengthOf(queuedMessageLookups, 2);
+      for (const lookup of queuedMessageLookups) {
+        assert.include(lookup, "sqlite_autoindex_orchestration_v2_projection_messages_1");
+      }
       const subagentLookups = plan.filter((detail) => detail.includes(" subagent "));
       assert.lengthOf(subagentLookups, 1);
       assert.match(

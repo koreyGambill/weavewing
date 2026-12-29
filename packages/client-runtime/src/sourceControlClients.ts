@@ -24,6 +24,7 @@ export {
 } from "@weave/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+export { changeRequestIdentity } from "@weave/source-control-definitions/registry";
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */
 export function readHostCredentialSettings(

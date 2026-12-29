@@ -9,7 +9,10 @@ import {
 } from "@weave/contracts";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
+import {
+  changeRequestIdentity,
+  sourceControlClients,
+} from "@weave/client-runtime/source-control-clients";
 import {
   ChevronLeftIcon,
   FilesIcon,
@@ -29,13 +32,13 @@ import type { DetailsHostKind, DetailsPart } from "./ToolSidebar.logic";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { getClientSettings } from "../hooks/useSettings";
+import { showThreadFile } from "../hooks/useOpenThreadFile";
 import { useRenderedAppearance } from "../hooks/useTheme";
-import { useRightPanelStore } from "../rightPanelStore";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { cn } from "../lib/utils";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { formatElapsedDurationLabel } from "../timestampFormat";
 import {
@@ -78,7 +81,7 @@ import {
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadMarksGet } from "../state/threadMarks";
-import { threadWorkspaceGet } from "../state/threadWorkspace";
+import { threadWorkspaceGet, useLinkStates } from "../state/threadWorkspace";
 import { useXwingEnvironmentsSupport } from "../state/xwingEnvironments";
 import { talkedWithThreads, withDelegates } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -277,6 +280,17 @@ export type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   copyValue?: string;
   onCopy?: () => void;
   menu: ReactNode;
+  /** How a related thread is related. */
+  relation?: string | undefined;
+  /** What the agent or the tracker calls it, where that says more than its label. */
+  name?: string | undefined;
+  /** More about it in a few words. */
+  about?: string | undefined;
+  /** How it stands, such as "merged". */
+  standing?: string | undefined;
+  /** Where it opens: an address, a thread, or a place in the app. */
+  href?: string | undefined;
+  opens?: ScopedThreadRef | (() => void) | undefined;
   /** Shown in a full-width row beneath, such as the sources of an indexed link. */
   detail?: ReactNode;
 };
@@ -337,6 +351,7 @@ export function useThreadLinkRows(
         })
       : null,
   );
+  const linkStates = useLinkStates(threadRef, workspace.data?.items ?? []);
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,
   );
@@ -351,9 +366,7 @@ export function useThreadLinkRows(
   const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
   const files = conversation ? conversationFileLinks(linkableMessages, fileLinkRoot) : [];
   const openFileLink = (file: ConversationFileLink, range?: FileLinkRange) =>
-    useRightPanelStore
-      .getState()
-      .openFile(threadRef, file.panelPath, range, getClientSettings().linkTileDestination);
+    showThreadFile({ source: threadRef, path: file.panelPath, range });
 
   const shells = useThreadRelationshipShells(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection;
@@ -388,7 +401,6 @@ export function useThreadLinkRows(
     })),
     projection?.subagents ?? [],
   );
-  const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
   const tickets = threadTickets(workspace.data?.items ?? [], conversation ? linkableMessages : []);
   const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
@@ -472,8 +484,9 @@ export function useThreadLinkRows(
   }
   const linkRows: LinkRow[] = [
     ...tickets.map(({ key: ticket, mentionedAt }): LinkRow => {
-      const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
-      const url = state?.url;
+      const known = linkStates.titledStateOf(ticket);
+      const state = linkStates.liveStateOf(ticket);
+      const url = known?.url;
       return {
         key: `ticket:${ticket}`,
         kind: "ticket",
@@ -486,7 +499,10 @@ export function useThreadLinkRows(
             <MiddleTruncate value={ticket} />
           </span>
         ),
-        title: state?.title,
+        title: known?.title,
+        about: known?.title,
+        standing: state?.label,
+        href: url,
         added: mentionedAt,
         state: (
           <Badge
@@ -495,19 +511,19 @@ export function useThreadLinkRows(
               state?.state === "closed" ? "success" : state?.state === "open" ? "info" : "outline"
             }
           >
-            {state?.label ?? "Unavailable"}
+            {state?.label ?? (linkStates.checking(ticket) ? "Checking…" : "Unavailable")}
           </Badge>
         ),
-        search: [state?.title, state?.label, state?.url],
-        copyText: [ticket, state?.label, state?.url].filter(Boolean).join(" "),
+        search: [known?.title, state?.label, known?.url],
+        copyText: [ticket, state?.label, known?.url].filter(Boolean).join(" "),
         copyValue: ticket,
         copyLabel: "Copy ticket ID",
         menu: (
           <>
             <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>Copy ticket ID</MenuItem>
             {url ? <MenuItem onClick={() => copy(url)}>Copy link</MenuItem> : null}
-            {state?.title ? (
-              <MenuItem onClick={() => copy(`${ticket} ${state.title}`)}>
+            {known?.title ? (
+              <MenuItem onClick={() => copy(`${ticket} ${known.title}`)}>
                 Copy ID and title
               </MenuItem>
             ) : null}
@@ -535,6 +551,8 @@ export function useThreadLinkRows(
           </PullRequestToolLink>
         ),
         title: snapshot?.title,
+        name: snapshot ? `${snapshot.title} #${pr.number}` : undefined,
+        standing: state,
         added: pr.linkedAt,
         state: <PullRequestLinkState state={state} />,
         search: [pr.url, snapshot?.title, state, ...annotationSearch(pr.url)],
@@ -565,6 +583,8 @@ export function useThreadLinkRows(
         </PullRequestToolLink>
       ),
       title: pr.title,
+      about: [pr.title, pr.environmentLabel].filter(Boolean).join(" · "),
+      standing: pr.state,
       state: (
         <>
           <PullRequestLinkState state={pr.state} />
@@ -650,6 +670,11 @@ export function useThreadLinkRows(
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
         title: mark.description || fallbackTitle,
+        name: mark.name,
+        about: mark.description || undefined,
+        opens: mark.contextSource
+          ? scopeThreadRef(threadRef.environmentId, mark.contextSource.threadId)
+          : (openEnvironment ?? undefined),
         added: mark.timestamp || undefined,
         state: (
           <Badge size="sm" variant="outline">
@@ -762,6 +787,8 @@ export function useThreadLinkRows(
         kind: "thread",
         service: "Thread",
         label: entry.title,
+        relation: entry.relation,
+        about: entry.role ?? undefined,
         link: (
           <ThreadOpenLink
             thread={ref}
@@ -773,7 +800,7 @@ export function useThreadLinkRows(
             <MiddleTruncate value={entry.title} />
           </ThreadOpenLink>
         ),
-        title: <DelegateRoleChip role={entry.role} />,
+        title: entry.role ? <DelegateRoleChip role={entry.role} /> : undefined,
         state: (
           <Badge size="sm" variant="outline" title={entry.relation}>
             {entry.relation === "Delegated this thread" ? "Delegated" : entry.relation}
@@ -807,11 +834,8 @@ export function useThreadLinkRows(
   };
 }
 
-/** A GitHub pull request URL as `host/owner/repo#number`, so spellings of one pull request match. */
-export function pullRequestKey(url: string): string | null {
-  const link = githubPullRequest(url);
-  return link ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}` : null;
-}
+/** A pull or merge request's address as `host/owner/repo#number`, so spellings of one match. */
+export const pullRequestKey = (url: string) => changeRequestIdentity(url)?.key ?? null;
 
 /** Which Links filter a side panel reveal asks for, once, as it arrives. */
 export function useLinksReveal(followsPanelReveal: boolean, onReveal: (threads: boolean) => void) {
@@ -1094,23 +1118,32 @@ export function LinkTableRow({
   return (
     <>
       <tr>
-        <td data-column="link">
-          <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
-            {row.link}
-          </div>
-        </td>
-        <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
-          {typeof row.title === "string" ? (
-            <Tooltip>
-              <TooltipTrigger render={<div className={titleClassName} />}>
-                {row.title}
-              </TooltipTrigger>
-              <TooltipPopup>{row.title}</TooltipPopup>
-            </Tooltip>
-          ) : (
-            <div className={titleClassName}>{row.title}</div>
-          )}
-        </td>
+        {row.title === undefined ? (
+          // A link without a title of its own takes that room too.
+          <td data-column="untitled-link" colSpan={2}>
+            <div className="[contain:inline-size]">{row.link}</div>
+          </td>
+        ) : (
+          <>
+            <td data-column="link">
+              <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+                {row.link}
+              </div>
+            </td>
+            <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
+              {typeof row.title === "string" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<div className={titleClassName} />}>
+                    {row.title}
+                  </TooltipTrigger>
+                  <TooltipPopup>{row.title}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                <div className={titleClassName}>{row.title}</div>
+              )}
+            </td>
+          </>
+        )}
         <td data-column="state">
           <div className="max-w-24 truncate">
             {row.state ?? <span className="hidden @min-[500px]/side-tool:inline">–</span>}
@@ -1146,9 +1179,23 @@ export function LinkTableRow({
   );
 }
 
-export function ExternalToolLink({ href, children }: { href: string; children: string }) {
+export function ExternalToolLink({
+  href,
+  children,
+  monospace = true,
+}: {
+  href: string;
+  children: string;
+  monospace?: boolean;
+}) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={linkClass} aria-label={children}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(linkClass, !monospace && "font-sans")}
+      aria-label={children}
+    >
       <MiddleTruncate value={children} />
     </a>
   );
@@ -1159,10 +1206,12 @@ export function PullRequestToolLink({
   href,
   threadRef,
   children,
+  monospace = true,
 }: {
   href: string;
   threadRef: ScopedThreadRef;
   children: string;
+  monospace?: boolean;
 }) {
   const openPrLink = useOpenPrLink(threadRef);
   return (
@@ -1170,7 +1219,7 @@ export function PullRequestToolLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={linkClass}
+      className={cn(linkClass, !monospace && "font-sans")}
       aria-label={children}
       onClick={(event) => openPrLink(event, href)}
     >
@@ -1209,12 +1258,6 @@ export function linkOpensInWorkspace(url: string): boolean {
     sourceControlClients.parseChangeRequestUrl(url) !== null ||
     sourceControlClients.parseCommitUrl(url) !== null
   );
-}
-
-function githubPullRequest(url: string) {
-  return URL.parse(url)?.hostname === "github.com"
-    ? sourceControlClients.parseChangeRequestUrl(url)?.link
-    : undefined;
 }
 
 function PullRequestLinkState({ state }: { state?: string | undefined }) {

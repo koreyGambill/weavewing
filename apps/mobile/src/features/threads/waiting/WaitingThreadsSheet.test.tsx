@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@weave/contracts";
-import { act, type ReactNode } from "react";
+import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,7 +10,13 @@ const harness = vi.hoisted(() => ({
   offline: [] as ReadonlyArray<string>,
   machines: null as ReadonlyMap<string, string> | null,
   openThread: vi.fn(),
+  openThreadAt: vi.fn(),
+  split: false,
+  focused: true,
+  navigate: vi.fn(),
+  goBack: vi.fn(),
   active: new Set<() => void>(),
+  changed: new Set<() => void>(),
 }));
 
 vi.mock("../../../lib/appState", () => ({
@@ -39,6 +45,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../../components/ui/useLargeText", () => ({ useLargeText: () => false }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -48,12 +55,28 @@ vi.mock("../../../components/ui/Sheet", () => ({
   ),
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: string) =>
-    ({
-      rows: harness.rows,
-      offline: harness.offline,
-      machines: harness.machines,
-    })[atom],
+  useAtomValue: (atom: "rows" | "offline" | "machines") =>
+    useSyncExternalStore(
+      (changed) => {
+        harness.changed.add(changed);
+        return () => harness.changed.delete(changed);
+      },
+      () => harness[atom],
+    ),
+}));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => harness.focused,
+  useNavigation: () => ({
+    navigate: harness.navigate,
+    goBack: harness.goBack,
+    isFocused: () => harness.focused,
+  }),
+}));
+vi.mock("../../layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: harness.split } }),
+}));
+vi.mock("../../../components/ui/AppBar", () => ({
+  AppBar: (props: { title: string }) => <h1>{props.title}</h1>,
 }));
 vi.mock("../../../state/waiting-scopes", () => ({
   offlineEnvironmentsAtom: "offline",
@@ -61,12 +84,14 @@ vi.mock("../../../state/waiting-scopes", () => ({
   waitingThreadRowsAtom: "rows",
 }));
 vi.mock("../useDismissThenOpenThread", () => ({
+  useOpenThreadAt: () => harness.openThreadAt,
   useDismissThenOpenThread: () => ({
     open: true,
     openThread: harness.openThread,
     onSheetClose: vi.fn(),
   }),
 }));
+import { WaitingThreadsScreen } from "./WaitingThreadsScreen";
 import {
   WaitingEverywhereEntry,
   WaitingThreadRows,
@@ -78,6 +103,7 @@ const there = { environmentId: EnvironmentId.make("desktop"), threadId: ThreadId
 const elsewhere = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.make("away") };
 const LATER = "2999-01-01T00:00:00.000Z";
 const attention = (tasks: number) => ({
+  request: null,
   questions: 0,
   tasks,
   answers: 0,
@@ -105,15 +131,173 @@ afterEach(() => {
   harness.offline = [];
   harness.machines = null;
   harness.openThread.mockClear();
+  harness.openThreadAt.mockClear();
+  harness.navigate.mockClear();
+  harness.goBack.mockClear();
+  harness.split = false;
+  harness.focused = true;
 });
 
-it("names each row's machine while more than one machine is enabled", async () => {
+const asking = (key: string, ref: WaitingThreadRow["ref"], questions = 2): WaitingThreadRow => ({
+  key,
+  ref,
+  title: `Asks ${key}`,
+  attention: { request: null, questions, tasks: 0, answers: 0, total: questions },
+  stopped: false,
+  flagged: 0,
+  snoozedUntil: null,
+});
+const questionsAsk = { kind: "questions", returnTo: "screen" };
+
+describe("a thread with open questions", () => {
+  it("opens on them, but on its chat when its agent has stopped there", async () => {
+    harness.rows = [
+      asking("a", here),
+      {
+        ...asking("b", there),
+        attention: { request: "approval", questions: 2, tasks: 0, answers: 0, total: 3 },
+        ask: { text: "Approve: npm test", more: 2 },
+        stopped: true,
+      },
+    ];
+    const { container, unmount } = await render();
+    try {
+      await act(async () => rowButton(container, "Asks a")?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(here, questionsAsk);
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens on its chat, with the way back, when a restart holds its message", async () => {
+    harness.rows = [
+      {
+        ...asking("held", there),
+        attention: { request: "held", questions: 2, tasks: 0, answers: 0, total: 3 },
+        ask: { text: "Not sent", more: 2 },
+        stopped: true,
+      },
+    ];
+    const { container, unmount } = await render();
+    try {
+      const row = rowButton(container, "Asks held");
+      expect(row?.getAttribute("aria-label")).toBe(
+        "Asks held: Not sent. 3 waiting on you: 1 message held back, 2 questions",
+      );
+      await act(async () => row?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens from the entry at once when it is the only one waiting", async () => {
+    harness.rows = [asking("a", here)];
+    const { container, unmount } = await render(<WaitingEverywhereEntry />);
+    try {
+      await act(async () => rowButton(container, "Waiting on you")?.click());
+      expect(harness.openThreadAt).toHaveBeenCalledExactlyOnceWith(here, questionsAsk);
+      expect(container.querySelector('[aria-label="Waiting on you"]')).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens from a page that stays in place until nothing waits any more", async () => {
+    harness.rows = [asking("b", there), asking("c", elsewhere)];
+    const entry = await render(<WaitingEverywhereEntry />);
+    await act(async () => rowButton(entry.container, "Waiting on you")?.click());
+    expect(harness.navigate).toHaveBeenCalledExactlyOnceWith("WaitingThreads");
+    await entry.unmount();
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const show = () =>
+      act(async () => {
+        root.render(<WaitingThreadsScreen />);
+        for (const changed of harness.changed) changed();
+      });
+    try {
+      await show();
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThreadAt).toHaveBeenLastCalledWith(there, questionsAsk);
+      harness.rows = [asking("c", elsewhere)];
+      await show();
+      expect(rowButton(container, "Asks b")).toBeUndefined();
+      expect(harness.goBack).not.toHaveBeenCalled();
+      // The last answer lands while its chat still covers the page.
+      harness.focused = false;
+      harness.rows = [{ ...asking("c", elsewhere, 0), flagged: 1 }];
+      await show();
+      expect(harness.goBack).not.toHaveBeenCalled();
+      harness.focused = true;
+      await show();
+      expect(harness.goBack).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("opens one chat for two quick taps", async () => {
+    harness.rows = [asking("b", there), asking("c", elsewhere)];
+    harness.openThreadAt.mockImplementation(() => {
+      harness.focused = false;
+    });
+    const { container, unmount } = await render(<WaitingThreadsScreen />);
+    try {
+      await act(async () => {
+        rowButton(container, "Asks b")?.click();
+        rowButton(container, "Asks c")?.click();
+      });
+      expect(harness.openThreadAt).toHaveBeenCalledExactlyOnceWith(there, questionsAsk);
+    } finally {
+      harness.openThreadAt.mockReset();
+      await unmount();
+    }
+  });
+
+  it("stays when the user comes back from a chat that waited for nothing", async () => {
+    harness.rows = [
+      { ...asking("b", there, 0), flagged: 1 },
+      { ...asking("c", elsewhere, 0), flagged: 1 },
+    ];
+    const { container, unmount } = await render(<WaitingThreadsScreen />);
+    try {
+      await act(async () => rowButton(container, "Asks b")?.click());
+      expect(harness.openThreadAt).toHaveBeenCalledOnce();
+      expect(harness.goBack).not.toHaveBeenCalled();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("stays on an empty page that no chat was opened from", async () => {
+    const { container, unmount } = await render(<WaitingThreadsScreen />);
+    try {
+      expect(container.textContent).toContain("Nothing is waiting on you");
+      expect(harness.goBack).not.toHaveBeenCalled();
+    } finally {
+      await unmount();
+    }
+  });
+});
+
+it("names each row's machine while the rows are from more than one", async () => {
   harness.rows = [
     {
       key: "a",
       ref: here,
       title: "Fix login",
       attention: attention(1),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -122,6 +306,7 @@ it("names each row's machine while more than one machine is enabled", async () =
       ref: there,
       title: "Ship docs",
       attention: attention(2),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -132,8 +317,8 @@ it("names each row's machine while more than one machine is enabled", async () =
   ]);
   const { container, unmount } = await render();
   try {
-    expect(container.textContent).toContain("Laptop · 1 task");
-    expect(container.textContent).toContain("Desktop · 2 tasks");
+    expect(container.textContent).toContain("1 task · Laptop");
+    expect(container.textContent).toContain("2 tasks · Desktop");
     expect(rowButton(container, "Ship docs")?.getAttribute("aria-label")).toBe(
       "Ship docs on Desktop: 2 waiting on you: 2 tasks",
     );
@@ -142,13 +327,18 @@ it("names each row's machine while more than one machine is enabled", async () =
   }
 });
 
-it("leaves machine names out with one machine", async () => {
+it("leaves out a machine name that every row shares", async () => {
+  harness.machines = new Map([
+    [here.environmentId, "Laptop"],
+    [there.environmentId, "Desktop"],
+  ]);
   harness.rows = [
     {
       key: "b",
       ref: there,
       title: "Ship docs",
       attention: attention(2),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -170,6 +360,7 @@ it("says an offline machine's threads show their last known counts", async () =>
       ref: there,
       title: "Ship docs",
       attention: attention(2),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -184,6 +375,22 @@ it("says an offline machine's threads show their last known counts", async () =>
   }
 });
 
+it("says what a thread asks and how much more waits there", async () => {
+  harness.rows = [
+    { ...asking("a", here, 7), ask: { text: "Keep the old table?", more: 6 } },
+    { ...asking("b", elsewhere, 1), ask: { text: "Which mark?", more: 0 } },
+  ];
+  const { container, unmount } = await render();
+  try {
+    const text = (label: string) =>
+      [...rowButton(container, label)!.querySelectorAll("span")].map((span) => span.textContent);
+    expect(text("Asks a")).toEqual(["7", "Asks a", "Keep the old table?", "and 6 more"]);
+    expect(text("Asks b")).toEqual(["1", "Asks b", "Which mark?"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("opens the thread a row names", async () => {
   harness.rows = [
     {
@@ -191,6 +398,7 @@ it("opens the thread a row names", async () => {
       ref: here,
       title: "Fix login",
       attention: attention(1),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -199,6 +407,7 @@ it("opens the thread a row names", async () => {
       ref: there,
       title: "Ship docs",
       attention: attention(2),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -206,7 +415,7 @@ it("opens the thread a row names", async () => {
   const { container, unmount } = await render();
   try {
     await act(async () => rowButton(container, "Ship docs")?.click());
-    expect(harness.openThread).toHaveBeenCalledWith(there);
+    expect(harness.openThread).toHaveBeenCalledWith(there, undefined);
   } finally {
     await unmount();
   }
@@ -222,7 +431,8 @@ describe("the thread list's Waiting on you entry", () => {
     }
   });
 
-  it("counts every thread and opens their list, from which a thread opens", async () => {
+  it("counts every thread and lists them in a sheet beside an open chat", async () => {
+    harness.split = true;
     harness.offline = ["Desktop"];
     harness.rows = [
       {
@@ -230,6 +440,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: here,
         title: "Fix login",
         attention: attention(1),
+        stopped: false,
         flagged: 0,
         snoozedUntil: null,
       },
@@ -238,6 +449,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: there,
         title: "Ship docs",
         attention: attention(2),
+        stopped: false,
         flagged: 0,
         snoozedUntil: null,
       },
@@ -246,6 +458,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
+        stopped: false,
         flagged: 0,
         snoozedUntil: LATER,
       },
@@ -261,7 +474,7 @@ describe("the thread list's Waiting on you entry", () => {
       await act(async () => entry?.click());
       expect(container.querySelector('[aria-label="Waiting on you"]')).not.toBeNull();
       await act(async () => rowButton(container, "Ship docs")?.click());
-      expect(harness.openThread).toHaveBeenCalledWith(there);
+      expect(harness.openThread).toHaveBeenCalledWith(there, undefined);
     } finally {
       await unmount();
     }
@@ -275,6 +488,7 @@ describe("the thread list's Waiting on you entry", () => {
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
+        stopped: false,
         flagged: 0,
         snoozedUntil: "2026-12-01T01:00:00Z",
       },
@@ -294,12 +508,14 @@ describe("the thread list's Waiting on you entry", () => {
   });
 
   it("shows a thread with only flags without a number, and lists it quietly", async () => {
+    harness.split = true;
     harness.rows = [
       {
         key: "f",
         ref: here,
         title: "Reply to Ryan",
         attention: attention(0),
+        stopped: false,
         flagged: 1,
         snoozedUntil: null,
       },
@@ -314,19 +530,21 @@ describe("the thread list's Waiting on you entry", () => {
       const row = rowButton(container, "Reply to Ryan");
       expect(row?.getAttribute("aria-label")).toBe("Reply to Ryan: 1 flagged for you");
       await act(async () => row?.click());
-      expect(harness.openThread).toHaveBeenCalledWith(here);
+      expect(harness.openThread).toHaveBeenCalledWith(here, undefined);
     } finally {
       await unmount();
     }
   });
 
   it("stays without a number while only snoozed threads hold something, and lists them on request", async () => {
+    harness.split = true;
     harness.rows = [
       {
         key: "c",
         ref: elsewhere,
         title: "Dozing",
         attention: attention(4),
+        stopped: false,
         flagged: 0,
         snoozedUntil: LATER,
       },
@@ -361,6 +579,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
       ref: here,
       title: "Fix login",
       attention: attention(1),
+      stopped: false,
       flagged: 0,
       snoozedUntil: null,
     },
@@ -369,6 +588,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
       ref: elsewhere,
       title: "Dozing",
       attention: attention(4),
+      stopped: false,
       flagged: 0,
       snoozedUntil: LATER,
     },
@@ -384,7 +604,7 @@ it("leaves snoozed threads out of the other-threads list until asked", async () 
     );
     await act(async () => show?.click());
     await act(async () => rowButton(container, "Dozing")?.click());
-    expect(harness.openThread).toHaveBeenCalledWith(elsewhere);
+    expect(harness.openThread).toHaveBeenCalledWith(elsewhere, undefined);
   } finally {
     await unmount();
   }

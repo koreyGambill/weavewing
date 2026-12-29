@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
+import { openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   claimThreadOpen,
   nextShownOrder,

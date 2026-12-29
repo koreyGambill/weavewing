@@ -55,16 +55,26 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.timelineGutter === b.timelineGutter &&
   sameEdges(a.findBar, b.findBar);
 
+// A new chat starts with the width the last one measured, which its own timeline corrects before the
+// first paint. Starting at zero worked out the styles of every message twice.
+let lastTimelineGutter = 0;
+
 /**
  * One store per chat view: the canvas measures into it, and the chat view's
  * header controls derive the details card presentation from the same inputs.
  */
 export const createChatCanvasStore = () =>
   createStore<ChatCanvasStoreState>()((set) => ({
-    measurements: INITIAL_MEASUREMENTS,
+    measurements: { ...INITIAL_MEASUREMENTS, timelineGutter: lastTimelineGutter },
     detailsCardMeasurement: null,
     setMeasurements: (next) =>
-      set((state) => (sameMeasurements(state.measurements, next) ? state : { measurements: next })),
+      set((state) => {
+        if (sameMeasurements(state.measurements, next)) return state;
+        // A chat that measured nothing repeats its own value, which may be older than the last one.
+        if (next.timelineGutter !== state.measurements.timelineGutter)
+          lastTimelineGutter = next.timelineGutter;
+        return { measurements: next };
+      }),
     measureDetailsCard: (next) =>
       set((state) => {
         const current = state.detailsCardMeasurement;

@@ -1491,6 +1491,38 @@ function selectPermissionOptionId(
   return optionIdOfKind(decision === "accept" ? "allow_once" : "reject_once");
 }
 
+/**
+ * The card's answers for an agent whose flavor names none. "Always allow" is there only when the
+ * agent offers it, and "Approve" only when it is not all the agent offers: a missing choice would
+ * cancel the turn. `opensTerminals` says the answer also lets the agent use Weavewing's terminals.
+ */
+function acpApprovalOptions(
+  request: Pick<EffectAcpSchema.RequestPermissionRequest, "options">,
+  opensTerminals: boolean,
+): ReadonlyArray<ProviderApprovalOption> {
+  const has = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
+    request.options.some((option) => option.kind === kind);
+  const always = has("allow_always");
+  return [
+    ...(has("allow_once") || !always ? [{ decision: "accept", label: "Approve" } as const] : []),
+    { decision: "decline", label: "Decline" },
+    ...(always
+      ? [
+          {
+            decision: "acceptForSession",
+            label: "Always allow",
+            allows: `The agent decides what this covers and how long it lasts, possibly beyond this session.${
+              opensTerminals
+                ? " Until this session closes, it can also run any command in Weavewing's terminals without asking."
+                : ""
+            }`,
+          } as const,
+        ]
+      : []),
+    { decision: "cancel", label: "Cancel" },
+  ];
+}
+
 // Prefer allow-once; allow-always can persist beyond the session.
 function selectAutoApprovedPermissionOption(
   request: EffectAcpSchema.RequestPermissionRequest,
@@ -6069,12 +6101,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           params: EffectAcpSchema.RequestPermissionRequest,
+          approvalOptions: ReadonlyArray<ProviderApprovalOption>,
           generation: number,
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(params);
           const purpose = flavor.approvalPurpose?.(params)?.trim();
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -6155,7 +6187,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             requestKind,
             ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
             ...(!purpose || purpose === parsed.detail?.trim() ? {} : { purpose }),
-            ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
+            options: approvalOptions,
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -7047,6 +7079,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const parsedPermission = parsePermissionRequest(params);
+              const offeredOptions =
+                flavor.approvalOptions?.(params) ??
+                acpApprovalOptions(
+                  answerableParams,
+                  clientTerminals !== undefined && parsedPermission.kind === "execute",
+                );
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest = params,
@@ -7097,6 +7136,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     pending: yield* beginApprovalRequest(
                       yield* activeContext,
                       params,
+                      offeredOptions,
                       handlerGeneration,
                       transportRequestId,
                     ),
@@ -7131,7 +7171,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 requestId,
                 transportRequestId: pendingTransportRequestId,
               } = admitted.value.pending;
-              const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
                 Effect.ensuring(
                   runRuntimeCallbackAtGeneration(
@@ -7147,10 +7186,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
-              const offeredOptions = flavor.approvalOptions?.(params);
               const decision =
                 answered === "acceptForSession" &&
-                offeredOptions !== undefined &&
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
@@ -8295,7 +8332,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             });
           }
-          const turn = providerTurnPayload(context, settledStatus, now);
+          const contextUsage = context.contextUsageReported ? context.contextUsage : null;
+          const turn = {
+            ...providerTurnPayload(context, settledStatus, now),
+            ...(context.tokenUsage === undefined && contextUsage !== null
+              ? {
+                  contextUsageAtEnd: {
+                    usedTokens: contextUsage.usedTokens,
+                    ...(contextUsage.maxTokens === undefined
+                      ? {}
+                      : { maxTokens: contextUsage.maxTokens }),
+                    updatedAt: DateTime.formatIso(now),
+                  },
+                }
+              : {}),
+          };
           yield* Ref.update(providerTurns, (current) => {
             const updated = new Map(current);
             updated.set(String(turn.id), turn);
@@ -8563,6 +8614,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
               detail: "ACP driver did not negotiate image prompt support",
+              reason: "images_unsupported",
             });
           }
           if (!flavor.buildAttachmentPrompt) {

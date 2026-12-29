@@ -418,7 +418,7 @@ it("shows answers already in the composer and offers nothing more to add", async
       (records as ReadonlyArray<{ contextId: string }>).map((r) => r.contextId),
     );
   });
-  expect(view.container.textContent).toContain("In composer");
+  expect(view.container.textContent).toContain("In message");
   expect(view.button("Add to composer").disabled).toBe(true);
 });
 

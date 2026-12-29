@@ -190,12 +190,13 @@ describe("waitingAttentionLabel", () => {
   it("names each kind needing the user, in the row's icon order", () => {
     expect(
       waitingAttentionLabel({
+        request: "approval",
         questions: 1,
         answers: 2,
         tasks: 1,
-        total: 4,
+        total: 5,
       }),
-    ).toBe("4 waiting on you: 1 question, 2 answers to read, 1 task");
+    ).toBe("5 waiting on you: 1 approval, 1 question, 2 answers to read, 1 task");
   });
 });
 

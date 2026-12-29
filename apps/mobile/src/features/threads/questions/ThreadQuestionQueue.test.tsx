@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   swipe: null as ((direction: "previous" | "next") => void) | null,
   pending: new Map<string, { chosenOptionIds: string[]; notes: string }>(),
   saves: true,
+  fontScale: 1,
   saved: null as { revision: number; questions: ReadonlyArray<Record<string, unknown>> } | null,
   duringFlush: null as (() => void) | null,
   events: [] as string[],
@@ -16,6 +17,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  useWindowDimensions: () => ({ fontScale: harness.fontScale }),
   Keyboard: { dismiss: () => {} },
   Pressable: (props: {
     children: ReactNode;
@@ -40,6 +42,11 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAwareScrollView: (props: { children: ReactNode }) => (
+    <div data-keyboard-insets data-raises-field>
+      {props.children}
+    </div>
+  ),
   KeyboardAvoidingView: ({ children }: { children: ReactNode }) => (
     <section data-avoids-keyboard>{children}</section>
   ),
@@ -108,6 +115,7 @@ vi.mock("./ThreadQuestionCard", () => ({
   ThreadQuestionCard: (props: {
     questionId: string;
     addRequiresReopen?: boolean;
+    send?: { label: string; sending: boolean; onSend: () => void };
     renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
   }) => {
     if (props.renderFrame === undefined)
@@ -138,6 +146,11 @@ vi.mock("./ThreadQuestionCard", () => ({
         >
           {staged ? "Cancel" : "Add to message"}
         </button>
+        {staged && props.send ? (
+          <button type="button" disabled={props.send.sending} onClick={props.send.onSend}>
+            {props.send.label}
+          </button>
+        ) : null}
       </>,
     );
   },
@@ -168,7 +181,9 @@ async function renderQueue(input: {
   readonly moreQuestions?: ReadonlyArray<Record<string, unknown>>;
   /** Answers already in the message when the queue opens. */
   readonly inComposer?: ReadonlyArray<string>;
+  readonly fontScale?: number;
 }) {
+  harness.fontScale = input.fontScale ?? 1;
   harness.inComposer = new Map((input.inComposer ?? []).map((id) => [id, "answer"]));
   harness.pending.clear();
   harness.saves = true;
@@ -207,6 +222,7 @@ async function renderQueue(input: {
           onSend={onSend}
           onSent={onSent}
           onShowOthers={onShowOthers}
+          threadTitle="Release the sample app"
         />,
       ),
     );
@@ -304,6 +320,45 @@ it("sends the added answers from the review the arrows reach", async () => {
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
 
+it("sends every answer in the message from a question whose answer is among them", async () => {
+  await using queue = await renderQueue({ inComposer: ["Q5"] });
+  expect(queue.button("Send 1 answer")).toBeUndefined();
+  await queue.press("Add to message");
+  expect(queue.onSend).not.toHaveBeenCalled();
+  await queue.press("Send 2 answers");
+  expect(harness.events).toEqual(["flush Q2", "flush Q5", "sync", "send Q5,Q2"]);
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
+it("says on the question why the message did not send, until the user moves on", async () => {
+  await using queue = await renderQueue({ onSend: async () => "The connection is gone." });
+  await queue.press("Add to message");
+  await queue.press("Send 1 answer");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(queue.container.textContent).toContain(
+    "The connection is gone. Your answers stay in the message.",
+  );
+  expect(queue.onSent).not.toHaveBeenCalled();
+  expect(queue.button("Send 1 answer")?.disabled).toBe(false);
+  await queue.press("Next question");
+  expect(queue.container.textContent).not.toContain("The connection is gone.");
+});
+
+it("holds the question in place while its answer sends", async () => {
+  let finish = (_refusal: string | null) => {};
+  await using queue = await renderQueue({
+    onSend: () => new Promise((resolve) => (finish = resolve)),
+  });
+  await queue.press("Add to message");
+  await queue.press("Send 1 answer");
+  expect(queue.button("Send 1 answer")?.disabled).toBe(true);
+  await queue.press("Next question");
+  await queue.swipe("next");
+  expect(queue.cards()).toEqual(["Q2"]);
+  await act(async () => finish(null));
+  expect(queue.onSent).toHaveBeenCalledOnce();
+});
+
 it("returns from the review to the first question still open", async () => {
   await using queue = await renderQueue({});
   await queue.press("Add to message");
@@ -323,6 +378,20 @@ it("lifts the question and its pinned actions above the keyboard with one offset
   expect(buttons).toEqual(["Snooze", "Add to message"]);
   expect(avoiding?.querySelector('[data-card="Q2"]')).not.toBeNull();
   expect(queue.container.querySelector('[data-keyboard-insets="true"]')).toBeNull();
+});
+
+it.each([
+  { fontScale: 1.35, scrolls: false },
+  { fontScale: 1.8, scrolls: true },
+])("scrolls the chat name and actions with the question only at large text: %j", async (size) => {
+  await using queue = await renderQueue({ fontScale: size.fontScale });
+  const scroll = queue.container.querySelector("[data-keyboard-insets]");
+  expect(scroll?.querySelector('[data-card="Q2"]')).not.toBeNull();
+  expect(scroll?.textContent.includes("Add to message")).toBe(size.scrolls);
+  expect(scroll?.textContent.includes("Release the sample app")).toBe(size.scrolls);
+  expect(scroll?.hasAttribute("data-raises-field")).toBe(size.scrolls);
+  expect(queue.container.textContent.split("Add to message")).toHaveLength(2);
+  expect(queue.container.textContent.split("Release the sample app")).toHaveLength(2);
 });
 
 it("keeps a snoozed question shown, takes its answer out, and asks for Reopen before adding", async () => {

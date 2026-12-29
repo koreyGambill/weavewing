@@ -21,6 +21,7 @@ import {
   bringsUsersAnswer,
   isUnknownSender,
   messageSender,
+  UNKNOWN_SENDER_WARNING,
   usersWords,
 } from "@weave/provider-core/server/turnOriginText";
 import {
@@ -40,6 +41,8 @@ export interface ChatReplayMessage {
   readonly text: string;
   /** Who sent it, when it is not surely the speaker: a review answer, or an unknown sender. */
   readonly sender?: string;
+  /** Nobody recorded who wrote `text`. */
+  readonly unknown?: true;
   /** Set when the middle of a long message was left out of `text`. */
   readonly shortened?: ShortenedText;
   /** `text` is a request by the agent that the user declined. */
@@ -67,11 +70,11 @@ export function renderChatReplayMessages(
   messages: ReadonlyArray<ChatReplayMessage>,
   gap: ChatReplayGap = NO_GAP,
 ): string {
-  const lines = messages.map(({ role, at, text, sender, shortened, declined, note }) => {
+  const lines = messages.map(({ role, at, text, sender, unknown, shortened, declined, note }) => {
     const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
     const label = sender ?? (role === "user" ? "User" : "Assistant");
     const cut = declined && shortened !== undefined ? " (shortened here)" : "";
-    return `\n${label}${cut} ${time}: ${quotedBody(text, shortened)}${note === undefined ? "" : `\nThe user's note on that: ${quotedText(note)}`}`;
+    return `\n${label}${cut} ${time}: ${quotedBody(text, shortened)}${note === undefined ? "" : `\nThe user's note on that: ${quotedText(note)}`}${unknown ? `\n[${UNKNOWN_SENDER_WARNING}]` : ""}`;
   });
   const note =
     gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast, gap.unknown);
@@ -249,11 +252,20 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
   });
   if (text.trim() === "") return null;
   return {
-    message: { ...said, role: "user", text, ...(unknown ? { sender: messageSender(item)! } : {}) },
+    message: {
+      ...said,
+      role: "user",
+      text,
+      ...(unknown ? { sender: messageSender(item)!, unknown: true as const } : {}),
+    },
     answersQuestionCard: records.length > 0,
     ...(unknown ? { from: "unknown" as const } : {}),
   };
 }
+
+/** Whose words of an item a replay may carry, or null when it leaves the item out. */
+export const replayedRole = (item: OrchestrationV2TurnItem) =>
+  chatCandidate(item)?.message.role ?? null;
 
 /**
  * Groups adjacent chat into units kept or dropped whole. A reply with a named

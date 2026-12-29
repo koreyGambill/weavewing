@@ -34,6 +34,21 @@ export function setPanelThreadScope(panel: ScopedPanel, scope: PanelThreadScope)
   usePanelThreadScopes.setState({ [panel]: scope });
 }
 
+const openingScopes: Partial<
+  Record<ScopedPanel, (attached: ScopedThreadRef | null) => PanelThreadScope>
+> = {};
+
+/** Lets a panel choose what it lists as it opens with no thread named, from what it holds then. */
+export function provideOpeningScope(
+  panel: ScopedPanel,
+  choose: (attached: ScopedThreadRef | null) => PanelThreadScope,
+) {
+  openingScopes[panel] = choose;
+}
+
+export const openingScope = (panel: ScopedPanel, attached: ScopedThreadRef | null) =>
+  openingScopes[panel]?.(attached) ?? CURRENT_THREAD_SCOPE;
+
 /** The one thread `scope` lists, or null for every thread; `current` with no thread lists all. */
 export function scopedThreadRef(
   scope: PanelThreadScope,

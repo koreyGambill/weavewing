@@ -139,12 +139,13 @@ it("writes each replay choice and shows the estimate for the chosen budget and p
   await expect.element(page.getByText(`Answer 2 for ${fixture.thread.id}.`)).toBeVisible();
 
   await openHandoff();
-  await expect.element(budget()).toHaveTextContent("Off");
-  await expect.element(priority()).toBeDisabled();
+  // On by default, with the user's messages first.
+  await expect.element(budget()).toHaveTextContent("5k tokens · about 4 turns");
+  await expect.element(priority()).toHaveTextContent("Your messages first");
 
   await budget().click();
   for (const tokens of CHAT_REPLAY_TOKEN_CHOICES) {
-    const turns = TURNS.chronological[tokens]!;
+    const turns = TURNS.user_first[tokens]!;
     await expect
       .element(
         page.getByRole("option", {
@@ -154,20 +155,8 @@ it("writes each replay choice and shows the estimate for the chosen budget and p
       )
       .toBeVisible();
   }
-  await page.getByRole("option", { name: "5k tokens · about 3 turns", exact: true }).click();
-  await vi.waitFor(() => expect(fixture.writes).toEqual([{ chatReplayTokens: 5_000 }]));
-  await expect.element(budget()).toHaveTextContent("5k tokens · about 3 turns");
-  await expect.element(priority()).toBeEnabled();
-
-  await choose(priority(), "Your messages first (experiment)");
-  await vi.waitFor(() =>
-    expect(fixture.writes.at(-1)).toEqual({ chatReplayPriority: "user_first" }),
-  );
-  await expect.element(priority()).toHaveTextContent("Your messages first (experiment)");
-  await expect.element(budget()).toHaveTextContent("5k tokens · about 4 turns");
-
-  await choose(budget(), "20k tokens · about 11 turns");
-  await vi.waitFor(() => expect(fixture.writes.at(-1)).toEqual({ chatReplayTokens: 20_000 }));
+  await page.getByRole("option", { name: "20k tokens · about 11 turns", exact: true }).click();
+  await vi.waitFor(() => expect(fixture.writes).toEqual([{ chatReplayTokens: 20_000 }]));
   await expect.element(budget()).toHaveTextContent("20k tokens · about 11 turns");
 
   // Reopening reads the saved settings back from the server's config.
@@ -175,7 +164,7 @@ it("writes each replay choice and shows the estimate for the chosen budget and p
   await expect.element(budget()).not.toBeInTheDocument();
   await openHandoff();
   await expect.element(budget()).toHaveTextContent("20k tokens · about 11 turns");
-  await expect.element(priority()).toHaveTextContent("Your messages first (experiment)");
+  await expect.element(priority()).toHaveTextContent("Your messages first");
 
   await choose(priority(), "Chronological");
   await vi.waitFor(() =>
@@ -187,6 +176,14 @@ it("writes each replay choice and shows the estimate for the chosen budget and p
   await vi.waitFor(() => expect(fixture.writes.at(-1)).toEqual({ chatReplayTokens: null }));
   await expect.element(budget()).toHaveTextContent("Off");
   await expect.element(priority()).toBeDisabled();
+
+  await choose(budget(), "5k tokens · about 3 turns");
+  await expect.element(priority()).toBeEnabled();
+  await choose(priority(), "Your messages first");
+  await vi.waitFor(() =>
+    expect(fixture.writes.at(-1)).toEqual({ chatReplayPriority: "user_first" }),
+  );
+  await expect.element(budget()).toHaveTextContent("5k tokens · about 4 turns");
   expect(fixture.writes).toHaveLength(5);
 });
 

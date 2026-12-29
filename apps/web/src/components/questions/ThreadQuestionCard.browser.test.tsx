@@ -404,7 +404,7 @@ it("adds a note with nothing picked as a discussion, with no Discuss button", as
   await expect.element(screen.getByRole("button", { name: /Discuss/ })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("checkbox", { name: "Keep open" })).not.toBeInTheDocument();
 
-  await expect.element(screen.getByText("In composer")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("In message")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await vi.waitFor(() =>
     expect(composerResponses()).toEqual([
@@ -412,7 +412,7 @@ it("adds a note with nothing picked as a discussion, with no Discuss button", as
       ["Q8", "discussion"],
     ]),
   );
-  await expect.element(screen.getByText("In composer")).toBeVisible();
+  await expect.element(screen.getByText("In message")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
   await vi.waitFor(() =>
@@ -546,12 +546,18 @@ const drafted: ThreadQuestion = {
   answeredBy: null,
 };
 
-function DraftedCard() {
+function DraftedCard({
+  question = drafted,
+  onQueued = () => {},
+}: {
+  readonly question?: ThreadQuestion;
+  readonly onQueued?: () => void;
+}) {
   // Re-renders when the composer changes, as the timeline row does.
   useSyncExternalStore(useComposerDraftStore.subscribe, () =>
     useComposerDraftStore.getState().getComposerDraft(threadRef),
   );
-  return <ThreadQuestionCard question={drafted} threadRef={threadRef} />;
+  return <ThreadQuestionCard question={question} threadRef={threadRef} onQueued={onQueued} />;
 }
 
 const queuedAnswers = () =>
@@ -568,6 +574,53 @@ it("answers from the note with the answer shortcut, while Enter still starts a n
   await userEvent.click(note);
   await userEvent.keyboard("First{Enter}Second");
   await expect.element(note).toHaveValue("First\nSecond");
+  expect(queuedAnswers()).toEqual([]);
+
+  await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
+it.each(["radio", "checkbox"] as const)(
+  "answers with the shortcut while a picked %s has the keyboard",
+  async (role) => {
+    using _composer = emptyComposer();
+    // router: false because the card never navigates.
+    await using screen = await render(
+      <DraftedCard question={{ ...drafted, multiSelect: role === "checkbox" }} />,
+      { router: false },
+    );
+    const picked = screen.getByRole(role, { name: /Mac only/ });
+    (picked.element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(picked).toBeChecked();
+    expect(queuedAnswers()).toEqual([]);
+
+    await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+    await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+    await expect.element(picked).toBeChecked();
+  },
+);
+
+it("adds nothing for an answer shortcut that is still held down", async () => {
+  using _composer = emptyComposer();
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard />, { router: false });
+  const note = screen.getByRole("textbox", { name: "Note for Q8" });
+  await userEvent.click(note);
+  const mac = navigator.platform.includes("Mac");
+  const held = new KeyboardEvent("keydown", {
+    key: "Enter",
+    ctrlKey: !mac,
+    metaKey: mac,
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(note.element().dispatchEvent(held)).toBe(false);
+  // Typed after it, by when an answer that was added would have changed the card's button.
+  await userEvent.keyboard("Sure");
+  await expect.element(note).toHaveValue("Sure");
   expect(queuedAnswers()).toEqual([]);
 
   await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
@@ -594,6 +647,51 @@ it("leaves the answer shortcut to an input method that is composing", async () =
 
   await userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
   await vi.waitFor(() => expect(queuedAnswers()).toEqual([["Q8", "Mac only"]]));
+});
+
+it("drops a quick second Ctrl+Enter, which would send what stands in the message box", async () => {
+  using _composer = emptyComposer();
+  await using screen = await render(
+    <>
+      <DraftedCard />
+      <textarea aria-label="Message" />
+    </>,
+    // router: false because the card never navigates.
+    { router: false },
+  );
+  const press = () => userEvent.keyboard(`{${mod()}>}{Enter}{/${mod()}}`);
+  await userEvent.click(screen.getByRole("textbox", { name: "Note for Q8" }));
+  await press();
+  await vi.waitFor(() => expect(queuedAnswers()).toHaveLength(1));
+  const box = screen.getByRole("textbox", { name: "Message" }).element() as HTMLElement;
+  const arrived = vi.fn();
+  box.addEventListener("keydown", (event) => event.key === "Enter" && arrived());
+  box.focus();
+  await press();
+  expect(arrived).not.toHaveBeenCalled();
+  // A plain Enter there is the user's own Send.
+  await userEvent.keyboard("{Enter}");
+  expect(arrived).toHaveBeenCalledTimes(1);
+});
+
+it("moves on to the message box when an answer is added, not when its pick changes there", async () => {
+  using _composer = emptyComposer();
+  const noted: ThreadQuestion = { ...drafted, answer: { ...drafted.answer!, notes: "Why" } };
+  const onQueued = vi.fn();
+  // router: false because the card never navigates.
+  await using screen = await render(<DraftedCard question={noted} onQueued={onQueued} />, {
+    router: false,
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+  await vi.waitFor(() => expect(onQueued).toHaveBeenCalledTimes(1));
+
+  // Without its pick, the note is a discussion, so the message box gets it anew.
+  const added = useComposerDraftStore.getState().getComposerDraft(threadRef);
+  await userEvent.click(screen.getByRole("radio", { name: /^Mac only/ }));
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).not.toBe(added),
+  );
+  expect(onQueued).toHaveBeenCalledTimes(1);
 });
 
 it("answers through a leader binding for the shortcut", async () => {

@@ -127,6 +127,9 @@ export function createProjectFaviconCache(input: {
   let hydration: Promise<void> | undefined;
   let clearing: Promise<void> | undefined;
   const pending = new Set<Promise<void>>();
+  // Icons whose deletion failed. They are never shown again, and the next clear retries them.
+  const undeleted = new Map<string, ProjectFaviconEntry>();
+  let listed = false;
 
   const persist = (operation: () => Promise<void>) => {
     const task: Promise<void> = operation()
@@ -163,6 +166,7 @@ export function createProjectFaviconCache(input: {
           const entry = decodeEntry(record);
           if (Option.isSome(entry)) entries.set(keyFor(entry.value), entry.value);
         }
+        listed = true;
         trim();
       } catch {}
     })());
@@ -174,7 +178,7 @@ export function createProjectFaviconCache(input: {
     url: string | null,
     signal: AbortSignal,
   ): Promise<string | null> => {
-    await clearing;
+    await clearing?.catch(() => {});
     const startGeneration = generation;
     const startRevision = environmentRevisions.get(target.environmentId) ?? 0;
     await hydrate();
@@ -227,14 +231,29 @@ export function createProjectFaviconCache(input: {
     if (environmentId === undefined) generation += 1;
     else
       environmentRevisions.set(environmentId, (environmentRevisions.get(environmentId) ?? 0) + 1);
-    const previous = clearing;
+    const previous = clearing?.catch(() => {});
     const task = (async () => {
       await previous;
       await hydrate();
-      for (const [key, entry] of entries) {
-        if (environmentId === undefined || entry.environmentId === environmentId) remove(key);
+      if (!listed) {
+        hydration = undefined;
+        await hydrate();
+        if (!listed) throw new Error("Project icons could not be read.");
       }
       await flush();
+      const matching = [...undeleted, ...entries].filter(
+        ([, entry]) => environmentId === undefined || entry.environmentId === environmentId,
+      );
+      const results = await Promise.allSettled(
+        matching.map(async ([key, entry]) => {
+          entries.delete(key);
+          undeleted.set(key, entry);
+          await input.storage.remove(key, entry);
+          undeleted.delete(key);
+        }),
+      );
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
     })().finally(() => {
       if (clearing === task) clearing = undefined;
     });

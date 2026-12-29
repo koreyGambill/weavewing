@@ -18,6 +18,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
+import * as Tracer from "effect/Tracer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -589,5 +593,117 @@ it.effect("sql: a settled parent's delegates need a completed report and no live
       (yield* store.getSettlementCandidates()).map((row) => row.id),
       [eligible],
     );
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: the sweep reads only unsettled threads, and follows settling and reopening", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const open = yield* createThread("sweep-open");
+    const changing = yield* createThread("sweep-changing");
+    yield* createThread("sweep-archived", { archivedAt: old });
+    yield* createThread("sweep-deleted", { deletedAt: old });
+    yield* createThread("sweep-kept", { settledOverride: "active" });
+    for (let index = 0; index < 40; index += 1)
+      yield* createThread(`sweep-settled-${index}`, { settledOverride: "settled", settledAt: old });
+
+    const statements: string[] = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const attribute = span.attribute.bind(span);
+        span.attribute = (key, value) => {
+          if (key === "db.query.text") statements.push(String(value));
+          attribute(key, value);
+        };
+        return span;
+      },
+    });
+    const ids = (threadId?: ThreadId) =>
+      store.getSettlementCandidates(threadId).pipe(
+        Effect.withTracer(tracer),
+        Effect.map((rows) => new Set(rows.map((row) => row.id))),
+      );
+    const threadReads = Effect.fn(function* () {
+      const query = statements.findLast((statement) =>
+        statement.includes("latest_user_message_at"),
+      );
+      assert.isDefined(query);
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`);
+      return plan.map((row) => row.detail).filter((step) => /^(SCAN|SEARCH) t\b/.test(step));
+    });
+
+    assert.deepEqual(yield* ids(), new Set([open, changing]));
+    assert.deepEqual(yield* threadReads(), [
+      "SEARCH t USING INDEX orchestration_v2_projection_threads_unsettled_idx (<expr>=?)",
+    ]);
+
+    const thread = yield* store.getThread(changing);
+    const change = (type: "thread.settled" | "thread.unsettled", settled: boolean) =>
+      store.apply({
+        id: EventId.make(`event:settlement:sweep:${type}`),
+        type,
+        threadId: changing,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          settledOverride: settled ? "settled" : null,
+          settledAt: settled ? now : null,
+          updatedAt: now,
+        },
+      });
+    yield* change("thread.settled", true);
+    assert.deepEqual(yield* ids(), new Set([open]));
+    assert.deepEqual(yield* ids(changing), new Set());
+    yield* change("thread.unsettled", false);
+    assert.deepEqual(yield* ids(), new Set([open, changing]));
+    assert.deepEqual(yield* ids(changing), new Set([changing]));
+    for (const step of yield* threadReads()) assert.match(step, /^SEARCH t .*\(thread_id=\?\)$/);
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: the sweep passes over an unreadable thread and logs it once", () => {
+  const logged: Array<string> = [];
+  const logger = Logger.make(({ message, fiber }) => {
+    const text = JSON.stringify([message, fiber.getRef(References.CurrentLogAnnotations)]);
+    if (text.includes("unreadable record")) logged.push(text);
+  });
+  return Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const open = yield* createThread("readable");
+    const broken = yield* createThread("unreadable");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{"private'
+      WHERE thread_id = ${broken}`;
+    for (let sweep = 0; sweep < 3; sweep += 1)
+      assert.deepEqual(
+        (yield* store.getSettlementCandidates()).map((row) => row.id),
+        [open],
+      );
+    assert.deepEqual(yield* store.getSettlementCandidates(broken), []);
+    assert.lengthOf(logged, 1);
+    assert.include(logged[0], broken);
+    assert.notInclude(logged[0], "private");
+  }).pipe(Effect.provide(Layer.merge(layerSql, Logger.layer([logger]))));
+});
+
+it.effect("sql: an unreadable parent stops neither the sweep nor its own helpers' work", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const open = yield* createThread("unrelated");
+    const parent = yield* createThread("broken-parent");
+    const child = yield* createThread("child-of-broken", {
+      creationSource: "provider",
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${parent}`;
+    assert.deepEqual(
+      (yield* store.getSettlementCandidates()).map((row) => row.id),
+      [open],
+    );
+    assert.deepEqual(yield* store.getSettlementCandidates(child), []);
   }).pipe(Effect.provide(layerSql)),
 );

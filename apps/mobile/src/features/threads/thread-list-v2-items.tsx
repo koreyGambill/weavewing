@@ -16,6 +16,7 @@ import {
 import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentAccentEdge } from "../../components/EnvironmentAccent";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { snoozeFromMenu } from "./snoozeFromMenu";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
@@ -38,7 +39,11 @@ import {
 } from "@weave/contracts";
 import { toServerClock } from "@weave/client-runtime/clock";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
-import { canSnooze } from "@weave/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  CUT_OFF_TEXT,
+  hasUnseenRestartCut,
+} from "@weave/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -95,7 +100,6 @@ import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regenerati
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   resolveThreadListV2SnoozeGateExpiryMs,
-  resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
@@ -181,6 +185,8 @@ function ThreadListV2Section(props: {
   readonly tone?: "default" | "snoozed";
   /** Carries the selected thread's highlight for a closed group that hides it. */
   readonly selected?: boolean;
+  /** How many of the threads it hides wait on the user. */
+  readonly needsUserCount?: number;
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -237,6 +243,19 @@ function ThreadListV2Section(props: {
           snoozed ? "bg-primary/20" : sidebarPane ? "bg-drawer-border" : "bg-border",
         )}
       />
+      {props.needsUserCount ? (
+        <View className="flex-row items-center gap-1">
+          <HeldUpMark status="needs you" selected={selected} />
+          <Text
+            className={cn(
+              "text-xs font-weave-bold tabular-nums",
+              selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
+            )}
+          >
+            {props.needsUserCount}
+          </Text>
+        </View>
+      ) : null}
     </>
   );
 
@@ -311,6 +330,7 @@ export function ThreadListV2GroupHeader(props: {
   readonly count: number;
   readonly expanded: boolean;
   readonly holdsSelectedThread?: boolean;
+  readonly needsUserCount?: number;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: () => void;
   readonly actions: readonly AppBarMenuItem[];
@@ -322,13 +342,14 @@ export function ThreadListV2GroupHeader(props: {
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
       selected={props.holdsSelectedThread}
+      needsUserCount={props.needsUserCount}
       labelColor={
         props.labelAccent ? threadLabelAccent(props.label, labelColors)[themeAppearance] : undefined
       }
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
-        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}${props.holdsSelectedThread ? ", holds the open thread" : ""}`,
+        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}${props.needsUserCount ? `, ${props.needsUserCount} ${props.needsUserCount === 1 ? "needs" : "need"} you` : ""}${props.holdsSelectedThread ? ", holds the open thread" : ""}`,
         accessibilityHint: props.expanded ? "Collapses the group." : "Expands the group.",
       }}
     />
@@ -791,7 +812,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     statusLabel?.status === "blocked" || statusLabel?.status === "needs you" ? statusLabel : null;
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const timeLabel = props.timeLabel;
+  const cutOff = status === "ready" && hasUnseenRestartCut(thread);
+  const timeLabel = cutOff ? CUT_OFF_TEXT : props.timeLabel;
+  // The time can be switched off; that a turn was cut off is no time.
+  const showsTimeLabel = cutOff || placements.activityTime !== "hidden";
   const baseAccessibilityLabel = threadListV2RowAccessibilityLabel({
     title: thread.title,
     variant,
@@ -1221,30 +1245,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         setCustomSnoozeOpen(true);
         return;
       }
-      const snoozeSelection = resolveThreadListV2SnoozeMenuSelection({
+      snoozeFromMenu({
         event: nativeEvent.event,
         displayedPresets: snoozePresets,
         now: new Date(),
         presets: props.snoozePresets,
+        onSnooze: handleSnooze,
       });
-      if (snoozeSelection._tag === "selected") {
-        const until = snoozeSelection.preset.snoozedUntil;
-        const when = new Date(until).toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        });
-        Dialog.confirm({
-          title: "Snooze this chat?",
-          message: `This chat moves to Snoozed and comes back on ${when}.`,
-          confirmText: "Snooze",
-          onConfirm: () => handleSnooze(until),
-        });
-      } else if (snoozeSelection._tag === "expired") {
-        Dialog.alert(
-          "Could not snooze thread",
-          "That snooze time has passed. Choose another time.",
-        );
-      }
     },
     [
       onNewThreadOnBranch,
@@ -1521,7 +1528,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   ) : null}
                 </Text>
               </View>
-            ) : placements.activityTime !== "hidden" ? (
+            ) : showsTimeLabel ? (
               <Text
                 className={cn(
                   "text-xs tabular-nums",
@@ -1643,7 +1650,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     : {})}
                 />
                 {heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
-                {snoozedRow || placements.activityTime !== "hidden" ? (
+                {snoozedRow || showsTimeLabel ? (
                   <Text
                     className={cn(
                       "text-xs tabular-nums",
@@ -1763,7 +1770,10 @@ export function RecentThreadRow(
     useOpenGoals(thread),
     activity,
   );
-  const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
+  const timeLabel =
+    status === "ready" && hasUnseenRestartCut(thread)
+      ? CUT_OFF_TEXT
+      : relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerIconUrl = props.providers?.find(
     (provider) => provider.instanceId === instanceId,

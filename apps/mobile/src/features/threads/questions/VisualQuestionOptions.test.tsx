@@ -54,6 +54,9 @@ function accessible(props: Accessible) {
 }
 
 vi.mock("../../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: (props: Accessible) => {
@@ -173,6 +176,7 @@ vi.mock("../../../lib/htmlRenderTheme", () => ({
   }),
 }));
 vi.mock("../../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../CustomSnoozeSheet", () => ({ CustomSnoozeSheet: () => null }));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../../state/thread-questions", async () => {

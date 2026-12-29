@@ -22,6 +22,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useUserTurnAges } from "../../state/userTurnAges";
 import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
+import { addToMessageLabel, useDraftsToAdd } from "../questions/draftsToAdd";
 import {
   addDraftedAnswersToComposer,
   addQuestionResponseToComposer,
@@ -238,9 +239,7 @@ function DesignGroupRowControls({
       ? (item.members ?? [item]).map((member) => member.key)
       : design.questions.map((question) => question.id);
   const questions = (workspace?.questions ?? []).filter((question) => keys.includes(question.id));
-  const toAdd = questions.filter(
-    (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
-  ).length;
+  const toAdd = useDraftsToAdd(threadRef, questions).length;
   const queued = keys.filter((key) => inComposer.get(key) === "answer");
   const cancel = toAdd === 0 && queued.length > 0;
   const answer = async () => {
@@ -258,21 +257,21 @@ function DesignGroupRowControls({
     <HelpButton
       help={
         cancel
-          ? "Take this design's answers out of the composer."
+          ? "Take this design's answers out of your message."
           : toAdd > 0
-            ? "Put your drafted picks for this design in the composer. They go with your next message."
+            ? "Put your drafted picks for this design in your message."
             : "Pick an option or write a note on the card first."
       }
       variant={toAdd > 0 && !busy ? "default" : "contrast-outline"}
       disabled={busy || (toAdd === 0 && !cancel)}
-      aria-label={`${cancel ? "Cancel the answers to" : "Answer"} ${item.ref}`}
+      aria-label={`${cancel ? "Remove from message" : addToMessageLabel(toAdd)}: ${item.ref}`}
       onClick={() =>
         cancel
           ? queued.forEach((key) => removeQuestionAnswerFromComposer(threadRef, key))
           : void answer()
       }
     >
-      {cancel ? "Cancel" : "Answer"}
+      {cancel ? "Remove from message" : addToMessageLabel(toAdd)}
     </HelpButton>
   );
 }

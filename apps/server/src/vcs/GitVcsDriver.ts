@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1001,6 +1002,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       .map((entry) => path.join(cwd, entry));
   });
 
+  /** Whether listing submodules, which is slow, can find any. */
+  const mayHaveSubmodules = (topLevel: string | undefined) =>
+    topLevel === undefined
+      ? Effect.succeed(true)
+      : fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
+
   // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
   // Set fsync first: Git 2.36 ignores unknown batch without resetting the method.
   // Batch fully flushes refs and equals fsync on macOS HFS+/APFS and Windows NTFS/ReFS.
@@ -1862,12 +1871,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
-      const hasSubmodules =
-        topLevel === undefined ||
-        (yield* fileSystem
-          .exists(path.join(topLevel, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => true)));
-      if (!hasSubmodules) return range;
+      if (!(yield* mayHaveSubmodules(topLevel))) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -1913,6 +1917,52 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
       ),
+
+    copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* ({
+      cwd,
+      from,
+      to,
+    }) {
+      const operation = "GitVcsDriver.checkpoints.copyCheckpointRef";
+      const written: Array<string> = [];
+      // Submodules first: only this folder's own ref says that a checkpoint is complete, so a copy
+      // that stops halfway counts as none. One set up since has no ref, and needs a new checkpoint.
+      const copy = Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRefInto")(function* (
+        folder: string,
+      ): Effect.fn.Return<boolean, VcsError> {
+        const { topLevel } = yield* resolveCaptureRepository(folder);
+        if (yield* mayHaveSubmodules(topLevel)) {
+          for (const submodule of yield* listSubmodules(folder)) {
+            if (!(yield* copy(submodule))) return false;
+          }
+        }
+        // Noted first, because a command that failed or was stopped may have written it.
+        written.push(folder);
+        const copied = yield* execute({
+          operation,
+          cwd: folder,
+          args: [...durableWrite, "update-ref", to, `${from}^{commit}`],
+          allowNonZeroExit: true,
+        });
+        return copied.exitCode === 0;
+      });
+      // A new checkpoint of the same name can miss a submodule, and undo would then restore the
+      // old files this copy named there.
+      const removeWritten = Effect.suspend(() =>
+        Effect.forEach(written, (folder) =>
+          Effect.exit(execute({ operation, cwd: folder, args: ["update-ref", "-d", to] })),
+        ),
+      ).pipe(Effect.flatMap((exits) => Effect.all(exits, { discard: true })));
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const copied = yield* Effect.exit(restore(copy(cwd)));
+          if (Exit.isSuccess(copied) && copied.value) return true;
+          yield* removeWritten;
+          if (Exit.isFailure(copied) && Cause.hasInterrupts(copied.cause)) return yield* copied;
+          return false;
+        }),
+      );
+    }),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";

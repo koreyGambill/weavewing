@@ -171,6 +171,7 @@ import { verifyRelativeFileLink } from "@weave/client-runtime/workspace-basename
 import { resolvePullRequestPreviewTarget } from "@weave/client-runtime/change-request-links";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import { BesideThreadFileOpener, showThreadFile } from "~/hooks/useOpenThreadFile";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -381,31 +382,31 @@ const GITHUB_ALERT_PRESENTATIONS: Record<
     label: "Note",
     Icon: InfoIcon,
     borderClassName: "border-blue-500/70",
-    titleClassName: "text-blue-600 dark:text-blue-400",
+    titleClassName: "text-[color:light-dark(var(--color-blue-600),var(--color-blue-400))]",
   },
   tip: {
     label: "Tip",
     Icon: LightbulbIcon,
     borderClassName: "border-emerald-500/70",
-    titleClassName: "text-emerald-600 dark:text-emerald-400",
+    titleClassName: "text-[color:light-dark(var(--color-emerald-700),var(--color-emerald-400))]",
   },
   important: {
     label: "Important",
     Icon: MessageSquareWarningIcon,
     borderClassName: "border-purple-500/70",
-    titleClassName: "text-purple-600 dark:text-purple-400",
+    titleClassName: "text-[color:light-dark(var(--color-purple-600),var(--color-purple-400))]",
   },
   warning: {
     label: "Warning",
     Icon: TriangleAlertIcon,
     borderClassName: "border-amber-500/70",
-    titleClassName: "text-amber-600 dark:text-amber-500",
+    titleClassName: "text-[color:light-dark(var(--color-amber-700),var(--color-amber-500))]",
   },
   caution: {
     label: "Caution",
     Icon: OctagonAlertIcon,
     borderClassName: "border-red-500/70",
-    titleClassName: "text-red-600 dark:text-red-400",
+    titleClassName: "text-[color:light-dark(var(--color-red-700),var(--color-red-400))]",
   },
 };
 
@@ -717,6 +718,7 @@ function useChatMarkdownState({
     );
   };
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
+  const openBesideFile = use(BesideThreadFileOpener);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
@@ -825,9 +827,8 @@ function useChatMarkdownState({
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
-    useRightPanelStore
-      .getState()
-      .openFile(threadRef, panelPath, fileLinkMeta, getClientSettings().linkTileDestination);
+    const file = { source: threadRef, path: panelPath, range: fileLinkMeta };
+    (openBesideFile ?? showThreadFile)(file);
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,

@@ -29,6 +29,14 @@ beforeEach(async () => {
   await commands.resetPointer();
 });
 
+// Runs after the one below, which must close its tabs even if this throws.
+// Chromium's touch emulation leaves the browser without a mouse for good, so every later file that
+// hovers would fail instead of the one that did it. Fake a finger as composerImagesInText does.
+afterEach(() => {
+  if (!window.matchMedia("(hover: hover)").matches)
+    throw new Error("This test or an earlier one left the browser without a mouse.");
+});
+
 // To avoid this, stub window.open or prevent the default of a link click the app leaves alone.
 // A tab can appear only after its test has ended, so a later test may report it.
 afterEach(async () => {

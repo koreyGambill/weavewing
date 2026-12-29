@@ -14,6 +14,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as SourceControlRateLimit from "@weave/source-control-core/server/SourceControlRateLimit";
 
+import * as SourceControlProvider from "@weave/source-control-core/server/SourceControlProvider";
 import type * as SourceControlHost from "@weave/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@weave/source-control-testing/TestSourceControlHost";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -167,6 +168,7 @@ function harness(input: {
   readonly originUrls?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
+  const processes: Array<string> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
   const record =
     <A>(name: string, value: A) =>
@@ -205,11 +207,12 @@ function harness(input: {
     git: hostGit,
     process: {
       run: (args) =>
-        Effect.succeed(
-          args.args[0] === "remote"
+        Effect.sync(() => {
+          processes.push(args.args.slice(0, 2).join(" "));
+          return args.args[0] === "remote"
             ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
-        ),
+            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1);
+        }),
     },
   });
   const graphql =
@@ -248,7 +251,7 @@ function harness(input: {
     Layer.succeed(HttpClient.HttpClient, graphQlHttp(graphql, graphqlCalls)),
     NodeServices.layer,
   );
-  return { layer, git, graphqlCalls };
+  return { layer, git, processes, graphqlCalls };
 }
 
 const makeProvider = (api: Partial<GitHubRest.GitHubRest["Service"]>) =>
@@ -423,6 +426,42 @@ describe("GitHubSourceControlProvider repository resolution", () => {
 
 describe("GitHubSourceControlProvider change request lookups by head", () => {
   const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
+
+  it.effect("reads the remotes once for the two steps of a lookup that shares them", () => {
+    const { layer, processes } = harness({
+      remotes,
+      api: { rest: () => Effect.succeed(restResponse([])) },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const lookup = Effect.gen(function* () {
+        const targets = yield* gh.createsChangeRequestsIn!({
+          cwd: "/repo",
+          context: githubContext("github.com"),
+          repository: "acme/web",
+        });
+        assert.isTrue(targets);
+        yield* gh.listChangeRequests({
+          cwd: "/repo",
+          headSelector: "me:main",
+          state: "all",
+          limit: 1,
+        });
+        return processes.splice(0);
+      });
+      const reads = ["remote -v", "config --get-regexp"];
+      let shared: SourceControlProvider.RemoteListing | undefined;
+      const sharing = lookup.pipe(
+        Effect.provideService(SourceControlProvider.RememberRemoteListing, (_cwd, read) =>
+          shared === undefined
+            ? Effect.tap(read, (listing) => Effect.sync(() => (shared = listing)))
+            : Effect.succeed(shared),
+        ),
+      );
+      assert.deepStrictEqual(yield* sharing, reads);
+      assert.deepStrictEqual(yield* lookup, [...reads, ...reads]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];

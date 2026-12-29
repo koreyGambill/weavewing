@@ -32,6 +32,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.linksOccurrences]: AuthOrchestrationReadScope,
   [WS_METHODS.librarySearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.libraryCounts]: AuthOrchestrationReadScope,
+  [WS_METHODS.libraryPinsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.libraryPinsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
@@ -41,6 +44,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.groupsImport]: AuthOrchestrationOperateScope,
   [WS_METHODS.groupsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsHistory]: AuthOrchestrationReadScope,
+  [WS_METHODS.groupsSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsOpenGoals]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsTicketStates]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsMissingDocuments]: AuthFilesystemReadScope,
@@ -172,6 +176,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A feed link is a credential the server stores and fetches with.
   [WS_METHODS.calendarUpsert]: AuthSettingsWriteScope,
   [WS_METHODS.calendarDelete]: AuthSettingsWriteScope,
+  // A sign-in is a credential the server stores and gives to every agent it starts.
+  [WS_METHODS.mcpSignInBegin]: AuthProvidersManageScope,
+  [WS_METHODS.mcpSignInSignOut]: AuthProvidersManageScope,
+  // Testing a command server runs that command on the environment.
+  [WS_METHODS.mcpServerTest]: AuthProvidersManageScope,
   [WS_METHODS.calendarRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetThreadEnabled]: AuthOrchestrationOperateScope,
@@ -181,6 +190,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.askThreads]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates]: AuthOrchestrationOperateScope,
   // Starts an agent turn, then rewinds the conversation, as sending and Rewind to here do.
   [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: AuthOrchestrationOperateScope,
   // Reloading ends the thread's provider process, as a model or mode change does.
@@ -261,6 +272,12 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.agentContextSave
   )
     return [AuthFilesystemWriteScope, AuthTerminalOperateScope];
+  // Lets people outside this machine start turns in a thread with that thread's permissions.
+  if (
+    method === WS_METHODS.channelsDispatch &&
+    (input as { type?: unknown } | undefined)?.type === "channel.set-listener-outside"
+  )
+    return [AuthOrchestrationOperateScope, AuthAccessWriteScope];
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
     : [];

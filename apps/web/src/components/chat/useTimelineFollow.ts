@@ -146,6 +146,7 @@ interface TimelineFollowInput {
   readonly legendListRef: RefObject<LegendListRef | null>;
   readonly composerTimelineInset: number;
   readonly routeThreadKey: string;
+  readonly scrollPositionKey?: string | undefined;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
   readonly serverProjection: ThreadStructure | null;
@@ -168,6 +169,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     legendListRef,
     composerTimelineInset,
     routeThreadKey,
+    scrollPositionKey,
     activeThreadKey,
     isServerThread,
     serverProjection,
@@ -180,13 +182,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>({
     threadKey: activeThreadKey,
-    followEnd: true,
+    followEnd:
+      scrollPositionKey === undefined || readTimelinePosition(scrollPositionKey)?.atEnd !== false,
   });
   let visit = visitState;
   if (visit.threadKey !== activeThreadKey) {
     visit = {
       threadKey: activeThreadKey,
-      followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+      followEnd: readTimelinePosition(scrollPositionKey ?? routeThreadKey)?.atEnd !== false,
     };
     setVisit(visit);
   }
@@ -547,6 +550,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
+    // Lets go of a row held since a jump or a fold and follows the end at once. Only cancelling the
+    // scroll would leave the list not following for half a second, and a quick answer would then
+    // grow out of view for good.
+    void legendListRef.current?.scrollToEnd({ animated: false });
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);

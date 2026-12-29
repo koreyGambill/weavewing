@@ -18,6 +18,10 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
+type DelegatedCompletion = NonNullable<
+  ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
+>;
+
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
 function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
@@ -32,9 +36,7 @@ function currentDelegatedCompletionDelivery(
     OrchestrationV2ThreadProjection,
     "messages" | "runs" | "providerTurns" | "turnItems"
   >,
-  completion: NonNullable<
-    ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
-  >,
+  completion: DelegatedCompletion,
 ) {
   const sourceRun = projection.runs.find((candidate) => candidate.id === completion.parentRunId);
   const delivery = sourceRun?.delegatedCompletion?.delivery;
@@ -56,9 +58,7 @@ function currentDelegatedCompletionDelivery(
 
 function delegatedCompletionRetryKey(
   request: ProviderContinuationRequests.ProviderContinuationRequest,
-  completion: NonNullable<
-    ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
-  >,
+  completion: DelegatedCompletion,
 ): string {
   return `${request.threadId}:${completion.parentRunId}:${completion.generation}:${completion.messageId}`;
 }
@@ -137,33 +137,59 @@ export const layer = Layer.effectDiscard(
       },
     );
 
-    /** The items of the run that holds this report, which say whether it was steered in. */
-    const reportItems = Effect.fnUntraced(function* (
+    /**
+     * Reads what decides whether the report is still owed, by key: a lead's thread can hold
+     * thousands of runs and turns. The run that carries the report matters only once one does.
+     */
+    const readDelivery = Effect.fnUntraced(function* (
       threadId: ThreadId,
-      messages: OrchestrationV2ThreadProjection["messages"],
-      messageId: MessageId,
+      completion: DelegatedCompletion | undefined,
     ) {
-      const runId = messages.find((message) => message.id === messageId)?.runId;
-      if (runId == null) return { turnItems: [] };
-      return yield* threads.getThreadRecords(threadId, ["turnItems"], {
-        turnItemRunId: runId,
-        turnItemTypes: ["user_message"],
-      });
+      const { thread, messages, runs } = yield* threads.getThreadRecords(
+        threadId,
+        ["messages", "runs"],
+        completion === undefined
+          ? { messageIds: [], runIds: [] }
+          : { messageIds: [completion.messageId], runIds: [completion.parentRunId] },
+      );
+      if (completion === undefined) return { thread, delivery: undefined };
+      const carrierId = messages.find((message) => message.id === completion.messageId)?.runId;
+      const carrier =
+        carrierId == null
+          ? { runs: [], turnItems: [] }
+          : yield* threads.getThreadRecords(threadId, ["runs", "turnItems"], {
+              runIds: [carrierId],
+              turnItemRunId: carrierId,
+              turnItemTypes: ["user_message"],
+            });
+      const attemptId = carrier.runs.find((run) => run.id === carrierId)?.activeAttemptId;
+      const { providerTurns } =
+        attemptId == null
+          ? { providerTurns: [] }
+          : yield* threads.getThreadRecords(threadId, ["providerTurns"], {
+              providerTurnAttemptIds: [attemptId],
+            });
+      return {
+        thread,
+        delivery: currentDelegatedCompletionDelivery(
+          {
+            messages,
+            runs: [...runs, ...carrier.runs],
+            turnItems: carrier.turnItems,
+            providerTurns,
+          },
+          completion,
+        ),
+      };
     });
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
-        const projection = yield* threads.getThreadRecords(
+        const { thread, delivery } = yield* readDelivery(
           request.threadId,
-          ["messages", "runs", "providerTurns", "subagents"],
-          {
-            messageIds:
-              request.delegatedCompletion === undefined
-                ? []
-                : [request.delegatedCompletion.messageId],
-          },
+          request.delegatedCompletion,
         );
-        if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+        if (thread.archivedAt !== null || thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
@@ -182,20 +208,15 @@ export const layer = Layer.effectDiscard(
         }
         if (request.delegatedCompletion !== undefined) {
           const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
-          const { turnItems } = yield* reportItems(
-            request.threadId,
-            projection.messages,
-            request.delegatedCompletion.messageId,
-          );
-          const delivery = currentDelegatedCompletionDelivery(
-            { ...projection, turnItems },
-            request.delegatedCompletion,
-          );
           if (delivery === undefined) {
             yield* clearRetryAttempt(retryKey);
             return;
           }
-          const tasks = projection.subagents.filter((task) => delivery.taskIds.includes(task.id));
+          const { subagents: tasks } = yield* threads.getThreadRecords(
+            request.threadId,
+            ["subagents"],
+            { subagentIds: delivery.taskIds },
+          );
           const first = tasks[0];
           const origin = {
             kind: "subagent" as const,
@@ -278,7 +299,7 @@ export const layer = Layer.effectDiscard(
           request.messageId ??
           (yield* ids.allocate.message({
             threadId: request.threadId,
-            ordinal: projection.messages.length + 1,
+            ordinal: 1,
           }));
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
         const dispatch = threads
@@ -347,25 +368,8 @@ export const layer = Layer.effectDiscard(
                 const retryDelay = yield* nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
-                  const projection = yield* threads.getThreadRecords(
-                    request.threadId,
-                    ["messages", "runs", "providerTurns", "subagents"],
-                    {
-                      messageIds:
-                        request.delegatedCompletion === undefined
-                          ? []
-                          : [request.delegatedCompletion.messageId],
-                    },
-                  );
-                  const { turnItems } = yield* reportItems(
-                    request.threadId,
-                    projection.messages,
-                    completion.messageId,
-                  );
-                  if (
-                    currentDelegatedCompletionDelivery({ ...projection, turnItems }, completion) !==
-                    undefined
-                  ) {
+                  const { delivery } = yield* readDelivery(request.threadId, completion);
+                  if (delivery !== undefined) {
                     yield* requests.offer(request);
                   } else {
                     yield* clearRetryAttempt(retryKey);
@@ -384,6 +388,20 @@ export const layer = Layer.effectDiscard(
                 yield* request.clearIfCurrent();
               }
             }),
+          ),
+          // The task of a helper waits for a wake owed to it, but no longer than for this attempt: a
+          // wake that cannot be sent, or is held in the queue, must not keep the lead waiting.
+          Effect.andThen(
+            request.delegatedCompletion === undefined
+              ? Effect.void
+              : threads.recoverDelegatedTask(request.threadId, { wakeOffered: true }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("orchestration-v2.provider-continuation.settle-failed", {
+                      threadId: request.threadId,
+                      cause,
+                    }),
+                  ),
+                ),
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) => continuations.run(request.threadId, handled),

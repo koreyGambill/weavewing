@@ -2,7 +2,7 @@ import {
   SIDEBAR_GROUP_BY_LABEL,
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
-import { ChevronDownIcon, EyeIcon, FolderPlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, FolderPlusIcon, RotateCcwIcon } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 
 import { useSidebarList } from "../../hooks/useSidebarList";
@@ -20,7 +20,15 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
 import { SidebarLabelHeadings } from "./SidebarLabelHeadings";
-import { type Naming, PanelChoice, PanelPill, SaveCopy, SavedPills } from "./SidebarPanelParts";
+import {
+  type Naming,
+  PanelChoice,
+  PanelControls,
+  PanelPill,
+  SaveCopy,
+  SavedPills,
+  usePanelPin,
+} from "./SidebarPanelParts";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
@@ -28,10 +36,7 @@ const MORE_GROUPS = SidebarGroupBy.literals.filter(
 );
 const PARTS = ["Row", "Details", "When closed"] as const;
 
-/**
- * How the thread list looks, beside the list it changes. It stays open while the list is used, so
- * each change can be judged on the real threads.
- */
+/** How the thread list looks, beside the list it changes. */
 export function SidebarCustomize(props: {
   triggerRef: RefObject<HTMLButtonElement | null>;
   /** Gives Fixed a hand order to start from, unless the user already made one. */
@@ -46,6 +51,7 @@ export function SidebarCustomize(props: {
   onOpenChange: (open: boolean) => void;
 }) {
   const { triggerRef, onNewFolder, open, onOpenChange: setOpen } = props;
+  const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("options", setOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
   const saved = useSavedSidebarViews({
@@ -60,14 +66,7 @@ export function SidebarCustomize(props: {
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next, details) => {
-        if (next || details.reason === "escape-key" || details.reason === "trigger-press") {
-          setOpen(next);
-        }
-      }}
-    >
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
         ref={triggerRef}
         render={<SidebarHeaderIconButton label="Thread list options" active={open} />}
@@ -81,6 +80,7 @@ export function SidebarCustomize(props: {
         width="md"
         padding="none"
         aria-label="Thread list options"
+        onPointerDownCapture={onPointerDownCapture}
       >
         <SavedPills
           saved={saved}
@@ -201,15 +201,13 @@ export function SidebarCustomize(props: {
               />
             ) : null}
           </div>
-          <Button
-            ref={closeRef}
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label="Close thread list options"
-            onClick={() => setOpen(false)}
-          >
-            <XIcon />
-          </Button>
+          <PanelControls
+            name="thread list options"
+            pinned={pinned}
+            onTogglePin={togglePin}
+            onClose={() => setOpen(false)}
+            closeRef={closeRef}
+          />
         </div>
         <div className="space-y-2.5 border-t border-border/60 px-3 pt-2 pb-3">
           <div className="flex h-6 items-center justify-between text-sm">

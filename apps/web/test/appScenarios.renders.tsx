@@ -36,7 +36,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "./fakeEnvironment";
-import { commitsSoFar, startCounting, stopCounting, type RenderReport } from "./renderCounter";
+import { quiet, startCounting, stopCounting, type RenderReport } from "./renderCounter";
 import { act, fakeTimers, render } from "./render";
 
 // The socket is the only fake layer: client-runtime's driver hands every connection the
@@ -148,19 +148,6 @@ __setClientSettingsForTests({
   onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
 });
 
-async function quiet() {
-  let seen = -1;
-  await vi.waitFor(
-    () => {
-      const now = commitsSoFar();
-      const settled = now === seen;
-      seen = now;
-      expect(settled).toBe(true);
-    },
-    { interval: 100, timeout: 15_000 },
-  );
-}
-
 // Relative times and durations re-render on minute and second ticks of the wall clock, so a
 // window that spans a tick counts extra renders. Only Date is frozen; timers run for real.
 const frozenClock = () =>
@@ -236,9 +223,11 @@ it("warm up", async () => {
   await using _app = screen;
   await document.fonts.ready;
   await quiet();
-  await toggleDiff("open")();
+  await openDiff();
   await quiet();
-  await toggleDiff("close")();
+  await closeDiff(WARM)();
+  // A later scenario opens a side chat here, beside the chat only while no tiles are arranged.
+  await act(() => useRightPanelStore.setState({ byThreadKey: {} }));
   await quiet();
   await openSettings(router, "/settings/general")();
   await openSettings(router, "/settings/appearance")();
@@ -395,19 +384,23 @@ it("app-open-thread-from-draft", async () => {
   await report("app-open-thread-from-draft", [counted], { commits: false });
 });
 
-// Through the diff.toggle shortcut, the same handler as the header's diff button.
-const toggleDiff = (to: "open" | "close") => async () => {
+// Opened through the shortcut, which only opens; closed in the store, as its tab's button does.
+const diffScope = page.getByRole("button", { name: /^Diff scope:/ });
+const openDiff = async () => {
   await userEvent.keyboard("{Control>}d{/Control}");
-  const diff = page.getByRole("group", { name: "Diff layout" });
-  if (to === "open") await expect.element(diff).toBeVisible();
-  else await expect.element(diff).not.toBeInTheDocument();
+  await expect.element(diffScope).toBeVisible();
+};
+const closeDiff = (threadId: ThreadId) => async () => {
+  const thread = scopeThreadRef(ENVIRONMENT_ID, threadId);
+  await act(() => useRightPanelStore.getState().closeSurface(thread, "diff"));
+  await expect.element(diffScope).not.toBeInTheDocument();
 };
 
 it("app-toggle-diff-panel", async () => {
   using _clock = frozenClock();
   await using _app = (await openThread(A)).screen;
-  const open = await measure(toggleDiff("open"));
-  const close = await measure(toggleDiff("close"));
+  const open = await measure(openDiff);
+  const close = await measure(closeDiff(A));
   await report("app-toggle-diff-panel", [open, close]);
 });
 

@@ -571,7 +571,15 @@ thread says so. The thread's own records go with
 the messages: its question cards, answered and open, with their Q-numbers, its
 checklist, every version of its artifacts, its notes, and the pull requests
 linked to it, as links. Open questions stay open on the destination, where you
-answer them as before. A link whose URL names a different pull request than it
+answer them as before. Over a link below full access, the destination takes
+nothing on the other machine's word. Your messages arrive as from an unknown
+sender, and questions you answered or snoozed are open again. Tasks you closed
+stay closed but no longer count as closed by you. Every brief and decision says
+first that nobody confirmed it, and the agent is told that nothing from before
+the move approves anything. What you had answered, noted or decided stays
+readable. The text for helpers is marked too. A brief or decision too long for
+its mark loses its middle, and the thread's notes keep all of it. Those notes
+begin with a line that says they came with the move. A link whose URL names a different pull request than it
 claims stays behind, and the destination says how many. The thread stays open
 on the source when its records change while they are sent, or when the
 destination already holds other records for it. Message attachments and turn checkpoints stay on the source
@@ -849,6 +857,16 @@ reach. An unused code remains valid until it expires or you revoke it in
 with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.
+
+When a server takes a device's access away, that device shows **Access removed**
+the next time it connects. The threads, lists and settings it saved from the
+server stay until you choose **Delete saved data** there. The server
+stays listed, so **Pair again** still works. Unsent drafts, queued messages, review
+comments and sign-ins in the desktop app's built-in browser stay unless you choose to delete
+them too. Tab names, tile themes and checklist starters stay until you remove the
+server. A device that never connects again keeps its copy, so revoking access
+to a lost device does not erase it. The button also does not cover the page a
+server serves itself: clear that site's data in the browser instead.
 
 A desktop app with **Local environment** off manages a background service on the
 same machine the same way.

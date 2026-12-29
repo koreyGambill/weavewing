@@ -1,6 +1,7 @@
 import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
 import { usageAccessReadsLabel } from "@weave/client-runtime/state/usage-access";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { useLargeText } from "../../components/ui/useLargeText";
 import { usageProviderKind } from "../usage/usageProviders";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import * as Dialog from "../../components/ui/Dialog";
@@ -17,7 +18,7 @@ import {
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { MenuAction } from "@react-native-menu/menu";
@@ -215,8 +216,7 @@ function ProviderAccount({
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
-  // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
-  const stacked = useWindowDimensions().fontScale >= 1.5;
+  const stacked = useLargeText();
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);

@@ -1,3 +1,4 @@
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import {
   createContext,
@@ -126,6 +127,7 @@ function TooltipPopup({
   side = "top",
   variant = "default",
   anchor,
+  collisionAvoidance,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
@@ -134,10 +136,17 @@ function TooltipPopup({
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   variant?: "default" | "glass" | "code";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
+  collisionAvoidance?: TooltipPrimitive.Positioner.Props["collisionAvoidance"];
 }) {
   return (
     <TooltipPrimitive.Portal>
-      <TooltipPositioner align={align} anchor={anchor} side={side} sideOffset={sideOffset}>
+      <TooltipPositioner
+        align={align}
+        anchor={anchor}
+        side={side}
+        sideOffset={sideOffset}
+        {...(collisionAvoidance === undefined ? {} : { collisionAvoidance })}
+      >
         <TooltipPrimitive.Popup
           className={cn(
             "relative flex origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
@@ -153,7 +162,7 @@ function TooltipPopup({
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {children}
+            <TileAppearanceContext value={null}>{children}</TileAppearanceContext>
           </div>
         </TooltipPrimitive.Popup>
       </TooltipPositioner>

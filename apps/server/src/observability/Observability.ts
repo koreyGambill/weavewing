@@ -5,6 +5,7 @@ import * as SharedObservability from "@weave/shared/observability";
 import * as OtelEnvironment from "@weave/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
@@ -13,8 +14,11 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import * as GitStarter from "../process/GitStarter.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ServerLogger from "../serverLogger.ts";
+import * as ActionTimes from "./ActionTimes.ts";
 import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
 import * as HeapAttribution from "./HeapAttribution.ts";
 import { recordStartupTiming } from "../startupTiming.ts";
@@ -23,6 +27,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     recordStartupTiming("tracing.start");
     const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
 
     const traces = config.otlpTracesExport;
     const metrics = config.otlpMetricsExport;
@@ -41,7 +46,14 @@ export const layer = Layer.unwrap(
 
     const layerTracer = Layer.unwrap(
       Effect.gen(function* () {
-        const sink = yield* makeTraceSink({
+        const commit = yield* ServerConfig.SourceCommit;
+        const actionTimes = yield* ActionTimes.make({
+          directory: path.join(config.logsDir, "action-times"),
+          // Local builds share a version, so the commit tells them apart.
+          version: `${packageJson.version} ${commit?.slice(0, 11) ?? "unbuilt"}`,
+          gitStarter: GitStarter.state,
+        });
+        const traceSink = yield* makeTraceSink({
           filePath: config.serverTracePath,
           maxBytes: config.traceMaxBytes,
           maxFiles: config.traceMaxFiles,
@@ -55,6 +67,13 @@ export const layer = Layer.unwrap(
               durationMs: stats.durationMs,
             }),
         });
+        const sink: typeof traceSink = {
+          ...traceSink,
+          push: (record) => {
+            actionTimes.add(record);
+            traceSink.push(record);
+          },
+        };
         const delegate =
           config.otlpTracesUrl === undefined
             ? undefined

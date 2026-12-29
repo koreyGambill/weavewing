@@ -43,6 +43,8 @@ const encodeCatalog = Effect.fn("mobile.connectionStorage.encodeCatalog")(functi
 
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  /** False once an unreadable catalog was replaced by an empty or older one. */
+  readonly isComplete: Effect.Effect<boolean>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
   ) => Effect.Effect<void, ConnectionTransientError>;
@@ -57,6 +59,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   const deleteItem = (key: string) =>
     storage.removeItem(key).pipe(Effect.mapError((cause) => catalogError("delete", cause)));
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
+  const complete = yield* Ref.make(true);
   const lock = yield* Semaphore.make(1);
 
   const loadLegacyCatalog = Effect.fn("mobile.connectionStorage.loadLegacyCatalog")(function* () {
@@ -68,6 +71,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
             Effect.mapError((cause) => catalogError("migrate", cause)),
             Effect.catch((error) =>
               Effect.logWarning("Discarding corrupt legacy mobile connections", error).pipe(
+                Effect.andThen(Ref.set(complete, false)),
                 Effect.as(EMPTY_CONNECTION_CATALOG_DOCUMENT),
               ),
             ),
@@ -91,6 +95,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
+            Effect.andThen(Ref.set(complete, false)),
             Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
             Effect.andThen(loadLegacyCatalog()),
           ),
@@ -117,5 +122,5 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     },
   );
 
-  return { read, update } satisfies CatalogStore;
+  return { read, update, isComplete: Ref.get(complete) } satisfies CatalogStore;
 });

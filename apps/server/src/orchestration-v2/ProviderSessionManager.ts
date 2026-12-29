@@ -1,3 +1,4 @@
+import { PROVIDER_SESSION_IDLE_TIMEOUT_MS } from "@weave/provider-core/server/sessionGrant";
 import { claudeCompactionSessionKey } from "@weave/contracts";
 import { AgentScope } from "@weave/shared/AgentScope";
 import * as KeyedLock from "@weave/shared/KeyedLock";
@@ -63,6 +64,7 @@ import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@weave/provider-core/server/mc
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpServerSignIn from "../mcp/McpServerSignIn.ts";
 import * as EventSink from "./EventSink.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -78,7 +80,6 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
@@ -478,6 +479,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const mcpServerSignIn = yield* Effect.serviceOption(McpServerSignIn.McpServerSignIn);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -514,7 +516,7 @@ export const layerWithOptions = (
             };
           const settings = yield* serverSettings.value.getSettings;
           let projectId: ProjectId | null = null;
-          return yield* Effect.gen(function* () {
+          const access = yield* Effect.gen(function* () {
             const thread = yield* projectionStore.getThread(threadId);
             projectId = thread.projectId;
             const entries = Object.values(settings.projectSettingsOverrides);
@@ -584,6 +586,9 @@ export const layerWithOptions = (
               );
             }),
           );
+          if (Option.isNone(mcpServerSignIn)) return access;
+          // Servers the user signed in to are reached through this server, which holds the token.
+          return { ...access, tools: yield* mcpServerSignIn.value.route(access.tools) };
         },
       );
       const readLinkedEnvironments = Effect.gen(function* () {
@@ -656,7 +661,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutMs = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+      const idleTimeoutMs = Math.max(1, options.idleTimeoutMs ?? PROVIDER_SESSION_IDLE_TIMEOUT_MS);
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;

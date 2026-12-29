@@ -10,7 +10,8 @@ Pasting 32 KiB or more of text adds that fragment as a text-file attachment so
 the agent can inspect it without filling the model context. A smaller paste also
 becomes an attachment when inserting it would exceed the message limit. On a
 hardware keyboard, use `Cmd+Shift+V` on Apple devices or `Ctrl+Shift+V` elsewhere
-to keep a large paste editable in the composer instead.
+to keep a large paste editable in the composer instead. In the phone app, the
+file goes after any text you have selected, and that text stays.
 
 ## Formatting
 
@@ -130,6 +131,10 @@ Weavewing remembers your provider, model, and model options for new threads. A
 project's configured model takes precedence; resetting that project setting
 returns to the remembered selection.
 
+Until you choose a model, a new thread starts with the first agent that is signed in and
+ready: Codex, then Claude, then any other. Once you have begun to write, the draft keeps
+the agent it shows, even when another one becomes ready.
+
 Leaving reasoning level or service tier unset uses the provider's own configuration.
 On mobile, tap the provider icon beside Send to change the model or reasoning level.
 
@@ -186,7 +191,8 @@ refused when another thread or agent session also uses that directory, a folder
 inside it, or a folder that contains it, since
 restoring would erase their changes. A thread that works in the project directory
 rewinds the conversation only. The selected prompt and its attachments return to the composer for editing and
-resending. Any unsent draft stays above the restored prompt.
+resending. Images and files stand where they stood in the text. Any unsent draft stays above the
+restored prompt.
 
 This removes the selected message and later conversation from the active thread
 and provider history. It does not undo external actions or separate provider
@@ -199,6 +205,10 @@ the current prompt and its attachments for later. Wait for uploads to finish fir
 Choose **Stashes** above the composer, alongside **Questions** and **Marks**,
 to restore or delete a saved prompt. With an empty composer, the same shortcut
 restores a single stash or opens the menu when there are several.
+
+A stashed prompt with answers belongs to its thread: restoring it anywhere else opens that thread
+and restores it there. If that thread is archived or was deleted, **Copy text** beside
+the prompt under **Stashes** copies its text and answers, and the prompt stays there.
 
 Stashes containing uploaded files must be restored in their original environment.
 Those files are retained for 24 hours. After an upload expires, restore the prompt
@@ -266,28 +276,63 @@ also edit or remove it.
 
 When the current turn ends, waiting text messages for the same provider and model are sent
 together in the next turn, with your messages first. Each message keeps its sender and reply
-expectation. Attachments, provider commands, fresh sessions, and restart continuations take
-separate turns. Native background continuations that collect buffered provider output also run
+expectation. Attachments, provider commands, fresh sessions, restart continuations, an
+automation's prompt, and a comment's check take separate turns. Native background continuations that collect buffered provider output also run
 separately. Messages sent to an idle thread still start immediately.
 
+If Weavewing restarts right after you sent a message, before the agent got it, the message goes out
+again by itself. That needs **Continue threads after restarts** switched on and nothing else waiting
+in the thread's queue. A message that may have reached the agent is held instead, and so are
+`/compact` and `/logout`.
+
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-Each one is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
+So is a message that you or another agent sent into a running turn, if the agent may not have read
+it; the turn goes on first, and the message waits for you. Another agent's message that was certainly
+not sent goes out by itself once a later turn completes.
+A message says why a restart holds it, and that the agent may have received it if that is not certain.
+Until you send or remove it, the thread list marks the thread as needing you.
+**Send now** sends that message only. **Take back** returns it to the composer, which must be empty;
+a message with files can only be sent, edited or removed. A message that you held by stopping the
+agent is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
 stopped runs and usage limits, this uses the provider's native continuation without sending a new
 prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
-Sending a new message also resumes the queue, unless it steers a turn that is already
-running. You can edit or remove held messages without starting them.
+Messages that were about to reach the agent together wait as one. You see all of them with their files
+and the names of other senders, and they are sent or removed together. They can't be edited, and you
+can take them back only if they are all yours and have no files.
+A single message from another agent can be sent or removed, but not edited or taken back.
+
+**Resume** also sends the messages that a restart held before they were sent. One that the agent may
+have received waits for its own **Send now**, and Resume isn't offered for it.
+
+Sending a new message also resumes a queue that you paused by stopping the agent, unless it steers a
+turn that is already running. A message that a restart holds stays held: your new message goes out, and
+the held one waits for its own button, so that the agent never gets it twice unasked. You can edit
+or remove held messages without starting them. If a message was edited on another device since you
+last saw it, sending, removing or taking it back does nothing and says so; check the new text and try
+again. A thread can't be settled while one of your messages still waits in it.
 
 The pencil on a queued message opens it in the composer for editing. The original message
 stays in the queue until you save, and it is highlighted while you edit. The message's
 attachments appear above the text with a remove control, and new images can be added the usual way.
 The checkmark saves the queued message in place; **Cancel** next to it leaves it unchanged. Whatever
 you had typed in the composer before starting the edit is restored afterwards. Reloading the page
-keeps the edit open; attachments you removed come back until you save. If the queued
-message starts or is removed while you are editing, the edit ends: changed content moves into the
-composer when it is empty, and is discarded otherwise.
+keeps the edit open. If the queued message starts or is removed while you are editing, the edit
+ends: changed content moves into the composer when it is empty, and into the [stash](#prompt-stash)
+otherwise, so your other draft stays as it is. This waits until you pause typing and your files have
+uploaded, and Enter sends nothing until then. A file whose upload stands still for 30 seconds is left
+out and named. A notice says where your changes are. Answers are left out only when the agent has
+confirmed the message that carried them. Opening another queued message puts an unsaved edit into
+the stash as well, after the same wait.
+
+On mobile there is no stash. A changed edit that is interrupted waits in a row above the message box
+instead, also when the app closed before you saved it. **Take back** adds it below the text in the
+message box, and **Delete** removes it, with **Undo** for a few seconds. When several edits wait, the
+row shows the newest and how many there are. Finish editing another queued message before you take one
+back. **Take back** also waits until the app is connected and the thread is up to date, because your
+changes may have been sent in the meantime.
 
 ## Send later
 
@@ -413,10 +458,12 @@ Type `@` and part of a model or provider name, such as `@opus`, to name that mod
 agent, for example when delegating. It does not change the thread's model. Join words with
 `:`, `/` or `-`, as in `@opus:opencode`.
 
-Images keep their thumbnail shelf above the text and also get a chip at your cursor, so you can
-say exactly which image you mean. Deleting an image chip leaves the image on the shelf; removing
-the thumbnail asks first when the image is still mentioned in your text, then removes both. Files
-exist only as chips: deleting a file's last chip removes the file from the message.
+An image you attach while there is text gets a chip at your cursor, so it sits beside the words it
+belongs to. On web and desktop, point at the chip to see the image larger; click or tap it to open it.
+An image without a chip shows as a thumbnail above the text. Deleting the last chip of an image or file
+removes it from the message, and undo brings both back. Cut and paste a chip to move it.
+The mobile app shows every image as a thumbnail as well, whether or not it has a chip; there,
+deleting the chip leaves the image in the message.
 
 Copy text that holds chips and paste it into another draft, in the same thread or another one,
 and the chips come along with what they point to. Images and files are fetched again from the
@@ -500,7 +547,9 @@ neighboring files.
 
 With a text file focused on web or desktop, press **Ctrl+F** or **Cmd+F** to find
 text. Editable files also offer Find and Replace with **Ctrl+Alt+F** or
-**Cmd+Option+F**. The file viewer searches the source of rendered text files.
+**Cmd+Option+F**. A formatted Markdown file is searched as you see it. To search
+its Markdown source, choose **Show markdown source** first. For other rendered
+text files, the viewer switches to the source and searches that.
 
 Choose **Open in Vim** from the editor menu to open the file in a new terminal
 tab on its environment. The terminal uses your shell's `vim` command, including

@@ -3,23 +3,25 @@ import type { EnvironmentId } from "@weave/contracts";
 import { appAtomRegistry } from "./atom-registry";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import {
+  attachmentFileUris,
   clearComposerDraft,
   composerDraftsAtom,
   flushComposerDrafts,
+  releaseUnusedComposerAttachmentFiles,
   scheduleUnusedComposerAttachmentCleanup,
+  stripAttachmentUploadReference,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
-async function cleanUpRemovedMessages(
+/** Clears drafts of removed new threads. Returns their attachments too, or null when that failed. */
+async function attachmentsOfRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
-): Promise<void> {
+): Promise<ReadonlyArray<DraftComposerAttachment> | null> {
   const attachments = removedMessages.flatMap((message) => message.attachments);
   const removedCreations = removedMessages.filter((message) => message.creation !== undefined);
-  if (removedCreations.length === 0) {
-    scheduleUnusedComposerAttachmentCleanup(attachments);
-    return;
-  }
+  if (removedCreations.length === 0) return attachments;
 
   try {
     await waitForComposerDraftsLoaded();
@@ -49,10 +51,9 @@ async function cleanUpRemovedMessages(
   } catch (error) {
     // Removal is already durable; retain files and report secondary cleanup failure without changing success.
     console.warn("[thread-outbox] failed to clean up removed pending task drafts", error);
-    return;
+    return null;
   }
-
-  scheduleUnusedComposerAttachmentCleanup(attachments);
+  return attachments;
 }
 
 /** Returns false without releasing files if expectedRevision changed or canRemove rejects current ownership. */
@@ -66,12 +67,26 @@ export async function removeThreadOutboxMessage(
     return false;
   }
   // Clean the removed payload; accepted updates may contain files absent from the caller's snapshot.
-  await cleanUpRemovedMessages([removed]);
+  const attachments = await attachmentsOfRemovedMessages([removed]);
+  if (attachments !== null) scheduleUnusedComposerAttachmentCleanup(attachments);
   return true;
 }
 
-export async function clearThreadOutboxEnvironment(environmentId: EnvironmentId): Promise<void> {
+/** Returns what could not be deleted: whether messages are still stored, and attachment files. */
+export async function clearThreadOutboxEnvironment(
+  environmentId: EnvironmentId,
+): Promise<{ readonly messagesLeft: boolean; readonly filesLeft: ReadonlyArray<string> }> {
   // Use the actual removed set, including persisted messages missed by an earlier failed hydration.
-  const removed = await threadOutboxManager.clearEnvironment(environmentId);
-  await cleanUpRemovedMessages(removed);
+  const { removed, left } = await threadOutboxManager.clearEnvironment(environmentId);
+  const attachments = await attachmentsOfRemovedMessages(removed);
+  return {
+    messagesLeft: left.length > 0,
+    filesLeft:
+      attachments === null
+        ? removed.flatMap((message) => attachmentFileUris(message.attachments))
+        : // As for drafts: the removal would wait for its own server to drop the uploads.
+          await releaseUnusedComposerAttachmentFiles(
+            attachments.map(stripAttachmentUploadReference),
+          ),
+  };
 }

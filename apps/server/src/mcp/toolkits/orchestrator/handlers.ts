@@ -253,7 +253,7 @@ const handlers = {
   ),
   weave_thread_send: McpToolAccess.afterForwarding(
     McpToolAccess.writesThreads(
-      (input) => [input.threadId],
+      (input) => [input.threadId, ...(input.alsoTo ?? [])],
       (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;

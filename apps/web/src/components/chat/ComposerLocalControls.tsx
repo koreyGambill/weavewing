@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { CommentView } from "@weave/client-runtime/comments";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import {
   AuthOrchestrationReadScope,
   type MessageFollowUp,
@@ -31,14 +30,14 @@ import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative
 import { openThreadQuestions } from "../questions/openThreadQuestions";
 import { QuestionSnoozeLabel } from "../questions/QuestionSnoozeLabel";
 import { WAITING_TABS, type WaitingTab } from "../questions/waitingTool.logic";
-import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
+import { addToMessageLabel, openQuestions, useDraftsToAdd } from "../questions/draftsToAdd";
+import { addDraftedAnswersToComposer } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { useSentAnswers } from "../questions/sentAnswers";
 import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
-import { useWaitingItemsInComposer } from "../waiting/waitingItemComposer";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
 import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon";
 import {
@@ -684,17 +683,9 @@ function AnswerDraftedButton({
 }) {
   const { threadRef, workspace } = waiting;
   const saveDraft = useSaveQuestionDraft(threadRef);
-  const inComposer = useQuestionsInComposer(threadRef);
-  const discussing = useWaitingItemsInComposer(threadRef, "question");
-  const { isOnTheWay, wasLeftOut } = useSentAnswers(threadRef);
+  const { wasLeftOut } = useSentAnswers(threadRef);
   const [adding, setAdding] = useState(false);
-  const toAdd = (workspace?.questions ?? []).filter(
-    (question) =>
-      threadQuestionHasDraft(question) &&
-      !inComposer.has(question.id) &&
-      !discussing.has(question.id) &&
-      !isOnTheWay(question),
-  );
+  const toAdd = useDraftsToAdd(threadRef, openQuestions(workspace));
   if (toAdd.length === 0) return null;
   const leftOut = byComposer && toAdd.some(wasLeftOut);
   const addDrafted = async () => {
@@ -718,7 +709,7 @@ function AnswerDraftedButton({
       disabled={adding}
       onClick={() => void addDrafted()}
     >
-      {toAdd.length === 1 ? "Add 1 answer to message" : `Add ${toAdd.length} answers to message`}
+      {addToMessageLabel(toAdd.length)}
     </Button>
   );
 }

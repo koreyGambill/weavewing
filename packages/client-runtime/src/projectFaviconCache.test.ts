@@ -218,3 +218,34 @@ describe("project favicon image loader", () => {
     expect(declared.downscale).not.toHaveBeenCalled();
   });
 });
+
+it("reports an icon it could not delete, stops showing it and retries it at the next clear", async () => {
+  const entry = {
+    environmentId: "office",
+    cwd: "/repo",
+    faviconPath: null,
+    revision: "1",
+    dataUrl: "data:image/png;base64,AAAA",
+  };
+  const stored = new Map<string, unknown>([["icon", entry]]);
+  let broken = true;
+  const cache = createProjectFaviconCache({
+    storage: {
+      list: async () => [...stored.values()],
+      put: async () => undefined,
+      remove: async () => {
+        if (broken) throw new Error("Disk error.");
+        stored.clear();
+      },
+    },
+    load: async () => "",
+  });
+  const target = { environmentId: entry.environmentId, cwd: entry.cwd, faviconPath: null } as never;
+  await cache.hydrate();
+  expect(cache.peek(target)).toBe(entry.dataUrl);
+  await expect(cache.clearEnvironment(entry.environmentId as never)).rejects.toThrow("Disk error.");
+  expect(cache.peek(target)).toBeNull();
+  broken = false;
+  await cache.clearEnvironment(entry.environmentId as never);
+  expect(stored.size).toBe(0);
+});

@@ -38,13 +38,15 @@ function harness() {
     entries: new Map([[ID, presentation().entry]]),
   });
   const network = Atom.make<NetworkStatus>("online");
+  const labels = Atom.make<ReadonlyMap<EnvironmentId, string>>(new Map());
   const atoms = createWorkspaceConnectionAtoms({
     catalogValueAtom: catalog,
     networkStatusValueAtom: network,
     presentationAtom: () => source,
+    labelsAtom: labels,
   });
   const registry = AtomRegistry.make();
-  return { source, catalog, network, registry, ...atoms };
+  return { source, catalog, network, labels, registry, ...atoms };
 }
 
 describe("workspace connection subscriptions", () => {
@@ -94,5 +96,21 @@ describe("workspace connection subscriptions", () => {
       stopNarrow();
       h.registry.dispose();
     }
+  });
+
+  it("names a server as the lists do, also in its connection status", () => {
+    const h = harness();
+    h.registry.set(h.labels, new Map([[ID, "test copy · Workstation"]]));
+    h.registry.set(h.source, {
+      ...presentation(),
+      connection: { phase: "connecting", error: null, traceId: null },
+    });
+    expect(h.registry.get(h.environmentsAtom)).toMatchObject([
+      { environmentLabel: "test copy · Workstation" },
+    ]);
+    expect(h.registry.get(h.stateAtom).connectingEnvironments).toMatchObject([
+      { environmentLabel: "test copy · Workstation" },
+    ]);
+    h.registry.dispose();
   });
 });

@@ -1,3 +1,6 @@
+import { focusThreadComposer } from "../waiting/waitingItemComposer";
+import { readThreadShell } from "../../state/entities";
+import * as Schema from "effect/Schema";
 import { isClearComposerCommand, parseSideChatCommand } from "@weave/shared/composerTrigger";
 import {
   awaitPendingRuntimeModeApply,
@@ -31,6 +34,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
@@ -163,13 +167,16 @@ import {
 } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { prepareQuestionSend, type QuestionSendPrepared } from "../questions/prepareQuestionSend";
-import { markAnswersSent, markAnswersUnsent } from "../questions/sentAnswers";
+import { noticeAnswersAlreadySent, noticeAnswersNotSent } from "../questions/answersNotSentNotice";
+import { removeQuestionAnswerFromComposer } from "../questions/questionComposer";
+import { markAnswersSent, markAnswersUnsent, questionsInMessage } from "../questions/sentAnswers";
 import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   goalContextsOutsideEnvironment,
   threadContextsOutsideEnvironment,
+  replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 import {
   draftSendState,
@@ -178,6 +185,7 @@ import {
   type MultipleModelTarget,
   resolveMultipleModelTargets,
   prepareTurnAttachments,
+  bringBackMessage,
   restoreComposerDraft,
 } from "./chatViewSend";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
@@ -322,6 +330,29 @@ function showApprovalNotice(title: string) {
   toastManager.add({ type: "info", title, description: "Send again when it's ready." });
 }
 
+const DOUBLE_PRESS_MS = 400;
+
+const once = (run: () => void) => {
+  let ran = false;
+  return () => {
+    if (ran) return;
+    ran = true;
+    run();
+  };
+};
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** The questions a refused send named as answered by another message; none from an older server. */
+function answersAlreadySent(
+  failure: AtomCommandResult<unknown, unknown> | null,
+): ReadonlyArray<string> {
+  if (failure === null || failure._tag !== "Failure" || isAtomCommandInterrupted(failure))
+    return [];
+  const error = squashAtomCommandFailure(failure);
+  return isDispatchCommandError(error) ? (error.answersAlreadySent ?? []) : [];
+}
+
 export function useComposerSend(input: ComposerSendInput) {
   const {
     environmentId,
@@ -427,6 +458,8 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
+  const goToThread = (ref: ScopedThreadRef) =>
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   const clientSettingsHydrated = useClientSettingsHydrated();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
@@ -1714,6 +1747,8 @@ export function useComposerSend(input: ComposerSendInput) {
       setSetupQueueSendThreadKey(activeThreadKey);
     } else {
       beginLocalDispatch({
+        // With several models each message goes to a thread of its own.
+        sentMessageId: multipleModelSelections === null ? messageIdForSend : null,
         preparingWorktree: multipleModelSelections !== null || Boolean(baseBranchForWorktree),
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
@@ -2044,6 +2079,29 @@ export function useComposerSend(input: ComposerSendInput) {
 
     if (failure !== null || stoppedBeforeDispatch) {
       markAnswersUnsent(sendThreadRef, messageIdForSend);
+      // Another message, often from the user's other window, already took these answers along.
+      const alreadySent = answersAlreadySent(failure);
+      const answersNotSent = new Set(
+        [
+          ...questionsInMessage(sendThreadRef, {
+            artifactAnswers: composerArtifactAnswersSnapshot,
+            waitingItems: composerWaitingItemsSnapshot,
+          }),
+        ].filter((id) => !alreadySent.includes(id)),
+      );
+      if (!stoppedBeforeDispatch && failure !== null) {
+        const error = squashAtomCommandFailure(failure);
+        noticeAnswersNotSent(
+          sendThreadRef,
+          answersNotSent,
+          isAtomCommandInterrupted(failure)
+            ? "The connection ended before the server confirmed the message."
+            : error instanceof Error
+              ? error.message
+              : "The server refused the message.",
+          () => goToThread(sendThreadRef),
+        );
+      }
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
           draftId,
@@ -2061,6 +2119,11 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
+      let restLeft = false;
+      let offersToBringBack = false;
+      const newThreadOutOfSight =
+        draftId !== null &&
+        (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey);
       if (
         composerDraftHasUserContent(
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -2069,35 +2132,89 @@ export function useComposerSend(input: ComposerSendInput) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
         const failedText = sendSnapshot.draftText;
         const hasText = failedText.trim().length > 0;
-        // An image-only message has nothing to copy, but its failure still needs a notice.
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: stoppedBeforeDispatch
-              ? "Message cancelled"
-              : failure !== null && isAtomCommandInterrupted(failure)
-                ? "Message may not have been sent"
-                : "Message not sent",
-            description: hasText
-              ? "Your new draft was kept. Copy the failed message to send it again."
-              : "Your new draft was kept.",
-            // The toast holds the only trace of the failed message, so it stays until dismissed.
-            timeout: 0,
-            data: { hideCopyButton: true },
-            ...(hasText
-              ? {
-                  actionProps: {
-                    children: "Copy message",
-                    onClick: () => {
-                      void writeTextToClipboard(failedText, "failed message").catch(
-                        () => undefined,
-                      );
-                    },
-                  },
-                }
-              : {}),
-          }),
-        );
+        const ownText = replaceComposerContextReferences(failedText, () => "").trim();
+        const onlyAnswers =
+          answersNotSent.size + alreadySent.length > 0 &&
+          ownText === "" &&
+          composerAttachmentsSnapshot.length === 0 &&
+          !stoppedBeforeDispatch;
+        // An image-only message has nothing to copy, but its failure still needs a notice. A
+        // message of answers alone has one, and its answers are kept on their questions.
+        if (!onlyAnswers) {
+          offersToBringBack = true;
+          const error = failure === null ? null : squashAtomCommandFailure(failure);
+          // A new thread keeps its error only while it is open, so the notice gives the reason.
+          const reason =
+            newThreadOutOfSight &&
+            !stoppedBeforeDispatch &&
+            error instanceof Error &&
+            failure !== null &&
+            !isAtomCommandInterrupted(failure)
+              ? error.message.replace(/[.\s]*$/, ".")
+              : null;
+          // Read at the click: an answer can go out from another window or message meanwhile.
+          const isSettled = (questionId: string) => {
+            const waiting = readThreadShell(sendThreadRef)?.waiting;
+            return (
+              alreadySent.includes(questionId) ||
+              (waiting !== undefined &&
+                !waiting.some(
+                  (item) =>
+                    item.kind === "question" && item.key === questionId && item.sent !== true,
+                ))
+            );
+          };
+          const bringBack = async () => {
+            bringBackMessage(composerDraftTarget, sendSnapshot, isSettled);
+            if (isLocalDraftThread && draftId)
+              await navigate({ to: "/draft/$draftId", params: { draftId } });
+            else
+              await navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(sendThreadRef),
+              });
+            // The second press of a double click meets the notice, not what lies under it.
+            await new Promise((resolve) => setTimeout(resolve, DOUBLE_PRESS_MS));
+            toastManager.close(toastId);
+            // A failed first message can leave its draft with a new thread ID.
+            const draft = draftId && useComposerDraftStore.getState().getDraftSession(draftId);
+            focusThreadComposer(
+              draft ? scopeThreadRef(draft.environmentId, draft.threadId) : sendThreadRef,
+            );
+          };
+          const toastId = toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: stoppedBeforeDispatch
+                ? "Message cancelled"
+                : failure !== null && isAtomCommandInterrupted(failure)
+                  ? "Message may not have been sent"
+                  : "Message not sent",
+              description: `${readThreadShell(sendThreadRef)?.title ?? "New thread"}: ${reason === null ? "your" : `${reason} Your`} new draft was kept. Bring the failed message back to send both together.`,
+              // The toast holds the only trace of the failed message, so it stays until dismissed.
+              timeout: 0,
+              actionProps: {
+                children: "Bring it back",
+                onClick: once(() => void bringBack()),
+              },
+              data: {
+                hideCopyButton: true,
+                ...(hasText
+                  ? {
+                      secondaryActionProps: {
+                        children: "Copy message",
+                        onClick: () => {
+                          void writeTextToClipboard(failedText, "failed message").catch(
+                            () => undefined,
+                          );
+                        },
+                      },
+                    }
+                  : {}),
+              },
+            }),
+          );
+        }
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -2114,8 +2231,18 @@ export function useComposerSend(input: ComposerSendInput) {
             detectTrigger: true,
           });
         }
+        // What went out with the other message leaves this one; the rest stays to be sent.
+        for (const id of alreadySent)
+          removeQuestionAnswerFromComposer(sendThreadRef, id, composerDraftTarget);
+        restLeft = composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        );
       }
-      if (!stoppedBeforeDispatch && failure !== null && !isAtomCommandInterrupted(failure)) {
+      if (alreadySent.length > 0)
+        noticeAnswersAlreadySent(sendThreadRef, alreadySent, restLeft, () =>
+          goToThread(sendThreadRef),
+        );
+      else if (!stoppedBeforeDispatch && failure !== null && !isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
@@ -2123,7 +2250,9 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         if (
           draftId &&
-          (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
+          newThreadOutOfSight &&
+          // That notice opens the draft too, and this one would lie on top of it.
+          !offersToBringBack
         ) {
           toastManager.add(
             stackedThreadToast({
@@ -2228,7 +2357,16 @@ export function useComposerSend(input: ComposerSendInput) {
     }).finally(() => {
       sendInFlightRef.current = false;
     });
-    if (prepared === null) return;
+    if (prepared === null) {
+      if (currentRouteThreadKeyRef.current !== startedOn)
+        noticeAnswersNotSent(
+          questionThreadRef,
+          questionsInMessage(questionThreadRef, { artifactAnswers: answers, waitingItems }),
+          "You left the thread before the message went out.",
+          () => goToThread(questionThreadRef),
+        );
+      return;
+    }
     return routeSendLatest(event, dispatchMode, submissionIntent, directAnnotation, prepared);
   };
   const onSendLater = (runAt: string) =>

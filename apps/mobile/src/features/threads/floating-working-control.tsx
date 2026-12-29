@@ -25,7 +25,7 @@ import Animated, {
 import { withUniwind } from "uniwind";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText, type AppTextProps } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -37,6 +37,8 @@ import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 const CONTROL_HEIGHT = 38.5;
+/** The capsule keeps its height at every text size, so larger words would be cut off. */
+const CONTROL_MAX_FONT_SCALE = 1.5;
 const CONTROL_GAP = 8;
 const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
@@ -60,6 +62,10 @@ const UniwindGlassContainer = withUniwind(GlassContainer, {
   style: { fromClassName: "className" },
 });
 const AnimatedGlassView = Animated.createAnimatedComponent(UniwindGlassView);
+
+function Text(props: AppTextProps) {
+  return <AppText maxFontSizeMultiplier={CONTROL_MAX_FONT_SCALE} {...props} />;
+}
 
 // Segment widths feed back into labelWidth; ignore sub-point changes to avoid rounding-driven ellipsis loops.
 function settleWidth(next: number) {
@@ -623,6 +629,21 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+  if (props.status.kind === "jump") {
+    return (
+      <StatusLabelRow
+        key="jump"
+        accessibilityLabel={props.status.label}
+        className="gap-2"
+        onLayout={props.onLayout}
+      >
+        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        <Text className="shrink font-weave-medium text-xs text-foreground" numberOfLines={1}>
+          {props.status.label}
+        </Text>
+      </StatusLabelRow>
+    );
+  }
   if (props.status.kind === "goal") {
     return (
       <StatusLabelRow
@@ -735,6 +756,7 @@ function WorkingTimer(props: {
   return (
     <SystemText
       className="shrink text-xs text-foreground"
+      maxFontSizeMultiplier={CONTROL_MAX_FONT_SCALE}
       numberOfLines={1}
       style={{ fontVariant: ["tabular-nums"], fontWeight: "500" }}
     >

@@ -16,6 +16,7 @@ import { nativeTailcat } from "../native/nativeTailcat";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import * as PendingEnvironmentRemovals from "./pending-environment-removals";
 import * as ConnectionStorage from "./storage";
 import { makeTailcatForwarder } from "./tailcat-forwarder";
 
@@ -191,6 +192,10 @@ const layerPlatformConnectionSource = Layer.succeed(
 const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
 const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
 
+const layerProvidedPendingRemovals = PendingEnvironmentRemovals.layer.pipe(
+  Layer.provide(Runtime.layer),
+);
+
 type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
   | typeof Runtime.layer
@@ -198,6 +203,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
+  | typeof layerProvidedPendingRemovals
   | typeof EnvironmentOwnedDataCleanup.layer;
 
 export const layer: Layer.Layer<
@@ -211,5 +217,6 @@ export const layer: Layer.Layer<
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,
+  layerProvidedPendingRemovals,
   EnvironmentOwnedDataCleanup.layer,
 );

@@ -104,6 +104,7 @@ import {
   placeInlineSideChats,
   resolveSideChatAttention,
 } from "./inlineSideChat.logic";
+import { useChatFormField } from "./chatFormField";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { resolveThreadListV2Status } from "./threadListV2";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -298,6 +299,7 @@ function InlineSideChatConversation(props: {
   );
 
   const threadState = useEnvironmentThread(environmentId, child.id);
+  const replyForm = useChatFormField(true);
   const detail = Option.getOrNull(threadState.data);
   const requests = useThreadRequests(childRef);
   const approvalCards = useAtomValue(environmentThreadDetails.approvalCardsAtom(childRef));
@@ -389,7 +391,7 @@ function InlineSideChatConversation(props: {
   const queuedItems = [
     ...serverQueuedRuns.map((entry) => ({
       id: `server:${entry.run.id}`,
-      statusLabel: queueWorkflow?.isHeld ? "Paused" : "Queued",
+      statusLabel: entry.run.queueHeld === true ? "Paused" : "Queued",
       text: entry.text.trim(),
       attachmentCount: entry.attachments.length,
       refreshContext: entry.context?.sideChatRefresh !== undefined,
@@ -851,8 +853,12 @@ function InlineSideChatConversation(props: {
             multiline
             className="min-h-11 rounded-2xl border border-input-border bg-input px-3 py-2 font-sans text-sm text-foreground"
             onChangeText={(value) => setComposerDraftText(childThreadKey, value)}
+            {...replyForm.field}
           />
-          <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <View
+            className="flex-row flex-wrap items-center justify-between gap-2"
+            {...replyForm.actions}
+          >
             {showRefreshControl ? (
               <Pressable
                 accessibilityRole="button"
@@ -956,6 +962,8 @@ function InlinePendingUserInputCard(props: {
   readonly onSubmit: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
 }) {
+  const form = useChatFormField(true);
+
   const { pendingUserInput, canOperateThread } = props;
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
   const canRespond = pendingUserInput.responseCapability !== "not_resumable";
@@ -967,7 +975,7 @@ function InlinePendingUserInputCard(props: {
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-3.5">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="font-weave-bold text-2xs uppercase tracking-[1px] text-foreground-secondary">
-          User input needed
+          Waiting for your answer
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
           {questionCount} question{questionCount === 1 ? "" : "s"}
@@ -1117,13 +1125,14 @@ function InlinePendingUserInputCard(props: {
                 onChangeText={(value) =>
                   props.onChangeCustomAnswer(pendingUserInput.requestId, question.id, value)
                 }
+                {...form.field}
               />
             ) : null}
           </View>
         );
       })}
 
-      <View className="flex-row flex-wrap items-center gap-2">
+      <View className="flex-row flex-wrap items-center gap-2" {...form.actions}>
         <Button
           label="Submit answers"
           tone={props.answers ? "primary" : "secondary"}

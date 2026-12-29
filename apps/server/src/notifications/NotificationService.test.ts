@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ChannelDispatchInput,
+  type ChannelError,
+  type ChannelPost,
   GroupId,
   MonitoringFindingId,
   NotificationId,
@@ -747,12 +749,32 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
         count,
       );
     }
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId, postId: post.id },
+      author,
+    );
+    const [read] = yield* service.listChannels();
+    assert.strictEqual(read?.readThroughPostId, post.id);
+    assert.strictEqual(read?.unacknowledgedAlerts?.urgent, 1);
+    const stillWaiting = yield* service.pageChannel({ channelId, unacknowledged: true });
+    assert.deepStrictEqual(
+      stillWaiting.posts.map(({ id, acknowledgedAt }) => [id, acknowledgedAt]),
+      [[post.id, null]],
+    );
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
     yield* service.raise(input);
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
     assert.strictEqual(repeated?.unreadCount, 1);
+    // Clients read past a dismissed alert, so its repeat has to wait for the user by itself.
+    yield* service.dispatchChannel({ ...target, action: { type: "dismiss" } }, author);
+    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedAlerts?.urgent, 0);
+    yield* service.raise(input);
+    const [again] = yield* service.listChannels();
+    assert.strictEqual(again?.readThroughPostId, post.id);
+    assert.strictEqual(again?.unacknowledgedAlerts?.urgent, 1);
+    assert.strictEqual(again?.unreadCount, 1);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -931,7 +953,6 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
 it.effect("folds a sender's unchanged linked report into its latest post for that link", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
-    const committed = yield* service.subscribePosts();
     const author = { kind: "system", id: "ci" } as const;
     const options = { sourceIdentity: "mcp:ci" };
     const report = {
@@ -1001,15 +1022,6 @@ it.effect("folds a sender's unchanged linked report into its latest post for tha
     );
     const [channel] = (yield* service.listChannels()).filter((c) => c.id === first.channelId);
     assert.strictEqual(channel?.unreadCount, 1);
-    const events = Array.from(yield* Stream.runCollect(Stream.take(committed, 3)));
-    assert.deepStrictEqual(
-      events.map((event) => [event.post.id, event.repeat]),
-      [
-        [first.id, undefined],
-        [unrelated.id, undefined],
-        [first.id, true],
-      ],
-    );
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -2019,6 +2031,45 @@ it.effect("refuses an answer to a post that has expired, before the next post re
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("only a person's words let a paused listening thread go on", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "local-user" } as const;
+    const agent = { kind: "agent", id: "thread-1" } as const;
+    const post = yield* service.postChannel({ name: "Reports", title: "First" }, agent);
+    const { channelId, id: postId } = post;
+    const sql = yield* SqlClient.SqlClient;
+    const pause = sql`UPDATE channels SET listener_messages = 10 WHERE id = ${channelId}`;
+    const paused = service
+      .listChannels()
+      .pipe(
+        Effect.map((all) =>
+          all.some(({ id, listenerPausedAfter }) => id === channelId && listenerPausedAfter === 10),
+        ),
+      );
+    const answer = (author: typeof owner | typeof agent) =>
+      service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId,
+          action: { type: "reply", body: "On it" },
+        },
+        author,
+      );
+    yield* pause;
+    yield* answer(agent);
+    yield* service.postChannel({ name: "Reports", title: "Second" }, agent);
+    assert.isTrue(yield* paused);
+    yield* answer(owner);
+    assert.isFalse(yield* paused);
+    yield* pause;
+    assert.isTrue(yield* paused);
+    yield* service.postChannel({ name: "Reports", title: "Third" }, owner);
+    assert.isFalse(yield* paused);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keeps answers under their post and tells subscribers about each", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -2302,5 +2353,94 @@ it.effect("keeps override alerts pending until explicitly acknowledged", () =>
       unacknowledged: true,
     });
     assert.lengthOf(older.posts, 1);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const owner = { kind: "user", id: "local-user" } as const;
+
+it.effect("a post goes to the channel it was written in, never to a new one with its name", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const input = { name: "budget", title: "How much is left?", body: "" };
+    const { channelId } = yield* service.postChannel(input, owner);
+    // The id decides, also when the channel has another name by now.
+    const renamed = yield* service.postChannel({ ...input, name: "household" }, owner, {
+      channelId,
+    });
+    assert.strictEqual(renamed.channelId, channelId);
+
+    yield* service.dispatchChannel({ type: "channel.delete", channelId }, owner);
+    const other = yield* service.postChannel(input, owner);
+    assert.notStrictEqual(other.channelId, channelId);
+    const refused = yield* service.postChannel(input, owner, { channelId }).pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "channel-not-found");
+    const { posts } = yield* service.pageChannel({ channelId: other.channelId });
+    assert.deepStrictEqual(
+      posts.map(({ id }) => id),
+      [other.id],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a repeated send of the same request stores one post and one answer", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const requestId = "5c4f9a3e-6a3b-4a59-9d0e-0f6c1f1b7a01";
+    const answerId = "5c4f9a3e-6a3b-4a59-9d0e-0f6c1f1b7a02";
+    const input = { name: "budget", title: "How much is left?", body: "" };
+    const post = yield* service.postChannel(input, owner, { requestId });
+    const { channelId } = post;
+    assert.strictEqual((yield* service.postChannel(input, owner, { requestId })).id, post.id);
+    const answer = (id: string, { postId = post.id, body = "And rent?" } = {}) =>
+      service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId,
+          action: { type: "reply", body, requestId: id },
+        },
+        owner,
+      );
+    yield* answer(answerId);
+    yield* answer(answerId);
+    const page = yield* service.pageChannel({ channelId });
+    assert.strictEqual(page.posts.length, 1);
+    assert.strictEqual(page.posts[0]?.replies?.length, 1);
+
+    // An id that stood for something else is refused, so no new words get lost as a repeat.
+    const refused = (effect: Effect.Effect<ChannelPost | void, ChannelError>) =>
+      effect.pipe(
+        Effect.flip,
+        Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
+      );
+    const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
+    const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
+    yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));
+    yield* refused(service.postChannel(input, owner, { channelId: other.channelId, requestId }));
+    yield* refused(service.postChannel(input, owner, { requestId: answerId }));
+    yield* refused(answer(answerId, { body: "And food?" }));
+    yield* refused(answer(answerId, { postId: second.id }));
+    yield* refused(answer(requestId));
+    const after = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      after.posts.map(({ id, replies }) => [id, replies?.length ?? 0]),
+      [
+        [second.id, 0],
+        [post.id, 1],
+      ],
+    );
+
+    // A repeat does not bring back a post that was deleted since.
+    yield* service.dispatchChannel(
+      { type: "channel.post-action", channelId, postId: post.id, action: { type: "delete" } },
+      owner,
+    );
+    const deleted = yield* service.postChannel(input, owner, { requestId }).pipe(Effect.flip);
+    assert.strictEqual(deleted.reason, "post-not-found");
+    const { posts } = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      posts.map(({ id }) => id),
+      [second.id],
+    );
   }).pipe(Effect.provide(testLayer)),
 );

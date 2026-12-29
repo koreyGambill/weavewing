@@ -2,6 +2,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
+import { messageBoxPaneKey } from "../lib/sideChatPane";
 import { useDictationShortcut, type DictationKeyHandlers } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
@@ -13,10 +14,12 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  isActiveChat,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  isActiveChat?: ShortcutInput["isActiveChat"];
 }) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -25,6 +28,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
+    ...(isActiveChat ? { isActiveChat } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
@@ -59,6 +63,43 @@ it("leaves the browser shortcut alone when dictation is off", async () => {
   await using _screen = await render(<Probe speech={speech} />);
   expect(press()).toBe(true);
   expect(speech.start).not.toHaveBeenCalled();
+});
+
+it("dictates into the chat with the keyboard, else into the one in the active tile", async () => {
+  const main = actions(true, "toggle");
+  const second = actions(true, "toggle");
+  const takesKeys = (paneKey: string | null) => () =>
+    messageBoxPaneKey(document.activeElement) === paneKey;
+  const tiles = (active: "main" | "second") => (
+    <>
+      <Probe speech={main} isActiveChat={takesKeys(null)} />
+      <Probe speech={second} isActiveChat={takesKeys("second")} />
+      <div data-tile-content="main" data-focused={active === "main"}>
+        <input aria-label="Main" />
+      </div>
+      <div data-tile-content="second" data-focused={active === "second"}>
+        <div data-related-thread-pane="second">
+          <input aria-label="Second" />
+        </div>
+      </div>
+    </>
+  );
+  await using screen = await render(tiles("second"));
+  const started = () => {
+    press();
+    const counts = [main.start.mock.calls.length, second.start.mock.calls.length];
+    main.start.mockClear();
+    second.start.mockClear();
+    return counts;
+  };
+  expect(started()).toEqual([0, 1]);
+  await screen.getByRole("textbox", { name: "Main" }).click();
+  expect(started()).toEqual([1, 0]);
+  await screen.rerender(tiles("main"));
+  await screen.getByRole("textbox", { name: "Second" }).click();
+  expect(started()).toEqual([0, 1]);
+  (document.activeElement as HTMLElement).blur();
+  expect(started()).toEqual([1, 0]);
 });
 
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {

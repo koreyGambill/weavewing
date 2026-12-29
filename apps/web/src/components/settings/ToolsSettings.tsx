@@ -16,13 +16,26 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
+import { isWebUrl } from "../../browser/webUrl";
+import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
 import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import {
+  mcpServerTest,
+  mcpSignInBegin,
+  mcpSignInSignOut,
+  mcpSignInStatus,
+} from "../../state/mcpSignIn";
+import { useEnvironmentQuery } from "../../state/query";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentsWithScope,
+} from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -42,6 +55,7 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { McpServerDialog } from "./McpServerDialog";
+import { McpServerTestDialog, type McpServerTestRun } from "./McpServerTestDialog";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -525,6 +539,51 @@ function McpServersPanel({
         (environment) => environment.environmentId === target.environmentId,
       )?.serverConfig?.settings
     : undefined;
+  const signInEnvironmentId =
+    target !== null &&
+    target !== undefined &&
+    connectedEnvironments.find((environment) => environment.environmentId === target.environmentId)
+      ?.serverConfig?.environment.capabilities.mcpServerSignIn === true
+      ? target.environmentId
+      : undefined;
+  const testEnvironmentId =
+    target !== null &&
+    target !== undefined &&
+    connectedEnvironments.find((environment) => environment.environmentId === target.environmentId)
+      ?.serverConfig?.environment.capabilities.mcpServerTest === true
+      ? target.environmentId
+      : undefined;
+  const canTest = useAtomValue(
+    mcpServerTest.permissionAtom(testEnvironmentId ?? ("" as EnvironmentId)),
+  );
+  const runTest = useAtomCommand(mcpServerTest, { reportFailure: false });
+  // The latest test of each server this visit; the row's badge and the dialog both read it.
+  const [testRuns, setTestRuns] = useState<Readonly<Record<string, McpServerTestRun>>>({});
+  const [testing, setTesting] = useState<McpServerRow | null>(null);
+  const testServer =
+    testEnvironmentId === undefined || !canTest
+      ? undefined
+      : async (row: McpServerRow) => {
+          const record = (run: McpServerTestRun) =>
+            setTestRuns((runs) => ({ ...runs, [row.name]: run }));
+          setTesting(row);
+          record({ status: "running" });
+          const result = await runTest({
+            environmentId: testEnvironmentId,
+            input: { name: row.name, ...(projectId === null ? {} : { projectId }) },
+          });
+          if (result._tag === "Success") {
+            record({ status: "connected", result: result.value });
+            return;
+          }
+          const failure = isAtomCommandInterrupted(result)
+            ? undefined
+            : squashAtomCommandFailure(result);
+          record({
+            status: "failed",
+            message: failure instanceof Error ? failure.message : "The test did not finish.",
+          });
+        };
   const rows = listMcpServerRows({
     environment: environmentSettings?.mcpServers ?? {},
     project:
@@ -708,6 +767,9 @@ function McpServersPanel({
             <McpServerSettingsRow
               key={row.name}
               row={row}
+              signInEnvironmentId={signInEnvironmentId}
+              testRun={testRuns[row.name]}
+              {...(testServer ? { onTest: () => void testServer(row) } : {})}
               // The environment's own switch is part of the server definition.
               canSwitch={isProjectScope ? canWriteSettings : canEditServers}
               canEdit={canEditServers}
@@ -724,6 +786,9 @@ function McpServersPanel({
             <McpServerSettingsRow
               key={row.name}
               row={row}
+              signInEnvironmentId={signInEnvironmentId}
+              testRun={testRuns[row.name]}
+              {...(testServer ? { onTest: () => void testServer(row) } : {})}
               canSwitch={canWriteSettings}
               canEdit={false}
               onEnabledChange={(enabled) => setEnabled(row, enabled)}
@@ -743,6 +808,15 @@ function McpServersPanel({
           sessions; use Restart agent session to pick them up in an open thread.
         </p>
       )}
+      {testing && testServer && testRuns[testing.name] ? (
+        <McpServerTestDialog
+          name={testing.name}
+          summary={mcpServerTransportSummary(testing.config.transport)}
+          run={testRuns[testing.name]!}
+          onRetry={() => void testServer(testing)}
+          onClose={() => setTesting(null)}
+        />
+      ) : null}
       {editor ? (
         <McpServerDialog
           open
@@ -821,21 +895,109 @@ function McpServersPanel({
   );
 }
 
+/**
+ * Browser sign-in for a URL server. The environment keeps the tokens and puts itself between
+ * its agents and the server, so one sign-in covers every agent.
+ */
+export function McpSignInControl({
+  environmentId,
+  name,
+  url,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly url: string;
+}) {
+  const status = useEnvironmentQuery(mcpSignInStatus({ environmentId, input: {} }));
+  const canManage = useAtomValue(mcpSignInBegin.permissionAtom(environmentId));
+  const begin = useAtomCommand(mcpSignInBegin, { reportFailure: true });
+  const signOut = useAtomCommand(mcpSignInSignOut, { reportFailure: true });
+  const [busy, setBusy] = useState(false);
+  if (status.data == null) return null;
+  const signedIn = status.data.signedIn.some((entry) => entry.name === name && entry.url === url);
+
+  const signIn = async () => {
+    // A browser only lets a page open a tab during the click itself, so open it before asking.
+    const tab = window.desktopBridge ? null : window.open("", "_blank");
+    setBusy(true);
+    const redirectOrigin = readPreparedConnection(environmentId)?.httpBaseUrl;
+    const result = await begin({
+      environmentId,
+      input: { name, url, ...(redirectOrigin ? { redirectOrigin } : {}) },
+    });
+    setBusy(false);
+    if (result._tag !== "Success") {
+      tab?.close();
+      return;
+    }
+    // The blank tab belongs to this app until it has loaded a page of the web.
+    if (!isWebUrl(result.value.authorizationUrl)) {
+      tab?.close();
+      toastManager.add({
+        type: "error",
+        title: "This sign-in link is not a web address, so it was not opened.",
+      });
+      return;
+    }
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = result.value.authorizationUrl;
+      return;
+    }
+    await readLocalApi()
+      ?.shell.openExternal(result.value.authorizationUrl)
+      .catch(() => toastManager.add({ type: "error", title: "Could not open the sign-in page." }));
+  };
+
+  return signedIn ? (
+    <>
+      <Badge variant="success" size="sm">
+        Signed in
+      </Badge>
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={!canManage || busy}
+        onClick={async () => {
+          setBusy(true);
+          await signOut({ environmentId, input: { name, url } });
+          setBusy(false);
+        }}
+      >
+        Sign out
+      </Button>
+    </>
+  ) : (
+    <Button size="xs" variant="outline" disabled={!canManage || busy} onClick={signIn}>
+      {busy ? "Opening…" : "Sign in"}
+    </Button>
+  );
+}
+
 function McpServerSettingsRow({
   row,
+  signInEnvironmentId,
   canSwitch,
   canEdit,
   onEnabledChange,
   onEdit,
   onRemove,
+  onTest,
+  testRun,
   onReset,
 }: {
   readonly row: McpServerRow;
+  /** Set where the environment can hold a sign-in for this row's server. */
+  readonly signInEnvironmentId?: EnvironmentId | undefined;
   readonly canSwitch: boolean;
   readonly canEdit: boolean;
   readonly onEnabledChange: (enabled: boolean) => void;
   readonly onEdit?: () => void;
   readonly onRemove?: () => void;
+  /** Present where the environment can try the connection itself. */
+  readonly onTest?: () => void;
+  /** The latest Test connection of this server, when there was one this visit. */
+  readonly testRun?: McpServerTestRun | undefined;
   readonly onReset?: () => void;
 }) {
   const transport = row.config.transport;
@@ -847,6 +1009,20 @@ function McpServerSettingsRow({
           <Badge variant="outline" size="sm">
             {transport.type === "stdio" ? "Command" : "URL"}
           </Badge>
+          {testRun?.status === "connected" ? (
+            <Badge variant="success-outline" size="sm">
+              Working, {testRun.result.toolCount}{" "}
+              {testRun.result.toolCount === 1 ? "tool" : "tools"}
+            </Badge>
+          ) : testRun?.status === "failed" ? (
+            <Badge variant="error-outline" size="sm">
+              Not connecting
+            </Badge>
+          ) : testRun?.status === "running" ? (
+            <Badge variant="outline" size="sm">
+              Testing…
+            </Badge>
+          ) : null}
           {row.replacesEnvironment ? (
             <Badge variant="info" size="sm">
               Replaces environment's
@@ -865,12 +1041,22 @@ function McpServerSettingsRow({
       className={row.config.enabled ? undefined : "[&_h3]:text-muted-foreground"}
       control={
         <>
+          {signInEnvironmentId !== undefined &&
+          transport.type === "http" &&
+          // A server given its own token needs no sign-in.
+          !transport.headers.some((header) => header.name.toLowerCase() === "authorization") ? (
+            <McpSignInControl
+              environmentId={signInEnvironmentId}
+              name={row.name}
+              url={transport.url}
+            />
+          ) : null}
           {onReset ? (
             <Button size="xs" variant="ghost" onClick={onReset} disabled={!canSwitch}>
               Reset
             </Button>
           ) : null}
-          {canEdit && onEdit && onRemove ? (
+          {onTest || (canEdit && onEdit && onRemove) ? (
             <Menu>
               <MenuTrigger
                 render={
@@ -880,10 +1066,15 @@ function McpServerSettingsRow({
                 <MoreHorizontalIcon className="size-4" />
               </MenuTrigger>
               <MenuPopup align="end">
-                <MenuItem onClick={onEdit}>Edit</MenuItem>
-                <MenuItem variant="destructive" onClick={onRemove}>
-                  Remove
-                </MenuItem>
+                {onTest ? <MenuItem onClick={onTest}>Test connection</MenuItem> : null}
+                {canEdit && onEdit && onRemove ? (
+                  <>
+                    <MenuItem onClick={onEdit}>Edit</MenuItem>
+                    <MenuItem variant="destructive" onClick={onRemove}>
+                      Remove
+                    </MenuItem>
+                  </>
+                ) : null}
               </MenuPopup>
             </Menu>
           ) : null}

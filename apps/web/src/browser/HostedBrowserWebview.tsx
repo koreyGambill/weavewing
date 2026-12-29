@@ -161,8 +161,10 @@ export function HostedBrowserWebview(props: {
     const webview = webviewRef.current;
     const bridge = previewBridge;
     if (!clientSettingsHydrated || !webview || !config || !bridge) return;
-    let disposed = false;
-    let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
+    const guest = {
+      disposed: false,
+      recoveryTimeout: null as ReturnType<typeof setTimeout> | null,
+    };
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
@@ -170,7 +172,7 @@ export function HostedBrowserWebview(props: {
         try {
           // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
           await lease.ready;
-          if (disposed || webviewRef.current !== webview) return;
+          if (guest.disposed || webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
             await bridge.registerWebview(runtimeTabId, webContentsId);
@@ -180,13 +182,13 @@ export function HostedBrowserWebview(props: {
       })();
     };
     const recoverGuest = () => {
-      if (disposed || recoveryTimeout !== null) return;
+      if (guest.disposed || guest.recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
       if (!recovery) return;
       crashRecoveryRef.current = recovery.state;
-      recoveryTimeout = setTimeout(() => {
-        recoveryTimeout = null;
-        if (!disposed) remountCrashedWebview();
+      guest.recoveryTimeout = setTimeout(() => {
+        guest.recoveryTimeout = null;
+        if (!guest.disposed) remountCrashedWebview();
       }, recovery.delayMs);
     };
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
@@ -209,8 +211,8 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("ipc-message", guestPointerDown);
     register();
     return () => {
-      disposed = true;
-      if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
+      guest.disposed = true;
+      if (guest.recoveryTimeout !== null) clearTimeout(guest.recoveryTimeout);
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);

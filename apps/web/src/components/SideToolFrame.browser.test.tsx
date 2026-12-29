@@ -163,7 +163,7 @@ it("reads Links from the index a page at a time, with annotations, scope, kind a
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });
@@ -232,7 +232,7 @@ it("opens link tab results from the keyboard and switches the displayed time zon
   using consoleErrors = vi.spyOn(console, "error");
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });
@@ -290,7 +290,11 @@ it("keeps link controls and rows within the host and groups references from mess
   const { stack } = await mountTools([thread]);
   await using _app = stack;
   using consoleErrors = vi.spyOn(console, "error");
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" }),
+  );
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const strip = panel.getByRole("group", { name: "Links controls" });
   const table = panel.getByRole("table", { name: "Thread links" });
@@ -613,7 +617,11 @@ it("finds a delegated role and the model used in each run after the thread switc
   await userEvent.hover(bar);
   await expect.element(page.getByText("Started 8 Dec 00:00 UTC", { exact: true })).toBeVisible();
 
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:links" }),
+  );
   const linksUtc = panel.getByRole("button", { name: "Show times in UTC" });
   await expect.element(linksUtc).toHaveAttribute("aria-pressed", "true");
   await linksUtc.click();
@@ -655,7 +663,7 @@ function indexedEntry(
 async function showIndexedLinks() {
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "show", view: "links", section: "links:links" });
     panel.dispatch({ type: "resize", width: 560 });
   });
   return page.getByRole("complementary", { name: "Side panel" });
@@ -854,6 +862,61 @@ it("starts a link's sources again when the filter changes", async () => {
   ).toEqual(new Set([undefined]));
 });
 
+it("shows a link nobody named once, across the room of its missing title", async () => {
+  const thread = threadWithHistory("unnamed-link", 1);
+  const target = "https://example.test/build/guide";
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: [indexedEntry(thread.id, "guide", target, { kind: "web", label: target })],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 340 }));
+  const link = panel.getByRole("link", { name: "example.test/build/guide" });
+  await expect.element(link).toHaveAttribute("href", target);
+  const row = link.element().closest("tr")!;
+  const cell = link.element().closest("td")!.getBoundingClientRect();
+  const state = row.querySelector('[data-column="state"]')!.getBoundingClientRect();
+  expect(row.textContent!.split("example.test")).toHaveLength(2);
+  expect(cell.width).toBeGreaterThan(340 * 0.45);
+  expect(state.left).toBeCloseTo(cell.right, 0);
+  // Whole, not cut to its two ends.
+  expect(link.element().querySelector("[data-overflow]")).toBeNull();
+
+  // Narrower, the scope tabs fold into a menu.
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  const everyThread = panel.getByRole("table", { name: "Links in all threads" });
+  await vi.waitFor(() =>
+    expect(everyThread.getByRole("row").nth(1).element().textContent).toContain(thread.title),
+  );
+});
+
+it("gives a delegated thread without a role the room of its missing title", async () => {
+  const thread = threadWithHistory("delegating", 1);
+  const plain = { ...threadWithHistory("plain-child", 1), subagentOf: thread.id };
+  const reviewer = {
+    ...threadWithHistory("review-child", 1),
+    subagentOf: thread.id,
+    shell: { delegateRole: "review" as const, branch: "review-branch" },
+  };
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread, plain, reviewer]);
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const cellOf = (title: string) =>
+    panel.getByRole("link", { name: title, exact: true }).element().closest("td")!;
+  await expect.element(panel.getByRole("link", { name: plain.title, exact: true })).toBeVisible();
+  expect(cellOf(plain.title).colSpan).toBe(2);
+  expect(cellOf(reviewer.title).colSpan).toBe(1);
+  expect(cellOf(reviewer.title).nextElementSibling!.textContent).toBe("review");
+});
+
 it("opens another thread's file through its source thread", async () => {
   const thread = threadWithHistory("indexed-files", 1);
   const source = threadWithHistory("file-source", 1);
@@ -862,16 +925,24 @@ it("opens another thread's file through its source thread", async () => {
       entries: [
         indexedEntry(source.id, "file", "src/other.ts", {
           kind: "file",
-          label: "other.ts",
+          label: "other.ts:12",
           file: { panelPath: "src/other.ts", basename: "other.ts" },
+        }),
+        indexedEntry(source.id, "named-file", "src/entry.ts", {
+          kind: "file",
+          label: "Where it starts",
+          file: { panelPath: "src/entry.ts", basename: "entry.ts" },
         }),
       ],
       nextCursor: null,
       indexing: false,
     }),
   );
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [{ kind: "file" as const }] }),
+  );
   using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
-  const { stack } = await mountTools([thread, source], { linksIndex: true });
+  const { stack, router } = await mountTools([thread, source], { linksIndex: true });
   await using _app = stack;
   const panel = await showIndexedLinks();
   await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
@@ -881,13 +952,59 @@ it("opens another thread's file through its source thread", async () => {
       "src/other.ts",
     ),
   );
+  const named = table.getByRole("row", { name: /entry\.ts/ }).element().textContent;
+  expect(named).toContain("src/entry.ts");
+  expect(named).toContain("Where it starts");
+  const search = panel.getByRole("searchbox", { name: "Search links" });
+  await userEvent.fill(search, "other");
   await userEvent.click(table.getByRole("link", { name: "other.ts" }));
+  await expect.element(page.getByRole("tab", { name: "other.ts", exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${source.id}`);
   expect(
     selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
-      scopeThreadRef(ENVIRONMENT_ID, thread.id),
+      scopeThreadRef(ENVIRONMENT_ID, source.id),
     ),
-  ).toMatchObject({ kind: "related-thread", threadRef: scopeThreadRef(ENVIRONMENT_ID, source.id) });
+  ).toMatchObject({ kind: "file", relativePath: "src/other.ts" });
+  await act(() => router.history.back());
+  await expect.element(search).toHaveValue("other");
+  await expect.element(table.getByRole("link", { name: "other.ts" })).toBeVisible();
+});
+
+it("returns to the same place in Links after a file opened from it", async () => {
+  const thread = threadWithHistory("links-return", 1);
+  const source = threadWithHistory("links-return-source", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: Array.from({ length: 80 }, (_, index) =>
+        indexedEntry(source.id, `file-${index}`, `src/file-${index}.ts`, {
+          kind: "file",
+          label: `file-${index}.ts`,
+          file: { panelPath: `src/file-${index}.ts`, basename: `file-${index}.ts` },
+        }),
+      ),
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [{ kind: "file" as const }] }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack, router } = await mountTools([thread, source], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  const link = panel.getByRole("link", { name: "file-40.ts", exact: true });
+  await expect.element(link).toBeInTheDocument();
+  link.element().scrollIntoView({ block: "center" });
+  await expect.element(link).toBeInViewport();
+  const top = link.element().getBoundingClientRect().top;
+  await userEvent.click(link);
+  await expect.element(page.getByRole("tab", { name: "file-40.ts", exact: true })).toBeVisible();
+  await act(() => router.history.back());
+  await expect.element(link).toBeInViewport();
+  expect(Math.abs(link.element().getBoundingClientRect().top - top)).toBeLessThan(2);
 });
 
 it("starts a link's sources from a fresh first page after its next page expires", async () => {

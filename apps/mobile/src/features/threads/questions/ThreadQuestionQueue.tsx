@@ -9,7 +9,7 @@ import {
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -17,6 +17,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { useBarOverlap } from "../../../components/ui/useBarInset";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { cn } from "../../../lib/cn";
 import {
   useThreadQuestionsWorkspace,
@@ -44,8 +45,9 @@ import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * One question at a time, with its note and Snooze, Dismiss and Add to message pinned below it.
- * Only swipes and the arrows move between questions; adding, editing, snoozing or dismissing
- * keeps the question shown. Review also includes answers added from All questions.
+ * Once its answer is in the message, Cancel and Send stand there instead. Only swipes and the
+ * arrows move between questions; adding, editing, snoozing or dismissing keeps the question shown.
+ * Review also includes answers added from All questions.
  */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
@@ -57,12 +59,15 @@ export function ThreadQuestionQueue(props: {
   readonly onSend: () => Promise<string | null>;
   readonly onSent: () => void;
   readonly onRevealCorrectionSource?: () => void;
+  /** The chat the questions are from, for a place that does not already show it. */
+  readonly threadTitle?: string;
   /** Opens the questions the queue leaves out, such as a list of every question. */
   readonly onShowOthers?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
   const barOverlap = useBarOverlap();
+  const largeText = useLargeText();
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
   const records = workspace?.questions ?? [];
   const questions = currentThreadQuestions(records);
@@ -109,6 +114,7 @@ export function ThreadQuestionQueue(props: {
   const goTo = (target: string | "review" | null) => {
     if (target === null || sending) return;
     Keyboard.dismiss();
+    setSendError(null);
     setAt(target);
   };
   const swipe = (direction: "previous" | "next") =>
@@ -126,110 +132,58 @@ export function ThreadQuestionQueue(props: {
       : position === -1
         ? null
         : `${position + 1} of ${stepIds.length}`;
+  const chatName =
+    props.threadTitle === undefined ? null : (
+      <Text className="font-sans text-sm text-foreground-secondary" numberOfLines={2}>
+        {props.threadTitle}
+      </Text>
+    );
   const header = (
-    <View
-      className="flex-row items-center border-b border-border bg-sheet px-2"
-      style={{ paddingTop: barOverlap }}
-    >
-      {props.onShowOthers !== undefined && others > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Answered and deferred (${others})`}
-          accessibilityHint="Shows the list of questions"
-          onPress={props.onShowOthers}
-          disabled={sending}
-          className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
-        >
-          <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
-        </Pressable>
-      ) : null}
-      <View
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
-        className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
-      >
-        {title === null ? null : (
-          <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
-        )}
-        {progressParts.length > 0 ? (
-          <Text className="font-sans text-xs tabular-nums text-foreground-muted">
-            {progressParts.join(" · ")}
-          </Text>
+    <View className="border-b border-border bg-sheet" style={{ paddingTop: barOverlap }}>
+      {largeText || chatName === null ? null : <View className="px-4 pt-1">{chatName}</View>}
+      <View className="flex-row items-center px-2">
+        {props.onShowOthers !== undefined && others > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Answered and deferred (${others})`}
+            accessibilityHint="Shows the list of questions"
+            onPress={props.onShowOthers}
+            disabled={sending}
+            className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
+          >
+            <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
+          </Pressable>
         ) : null}
+        <View
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
+          className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
+        >
+          {title === null ? null : (
+            <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
+          )}
+          {progressParts.length > 0 ? (
+            <Text className="font-sans text-xs tabular-nums text-foreground-muted">
+              {progressParts.join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+        <StepButton
+          symbol="chevron.left"
+          label="Previous question"
+          disabled={previousStep === null || sending}
+          onPress={() => goTo(previousStep)}
+        />
+        <StepButton
+          symbol="chevron.right"
+          label={nextStep === "review" ? "Review answers" : "Next question"}
+          disabled={nextStep === null || sending}
+          onPress={() => goTo(nextStep)}
+        />
       </View>
-      <StepButton
-        symbol="chevron.left"
-        label="Previous question"
-        disabled={previousStep === null || sending}
-        onPress={() => goTo(previousStep)}
-      />
-      <StepButton
-        symbol="chevron.right"
-        label={nextStep === "review" ? "Review answers" : "Next question"}
-        disabled={nextStep === null || sending}
-        onPress={() => goTo(nextStep)}
-      />
     </View>
   );
-
-  if (current !== undefined) {
-    const frame = (body: ReactNode, footer: ReactNode | null) => (
-      <View className="flex-1">
-        {header}
-        {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
-            inset of its own, or the two offsets would stack. */}
-        <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
-          <QuestionQueueSwipe enabled onSwipe={swipe}>
-            <ScrollView
-              className="flex-1"
-              contentInsetAdjustmentBehavior="never"
-              keyboardShouldPersistTaps="always"
-              keyboardDismissMode="interactive"
-              contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
-            >
-              {body}
-            </ScrollView>
-          </QuestionQueueSwipe>
-          {footer === null ? null : (
-            <View
-              className="border-t border-border px-4 pt-3"
-              style={{ paddingBottom: Math.max(12, insets.bottom) }}
-            >
-              {footer}
-            </View>
-          )}
-        </KeyboardAvoidingView>
-      </View>
-    );
-    // A closed question shows its outcome and Reopen; the arrows and swipes move on from it.
-    if (closedQuestionOutcome(current) !== null)
-      return frame(
-        <ThreadQuestionCard
-          key={current.id}
-          threadRef={props.threadRef}
-          questionId={current.id}
-          onRevealCorrectionSource={props.onRevealCorrectionSource}
-          workspaceRoot={props.workspaceRoot}
-          composerActionsDisabled={props.composerActionsDisabled}
-        />,
-        null,
-      );
-    return (
-      <ThreadQuestionCard
-        // A fresh card per question; its draft lives in the shared saver, so leaving it loses nothing.
-        key={current.id}
-        threadRef={props.threadRef}
-        questionId={current.id}
-        onRevealCorrectionSource={props.onRevealCorrectionSource}
-        workspaceRoot={props.workspaceRoot}
-        composerActionsDisabled={props.composerActionsDisabled}
-        // Review leaves out a question set aside while the queue was open, so it is reopened first.
-        addRequiresReopen={seen.has(current.id)}
-        renderFrame={(body, footer) => frame(<View className="gap-3">{body}</View>, footer)}
-      />
-    );
-  }
 
   if (workspace == null)
     return (
@@ -272,6 +226,7 @@ export function ThreadQuestionQueue(props: {
       : "Your questions changed while the answers saved. Check them and send again.";
   };
   const send = async () => {
+    Keyboard.dismiss();
     setSending(true);
     setSendError(null);
     const refusal = (await settleAnswers()) ?? (await props.onSend());
@@ -279,6 +234,103 @@ export function ThreadQuestionQueue(props: {
     if (refusal === null) props.onSent();
     else setSendError(refusal);
   };
+  const sendLabel = answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`;
+  const sendErrorNotice =
+    sendError === null ? null : (
+      <Notice
+        tone="danger"
+        message={`${sendError} Your answers stay in the message.`}
+        dismissLabel="Dismiss error"
+        onDismiss={() => setSendError(null)}
+      />
+    );
+
+  if (current !== undefined) {
+    // Large text would leave the chat name and a pinned footer most of the screen, so there both
+    // scroll with the body.
+    // There the note can also sit where the keyboard opens, so the scroll view brings it up.
+    const QuestionScrollView = largeText ? KeyboardAwareScrollView : ScrollView;
+    const frame = (body: ReactNode, footer: ReactNode | null) => (
+      <View className="flex-1">
+        {header}
+        {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
+            inset of its own, or the two offsets would stack. */}
+        <KeyboardAvoidingView
+          enabled={!largeText}
+          automaticOffset
+          behavior="padding"
+          className="flex-1"
+        >
+          <QuestionQueueSwipe enabled onSwipe={swipe}>
+            <QuestionScrollView
+              className="flex-1"
+              contentInsetAdjustmentBehavior="never"
+              keyboardShouldPersistTaps="always"
+              keyboardDismissMode="interactive"
+              contentContainerStyle={{
+                gap: 12,
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                paddingBottom: footer === null || largeText ? Math.max(12, insets.bottom) : 12,
+              }}
+            >
+              {largeText ? chatName : null}
+              {body}
+              {largeText ? footer : null}
+            </QuestionScrollView>
+          </QuestionQueueSwipe>
+          {footer === null || largeText ? null : (
+            <View
+              className="border-t border-border px-4 pt-3"
+              style={{ paddingBottom: Math.max(12, insets.bottom) }}
+            >
+              {footer}
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </View>
+    );
+    // A closed question shows its outcome and Reopen; the arrows and swipes move on from it.
+    if (closedQuestionOutcome(current) !== null)
+      return frame(
+        <ThreadQuestionCard
+          key={current.id}
+          threadRef={props.threadRef}
+          questionId={current.id}
+          onRevealCorrectionSource={props.onRevealCorrectionSource}
+          workspaceRoot={props.workspaceRoot}
+          composerActionsDisabled={props.composerActionsDisabled}
+        />,
+        null,
+      );
+    return (
+      <ThreadQuestionCard
+        // A fresh card per question; its draft lives in the shared saver, so leaving it loses nothing.
+        key={current.id}
+        threadRef={props.threadRef}
+        questionId={current.id}
+        onRevealCorrectionSource={props.onRevealCorrectionSource}
+        workspaceRoot={props.workspaceRoot}
+        composerActionsDisabled={props.composerActionsDisabled}
+        // Review leaves out a question set aside while the queue was open, so it is reopened first.
+        addRequiresReopen={seen.has(current.id)}
+        // Only what the review would list can go, so an answer it leaves out offers no Send.
+        {...(listed.includes(current.id)
+          ? { send: { label: sendLabel, sending, onSend: () => void send() } }
+          : {})}
+        renderFrame={(body, footer) =>
+          frame(
+            <View className="gap-3">{body}</View>,
+            <View className="gap-2">
+              {sendErrorNotice}
+              {footer}
+            </View>,
+          )
+        }
+      />
+    );
+  }
+
   return (
     <View className="flex-1">
       {header}
@@ -323,19 +375,12 @@ export function ThreadQuestionQueue(props: {
               <Button label="Answer" disabled={sending} onPress={() => setAt(null)} />
             </View>
           ) : null}
-          {sendError === null ? null : (
-            <Notice
-              tone="danger"
-              message={`${sendError} Your answers stay in the message.`}
-              dismissLabel="Dismiss error"
-              onDismiss={() => setSendError(null)}
-            />
-          )}
+          {sendErrorNotice}
           {answers.length === 0 ? null : (
             <Button
               fullWidth
               tone="primary"
-              label={answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`}
+              label={sendLabel}
               accessibilityHint="Sends your message with these answers and returns to the thread"
               loading={sending}
               disabled={sending}

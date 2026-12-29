@@ -127,42 +127,54 @@ export function useOpenAsk() {
   };
 }
 
-function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
-  const open = useOpenAsk();
+function useAskDetail(ask: GoalAsk) {
   const question = ask.kind === "question";
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
-  const { text, suggestion } = goalAskDetail(ask, workspace?.questions);
+  return goalAskDetail(ask, workspace?.questions);
+}
+
+/** Opens what an ask waits on, named after what that is: Answer, Review, Open or Reply. */
+export function AskButton({ ask }: { ask: GoalAsk }) {
+  const open = useOpenAsk();
+  const { text } = useAskDetail(ask);
   const action = GOAL_ASK_ACTION[ask.kind];
-  const from = question ? `${ask.request.ref} · ${ask.request.threadTitle}` : null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="xs"
+            variant="warning-outline"
+            aria-label={`${action}: ${text}`}
+            onClick={() => open(ask)}
+          />
+        }
+      >
+        {action}
+      </TooltipTrigger>
+      <TooltipPopup className="max-w-80 break-words">
+        {ask.kind === "question"
+          ? `${ask.request.ref} · ${ask.request.threadTitle}`
+          : "Opens the thread"}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** An ask in its own words, with the answer its agent suggests and its age. */
+export function AskText({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
+  const { text, suggestion } = useAskDetail(ask);
   const [whole, setWhole] = useState(false);
   const excerpt = goalAskExcerpt(text);
   return (
-    <Answer
-      end={
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="xs"
-                variant="warning-outline"
-                aria-label={`${action}: ${text}`}
-                onClick={() => open(ask)}
-              />
-            }
-          >
-            {action}
-          </TooltipTrigger>
-          <TooltipPopup className="max-w-80 break-words">{from ?? "Opens the thread"}</TooltipPopup>
-        </Tooltip>
-      }
-    >
+    <>
       <span
         className={cn(
           "font-medium whitespace-pre-line",
           amber ? workStatusTextClass("needs you") : "text-foreground",
         )}
       >
-        {!question && <ThreadSymbol thread={ask.thread} className={NAME_SYMBOL} />}
+        {ask.kind !== "question" && <ThreadSymbol thread={ask.thread} className={NAME_SYMBOL} />}
         {excerpt === null || whole ? text : excerpt}
       </span>{" "}
       {excerpt !== null && (
@@ -174,6 +186,39 @@ function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
       )}
       {suggestion && <span className="text-muted-foreground">Suggested: {suggestion} · </span>}
       <GoalAge at={ask.at} />
+    </>
+  );
+}
+
+/** An ask at a glance: the start of its words, then what its agent suggests, on a line of its own. */
+export function AskGlance({ ask }: { ask: GoalAsk }) {
+  const { text, suggestion } = useAskDetail(ask);
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <p
+              className={cn(
+                "line-clamp-3 font-medium wrap-anywhere",
+                workStatusTextClass("needs you"),
+              )}
+            />
+          }
+        >
+          {text}
+        </TooltipTrigger>
+        <TooltipPopup className="max-w-80 break-words">{text}</TooltipPopup>
+      </Tooltip>
+      {suggestion && <p className="text-muted-foreground wrap-anywhere">Suggested: {suggestion}</p>}
+    </>
+  );
+}
+
+function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
+  return (
+    <Answer end={<AskButton ask={ask} />}>
+      <AskText ask={ask} amber={amber} />
     </Answer>
   );
 }
@@ -235,7 +280,8 @@ export function GoalYou({
   everyAsk = false,
   onlyWaiting = false,
 }: GoalAnswersProps) {
-  const { asks, unexplained, unsure } = brief;
+  const { asks, need, unexplained, unsure } = brief;
+  const marked = need !== null || unexplained;
   const [all, setAll] = useState(false);
   const doubts = useGoalDoubts({ environmentId, ...row });
   const leading = everyAsk ? asks : goalLeadingAsks(asks);
@@ -245,7 +291,7 @@ export function GoalYou({
   if (
     onlyWaiting &&
     asks.length === 0 &&
-    !unexplained &&
+    !marked &&
     flagged === 0 &&
     reviews === 0 &&
     !(unsure && doubt)
@@ -265,7 +311,7 @@ export function GoalYou({
       )}
       {/* Offers come after what waits, and never in its colour. */}
       {reviews > 0 && <OfferedReviews environmentId={environmentId} goal={row.goal} />}
-      {unexplained && (
+      {marked && (
         <Answer
           end={
             onClearMark && (
@@ -280,9 +326,15 @@ export function GoalYou({
             )
           }
         >
-          <span className="text-muted-foreground">
-            Marked as needing you, without saying why <GoalAge at={row.goal.statusChangedAt} />
-          </span>
+          {need === null ? (
+            <span className="text-muted-foreground">
+              Marked as needing you, without saying why <GoalAge at={row.goal.statusChangedAt} />
+            </span>
+          ) : (
+            <span className={cn("wrap-anywhere", workStatusTextClass("needs you"))}>
+              {need} <GoalAge at={row.goal.statusChangedAt} />
+            </span>
+          )}
         </Answer>
       )}
       {flagged > 0 && (
@@ -305,7 +357,7 @@ export function GoalYou({
         </Answer>
       ) : (
         asks.length === 0 &&
-        !unexplained &&
+        !marked &&
         reviews === 0 &&
         flagged === 0 && (
           <Answer>

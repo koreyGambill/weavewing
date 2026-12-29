@@ -1,22 +1,32 @@
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 
 import { visibleTileGroups } from "./threadTileGeometry";
-import { CONVERSATION_TAB_ID, type ThreadTileLayout } from "./threadTileLayout";
+import { CONVERSATION_TAB_ID, relatedThreadTabId, type ThreadTileLayout } from "./threadTileLayout";
 
 export const THREAD_ATTENTION_DURATION_MS = 1000;
 export const THREAD_PANE_ATTENTION_DURATION_MS = 750;
 
-export function isThreadVisible(
+/** The tab that shows the thread in a tile on screen, or null while none does. */
+export function visibleThreadTab(
   thread: ScopedThreadRef,
   route: ScopedThreadRef | null,
   layout: ThreadTileLayout,
   documentVisible: boolean,
-) {
-  if (!documentVisible || route === null || route.environmentId !== thread.environmentId)
-    return false;
-  const tabId =
-    thread.threadId === route.threadId ? CONVERSATION_TAB_ID : `side-chat:${thread.threadId}`;
-  return visibleTileGroups(layout).some((group) => group.activeTabId === tabId);
+  compact = false,
+): string | null {
+  if (!documentVisible || route === null) return null;
+  const localTab =
+    route.environmentId !== thread.environmentId
+      ? null
+      : thread.threadId === route.threadId
+        ? CONVERSATION_TAB_ID
+        : `side-chat:${thread.threadId}`;
+  const relatedTab = relatedThreadTabId(thread);
+  return (
+    visibleTileGroups(layout, compact).find(
+      ({ activeTabId }) => activeTabId === localTab || activeTabId === relatedTab,
+    )?.activeTabId ?? null
+  );
 }
 
 type ThreadAttention = {

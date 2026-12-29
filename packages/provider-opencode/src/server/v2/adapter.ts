@@ -2530,6 +2530,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               { type: "approval_request" }
             >["requestKind"];
             readonly prompt: string;
+            /** The native id of the call it asks for, when OpenCode names one. */
+            readonly callId: string | undefined;
             readonly options: Extract<
               OrchestrationV2TurnItem,
               { type: "approval_request" }
@@ -2599,6 +2601,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? {
               ...base,
               title: native.type === "permission" ? native.action : null,
+              // The call's own id, as on its item, so clients can tell which call it held back.
+              ...(body.callId === undefined ? {} : { nativeItemRef: ref(body.callId) }),
               type: "approval_request",
               requestId,
               requestKind: body.requestKind,
@@ -2646,6 +2650,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
+          callId:
+            turn === undefined || data.source === undefined
+              ? undefined
+              : `${turn.scope}${data.source.id}`,
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },

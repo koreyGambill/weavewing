@@ -1,6 +1,10 @@
 import {
   isOrchestrationV2WorkActive,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2HeldByRestart,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type ProjectId,
   type OrchestrationV2Subagent,
@@ -9,6 +13,7 @@ import {
 
 import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import { stopHoldsQueuedMessage } from "./NotificationMailbox.ts";
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
@@ -93,4 +98,60 @@ export function threadHasHeldQueuedRun(records: {
     const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
     return message === undefined || stopHoldsQueuedMessage(message);
   });
+}
+
+/** Whether the message is the user's own, not an agent's, an automation's or a wake. */
+const isOwnMessage = (
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "scheduledTaskId">,
+) => message.createdBy === "user" && message.scheduledTaskId === undefined;
+
+/**
+ * Whether the run's message is the user's own and never went out, because the workspace for it
+ * could not be prepared. It waits for Retry. Matches runMessageNeverSent in SQL.
+ */
+export function runMessageNeverSent(input: {
+  readonly run: Pick<OrchestrationV2Run, "userMessageId"> | null;
+  readonly failure: Pick<OrchestrationV2ProviderFailure, "code"> | null;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
+  >;
+}): boolean {
+  return (
+    input.failure?.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    input.messages.some(
+      (message) => message.id === input.run?.userMessageId && isOwnMessage(message),
+    )
+  );
+}
+
+/**
+ * Why a restart holds the first queued message that waits for the user to send it. One from an agent
+ * that was certainly not sent goes out by itself after the next turn, so it waits only while no turn
+ * runs. An automation's prompt is left out.
+ */
+export function threadMessageHeldByRestart(records: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
+  >;
+}): OrchestrationV2HeldByRestart | undefined {
+  const working = records.runs.some(isActiveRun);
+  const waitsForUser = (run: OrchestrationV2Run) => {
+    const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
+    return (
+      message !== undefined &&
+      message.scheduledTaskId === undefined &&
+      (message.createdBy === "user" || run.heldByRestart === "maybe-received" || !working)
+    );
+  };
+  return records.runs
+    .filter(
+      (run) =>
+        run.status === "queued" &&
+        run.queueHeld === true &&
+        run.heldByRestart !== undefined &&
+        waitsForUser(run),
+    )
+    .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal))[0]
+    ?.heldByRestart;
 }

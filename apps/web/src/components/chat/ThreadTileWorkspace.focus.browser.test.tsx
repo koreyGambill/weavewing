@@ -1,5 +1,5 @@
 import "../../index.css";
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -31,26 +31,28 @@ vi.mock("./useSavedTileLayouts", () => ({
   }),
 }));
 
-it("keeps focus in a new tile whose Browser opens after its chooser closes", async () => {
-  await using resources = new AsyncDisposableStack();
+type WorkspaceProps = Parameters<typeof ThreadTileWorkspace>[0];
+
+/** Renders a workspace over an empty panel store, which the returned stack restores. */
+async function renderWorkspace(
+  threadRef: ScopedThreadRef,
+  open: () => void,
+  props: {
+    readonly panels: Partial<WorkspaceProps["panels"]>;
+    readonly renderSurface: WorkspaceProps["renderSurface"];
+  },
+) {
+  await using stack = new AsyncDisposableStack();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1100, 800);
-  resources.defer(() => page.viewport(viewport.width, viewport.height));
-  const threadRef = {
-    environmentId: EnvironmentId.make("tiles"),
-    threadId: ThreadId.make("browser-focus"),
-  };
+  stack.defer(() => page.viewport(viewport.width, viewport.height));
   const previous = useRightPanelStore.getState().byThreadKey;
-  resources.defer(() => {
+  stack.defer(() => {
     useRightPanelStore.setState({ byThreadKey: previous });
   });
   useRightPanelStore.setState({ byThreadKey: {} });
   const store = useRightPanelStore.getState();
-  store.open(threadRef, "diff");
-  const layout = () => selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef);
-  // The browser session opens over RPC, so its surface arrives after the key press.
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => (open = resolve));
+  open();
   const noop = () => {};
   function Harness() {
     const panel = useRightPanelStore((state) =>
@@ -92,7 +94,7 @@ it("keeps focus in a new tile whose Browser opens after its chooser closes", asy
           onCloseSurfacesToRight: noop,
           onCloseAllSurfaces: noop,
           onCopyFilePath: noop,
-          onAddBrowser: () => void opened.then(() => store.openBrowser(threadRef, "browser-tab")),
+          onAddBrowser: noop,
           onAddBrowserInProfile: noop,
           onAddTerminal: noop,
           onAddDiff: noop,
@@ -100,19 +102,20 @@ it("keeps focus in a new tile whose Browser opens after its chooser closes", asy
           onAddPullRequest: noop,
           onAddPullRequests: noop,
           onAddDevice: noop,
-          browserAvailable: true,
+          browserAvailable: false,
           terminalAvailable: false,
           diffAvailable: false,
           filesAvailable: false,
           pullRequestAvailable: false,
           pullRequestsAvailable: false,
           deviceAvailable: false,
+          ...props.panels,
         }}
-        renderSurface={(surface) => <p>{surface.kind}</p>}
+        renderSurface={props.renderSurface}
       />
     );
   }
-  const screen = resources.use(
+  const screen = stack.use(
     await render(
       <div style={{ display: "flex", width: 1000, height: 600 }}>
         <Harness />
@@ -120,7 +123,32 @@ it("keeps focus in a new tile whose Browser opens after its chooser closes", asy
     ),
   );
   const focus = createWorkspaceFocusController(document);
-  resources.defer(focus.dispose);
+  stack.defer(focus.dispose);
+  const resources = stack.move();
+  return {
+    container: screen.container,
+    layout: () => selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef),
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+it("keeps focus in a new tile whose Browser opens after its chooser closes", async () => {
+  const threadRef = {
+    environmentId: EnvironmentId.make("tiles"),
+    threadId: ThreadId.make("browser-focus"),
+  };
+  const store = useRightPanelStore.getState();
+  // The browser session opens over RPC, so its surface arrives after the key press.
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  await using workspace = await renderWorkspace(threadRef, () => store.open(threadRef, "diff"), {
+    panels: {
+      browserAvailable: true,
+      onAddBrowser: () => void opened.then(() => store.openBrowser(threadRef, "browser-tab")),
+    },
+    renderSurface: (surface) => <p>{surface.kind}</p>,
+  });
+  const { container, layout } = workspace;
   const diffGroup = getTileGroups(layout()).find(({ tabs }) => tabs.includes("diff"))!;
   store.applyTileAction(threadRef, {
     type: "new-group",
@@ -131,18 +159,56 @@ it("keeps focus in a new tile whose Browser opens after its chooser closes", asy
     splitId: "chooser-split",
   });
   await vi.waitFor(() =>
-    expect(screen.container.querySelector('[data-tile-chooser="chooser"]')).not.toBeNull(),
+    expect(container.querySelector('[data-tile-chooser="chooser"]')).not.toBeNull(),
   );
-  screen.container.querySelector<HTMLElement>('[data-tile-chooser="chooser"]')!.focus();
+  container.querySelector<HTMLElement>('[data-tile-chooser="chooser"]')!.focus();
 
   await userEvent.keyboard("b");
   open();
 
   const browser = () =>
-    screen.container.querySelector<HTMLElement>(
-      '[data-tile-hover-id="chooser"][data-tile-content]',
-    );
+    container.querySelector<HTMLElement>('[data-tile-hover-id="chooser"][data-tile-content]');
   await vi.waitFor(() => expect(browser()?.hidden).toBe(false));
   await vi.waitFor(() => expect(browser()?.contains(document.activeElement)).toBe(true));
   expect(layout().focusedGroupId).toBe("chooser");
+});
+
+it("activates a clicked terminal once when activating it moves focus into it", async () => {
+  const threadRef = {
+    environmentId: EnvironmentId.make("tiles"),
+    threadId: ThreadId.make("terminal-focus"),
+  };
+  const store = useRightPanelStore.getState();
+  const activated: string[] = [];
+  await using workspace = await renderWorkspace(
+    threadRef,
+    () => store.openTerminal(threadRef, "term-1"),
+    {
+      panels: {
+        onActivate: (surface) => {
+          activated.push(surface.id);
+          store.activateSurface(threadRef, surface.id);
+          document.querySelector<HTMLElement>(`[aria-label="Input ${surface.id}"]`)?.focus();
+        },
+      },
+      renderSurface: (surface) => (
+        <textarea aria-label={`Input ${surface.id}`} className="size-full" />
+      ),
+    },
+  );
+  const { container, layout } = workspace;
+  const terminal = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+    .surfaces[0]!.id;
+  container.querySelector<HTMLElement>('[aria-label="Chat composer"]')!.focus();
+  await vi.waitFor(() =>
+    expect(
+      getTileGroups(layout()).find(({ id }) => id === layout().focusedGroupId)?.tabs,
+    ).not.toContain(terminal),
+  );
+  activated.length = 0;
+
+  await userEvent.click(page.getByRole("textbox", { name: `Input ${terminal}` }));
+
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(`Input ${terminal}`);
+  expect(activated).toEqual([terminal]);
 });

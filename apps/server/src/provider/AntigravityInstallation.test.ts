@@ -30,6 +30,13 @@ const harnessContents = "local harness\n";
 const previousReleaseId = "1".repeat(64);
 const previousVersion = "fixture-old";
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const nativeArchive = (platform: NodeJS.Platform) =>
+  platform === "win32"
+    ? Buffer.from(serverContents)
+    : Buffer.from(
+        "H4sIAAAAAAACE+3RMQ7CQAwEQNe8Ik8wgYj3XIFQCiiOCxK/56CJRA9CYqZZrxsXLpc2n2q5ze0en5LdYZpe2b1n5rhf5+d+m+MuY8j4guXaSu3n4z+V9f9DXXo5HzcBAAAAAAAAAADAz3sA56lbdQAoAAA=",
+        "base64",
+      );
 
 const zipFixtures = {
   complete:
@@ -293,13 +300,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "migrates the legacy managed runtime to the native CLI on %s and retains the old release",
     (platform) =>
       Effect.gen(function* () {
-        const archive =
-          platform === "win32"
-            ? Buffer.from(serverContents)
-            : Buffer.from(
-                "H4sIAAAAAAACE+3RMQ7CQAwEQNe8Ik8wgYj3XIFQCiiOCxK/56CJRA9CYqZZrxsXLpc2n2q5ze0en5LdYZpe2b1n5rhf5+d+m+MuY8j4guXaSu3n4z+V9f9DXXo5HzcBAAAAAAAAAADAz3sA56lbdQAoAAA=",
-                "base64",
-              );
+        const archive = nativeArchive(platform);
         const { installation, validations, requests, fs, baseDir, stagingReleased } =
           yield* makeHarness({ native: true, archive, platform, previous: true });
         yield* installation.start;
@@ -1144,6 +1145,71 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           source: "override",
           executablePath: externalExecutable,
         });
+      }),
+  );
+
+  it.effect.each([...new Set(["win32", hostPlatform])] as NodeJS.Platform[])(
+    "reinstalls a replaced native executable from the verified release on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const options = { native: true, platform, archive: nativeArchive(platform) };
+        const { installation, fs, path, baseDir, stagingReleased } = yield* makeHarness(options);
+        yield* installation.start;
+        expect((yield* terminalState(installation)).phase).toBe("succeeded");
+        yield* Deferred.await(stagingReleased);
+        const processScope = yield* Scope.make();
+        const previous = yield* installation.acquire().pipe(Scope.provide(processScope));
+        const executable = previous.executablePath;
+        const receipt = path.join(path.dirname(executable), ".install-complete.json");
+        const originalReceipt = yield* fs.readFileString(receipt);
+        const backup = `${executable}.old`;
+        const unverifiedBackup = "x".repeat(serverContents.length);
+        const replacement = "replacement from outside the installer";
+        yield* fs.rename(executable, backup);
+        yield* fs.writeFileString(backup, unverifiedBackup);
+        yield* fs.writeFileString(executable, replacement, { mode: 0o755 });
+
+        yield* installation.start;
+        expect(yield* terminalState(installation)).toMatchObject({
+          phase: "failed",
+          message: "Stop Antigravity sessions and try reinstalling.",
+        });
+        yield* Scope.close(processScope, Exit.void);
+
+        const damagedDownload = yield* makeHarness({
+          ...options,
+          baseDir,
+          body: Stream.make(Buffer.from(replacement)),
+        });
+        yield* damagedDownload.installation.start;
+        expect(yield* terminalState(damagedDownload.installation)).toMatchObject({
+          phase: "failed",
+          message: expect.stringContaining("checksum"),
+        });
+        yield* Deferred.await(damagedDownload.stagingReleased);
+        expect(damagedDownload.validations).toHaveLength(0);
+        expect(yield* fs.readFileString(executable)).toBe(replacement);
+
+        const restarted = yield* makeHarness({ ...options, baseDir });
+        expect(yield* restarted.installation.state).toMatchObject({
+          phase: "failed",
+          message:
+            "The managed Antigravity executable is incomplete. Retry installation in provider settings.",
+        });
+        expect(yield* restarted.installation.resolve().pipe(Effect.flip)).toMatchObject({
+          operation: "resolve",
+        });
+        yield* restarted.installation.start;
+        expect(yield* terminalState(restarted.installation)).toMatchObject({
+          phase: "succeeded",
+          installedVersion: previous.version,
+        });
+        yield* Deferred.await(restarted.stagingReleased);
+        expect(yield* restarted.installation.resolve()).toEqual(previous);
+        expect(yield* fs.readFileString(executable)).toBe(serverContents);
+        expect(yield* fs.readFileString(backup)).toBe(unverifiedBackup);
+        expect(yield* fs.readFileString(receipt)).toBe(originalReceipt);
+        expect(restarted.validations).toHaveLength(1);
       }),
   );
 

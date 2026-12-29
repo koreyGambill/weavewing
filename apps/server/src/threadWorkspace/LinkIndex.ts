@@ -13,6 +13,7 @@ import {
   RunId,
   ThreadId,
 } from "@weave/contracts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { messageLinkMentions, type MessageLinkMention } from "@weave/shared/messageLinks";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { fileBasename } from "@weave/shared/path";
@@ -37,13 +38,22 @@ import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearc
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 
 /** Bump when extraction changes, so the indexer clears the index and backfills it again. */
-const EXTRACTOR_VERSION = 2;
+export const EXTRACTOR_VERSION = 3;
 // Messages read, parsed and written per transaction, so a backfill never holds the writer long.
-const BATCH_SIZE = 200;
-// Mention rows per INSERT: 11 bound values each stays under SQLite's 32,766-variable limit even
+const BACKFILL_BATCH_SIZE = 25;
+const PENDING_BATCH_SIZE = 200;
+const RESET_ROWS = 400;
+// Mention rows per INSERT: 12 bound values each stays under SQLite's 32,766-variable limit even
 // for one message that names thousands of links.
 const INSERT_ROWS = 500;
 const DEFAULT_LIMIT = 50;
+export const ATTACHED_PICTURE_KIND = "attached-picture";
+
+const decodeAttachments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ type: Schema.String, id: Schema.String, name: Schema.String })),
+  ),
+);
 
 export class LinkIndex extends Context.Service<
   LinkIndex,
@@ -72,6 +82,7 @@ interface SourceRow {
   readonly streaming: number;
   readonly createdAt: string;
   readonly text: string | null;
+  readonly attachments: string | null;
   readonly cwd: string | null;
 }
 
@@ -83,6 +94,7 @@ type MentionRow = {
   readonly ordinal: number;
   readonly kind: string;
   readonly target: string;
+  readonly label: string | null;
   readonly link_key: string;
   readonly line: number | null;
   readonly end_line: number | null;
@@ -104,6 +116,7 @@ const sourceFingerprint = (row: SourceRow) =>
           row.createdBy,
           row.createdAt,
           row.text,
+          row.attachments,
         ]
       : null,
   );
@@ -128,22 +141,45 @@ const isIndexed = (row: SourceRow) =>
 
 function mentionRows(row: SourceRow): ReadonlyArray<MentionRow> {
   if (!isIndexed(row) || row.text === null) return [];
-  return messageLinkMentions(row.text, {
-    cwd: row.cwd ?? undefined,
-    userMessage: row.role === "user",
-  }).map((mention, ordinal) => ({
+  const source = {
     message_id: row.messageId,
     thread_id: row.threadId,
     run_id: row.runId,
     role: row.role,
+    occurred_at: row.createdAt,
+  };
+  const mentions = messageLinkMentions(row.text, {
+    cwd: row.cwd ?? undefined,
+    userMessage: row.role === "user",
+  }).map((mention, ordinal): MentionRow => ({
+    ...source,
     ordinal,
     kind: mention.kind,
     target: mention.target,
+    label: mention.label ?? null,
     link_key: linkKey(mention, row.projectId),
     line: mention.line ?? null,
     end_line: mention.endLine ?? null,
-    occurred_at: row.createdAt,
   }));
+  const attachments =
+    row.attachments === null || row.attachments === "[]"
+      ? []
+      : Option.getOrElse(decodeAttachments(row.attachments), () => []);
+  for (const attachment of attachments) {
+    if (attachment.type === "image" && attachmentBelongsToThread(attachment.id, row.threadId)) {
+      mentions.push({
+        ...source,
+        ordinal: mentions.length,
+        kind: ATTACHED_PICTURE_KIND,
+        target: attachment.id,
+        label: attachment.name,
+        link_key: `attachment:${attachment.id}`,
+        line: null,
+        end_line: null,
+      });
+    }
+  }
+  return mentions;
 }
 
 const mentionsSignature = (rows: ReadonlyArray<MentionRow>) =>
@@ -157,6 +193,7 @@ const mentionsSignature = (rows: ReadonlyArray<MentionRow>) =>
         row.ordinal,
         row.kind,
         row.target,
+        row.label,
         row.link_key,
         row.line,
         row.end_line,
@@ -175,7 +212,8 @@ const Cursor = Schema.fromJsonString(
 const decodeCursor = Schema.decodeUnknownOption(Cursor);
 const encodeCursor = Schema.encodeSync(Cursor);
 
-const normalizeBound = (value: string | undefined) =>
+/** A date bound as mentions store their times, absent as given, or none when it is no date. */
+export const normalizeBound = (value: string | undefined) =>
   value === undefined
     ? Option.some(undefined)
     : Option.map(DateTime.make(value), (date) => DateTime.formatIso(date));
@@ -219,6 +257,8 @@ const make = Effect.gen(function* () {
       messages.created_at AS "createdAt",
       CASE WHEN json_valid(messages.payload_json)
         THEN json_extract(messages.payload_json, '$.text') END AS text,
+      CASE WHEN messages.role = 'user' AND json_valid(messages.payload_json)
+        THEN json_extract(messages.payload_json, '$.attachments') END AS attachments,
       COALESCE(
         CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.worktreePath') END,
@@ -265,7 +305,7 @@ const make = Effect.gen(function* () {
         );
         const existing = Map.groupBy(
           yield* sql<MentionRow>`
-            SELECT message_id, thread_id, run_id, role, ordinal, kind, target, link_key, line,
+            SELECT message_id, thread_id, run_id, role, ordinal, kind, target, label, link_key, line,
               end_line, occurred_at
             FROM link_mentions WHERE message_id IN ${sql.in(messageIds)}
           `,
@@ -313,16 +353,21 @@ const make = Effect.gen(function* () {
   const backfill = Effect.fn("LinkIndex.backfill")(function* () {
     let state = yield* readState;
     if (state.version !== EXTRACTOR_VERSION) {
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`DELETE FROM link_mentions`;
-          yield* sql`
-            INSERT INTO link_index_state (id, version, backfill_after)
-            VALUES (1, ${EXTRACTOR_VERSION}, '')
-            ON CONFLICT(id) DO UPDATE SET version = excluded.version, backfill_after = ''
-          `;
-        }),
-      );
+      // Removed rows stay removed on restart. Readers skip the old index until this pass is done.
+      while (true) {
+        const remaining = yield* sql<{ readonly mention_id: number }>`
+          DELETE FROM link_mentions WHERE mention_id IN (
+            SELECT mention_id FROM link_mentions ORDER BY mention_id LIMIT ${RESET_ROWS}
+          ) RETURNING mention_id
+        `;
+        if (remaining.length < RESET_ROWS) break;
+        yield* Effect.yieldNow;
+      }
+      yield* sql`
+        INSERT INTO link_index_state (id, version, backfill_after)
+        VALUES (1, ${EXTRACTOR_VERSION}, '')
+        ON CONFLICT(id) DO UPDATE SET version = excluded.version, backfill_after = ''
+      `;
       state = { version: EXTRACTOR_VERSION, backfillAfter: "" };
     }
     // Message ids, unlike rowids, survive VACUUM and database copies, so the cursor stays valid.
@@ -332,7 +377,7 @@ const make = Effect.gen(function* () {
         SELECT message_id AS "messageId" FROM orchestration_v2_projection_messages
         WHERE message_id > ${after}
         ORDER BY message_id
-        LIMIT ${BATCH_SIZE}
+        LIMIT ${BACKFILL_BATCH_SIZE}
       `.pipe(NodeSqliteClient.readOnly);
       const last = batch.at(-1)?.messageId ?? null;
       if (last === null) {
@@ -344,6 +389,7 @@ const make = Effect.gen(function* () {
             Effect.asVoid,
           ),
         );
+        yield* Effect.yieldNow;
       }
       after = last;
     }
@@ -352,7 +398,7 @@ const make = Effect.gen(function* () {
   const drainPending = Effect.fn("LinkIndex.drainPending")(function* () {
     while (true) {
       const batch = yield* sql<{ readonly messageId: string }>`
-        SELECT message_id AS "messageId" FROM link_index_pending LIMIT ${BATCH_SIZE}
+        SELECT message_id AS "messageId" FROM link_index_pending LIMIT ${PENDING_BATCH_SIZE}
       `.pipe(NodeSqliteClient.readOnly);
       if (batch.length === 0) return;
       yield* indexMessages(batch.map((row) => row.messageId));
@@ -456,6 +502,8 @@ const make = Effect.gen(function* () {
         JOIN visible_threads ON visible_threads.thread_id = mentions.thread_id
         WHERE ${sql.and([
           sql`mentions.mention_id <= ${asOf}`,
+          sql`EXISTS (SELECT 1 FROM link_index_state WHERE id = 1 AND version = ${EXTRACTOR_VERSION})`,
+          sql`mentions.kind != ${ATTACHED_PICTURE_KIND}`,
           // Lets the planner seek one thread's mentions instead of scanning by key.
           ...(input.scope._tag === "thread"
             ? [sql`mentions.thread_id = ${input.scope.threadId}`]
@@ -470,7 +518,10 @@ const make = Effect.gen(function* () {
               : [sql.in("mentions.kind", input.kinds)]),
           ...(query === ""
             ? []
-            : [sql`lower(mentions.target) LIKE ${likePattern(query)} ESCAPE '\\'`]),
+            : [
+                sql`(lower(mentions.target) LIKE ${likePattern(query)} ESCAPE '\\'
+                OR lower(mentions.label) LIKE ${likePattern(query)} ESCAPE '\\')`,
+              ]),
           ...(input.key === undefined ? [] : [sql`mentions.link_key = ${input.key}`]),
         ])}
       )
@@ -510,6 +561,7 @@ const make = Effect.gen(function* () {
       readonly threads: number;
       readonly kind: string;
       readonly target: string;
+      readonly label: string | null;
       readonly thread_id: string;
       readonly title: string;
       readonly message_id: string;
@@ -553,7 +605,7 @@ const make = Effect.gen(function* () {
       )
       SELECT
         page.link_key, page.first_seen, page.last_seen, page.occurrences, page.threads,
-        mentions.kind, mentions.target, mentions.thread_id, visible_threads.title,
+        mentions.kind, mentions.target, mentions.label, mentions.thread_id, visible_threads.title,
         mentions.message_id, mentions.run_id, mentions.role, mentions.occurred_at
       FROM page
       JOIN latest ON latest.link_key = page.link_key
@@ -585,7 +637,7 @@ const make = Effect.gen(function* () {
       key: row.link_key,
       kind: row.kind as LinkKind,
       target: row.target,
-      label: row.target,
+      label: row.label ?? row.target,
       ...(row.kind === "file"
         ? {
             file: {
