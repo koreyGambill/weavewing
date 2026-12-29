@@ -2,7 +2,6 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { injectHtmlRenderBootstrap } from "@weave/shared/htmlRender";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -59,6 +58,10 @@ const PICKER = `<!doctype html><html><body>
     document.getElementById("harbor").onclick = pick("Harbor");
     document.getElementById("meadow").onclick = pick("Meadow");
     document.getElementById("long").onclick = function () { report(weave.answer("x".repeat(4001))); };
+    addEventListener("message", function (event) {
+      if (event.data && event.data.press) document.getElementById(event.data.press).click();
+    });
+    parent.postMessage({ pageLoaded: true }, "*");
   </script>
 </body></html>`;
 
@@ -69,19 +72,27 @@ function pageUrl(html: string) {
   return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
 }
 
-/** What the page reported after each `weave.answer` call; the sandboxed frame is unreadable. */
+/**
+ * What the page reported after each `weave.answer` call; the sandboxed frame is unreadable.
+ * `press` asks the page to press its own button: until the browser has drawn the frame, it hands
+ * a mouse click there to the app's iframe element, and the page never hears of it.
+ */
 function pageStatuses() {
   const statuses: string[] = [];
+  const loadedPage = Promise.withResolvers<Window>();
   const listening = new AbortController();
   window.addEventListener(
     "message",
     (event) => {
       if (typeof event.data?.pageStatus === "string") statuses.push(event.data.pageStatus);
+      if (event.data?.pageLoaded) loadedPage.resolve(event.source as Window);
     },
     { signal: listening.signal },
   );
   return {
     statuses,
+    press: async (button: "harbor" | "meadow" | "long") =>
+      (await loadedPage.promise).postMessage({ press: button }, "*"),
     [Symbol.dispose]: () => listening.abort(),
   };
 }
@@ -122,12 +133,11 @@ it("stages each clicked choice in the thread's composer as a chip of its own", a
   using thread = threadFixture("thread-page-stage");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  await using _screen = await render(<Page src={picker.url} thread={thread} />);
   using now = vi.spyOn(Date, "now").mockReturnValue(10_000);
   using toast = vi.spyOn(toastManager, "add");
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
   expect(thread.draft()?.pageAnswers).toEqual([
     expect.objectContaining({
@@ -141,7 +151,7 @@ it("stages each clicked choice in the thread's composer as a chip of its own", a
   expect(thread.draft()?.prompt).toContain(`weave-context://v1/page-answer/${contextId}`);
 
   now.mockReturnValue(12_000);
-  await frame.getByRole("button", { name: "Meadow" }).click();
+  await reports.press("meadow");
   await vi.waitFor(() => expect(reports.statuses).toEqual(["added", "added"]));
   const answers = thread.draft()?.pageAnswers ?? [];
   expect(answers.map((record) => record.text)).toEqual([
@@ -164,16 +174,15 @@ it("raises no toast for an answer whose composer is on screen, as its chip shows
   using thread = threadFixture("thread-page-composer-in-view");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(
+  await using _screen = await render(
     <PageAnswerComposerInView value>
       <Page src={picker.url} thread={thread} />
     </PageAnswerComposerInView>,
   );
   using _now = vi.spyOn(Date, "now").mockReturnValue(10_000);
   using toast = vi.spyOn(toastManager, "add");
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
   expect(thread.draft()?.pageAnswers.map((record) => record.text)).toEqual([
     "Palette: Harbor\nNote: warmer greys",
@@ -186,14 +195,13 @@ it("refuses a second answer from the same page within a second", async () => {
   using thread = threadFixture("thread-page-rate");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  await using _screen = await render(<Page src={picker.url} thread={thread} />);
   using now = vi.spyOn(Date, "now").mockReturnValue(10_000);
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
   now.mockReturnValue(10_900);
-  await frame.getByRole("button", { name: "Meadow" }).click();
+  await reports.press("meadow");
   await vi.waitFor(() =>
     expect(reports.statuses).toEqual(["added", "refused: Wait a second before adding again."]),
   );
@@ -207,12 +215,11 @@ it("refuses an answer over 4,000 characters where the page and the user can see 
   using thread = threadFixture("thread-page-long");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(<Page src={picker.url} thread={thread} />);
+  await using _screen = await render(<Page src={picker.url} thread={thread} />);
   using _now = vi.spyOn(Date, "now").mockReturnValue(10_000);
   using toast = vi.spyOn(toastManager, "add");
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
 
-  await frame.getByRole("button", { name: "Long" }).click();
+  await reports.press("long");
   await vi.waitFor(() =>
     expect(reports.statuses.at(-1)).toBe("refused: The page's answer is over 4,000 characters."),
   );
@@ -221,7 +228,7 @@ it("refuses an answer over 4,000 characters where the page and the user can see 
   );
 
   // A refused answer still uses the page's one call a second.
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() =>
     expect(reports.statuses.at(-1)).toBe("refused: Wait a second before adding again."),
   );
@@ -233,10 +240,9 @@ it("tells a read-only connection the answer was not added", async () => {
   using thread = threadFixture("thread-page-read-only");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(<Page src={picker.url} thread={thread} />);
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
+  await using _screen = await render(<Page src={picker.url} thread={thread} />);
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() =>
     expect(reports.statuses.at(-1)).toBe(
       "refused: This connection can read this thread but not send to it.",
@@ -277,13 +283,12 @@ it("refuses an answer from a page another thread made, as a fork shows its paren
   using thread = threadFixture("thread-page-fork");
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(
+  await using _screen = await render(
     <Page src={picker.url} thread={thread} pageThreadId="thread-page-parent" />,
   );
   using toast = vi.spyOn(toastManager, "add");
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() =>
     expect(reports.statuses.at(-1)).toBe(
       "refused: This page came from another thread, so its answers go there.",
@@ -303,10 +308,9 @@ it("stages an answer in the queued message being edited, the draft the composer 
   };
   using picker = pageUrl(PICKER);
   using reports = pageStatuses();
-  await using screen = await render(<Page src={picker.url} thread={thread} />);
-  const frame = page.frameLocator(screen.getByTitle("Palette"));
+  await using _screen = await render(<Page src={picker.url} thread={thread} />);
 
-  await frame.getByRole("button", { name: "Harbor" }).click();
+  await reports.press("harbor");
   await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
   expect(
     useComposerDraftStore
