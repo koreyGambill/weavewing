@@ -1384,7 +1384,7 @@ describe("answers to the user", () => {
   const waiting = (count: number, postId: number, revision = 1): Channel => ({
     ...feed,
     postsRevision: revision,
-    unreadAnswers: { count, postId },
+    unreadAnswers: { count, postId, answerId: 9 },
   });
   const seen = (postId: number, answerId: number) => ({
     type: "channel.mark-answers-read",
@@ -1498,6 +1498,29 @@ describe("answers to the user", () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  it("clears new answers with Mark all read, up to the newest one it knew of", async () => {
+    const posts = Array.from({ length: 40 }, (_, index) =>
+      index === 0
+        ? question(1, { replies: [reply(9, "187.70")], newAnswersFrom: 9 })
+        : question(index + 1),
+    );
+    const mounted = await mountFeed([waiting(1, 1)], posts);
+    await using _app = mounted.stack;
+    // Reading down to the newest post marks the posts alone.
+    await vi.waitFor(() =>
+      expect(mounted.dispatched).toEqual([
+        { type: "channel.mark-read", channelId: feed.id, postId: 40 },
+      ]),
+    );
+    await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
+    await page.getByRole("menuitem", { name: "Mark all read" }).click();
+    await vi.waitFor(() =>
+      expect(answersSeen(mounted.dispatched)).toEqual([
+        { type: "channel.mark-answers-read", channelId: feed.id, answerId: 9 },
+      ]),
+    );
   });
 
   it("shows nothing new and reports nothing on a server that does not count answers", async () => {

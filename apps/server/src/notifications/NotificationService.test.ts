@@ -2174,8 +2174,12 @@ it.effect("counts an answer as new only when it is for the user", () =>
     assert.notProperty(yield* channel, "unreadAnswers");
     const later = yield* answer(report.id, tracker);
     const first = yield* answer(asked.id, tracker);
-    yield* answer(asked.id, tracker);
-    assert.deepEqual((yield* channel).unreadAnswers, { count: 3, postId: asked.id });
+    const last = yield* answer(asked.id, tracker);
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 3,
+      postId: asked.id,
+      answerId: last,
+    });
     assert.deepEqual(yield* fresh, { [asked.id]: first, [report.id]: later });
 
     // They are news beside the posts, which older apps keep counting as before.
@@ -2204,7 +2208,11 @@ it.effect("stops counting an answer once seen, under its post only and never bac
     const second = yield* answer(asked.id, tracker);
 
     yield* see(asked.id, second);
-    assert.deepEqual((yield* channel).unreadAnswers, { count: 1, postId: other.id });
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 1,
+      postId: other.id,
+      answerId: older,
+    });
     const { postsRevision, readThroughPostId } = yield* channel;
     // The other device reports late what it saw first.
     yield* see(asked.id, first);
@@ -2230,6 +2238,47 @@ it.effect("stops counting an answer once seen, under its post only and never bac
     );
     assert.notProperty(yield* channel, "unreadAnswers");
     assert.strictEqual((yield* Effect.flip(see(other.id, next))).reason, "post-not-found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("marks a whole channel's answers read, up to the newest one the app knew of", () =>
+  Effect.gen(function* () {
+    const { answer, asked, channel, channelId, fresh, owner, service, tracker } =
+      yield* newAnswersFeed;
+    const other = yield* service.postChannel({ name: "Budget", title: "Rent?" }, owner);
+    const elsewhere = yield* service.postChannel({ name: "Travel", title: "When?" }, owner);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: elsewhere.channelId,
+        postId: elsewhere.id,
+        action: { type: "reply", body: "Monday" },
+      },
+      tracker,
+    );
+    yield* answer(asked.id, tracker);
+    yield* answer(other.id, tracker);
+    const known = (yield* channel).unreadAnswers!;
+    assert.strictEqual(known.count, 2);
+    // It arrives while the user presses the button.
+    const justNow = yield* answer(asked.id, tracker);
+    yield* service.dispatchChannel(
+      { type: "channel.mark-answers-read", channelId, answerId: known.answerId },
+      owner,
+    );
+    assert.deepEqual(yield* fresh, { [asked.id]: justNow });
+    assert.deepEqual((yield* channel).unreadAnswers, {
+      count: 1,
+      postId: asked.id,
+      answerId: justNow,
+    });
+    // Posts keep their own read position, and other channels their answers.
+    assert.strictEqual((yield* channel).readThroughPostId, null);
+    const channels = yield* service.listChannels();
+    assert.strictEqual(
+      channels.find(({ id }) => id === elsewhere.channelId)?.unreadAnswers?.count,
+      1,
+    );
   }).pipe(Effect.provide(testLayer)),
 );
 

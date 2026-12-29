@@ -138,11 +138,11 @@ export const Channel = Schema.Struct({
   ),
   unreadCount: NonNegativeInt,
   /**
-   * Answers to the user that they have not seen, which `unreadCount` leaves out, and the oldest post
-   * with one. Absent without any, in a muted channel and on servers that do not count them.
+   * Answers to the user that they have not seen, which `unreadCount` leaves out: how many, the oldest
+   * post with one and the newest of them. Absent without any, in a muted channel and on servers that do not count them.
    */
   unreadAnswers: Schema.optionalKey(
-    Schema.Struct({ count: NonNegativeInt, postId: ChannelPostId }),
+    Schema.Struct({ count: NonNegativeInt, postId: ChannelPostId, answerId: Schema.Int }),
   ),
   unacknowledgedCount: NonNegativeInt,
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
@@ -357,11 +357,15 @@ export const ChannelDispatchInput = Schema.Union([
     channelId: ChannelId,
     postId: ChannelPostId,
   }),
-  /** The answers up to this one were on screen. Send it only for a post with `newAnswersFrom`. */
+  /**
+   * The user has seen the answers up to this one: under the post where it was on screen, or, without
+   * a post, in the whole channel, up to `unreadAnswers.answerId` when they mark all as read. Send it
+   * only for a post with `newAnswersFrom` or a channel with `unreadAnswers`.
+   */
   Schema.Struct({
     type: Schema.Literal("channel.mark-answers-read"),
     channelId: ChannelId,
-    postId: ChannelPostId,
+    postId: Schema.optionalKey(ChannelPostId),
     answerId: ChannelReply.fields.id,
   }),
   Schema.Struct({

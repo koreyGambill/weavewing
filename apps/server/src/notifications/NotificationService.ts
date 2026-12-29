@@ -1041,8 +1041,9 @@ const make = Effect.gen(function* () {
         AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
-      const unseen = yield* sql<{ id: string; count: number; postId: number }>`
-        SELECT n.channel_id AS id, count(*) AS count, min(n.channel_sequence) AS postId
+      const unseen = yield* sql<{ id: string; count: number; postId: number; answerId: number }>`
+        SELECT n.channel_id AS id, count(*) AS count, min(n.channel_sequence) AS postId,
+          max(r.id) AS answerId
         FROM ${newAnswers} WHERE n.id IN (
           SELECT id FROM notifications WHERE ${delivered} AND ${retained(now)}
         ) GROUP BY n.channel_id`;
@@ -1800,14 +1801,18 @@ const make = Effect.gen(function* () {
           if (touched.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
           break;
         case "channel.mark-answers-read": {
-          const [post] = yield* sql<{ id: string }>`SELECT id FROM notifications
-            WHERE channel_id = ${input.channelId} AND channel_sequence = ${input.postId}`;
-          if (post === undefined) return yield* new ChannelError({ reason: "post-not-found" });
+          const posts = sql`SELECT id FROM notifications
+            WHERE channel_id = ${input.channelId}
+              AND (${input.postId ?? null} IS NULL OR channel_sequence = ${input.postId ?? null})`;
+          if (input.postId !== undefined && (yield* posts).length === 0)
+            return yield* new ChannelError({ reason: "post-not-found" });
           // Devices report late and out of order, and none can have seen an answer still to come.
           const seen = yield* sql`UPDATE notifications SET answers_seen_through = latest.id
-            FROM (SELECT max(id) AS id FROM channel_replies
-              WHERE notification_id = ${post.id} AND id <= ${input.answerId}) AS latest
-            WHERE notifications.id = ${post.id} AND answers_seen_through < latest.id
+            FROM (SELECT notification_id, max(id) AS id FROM channel_replies
+              WHERE id <= ${input.answerId} AND notification_id IN (${posts})
+              GROUP BY notification_id) AS latest
+            WHERE notifications.id = latest.notification_id
+              AND answers_seen_through < latest.id
             RETURNING notifications.id`;
           if (seen.length === 0) return;
           yield* sql`UPDATE channels SET posts_revision = posts_revision + 1

@@ -102,7 +102,7 @@ it("counts new answers to the user in a channel whose posts show only in the lis
   const quiet = {
     ...alerts,
     kind: "feed" as const,
-    unreadAnswers: { count: 2, postId: 7 },
+    unreadAnswers: { count: 2, postId: 7, answerId: 9 },
     settings: {
       ...alerts.settings,
       raiseBell: false,

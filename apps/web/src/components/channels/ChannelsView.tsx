@@ -355,6 +355,17 @@ function ChannelFeed({
     );
   });
 
+  const markAllRead = ({ item, id }: { item: Entry; id: number }) => {
+    markRead(item, id);
+    const { id: channelId, unreadAnswers } = item.channel;
+    if (unreadAnswers)
+      void mutate(item.environmentId, {
+        type: "channel.mark-answers-read",
+        channelId,
+        answerId: unreadAnswers.answerId,
+      });
+  };
+
   const soleEntry = activeEntries.length === 1 ? activeEntries[0] : undefined;
   const markTargetRead = (item: Entry, id: number | undefined) => {
     const previous = Math.max(
@@ -557,9 +568,7 @@ function ChannelFeed({
                       </MenuItem>
                     ))}
                     {markable.length > 0 ? (
-                      <MenuItem
-                        onClick={() => markable.forEach(({ item, id }) => markRead(item, id))}
-                      >
+                      <MenuItem onClick={() => markable.forEach(markAllRead)}>
                         Mark all read
                       </MenuItem>
                     ) : null}
