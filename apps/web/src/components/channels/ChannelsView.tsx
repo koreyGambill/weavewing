@@ -18,7 +18,7 @@ import {
 } from "./ChannelBrowser";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
-import { alertReadThrough, isChannelPostSnoozed } from "./channelPostState";
+import { alertReadThrough, isChannelPostSnoozed } from "@weave/shared/feedPostState";
 import { channelPostTime } from "./channelPostTime";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

@@ -1,6 +1,7 @@
 import type { ChannelPost } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import {
+  feedMarkAllRead,
   feedNewDivider,
   feedReadThrough,
   feedStart,
@@ -88,4 +89,45 @@ it("reads a channel only as far as every unread post above was seen", () => {
   expect(read(8, 9, { shown: posts.filter(({ id }) => id !== 7) })).toBe(9);
   expect(read(8, 9, { readThrough: undefined })).toBe(9);
   expect(read(6, 8, { readThrough: undefined })).toBeNull();
+});
+
+it("marks a channel read to its newest post while some unread ones are off screen", () => {
+  const { posts } = page([9, 8, 7, 6], 6);
+  const until = (over: Partial<Parameters<typeof feedMarkAllRead>[0]> = {}) =>
+    feedMarkAllRead({
+      kind: "feed",
+      newest: 9,
+      shown: posts,
+      posts,
+      readThrough: 6,
+      cursor: 6,
+      onScreen: [6, 7],
+      now: 0,
+      ...over,
+    });
+  expect(until()).toBe(9);
+  expect(until({ onScreen: [7, 8, 9] })).toBeNull();
+  expect(until({ readThrough: 9 })).toBeNull();
+  // Unread posts stand above what is loaded, or newer ones came that the list does not show yet.
+  expect(until({ onScreen: [6, 7, 8, 9], readThrough: 2 })).toBe(9);
+  expect(until({ onScreen: [6, 7, 8, 9], newest: 12 })).toBe(12);
+  // Not known: what is on screen, or on an older server what is read.
+  expect(until({ onScreen: null })).toBeNull();
+  expect(until({ readThrough: undefined })).toBeNull();
+  // A snoozed alert is not read before the user has seen it again.
+  const alert = {
+    importance: "urgent" as const,
+    threadId: null,
+    dismissedAt: null,
+    repeatCount: 0,
+    snoozedUntil: null,
+  };
+  const alerts = posts.map((post) => ({
+    ...post,
+    alert: { ...alert, snoozedUntil: post.id === 9 ? "2026-12-02T00:00:00Z" : null },
+  }));
+  expect(until({ kind: "alerts", posts: alerts, shown: alerts.slice(1) })).toBe(8);
+  expect(
+    until({ kind: "alerts", posts: alerts, shown: alerts.slice(1), readThrough: 2 }),
+  ).toBeNull();
 });

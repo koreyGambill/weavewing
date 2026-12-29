@@ -749,6 +749,18 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
         count,
       );
     }
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId, postId: post.id },
+      author,
+    );
+    const [read] = yield* service.listChannels();
+    assert.strictEqual(read?.readThroughPostId, post.id);
+    assert.strictEqual(read?.unacknowledgedAlerts?.urgent, 1);
+    const stillWaiting = yield* service.pageChannel({ channelId, unacknowledged: true });
+    assert.deepStrictEqual(
+      stillWaiting.posts.map(({ id, acknowledgedAt }) => [id, acknowledgedAt]),
+      [[post.id, null]],
+    );
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
     yield* service.raise(input);

@@ -25,7 +25,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Platform, Pressable, View } from "react-native";
+import { AccessibilityInfo, Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -69,6 +69,7 @@ import {
 } from "./feedLabels";
 
 import {
+  feedMarkAllRead,
   feedNewDivider,
   feedReadThrough,
   feedStart,
@@ -343,6 +344,32 @@ function TimelineList({
       },
     },
   ]);
+  const markAll =
+    filter === "all" && canManage && connected && !gone
+      ? feedMarkAllRead({
+          kind: channel.kind,
+          newest: head?.posts[0]?.id,
+          shown: posts,
+          posts: settledPosts,
+          readThrough: channel.readThroughPostId,
+          cursor,
+          onScreen,
+          now,
+        })
+      : null;
+  const [marking, setMarking] = useState(false);
+  const markAllRead = async (postId: number) => {
+    setMarking(true);
+    const ok = await updateFeed(
+      environmentId,
+      { type: "channel.mark-read", channelId: channel.id, postId },
+      false,
+    );
+    setMarking(false);
+    if (!ok) return;
+    AccessibilityInfo.announceForAccessibility("Marked as read");
+    latest();
+  };
   const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
@@ -393,121 +420,146 @@ function TimelineList({
         accessibilityElementsHidden={page !== null}
         importantForAccessibility={page === null ? "auto" : "no-hide-descendants"}
       >
-        <LegendList
-          // It takes its first position from the posts it starts with.
-          key={start === null ? "loading" : listVersion}
-          renderScrollComponent={NativeScrollView}
-          {...(typeof start === "number"
-            ? {
-                initialScrollIndex: {
-                  index: Math.max(
-                    0,
-                    posts.length - 1 - posts.findLastIndex((post) => post.id >= start),
-                  ),
-                  viewOffset: barOverlap,
-                },
-              }
-            : { initialScrollAtEnd: true })}
-          maintainScrollAtEnd
-          alignItemsAtEnd
-          estimatedItemSize={150}
-          contentInsetAdjustmentBehavior="never"
-          style={{ flex: 1 }}
-          contentContainerClassName="px-4"
-          contentContainerStyle={{ paddingTop: barOverlap + 12 }}
-          maintainVisibleContentPosition
-          data={start === null ? [] : [...posts].reverse()}
-          extraData={{ expanded, firstUnread, canManage, now, unshowable, open: openPages.join() }}
-          viewabilityConfigCallbackPairs={viewability}
-          keyExtractor={(post) => String(post.id)}
-          onStartReached={loadOlder}
-          onStartReachedThreshold={0.3}
-          onScroll={({ nativeEvent }) =>
-            setAtBottom(
-              nativeEvent.contentSize.height -
-                nativeEvent.layoutMeasurement.height -
-                nativeEvent.contentOffset.y <=
-                24,
-            )
-          }
-          scrollEventThrottle={100}
-          ListHeaderComponent={
-            <View className="gap-2">
-              {guidance}
-              {failed.length > 0 ? (
-                <Button
-                  label="Retry loading posts"
-                  onPress={() => {
-                    for (const { atom } of failed) registry.refresh(atom);
-                  }}
-                />
-              ) : cursor != null && !lastPage.result.waiting ? (
-                <Button label="Load older posts" onPress={loadOlder} />
-              ) : null}
-            </View>
-          }
-          ListEmptyComponent={
-            <Text className="text-foreground-secondary">
-              {AsyncResult.isFailure(headResult) ||
-              pages.some(({ result }) => AsyncResult.isFailure(result))
-                ? "Could not load posts."
-                : start === null ||
-                    AsyncResult.isInitial(headResult) ||
-                    pages.some(({ result }) => AsyncResult.isInitial(result))
-                  ? "Loading posts…"
-                  : cursor != null
-                    ? "None in recent posts. Load older posts to look further back."
-                    : filter === "flagged"
-                      ? "No flagged posts."
-                      : filter === "unacknowledged"
-                        ? "No posts to acknowledge."
-                        : filter === "snoozed"
-                          ? "No snoozed alerts."
-                          : filter === "dismissed"
-                            ? "No dismissed alerts."
-                            : "No posts yet."}
-            </Text>
-          }
-          renderItem={({ item: post, index }) => {
-            const older = posts[posts.length - index];
-            const toggle = () =>
-              setExpanded((previous) => {
-                const next = new Set(previous);
-                if (next.has(post.id)) next.delete(post.id);
-                else next.add(post.id);
-                return next;
-              });
-            return (
-              <View className="gap-2 pb-3">
-                {!older || day(older) !== day(post) ? (
-                  <Text className="text-center text-foreground-secondary">
-                    {feedDayLabel(post.createdAt, new Date(now))}
-                  </Text>
+        <View className="flex-1">
+          <LegendList
+            // It takes its first position from the posts it starts with.
+            key={start === null ? "loading" : listVersion}
+            renderScrollComponent={NativeScrollView}
+            {...(typeof start === "number"
+              ? {
+                  initialScrollIndex: {
+                    index: Math.max(
+                      0,
+                      posts.length - 1 - posts.findLastIndex((post) => post.id >= start),
+                    ),
+                    viewOffset: barOverlap,
+                  },
+                }
+              : { initialScrollAtEnd: true })}
+            maintainScrollAtEnd
+            alignItemsAtEnd
+            estimatedItemSize={150}
+            contentInsetAdjustmentBehavior="never"
+            style={{ flex: 1 }}
+            contentContainerClassName="px-4"
+            contentContainerStyle={{ paddingTop: barOverlap + 12 }}
+            maintainVisibleContentPosition
+            data={start === null ? [] : [...posts].reverse()}
+            extraData={{
+              expanded,
+              firstUnread,
+              canManage,
+              now,
+              unshowable,
+              open: openPages.join(),
+            }}
+            viewabilityConfigCallbackPairs={viewability}
+            keyExtractor={(post) => String(post.id)}
+            onStartReached={loadOlder}
+            onStartReachedThreshold={0.3}
+            onScroll={({ nativeEvent }) =>
+              setAtBottom(
+                nativeEvent.contentSize.height -
+                  nativeEvent.layoutMeasurement.height -
+                  nativeEvent.contentOffset.y <=
+                  24,
+              )
+            }
+            scrollEventThrottle={100}
+            ListHeaderComponent={
+              <View className="gap-2">
+                {guidance}
+                {failed.length > 0 ? (
+                  <Button
+                    label="Retry loading posts"
+                    onPress={() => {
+                      for (const { atom } of failed) registry.refresh(atom);
+                    }}
+                  />
+                ) : cursor != null && !lastPage.result.waiting ? (
+                  <Button label="Load older posts" onPress={loadOlder} />
                 ) : null}
-                {post.id === firstUnread ? (
-                  <Text className="border-b border-primary text-center text-primary-text">New</Text>
-                ) : null}
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  channel={channel}
-                  environmentId={environmentId}
-                  canManage={canManage}
-                  now={now}
-                  full={expanded.has(post.id)}
-                  onToggle={toggle}
-                  action={(value) => act(post, value)}
-                  onAnswers={() => onPage(post.id)}
-                  onShowWhole={() => onPage({ whole: post.id, back: null })}
-                  pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
-                  onPageFailed={pageFailed}
-                  pageOpen={openPages.includes(post.id)}
-                  onThread={onThread}
-                />
               </View>
-            );
-          }}
-        />
+            }
+            ListEmptyComponent={
+              <Text className="text-foreground-secondary">
+                {AsyncResult.isFailure(headResult) ||
+                pages.some(({ result }) => AsyncResult.isFailure(result))
+                  ? "Could not load posts."
+                  : start === null ||
+                      AsyncResult.isInitial(headResult) ||
+                      pages.some(({ result }) => AsyncResult.isInitial(result))
+                    ? "Loading posts…"
+                    : cursor != null
+                      ? "None in recent posts. Load older posts to look further back."
+                      : filter === "flagged"
+                        ? "No flagged posts."
+                        : filter === "unacknowledged"
+                          ? "No posts to acknowledge."
+                          : filter === "snoozed"
+                            ? "No snoozed alerts."
+                            : filter === "dismissed"
+                              ? "No dismissed alerts."
+                              : "No posts yet."}
+              </Text>
+            }
+            renderItem={({ item: post, index }) => {
+              const older = posts[posts.length - index];
+              const toggle = () =>
+                setExpanded((previous) => {
+                  const next = new Set(previous);
+                  if (next.has(post.id)) next.delete(post.id);
+                  else next.add(post.id);
+                  return next;
+                });
+              return (
+                <View className="gap-2 pb-3">
+                  {!older || day(older) !== day(post) ? (
+                    <Text className="text-center text-foreground-secondary">
+                      {feedDayLabel(post.createdAt, new Date(now))}
+                    </Text>
+                  ) : null}
+                  {post.id === firstUnread ? (
+                    <Text className="border-b border-primary text-center text-primary-text">
+                      New
+                    </Text>
+                  ) : null}
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    channel={channel}
+                    environmentId={environmentId}
+                    canManage={canManage}
+                    now={now}
+                    full={expanded.has(post.id)}
+                    onToggle={toggle}
+                    action={(value) => act(post, value)}
+                    onAnswers={() => onPage(post.id)}
+                    onShowWhole={() => onPage({ whole: post.id, back: null })}
+                    pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
+                    onPageFailed={pageFailed}
+                    pageOpen={openPages.includes(post.id)}
+                    onThread={onThread}
+                  />
+                </View>
+              );
+            }}
+          />
+          {markAll === null ? null : (
+            // Over the list, so that nothing moves when it comes and goes.
+            <View pointerEvents="box-none" className="absolute inset-x-4 bottom-2 items-center">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: marking, busy: marking }}
+                disabled={marking}
+                onPress={() => void markAllRead(markAll)}
+                className="min-h-11 justify-center rounded-full border border-foreground/20 bg-card-alt px-5 py-2 shadow-md shadow-black/10 active:opacity-70"
+              >
+                <Text className="text-center font-weave-medium text-foreground">Mark all read</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
         <View
           className="gap-2 bg-sheet px-4 pt-3"
           style={{ paddingBottom: Math.max(insets.bottom, 16) }}

@@ -1,6 +1,6 @@
 import type { ChannelPost } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { alertReadThrough, isChannelPostSnoozed } from "./channelPostState";
+import { alertReadThrough, isChannelPostSnoozed } from "./feedPostState.ts";
 
 it("compares snoozes by instant across offsets and expires them on the boundary", () => {
   const post: ChannelPost = {

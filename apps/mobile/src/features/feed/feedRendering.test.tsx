@@ -558,8 +558,9 @@ it("keeps each Feed page in one scrollable beneath the sheet header, with the ti
   const pinned = () => {
     const scroll = page();
     expect(scroll?.hasAttribute("data-scroll")).toBe(true);
-    expect(scroll?.parentElement?.lastElementChild).not.toBe(scroll);
-    return scroll?.parentElement?.lastElementChild;
+    const controls = scroll?.parentElement?.nextElementSibling;
+    expect(controls).toBeTruthy();
+    return controls;
   };
   const click = async (label: string) => {
     const target = [...container.querySelectorAll("button")].find((item) =>
@@ -1738,6 +1739,70 @@ it("opens at the first unread post, and reads only as far as posts were seen", a
   expect(read()).toEqual([6, 8]);
   await render(8, 4);
   expect(read()).toEqual([6, 8, 9]);
+  await act(async () => root.unmount());
+  registry.dispose();
+});
+
+it("marks all posts read, goes to the newest, and never acknowledges one", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("test-environment");
+  const waiting = [4, 3, 2, 1].map((id) => ({ ...alertPost, id }));
+  server.set(undefined, { posts: waiting, nextCursor: null });
+  const render = (props: { canManage?: boolean; connected?: boolean; read?: number } = {}) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected={props.connected ?? true}
+            gone={false}
+            page={null}
+            onPage={() => {}}
+            channel={{ ...alertChannel, readThroughPostId: props.read ?? 1 }}
+            environmentId={environmentId}
+            canManage={props.canManage ?? true}
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  const button = () =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === "Mark all read");
+  const scroller = () => container.querySelector<HTMLElement>("[data-scroll]");
+  const choose = (filter: string) =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>(`[data-action="${filter}"]`)?.click(),
+    );
+  await render();
+  expect(scroller()?.dataset.startsAt).toBe("2");
+  await act(async () => list.shows([2]));
+  expect(button()).toBeDefined();
+  await render({ canManage: false });
+  expect(button()).toBeUndefined();
+  await render({ connected: false });
+  expect(button()).toBeUndefined();
+  await render();
+  await choose("flagged");
+  await act(async () => list.shows([2]));
+  expect(button()).toBeUndefined();
+  await choose("all");
+  await act(async () => list.shows([2]));
+  vi.mocked(updateFeed).mockClear();
+  // Refused, it stays where it is and can be tried again.
+  await act(async () => button()?.click());
+  expect(scroller()?.dataset.startsAt).toBe("2");
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  await act(async () => button()?.click());
+  const read = { type: "channel.mark-read", channelId: alertChannel.id, postId: 4 };
+  expect(vi.mocked(updateFeed).mock.calls).toEqual([
+    [environmentId, read, false],
+    [environmentId, read, false],
+  ]);
+  expect(scroller()?.dataset.startsAt).toBeUndefined();
+  await render({ read: 4 });
+  expect(button()).toBeUndefined();
+  expect(container.textContent).toContain("Acknowledge");
   await act(async () => root.unmount());
   registry.dispose();
 });

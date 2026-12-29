@@ -1,4 +1,5 @@
-import type { ChannelPost, ChannelPostsPage } from "@weave/contracts";
+import type { Channel, ChannelPost, ChannelPostsPage } from "@weave/contracts";
+import { alertReadThrough } from "@weave/shared/feedPostState";
 
 interface FeedBridge {
   readonly before: number;
@@ -107,4 +108,36 @@ export function feedReadThrough(input: {
   const first =
     divider === undefined ? undefined : shown.findLast((post) => post.id >= divider)?.id;
   return first !== undefined && seen.first <= first ? seen.last : null;
+}
+
+/**
+ * Up to where "Mark all read" reads a channel: its newest loaded post, or for alerts the last one
+ * before any that is hidden or not loaded. Null while every unread post is on screen.
+ */
+export function feedMarkAllRead(input: {
+  readonly kind: Channel["kind"];
+  readonly newest: number | undefined;
+  /** Those the list shows, newest first. */
+  readonly shown: readonly ChannelPost[];
+  readonly posts: readonly ChannelPost[];
+  readonly readThrough: number | null | undefined;
+  readonly cursor: number | null | undefined;
+  readonly onScreen: readonly number[] | null;
+  readonly now: number;
+}): number | null {
+  const { posts, readThrough, cursor, onScreen } = input;
+  // An older server does not say what is read.
+  if (readThrough === undefined || onScreen === null) return null;
+  const read = readThrough ?? 0;
+  const last =
+    input.kind === "alerts"
+      ? alertReadThrough({ posts: [...posts], nextCursor: cursor ?? null }, read, input.now)
+      : input.newest;
+  if (last === undefined || last <= read) return null;
+  const allLoaded =
+    feedNewDivider(posts, readThrough, cursor) !== undefined && posts[0]!.id >= last;
+  const allOnScreen = input.shown.every(
+    ({ id }) => id <= read || id > last || onScreen.includes(id),
+  );
+  return allLoaded && allOnScreen ? null : last;
 }
