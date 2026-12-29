@@ -570,6 +570,8 @@ function makeLocalCommandHarness(input: {
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
+  /** How often something has moved, read whenever the server asks. */
+  readonly moveCount?: () => number;
   /** What the conversation's last guidance delivery covered. */
   readonly guidanceBefore?: { readonly covered: number | null; readonly digest: string | null };
   /** The adapter carries channel guidance itself. */
@@ -1669,7 +1671,8 @@ function makeLocalCommandHarness(input: {
         input.channelGuidance === undefined
           ? Layer.empty
           : Layer.mock(NotificationService)({
-              channelGuidance: () => Effect.succeed(input.channelGuidance ?? []),
+              // A getter in the input may answer differently later.
+              channelGuidance: () => Effect.sync(() => input.channelGuidance ?? []),
             }),
         input.scratch !== true
           ? Layer.empty
@@ -1733,7 +1736,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
-          getMoveCount: Effect.succeed(0),
+          getMoveCount: Effect.sync(() => input.moveCount?.() ?? 0),
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getNonUserPromptMessageIds,
@@ -6649,6 +6652,36 @@ effectIt.effect("starts again under a runtime mode the thread changed to during 
           : [],
       ),
     ).toEqual(["approval-required"]);
+  }),
+);
+
+effectIt.effect.each([
+  { case: "once", moves: 1, starts: 1 },
+  { case: "without end", moves: Infinity, starts: 0 },
+])("hands over no prompt from before a move that comes after the run is running: $case", (input) =>
+  Effect.gen(function* () {
+    let running = false;
+    let moves = 0;
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      recordDriver: "opencode",
+      get channelGuidance() {
+        return moves === 0
+          ? [{ slug: "private", guidance: "Zephyrquartz" }]
+          : [{ slug: "builds", guidance: "Post finished regression reports." }];
+      },
+      // Sizing the prompt and reading documents leave time for a move here.
+      moveCount: () => (running && moves < input.moves ? ++moves : moves),
+    });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    harness.writeIfRunCurrent.mockImplementation((given) =>
+      Effect.tap(write(given), () => Effect.sync(() => void (running = true))),
+    );
+    yield* Effect.exit(harness.start);
+    expect(harness.startTurn).toHaveBeenCalledTimes(input.starts);
+    const sent = harness.startTurn.mock.calls.map(([turn]) => turn.message.text).join();
+    expect(sent).not.toContain("Zephyrquartz");
+    if (input.starts > 0) expect(sent).toContain("regression reports");
   }),
 );
 

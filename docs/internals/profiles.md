@@ -9,8 +9,22 @@ A thread can move to another profile at any moment. A check made earlier, when a
 - **An agent's command** needs nothing: `dispatch` reads the number, checks every thread the command names (`reachedThreadIds`), plans and commits. It plans again up to twice. A repeated command compares the number before it gets its stored receipt.
 - **A text the server words itself** names whose words it holds in `wordsOf`, or it does not compile (`wordsOf.ts`). Name the one thread it quotes, or the profile. If it holds the words of several threads, or names goals, build it inside `whileUnmoved`, from the first read to the dispatch, pass on the count that gives you, and leave out what is in another profile. A new writer also needs an entry in `wordsOf.test.ts`. If a cast gets a message past the type, it is refused once there is a second profile, and logged as an error.
 - **A tool that hands out what it reads** is declared with `reads`, `readsHistory` or, for an answer that holds other threads' rules, `readsAsCallerOfOthers`. It then reads again when something moved before it answers. If it has stored something, it keeps its answer, because that write compared the number. A tool that waits calls `fromHere` after its wait.
-- **The prompt of a turn** is compared when the run is set to running, right before the prompt leaves. The start then begins again, as after a changed access level. A turn that runs is never touched.
+- **The prompt of a turn** is compared when the run is set to running, and again right before it goes to the provider, because sizing it and reading documents take time. The first time the start begins again, the second time the prompt alone is made again. A turn that runs is never touched.
+- **A helper's report** is compared by both homes in the transaction that writes it to the parent. If they differ, the parent learns only that the helper has ended.
+- **A linked computer's answer** is given only to a caller that is still in the first profile when it arrives.
 - **A transaction that reads homes and writes** needs no number, because no move can come in between.
+
+What stores a home, and what counts a change of it (`moves.test.ts` fails for a new column until it is added there):
+
+| Home of                                          | Stored in                            | Can change by                                               | Counted by                          |
+| ------------------------------------------------ | ------------------------------------ | ----------------------------------------------------------- | ----------------------------------- |
+| Thread                                           | `payload_json` of its projection row | the user moving it                                          | trigger `profile_moves_thread`      |
+| Arc or folder, with all goals in it              | `payload_json` of its projection row | the user moving it, or a group going into another container | `recordGroupChange`, its one writer |
+| Automation                                       | `scheduled_tasks.home_profile_id`    | being bound to another thread                               | trigger `profile_moves_task`        |
+| The first profile, for everything without a home | `profiles.is_first`                  | naming another one the first                                | trigger `profile_moves_first`       |
+| Everything of a deleted profile                  | `profiles`                           | deleting it                                                 | trigger `profile_moves_deleted`     |
+
+A decision, an instruction or an override has the home of the thread it was made in.
 
 The number only says that something moved. What may be seen is still decided by the filters by home, so a text that names threads or goals needs them where it is made. A stored text can name somebody who moves later: store ids beside names, and take the names out when the text goes out (`withoutNamesElsewhere`).
 

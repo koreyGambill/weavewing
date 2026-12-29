@@ -388,8 +388,39 @@ it.effect("counts what changes a profile, and nothing while there is only one", 
       ),
       1,
     );
+    assert.equal(yield* counted(sql`UPDATE profiles SET is_first = is_first`), 2);
     assert.equal(yield* counted(sql`DELETE FROM profiles`), 2);
     assert.equal(yield* counted(move(mine, personal)), 0);
     assert.isDefined(environmentId);
+  }).pipe(Effect.provide(layer)),
+);
+
+/**
+ * Every column that stores a home, with what counts a change of it. A new one fails here until
+ * somebody decides how its changes are counted.
+ */
+const HOMES: Readonly<Record<string, string>> = {
+  "scheduled_tasks.home_profile_id": "profile_moves_task",
+  "profiles.is_first": "profile_moves_first",
+  "profiles.profile_id": "profile_moves_deleted",
+};
+
+it.effect("knows every column that names a profile, and what counts its changes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns = yield* sql<{ name: string }>`
+      SELECT tables.name || '.' || columns.name AS name
+      FROM sqlite_master AS tables, pragma_table_info(tables.name) AS columns
+      WHERE tables.type = 'table' AND (columns.name LIKE '%profile_id%' OR columns.name = 'is_first')
+        -- A background review calls its own settings a profile.
+        AND tables.name <> 'monitoring_findings'`;
+    assert.deepEqual(columns.map(({ name }) => name).toSorted(), Object.keys(HOMES).toSorted());
+    const triggers = yield* sql<{ name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'profile_moves%'`;
+    assert.deepEqual(
+      triggers.map(({ name }) => name).toSorted(),
+      // A thread keeps its home in its payload. An arc's or folder's is counted by its one writer.
+      [...Object.values(HOMES), "profile_moves_thread"].toSorted(),
+    );
   }).pipe(Effect.provide(layer)),
 );

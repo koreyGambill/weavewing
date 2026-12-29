@@ -601,12 +601,16 @@ function reviewLines({ goal, review, unnamed }: GoalUpdate): string[] {
       : unnamed?.offeredBy
         ? "a review that another thread offered"
         : `a review that thread ${quote(offeredBy, MAX_NAME_CHARS)} offered before it was closed,`;
-  const heading = `The user answered ${whose} on goal ${quote(goal.name, MAX_NAME_CHARS)} (${goal.id}). It asked: ${quote(question, 200)}`;
+  // What the thread wrote stays in its profile. The user's own words go to whoever works here.
+  const hidden = unnamed?.offeredBy === true;
+  const heading = `The user answered ${whose} on goal ${quote(goal.name, MAX_NAME_CHARS)} (${goal.id}).${hidden ? "" : ` It asked: ${quote(question, 200)}`}`;
   const since =
     changed.length === 0
       ? []
       : [
-          `Changed or gone between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
+          hidden
+            ? "Some of its files changed or are gone since it was offered."
+            : `Changed or gone between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
         ];
   if (answer.kind !== "off") return [heading, ...since, "Their answer: Looks good."];
   return [
@@ -615,7 +619,7 @@ function reviewLines({ goal, review, unnamed }: GoalUpdate): string[] {
     "Their answer: Something is off. Their own words follow, each line marked with >.",
     ...answer.pins.flatMap(({ file, x, y, note }, index) => {
       if (note.trim() === "") return [];
-      const shown = files[file];
+      const shown = hidden ? undefined : files[file];
       const where = shown?.path ? ` (${quote(shown.path, 1_024)})` : "";
       return [
         `${index + 1}. On ${quote(shown?.name ?? "a picture", 255)}${where}, ${percent(x)} from the left and ${percent(y)} from the top:`,

@@ -1089,6 +1089,12 @@ const MIRROR_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new S
   "thread.pull-request.sync",
 ]);
 
+const MOVED_MEANWHILE = "moved-meanwhile" as const;
+
+/** All a parent learns of a helper that the user moved to another profile. */
+const HELPER_IS_ELSEWHERE =
+  "This helper has ended. Its thread was moved to another profile, so its report is not available here.";
+
 /** A message the server words itself, for an agent to read. */
 const isServerMessage = (command: OrchestrationV2ServerCommand) =>
   (command.type === "message.dispatch" ||
@@ -18215,411 +18221,437 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
    */
-  const finalizeAppOwnedSubagentTask = Effect.fn("Orchestrator.finalizeAppOwnedSubagentTask")(
-    function* (
-      childControls: ProjectionRecords<
-        "runs" | "messages" | "subagents" | "providerThreads" | "providerTurns" | "attempts"
-      >,
-      options: {
-        readonly settledContinuationOf?: RunId;
-        readonly syncRunId?: RunId;
-        readonly wakeOffered?: boolean;
-        readonly task: OrchestrationV2Subagent;
-        readonly resultRun?: OrchestrationV2Run;
-        readonly childrenPending?: boolean;
-        /** Every run of the child, also those of its other tasks. */
-        readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
-        readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
-      },
-    ) {
-      const childThreadId = childControls.thread.id;
-      const forkedFrom = childControls.thread.forkedFrom;
-      if (
-        childControls.thread.lineage.relationshipToParent !== "subagent" ||
-        childControls.thread.lineage.parentThreadId === null ||
-        forkedFrom?.type !== "node"
-      ) {
-        return;
-      }
-      const taskRuns = delegatedTaskRuns(childControls, options.task.id);
-      const childRun =
-        taskRuns.length === 0
-          ? options.task.id === forkedFrom.nodeId
-            ? options.resultRun
-            : undefined
-          : delegatedTaskResultRun(taskRuns);
-      if (childRun === undefined) return;
-      if (childRun.checkpointPending === true) return;
-      let outcome = runOutcome(childRun);
-      let terminalStatus = delegatedTaskTerminalStatus(outcome);
-      if (terminalStatus === null) {
-        if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
-        const task = options.task;
-        const status: OrchestrationV2Subagent["status"] =
-          childRun.status === "queued"
-            ? childRun.queueHeld === true
-              ? "idle"
-              : "pending"
-            : childRun.status === "waiting"
-              ? "waiting"
-              : "running";
-        if (task.result !== null || task.status === status) return;
-        const parent = yield* projectionStore.getThreadRecords(
-          childControls.thread.lineage.parentThreadId,
-          ["nodes", "turnItems"],
-          { nodeIds: [task.id], turnItemNodeIds: [task.id], turnItemTypes: ["subagent"] },
-        );
-        const now = yield* DateTime.now;
-        const scope = {
-          threadId: parent.thread.id,
-          ...(task.runId === null ? {} : { runId: task.runId }),
-          nodeId: task.id,
-          providerInstanceId: task.providerInstanceId,
-          occurredAt: now,
-        };
-        const node = parent.nodes.find((row) => row.id === task.id);
-        const item = parent.turnItems.find(
-          (row) => row.type === "subagent" && row.subagentId === task.id,
-        );
-        yield* writeSystemEvents([
-          {
-            ...scope,
-            type: "subagent.updated",
-            payload: { ...task, status, completedAt: null, updatedAt: now },
-          },
-          ...(node === undefined
-            ? []
-            : [
-                {
-                  ...scope,
-                  type: "node.updated" as const,
-                  payload: { ...node, status, completedAt: null },
-                },
-              ]),
-          ...(item === undefined
-            ? []
-            : [
-                {
-                  ...scope,
-                  type: "turn-item.updated" as const,
-                  payload: { ...item, status, completedAt: null, updatedAt: now },
-                },
-              ]),
-        ]);
-        return;
-      }
-      // Failures and stops surface at once; a success waits for the work it left running and the
-      // work its follow-up runs await. A cancelled task does not wait for the background work its
-      // cancel is stopping.
-      if (
-        terminalStatus === "completed" &&
-        (options.childrenPending === true ||
-          delegatedTaskAwaitsWork(
-            taskRuns,
-            options.task.cancelledRunId === undefined
-              ? childControls
-              : { subagents: childControls.subagents, providerThreads: [] },
-          ))
-      )
-        return;
-      if (
-        options.task.cancelledRunId === undefined &&
-        ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
-          (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
-      )
-        return;
-      if (
-        yield* childAwaitsRestartContinuation(
-          taskRuns.length === 0 ? childControls.runs : taskRuns,
-          childRun,
-          options?.settledContinuationOf,
-        )
-      ) {
-        return;
-      }
-
-      const parentThreadId = childControls.thread.lineage.parentThreadId;
-      const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
-        transfer.type === "subagent_result" &&
-        transfer.sourceThreadId === childThreadId &&
-        transfer.targetThreadId === parentThreadId &&
-        (transfer.sourcePoint.runId === childRun.id ||
-          (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined));
-      // A run that absorbed other tasks' queued runs reports once, so only a task without a result settles from it.
-      if (options.resultTransfers.some(reportsRun) && options.task.result !== null) return;
-
-      const childResult = yield* projectionStore.getThreadRecords(
-        childThreadId,
-        ["messages", "turnItems"],
-        {
-          messageRoles: ["assistant"],
-          messageRunIds: [childRun.id],
-          turnItemRunId: childRun.id,
-          turnItemTypes: ["assistant_message", "error"],
-        },
-      );
-      const childProjection = {
-        ...childControls,
-        messages: childResult.messages,
-        turnItems: childResult.turnItems,
-      };
-      // The task's node and turn item share its id.
-      const parentTask = yield* projectionStore.getThreadRecords(
-        parentThreadId,
-        ["subagents", "nodes", "turnItems"],
-        {
-          subagentIds: [options.task.id],
-          nodeIds: [options.task.id],
-          turnItemNodeIds: [options.task.id],
-          turnItemTypes: ["subagent"],
-        },
-      );
-      const task = parentTask.subagents.find(
-        (candidate) =>
-          candidate.id === options.task.id &&
-          candidate.origin === "app_owned" &&
-          candidate.childThreadId === childThreadId,
-      );
-      if (task === undefined) {
-        return;
-      }
-      // A cancelled task's completed run ends it interrupted.
-      const cancelled = task.cancelledRunId === childRun.id;
-      // Every result the child sent is among its own transfers, far fewer than the parent's.
-      const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
-        "contextTransfers",
-      ]);
-      const runReported = childTransfers.contextTransfers.some(reportsRun);
-      if (runReported && task.result !== null) return;
-      if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
-      const now = yield* DateTime.now;
-      const result = yield* withEarlierTaskReport(
-        childControls,
-        childProjection,
-        taskRuns.length === 0 ? childControls.runs : taskRuns,
-        { ...childRun, status: outcome },
-      );
-      const writtenAt = result.reportRun.completedAt;
-      const toolItems =
-        result.text === SUBAGENT_NO_RESULT
-          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-              turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
-                (run) => run.id,
-              ),
-              turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
-            })).turnItems
-          : [];
-      const delivered = deliveredResultText(
-        toolItems.flatMap((item) =>
-          item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
-        ),
-        { threadId: childThreadId },
-      );
-      const neverStarted =
-        childRun.ordinal === 1 &&
-        toolItems.length === 0 &&
-        result.text === SUBAGENT_NO_RESULT &&
-        childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
-      const resultText =
-        result.text !== SUBAGENT_NO_RESULT &&
-        writtenAt !== null &&
-        reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
-          ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : neverStarted
-            ? SUBAGENT_NEVER_STARTED
-            : (delivered ?? taskResultText(task, result.text));
-      const restartNotices =
-        childRun.status === "cancelled" && !cancelled
-          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-              turnItemRunIds: [childRun.id],
-              turnItemTypes: ["system_notice"],
-            })).turnItems
-          : [];
-      const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
-        runId: childRun.id,
-        signal: "server-recovery",
-      });
-      const failures = yield* unmentionedFailures(
-        childControls,
-        taskRuns.length === 0 ? childControls.runs : taskRuns,
-      );
-      const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
-      const settledText = cancelled
-        ? resultText
-        : serverStoppedTaskResult(
-            childRun,
-            restartNotices.some((item) => item.id === recoveryNoticeId),
-            failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
-          );
-      // A turn that only noticed the end of a background job has nothing to report.
-      const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
-      const emptyWake =
-        openedBy !== undefined &&
-        subagentEndedWithoutResult(terminalStatus, settledText) &&
-        inputMessages(childControls, openedBy).every(
-          (message) =>
-            message.notification !== undefined || message.delegatedCompletion !== undefined,
-        );
-      const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
-      const parentTurnItem = parentTask.turnItems.find(
-        (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
-          candidate.type === "subagent" && candidate.subagentId === task.id,
-      );
-      const settledTask: OrchestrationV2Subagent = {
-        ...task,
-        providerThreadId: childRun.providerThreadId,
-        status: terminalStatus,
-        result:
-          terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
-            : settledText,
-        completedAt: now,
-        updatedAt: now,
-        // The cancelling parent gets no wake, and the task records the run it settled from.
-        ...(cancelled
-          ? {
-              cancelledRunId: childRun.id,
-              completionDelivery: { state: "disposed" as const, observedByRunId: null },
-            }
-          : emptyWake
-            ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
-            : {}),
-      };
-      const shared = runReported
-        ? yield* unsentWakeOfSameReport(childControls, childRun, settledTask)
-        : undefined;
-      const updatedTask: OrchestrationV2Subagent =
-        shared !== undefined
-          ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
-          : settledTask;
-      const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
-        parentThreadId,
-        updatedTask,
-      );
-      const completionPlan = yield* planDelegatedCompletionDelivery({
-        parentProjection,
-        parentRun,
-        task,
-        updatedTask,
-        now,
-      });
-      const resultTransferId = yield* idAllocator.allocate.contextTransfer({
-        sourceThreadId: childThreadId,
-        targetThreadId: parentThreadId,
-        type: "subagent_result",
-      });
-      const resultTransfer: OrchestrationV2ContextTransfer = {
-        id: resultTransferId,
-        type: "subagent_result",
-        sourceThreadId: childThreadId,
-        targetThreadId: parentThreadId,
-        sourcePoint: {
-          ...contextSourcePointForRun(childProjection, childRun),
-          ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
-        },
-        reportedRunIds: result.reportedRunIds,
-        basePoint: null,
-        sourceProviderInstanceId: childRun.providerInstanceId,
-        targetProviderInstanceId:
-          parentRun?.providerInstanceId ?? parentProjection.thread.providerInstanceId,
-        targetRunId: parentRun?.id ?? null,
-        status: "consumed",
-        resolution: null,
-        createdBy: "system",
-        error: null,
-        createdAt: now,
-        updatedAt: now,
-        consumedAt: now,
-      };
-
-      const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
-        {
-          type: "subagent.updated",
-          threadId: parentThreadId,
-          ...(updatedTask.runId === null ? {} : { runId: updatedTask.runId }),
-          nodeId: task.id,
-          driver: task.driver,
-          occurredAt: now,
-          payload: completionPlan.task,
-        },
-        ...delegatedCompletionPlanEvents(
-          parentThreadId,
-          completionPlan,
-          parentProjection.thread.providerInstanceId,
-          now,
-        ),
-        ...(parentNode === undefined
-          ? []
-          : [
-              {
-                type: "node.updated" as const,
-                threadId: parentThreadId,
-                ...(parentNode.runId === null ? {} : { runId: parentNode.runId }),
-                nodeId: parentNode.id,
-                driver: task.driver,
-                occurredAt: now,
-                payload: {
-                  ...parentNode,
-                  status: terminalStatus,
-                  providerThreadId: childRun.providerThreadId,
-                  completedAt: now,
-                },
-              },
-            ]),
-        ...(parentTurnItem === undefined
-          ? []
-          : [
-              {
-                type: "turn-item.updated" as const,
-                threadId: parentThreadId,
-                ...(parentTurnItem.runId === null ? {} : { runId: parentTurnItem.runId }),
-                ...(parentTurnItem.nodeId === null ? {} : { nodeId: parentTurnItem.nodeId }),
-                driver: task.driver,
-                occurredAt: now,
-                payload: {
-                  ...parentTurnItem,
-                  status: terminalStatus,
-                  result: settledText,
-                  completedAt: now,
-                  updatedAt: now,
-                },
-              },
-            ]),
-        ...(runReported
-          ? []
-          : [
-              {
-                type: "context-transfer.created" as const,
-                threadId: parentThreadId,
-                ...(parentRun === undefined ? {} : { runId: parentRun.id }),
-                providerInstanceId: childRun.providerInstanceId,
-                occurredAt: now,
-                payload: resultTransfer,
-              },
-            ]),
-      ];
-      // A run of this task that came since its runs were read reports the task when it ends.
-      const stillReports = projectionStore
-        .getThreadRecords(childThreadId, ["runs", "messages", "subagents", "providerThreads"], {
-          messageRoles: ["user"],
-        })
-        .pipe(
-          Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
-          Effect.orDie,
-        );
-      const written = yield* writeSystemEvents(completionEvents, [], {
-        updateDelegatedCompletionOnly: true,
-        onlyIf: stillReports,
-      });
-      if (written.length === 0) return;
-      yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
-
-      return {
-        resultTransfer: runReported ? undefined : resultTransfer,
-        offerRunId: completionPlan.offer ? completionPlan.parentRun?.id : undefined,
-      };
+  const settleHelperTask = Effect.fn("Orchestrator.finalizeAppOwnedSubagentTask")(function* (
+    childControls: ProjectionRecords<
+      "runs" | "messages" | "subagents" | "providerThreads" | "providerTurns" | "attempts"
+    >,
+    options: {
+      readonly settledContinuationOf?: RunId;
+      readonly syncRunId?: RunId;
+      readonly wakeOffered?: boolean;
+      readonly task: OrchestrationV2Subagent;
+      readonly resultRun?: OrchestrationV2Run;
+      readonly childrenPending?: boolean;
+      /** Every run of the child, also those of its other tasks. */
+      readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
+      readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
     },
-  );
+  ) {
+    const childThreadId = childControls.thread.id;
+    const forkedFrom = childControls.thread.forkedFrom;
+    if (
+      childControls.thread.lineage.relationshipToParent !== "subagent" ||
+      childControls.thread.lineage.parentThreadId === null ||
+      forkedFrom?.type !== "node"
+    ) {
+      return;
+    }
+    const taskRuns = delegatedTaskRuns(childControls, options.task.id);
+    const childRun =
+      taskRuns.length === 0
+        ? options.task.id === forkedFrom.nodeId
+          ? options.resultRun
+          : undefined
+        : delegatedTaskResultRun(taskRuns);
+    if (childRun === undefined) return;
+    if (childRun.checkpointPending === true) return;
+    let outcome = runOutcome(childRun);
+    let terminalStatus = delegatedTaskTerminalStatus(outcome);
+    if (terminalStatus === null) {
+      if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
+      const task = options.task;
+      const status: OrchestrationV2Subagent["status"] =
+        childRun.status === "queued"
+          ? childRun.queueHeld === true
+            ? "idle"
+            : "pending"
+          : childRun.status === "waiting"
+            ? "waiting"
+            : "running";
+      if (task.result !== null || task.status === status) return;
+      const parent = yield* projectionStore.getThreadRecords(
+        childControls.thread.lineage.parentThreadId,
+        ["nodes", "turnItems"],
+        { nodeIds: [task.id], turnItemNodeIds: [task.id], turnItemTypes: ["subagent"] },
+      );
+      const now = yield* DateTime.now;
+      const scope = {
+        threadId: parent.thread.id,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        providerInstanceId: task.providerInstanceId,
+        occurredAt: now,
+      };
+      const node = parent.nodes.find((row) => row.id === task.id);
+      const item = parent.turnItems.find(
+        (row) => row.type === "subagent" && row.subagentId === task.id,
+      );
+      yield* writeSystemEvents([
+        {
+          ...scope,
+          type: "subagent.updated",
+          payload: { ...task, status, completedAt: null, updatedAt: now },
+        },
+        ...(node === undefined
+          ? []
+          : [
+              {
+                ...scope,
+                type: "node.updated" as const,
+                payload: { ...node, status, completedAt: null },
+              },
+            ]),
+        ...(item === undefined
+          ? []
+          : [
+              {
+                ...scope,
+                type: "turn-item.updated" as const,
+                payload: { ...item, status, completedAt: null, updatedAt: now },
+              },
+            ]),
+      ]);
+      return;
+    }
+    // Failures and stops surface at once; a success waits for the work it left running and the
+    // work its follow-up runs await. A cancelled task does not wait for the background work its
+    // cancel is stopping.
+    if (
+      terminalStatus === "completed" &&
+      (options.childrenPending === true ||
+        delegatedTaskAwaitsWork(
+          taskRuns,
+          options.task.cancelledRunId === undefined
+            ? childControls
+            : { subagents: childControls.subagents, providerThreads: [] },
+        ))
+    )
+      return;
+    if (
+      options.task.cancelledRunId === undefined &&
+      ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
+        (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
+    )
+      return;
+    if (
+      yield* childAwaitsRestartContinuation(
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+        childRun,
+        options?.settledContinuationOf,
+      )
+    ) {
+      return;
+    }
+
+    const parentThreadId = childControls.thread.lineage.parentThreadId;
+    const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
+      transfer.type === "subagent_result" &&
+      transfer.sourceThreadId === childThreadId &&
+      transfer.targetThreadId === parentThreadId &&
+      (transfer.sourcePoint.runId === childRun.id ||
+        (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined));
+    // A run that absorbed other tasks' queued runs reports once, so only a task without a result settles from it.
+    if (options.resultTransfers.some(reportsRun) && options.task.result !== null) return;
+
+    const childResult = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["messages", "turnItems"],
+      {
+        messageRoles: ["assistant"],
+        messageRunIds: [childRun.id],
+        turnItemRunId: childRun.id,
+        turnItemTypes: ["assistant_message", "error"],
+      },
+    );
+    const childProjection = {
+      ...childControls,
+      messages: childResult.messages,
+      turnItems: childResult.turnItems,
+    };
+    // The task's node and turn item share its id.
+    const parentTask = yield* projectionStore.getThreadRecords(
+      parentThreadId,
+      ["subagents", "nodes", "turnItems"],
+      {
+        subagentIds: [options.task.id],
+        nodeIds: [options.task.id],
+        turnItemNodeIds: [options.task.id],
+        turnItemTypes: ["subagent"],
+      },
+    );
+    const task = parentTask.subagents.find(
+      (candidate) =>
+        candidate.id === options.task.id &&
+        candidate.origin === "app_owned" &&
+        candidate.childThreadId === childThreadId,
+    );
+    if (task === undefined) {
+      return;
+    }
+    // A cancelled task's completed run ends it interrupted.
+    const cancelled = task.cancelledRunId === childRun.id;
+    // Every result the child sent is among its own transfers, far fewer than the parent's.
+    const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
+      "contextTransfers",
+    ]);
+    const runReported = childTransfers.contextTransfers.some(reportsRun);
+    if (runReported && task.result !== null) return;
+    if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
+    const now = yield* DateTime.now;
+    const result = yield* withEarlierTaskReport(
+      childControls,
+      childProjection,
+      taskRuns.length === 0 ? childControls.runs : taskRuns,
+      { ...childRun, status: outcome },
+    );
+    const writtenAt = result.reportRun.completedAt;
+    const toolItems =
+      result.text === SUBAGENT_NO_RESULT
+        ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+            turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+              (run) => run.id,
+            ),
+            turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
+          })).turnItems
+        : [];
+    const delivered = deliveredResultText(
+      toolItems.flatMap((item) =>
+        item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
+      ),
+      { threadId: childThreadId },
+    );
+    const neverStarted =
+      childRun.ordinal === 1 &&
+      toolItems.length === 0 &&
+      result.text === SUBAGENT_NO_RESULT &&
+      childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
+    const resultText =
+      result.text !== SUBAGENT_NO_RESULT &&
+      writtenAt !== null &&
+      reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
+        ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
+        : neverStarted
+          ? SUBAGENT_NEVER_STARTED
+          : (delivered ?? taskResultText(task, result.text));
+    const restartNotices =
+      childRun.status === "cancelled" && !cancelled
+        ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+            turnItemRunIds: [childRun.id],
+            turnItemTypes: ["system_notice"],
+          })).turnItems
+        : [];
+    const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
+      runId: childRun.id,
+      signal: "server-recovery",
+    });
+    const failures = yield* unmentionedFailures(
+      childControls,
+      taskRuns.length === 0 ? childControls.runs : taskRuns,
+    );
+    const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
+    const reportedText = cancelled
+      ? resultText
+      : serverStoppedTaskResult(
+          childRun,
+          restartNotices.some((item) => item.id === recoveryNoticeId),
+          failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
+        );
+    // A turn that only noticed the end of a background job has nothing to report.
+    const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
+    const emptyWake =
+      openedBy !== undefined &&
+      subagentEndedWithoutResult(terminalStatus, reportedText) &&
+      inputMessages(childControls, openedBy).every(
+        (message) =>
+          message.notification !== undefined || message.delegatedCompletion !== undefined,
+      );
+    const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
+    const parentTurnItem = parentTask.turnItems.find(
+      (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
+        candidate.type === "subagent" && candidate.subagentId === task.id,
+    );
+    // The user can have moved the helper to another profile, where its words then stay.
+    const isElsewhere = Effect.gen(function* () {
+      const [child, parent] = [
+        yield* projectionStore.getThreadHome(childThreadId),
+        yield* projectionStore.getThreadHome(parentThreadId),
+      ];
+      return child?.homeProfileId !== parent?.homeProfileId;
+    });
+    const elsewhere = yield* isElsewhere;
+    const settledText = elsewhere ? HELPER_IS_ELSEWHERE : reportedText;
+    const settledTask: OrchestrationV2Subagent = {
+      ...task,
+      providerThreadId: childRun.providerThreadId,
+      status: terminalStatus,
+      result: elsewhere
+        ? settledText
+        : terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
+          ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
+          : settledText,
+      completedAt: now,
+      updatedAt: now,
+      // The cancelling parent gets no wake, and the task records the run it settled from.
+      ...(cancelled
+        ? {
+            cancelledRunId: childRun.id,
+            completionDelivery: { state: "disposed" as const, observedByRunId: null },
+          }
+        : emptyWake
+          ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
+          : {}),
+    };
+    const shared = runReported
+      ? yield* unsentWakeOfSameReport(childControls, childRun, settledTask)
+      : undefined;
+    const updatedTask: OrchestrationV2Subagent =
+      shared !== undefined
+        ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
+        : settledTask;
+    const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
+      parentThreadId,
+      updatedTask,
+    );
+    const completionPlan = yield* planDelegatedCompletionDelivery({
+      parentProjection,
+      parentRun,
+      task,
+      updatedTask,
+      now,
+    });
+    const resultTransferId = yield* idAllocator.allocate.contextTransfer({
+      sourceThreadId: childThreadId,
+      targetThreadId: parentThreadId,
+      type: "subagent_result",
+    });
+    const resultTransfer: OrchestrationV2ContextTransfer = {
+      id: resultTransferId,
+      type: "subagent_result",
+      sourceThreadId: childThreadId,
+      targetThreadId: parentThreadId,
+      sourcePoint: {
+        ...contextSourcePointForRun(childProjection, childRun),
+        ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
+      },
+      reportedRunIds: result.reportedRunIds,
+      basePoint: null,
+      sourceProviderInstanceId: childRun.providerInstanceId,
+      targetProviderInstanceId:
+        parentRun?.providerInstanceId ?? parentProjection.thread.providerInstanceId,
+      targetRunId: parentRun?.id ?? null,
+      status: "consumed",
+      resolution: null,
+      createdBy: "system",
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      consumedAt: now,
+    };
+
+    const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
+      {
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        ...(updatedTask.runId === null ? {} : { runId: updatedTask.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        occurredAt: now,
+        payload: completionPlan.task,
+      },
+      ...delegatedCompletionPlanEvents(
+        parentThreadId,
+        completionPlan,
+        parentProjection.thread.providerInstanceId,
+        now,
+      ),
+      ...(parentNode === undefined
+        ? []
+        : [
+            {
+              type: "node.updated" as const,
+              threadId: parentThreadId,
+              ...(parentNode.runId === null ? {} : { runId: parentNode.runId }),
+              nodeId: parentNode.id,
+              driver: task.driver,
+              occurredAt: now,
+              payload: {
+                ...parentNode,
+                status: terminalStatus,
+                providerThreadId: childRun.providerThreadId,
+                completedAt: now,
+              },
+            },
+          ]),
+      ...(parentTurnItem === undefined
+        ? []
+        : [
+            {
+              type: "turn-item.updated" as const,
+              threadId: parentThreadId,
+              ...(parentTurnItem.runId === null ? {} : { runId: parentTurnItem.runId }),
+              ...(parentTurnItem.nodeId === null ? {} : { nodeId: parentTurnItem.nodeId }),
+              driver: task.driver,
+              occurredAt: now,
+              payload: {
+                ...parentTurnItem,
+                status: terminalStatus,
+                result: settledText,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ]),
+      ...(runReported
+        ? []
+        : [
+            {
+              type: "context-transfer.created" as const,
+              threadId: parentThreadId,
+              ...(parentRun === undefined ? {} : { runId: parentRun.id }),
+              providerInstanceId: childRun.providerInstanceId,
+              occurredAt: now,
+              payload: resultTransfer,
+            },
+          ]),
+    ];
+    // A run of this task that came since its runs were read reports the task when it ends.
+    const stillReports = projectionStore
+      .getThreadRecords(childThreadId, ["runs", "messages", "subagents", "providerThreads"], {
+        messageRoles: ["user"],
+      })
+      .pipe(
+        Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
+        // Read in the transaction that writes, so no move comes between.
+        Effect.flatMap((reports) =>
+          reports ? Effect.map(isElsewhere, (now) => now === elsewhere) : Effect.succeed(false),
+        ),
+        Effect.orDie,
+      );
+    const written = yield* writeSystemEvents(completionEvents, [], {
+      updateDelegatedCompletionOnly: true,
+      onlyIf: stillReports,
+    });
+    if (written.length === 0) {
+      // Moved in between: what it says is decided again.
+      return (yield* isElsewhere) === elsewhere ? undefined : MOVED_MEANWHILE;
+    }
+    yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
+
+    return {
+      resultTransfer: runReported ? undefined : resultTransfer,
+      offerRunId: completionPlan.offer ? completionPlan.parentRun?.id : undefined,
+    };
+  });
+
+  /** Settles a helper's task in its parent, again if the user moved one of them at that moment. */
+  const finalizeAppOwnedSubagentTask = Effect.fn("Orchestrator.settleHelperTask")(function* (
+    ...task: Parameters<typeof settleHelperTask>
+  ) {
+    for (;;) {
+      const settled = yield* settleHelperTask(...task);
+      if (settled !== MOVED_MEANWHILE) return settled;
+    }
+  });
 
   // Cancellation can target the work a finished provider turn left before its checkpoint attaches.
   const progressAfterTurn = (child: Parameters<typeof delegatedTaskProgress>[0]) =>
