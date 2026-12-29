@@ -27,7 +27,7 @@ import {
   type PromptStashEntry,
   usePromptStashStore,
 } from "../../promptStashStore";
-import { isStashThreadGone } from "./stashThread";
+import { announceClosedStashThread, readStashThread } from "./stashThread";
 import { stashPrompt, stashRecords } from "./stashPrompt";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
@@ -200,12 +200,9 @@ export function useComposerStash(input: {
     if (!thread) return false;
     const threadKey = scopedThreadKey(thread);
     if (threadKey !== scopedThreadKey(routeThreadRef)) {
-      if (await isStashThreadGone(thread)) {
-        toastManager.add({
-          type: "info",
-          title: "The thread of these answers was deleted",
-          description: "Choose Copy text under Stashes to use them elsewhere.",
-        });
+      const state = await readStashThread(thread);
+      if (state !== "open") {
+        announceClosedStashThread(menuEntry, state);
         return true;
       }
       setIsStashMenuOpen(false);

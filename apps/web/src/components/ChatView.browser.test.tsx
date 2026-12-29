@@ -2263,9 +2263,19 @@ it("restoring a stashed answer in another thread opens its own and brings it bac
   ).toHaveLength(1);
 });
 
-it("offers the text and answers of a stash whose thread was deleted, and keeps the stash", async () => {
+it.each([
+  { fate: "deleted", title: "The thread of these answers was deleted" },
+  { fate: "archived", title: "The thread of these answers is archived" },
+])("offers the text of a stash whose thread is $fate, and keeps the stash", async (expected) => {
   const thread = threadWithHistory("thread-stash-reader", 1);
-  using _environment = installFakeEnvironment([thread]);
+  const lost = { ...threadWithHistory("thread-stash-lost", 1), archived: true as const };
+  using _environment = installFakeEnvironment(
+    expected.fate === "archived" ? [thread, lost] : [thread],
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
   using _stash = { [Symbol.dispose]: () => usePromptStashStore.setState({ entries: [] }) };
   using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const answer: ArtifactAnswerContextRecord = {
@@ -2292,7 +2302,7 @@ it("offers the text and answers of a stash whose thread was deleted, and keeps t
         id: "gone",
         prompt: `Go with ${chip} please`,
         records: [answer],
-        thread: inThread("thread-stash-deleted"),
+        thread: inThread(lost.id),
       },
       { ...entry, id: "here", prompt: "Still at home", thread: inThread(thread.id) },
       { ...entry, id: "plain", prompt: "No answers" },
@@ -2315,19 +2325,22 @@ it("offers the text and answers of a stash whose thread was deleted, and keeps t
   );
 
   await userEvent.click(copyText);
-  expect(copy).toHaveBeenCalledExactlyOnceWith(
-    [
-      "Go with Q1: Merge checks please",
-      "",
-      "Question: Which checks should block a merge?",
-      "Answer: Lint, Unit tests",
-      "Note: Not the slow ones.",
-    ].join("\n"),
-  );
+  const text = [
+    "Go with Q1: Merge checks please",
+    "",
+    "Question: Which checks should block a merge?",
+    "Answer: Lint, Unit tests",
+    "Note: Not the slow ones.",
+  ].join("\n");
+  expect(copy).toHaveBeenCalledExactlyOnceWith(text);
 
   // Restoring says why it cannot, instead of leaving the thread that is open.
   await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt: Go with/ }));
-  await expect.element(page.getByText("The thread of these answers was deleted")).toBeVisible();
+  const notice = page.getByRole("dialog", { name: expected.title });
+  await expect.element(notice).toBeVisible();
+  await userEvent.click(notice.getByRole("button", { name: "Copy text" }));
+  await vi.waitFor(() => expect(copy.mock.calls).toEqual([[text], [text]]));
+  await expect.element(notice).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
   expect(usePromptStashStore.getState().entries).toHaveLength(3);
 });
