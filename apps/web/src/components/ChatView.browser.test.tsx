@@ -2394,7 +2394,12 @@ it.each([
   await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt: Go with/ }));
   const notice = page.getByRole("dialog", { name: expected.title });
   await expect.element(notice).toBeVisible();
-  await userEvent.click(notice.getByRole("button", { name: "Copy text" }));
+  // By keyboard: without the app's styles the notice sits at the end of a long page, which scrolls
+  // away between a mouse press and its release.
+  await act(async () =>
+    (notice.getByRole("button", { name: "Copy text" }).element() as HTMLElement).focus(),
+  );
+  await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(copy.mock.calls).toEqual([[text], [text]]));
   await expect.element(notice).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
