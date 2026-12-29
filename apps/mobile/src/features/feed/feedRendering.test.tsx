@@ -310,18 +310,26 @@ vi.mock("./FeedPageView", () => ({
     cleaned,
     open,
     body,
+    onShowWhole,
     onFailed,
   }: {
     cleaned?: { html: string } | null;
     open: boolean;
     body: string;
+    onShowWhole: () => void;
     onFailed: () => void;
   }) =>
     cleaned && open ? (
-      <button data-page={cleaned.html} onClick={onFailed} />
+      <>
+        <button data-page={cleaned.html} onClick={onFailed} />
+        <button onClick={onShowWhole}>Show all</button>
+      </>
     ) : (
       <div data-frame={body} />
     ),
+  FeedWholePage: ({ cleaned, onFailed }: { cleaned: { html: string }; onFailed: () => void }) => (
+    <button data-whole={cleaned.html} onClick={onFailed} />
+  ),
 }));
 vi.mock("./useFeedPage", () => ({
   useFeedPage: (_environment: unknown, page?: { attachmentId: string }) =>
@@ -1596,4 +1604,62 @@ it("starts the list again at its end when a page fails there, and once only", as
   expect(scroller()).toBe(second);
   await act(async () => root.unmount());
   registry.dispose();
+});
+
+it("opens a page over the whole sheet, and goes back to where it was opened", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  pages.set("whole", { html: "<p>Page</p>", links: false });
+  server.set(undefined, {
+    posts: [{ ...post, body: "The text", page: { attachmentId: "whole", height: 320 } }],
+    nextCursor: null,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <FeedSheet
+          environments={[
+            {
+              environmentId: EnvironmentId.make("test-environment"),
+              label: "Example",
+              channels: AsyncResult.success([channel]),
+              legacy: false,
+              canManage: true,
+              inbox: null,
+              failed: false,
+              canUpdate: false,
+            },
+          ]}
+          offline={[]}
+          onClose={() => {}}
+          onLegacy={() => {}}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const press = (label: string, last = false) =>
+    act(async () => {
+      const found = [...container.querySelectorAll("button")].filter((button) =>
+        (button.textContent || button.ariaLabel || "").includes(label),
+      );
+      found.at(last ? -1 : 0)?.click();
+    });
+  const whole = () => container.querySelector<HTMLElement>("[data-whole]");
+  await press(channel.name);
+  await press("Show all");
+  expect(whole()?.dataset.whole).toBe("<p>Page</p>");
+  await press("Header back");
+  expect(whole()).toBeNull();
+  await press("Answer");
+  await press("Show all", true);
+  expect(whole()).not.toBeNull();
+  await press("Header back");
+  expect(whole()).toBeNull();
+  expect(container.querySelector('[aria-label="Answer Post **title**"]')).not.toBeNull();
+  // A page that breaks down there gives way to the post's text.
+  await press("Show all", true);
+  await act(async () => whole()?.click());
+  expect(whole()).toBeNull();
+  expect(container.innerHTML).toContain('data-markdown="The text"');
+  await act(async () => root.unmount());
 });

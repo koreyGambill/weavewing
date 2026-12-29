@@ -85,7 +85,7 @@ export function FeedSheet(props: {
   const legacyUnread = inboxSignal(legacyHosts).unread;
   const back = () => {
     if (page !== null && !settings) {
-      setPage(null);
+      setPage(typeof page === "object" ? page.back : null);
       return;
     }
     if (!settings || !channel) setSelection(null);
@@ -130,7 +130,9 @@ export function FeedSheet(props: {
             : channel !== undefined && page !== null
               ? page === "new"
                 ? "New post"
-                : "Answers"
+                : typeof page === "object"
+                  ? channel.name
+                  : "Answers"
               : (channel?.name ?? "Feed")
       }
       action={headerAction}
@@ -140,7 +142,11 @@ export function FeedSheet(props: {
         ? {
             onBack: back,
             backLabel:
-              (showSettings || page !== null) && channel ? "Back to the posts" : "Back to Feed",
+              typeof page === "object" && page?.back != null
+                ? "Back to the answers"
+                : (showSettings || page !== null) && channel
+                  ? "Back to the posts"
+                  : "Back to Feed",
           }
         : {})}
     >

@@ -41,7 +41,7 @@ import { useThreadShell } from "../../state/entities";
 import { feedPosts } from "../../state/feed";
 import { useEnvironmentQuery } from "../../state/query";
 import { INBOX_SNOOZE_PRESETS, type InboxThreadTarget } from "../inbox/inbox.logic";
-import { FeedPageView } from "./FeedPageView";
+import { FeedPageView, FeedWholePage } from "./FeedPageView";
 import { FeedPostBody } from "./FeedPostBody";
 import { useFeedPage } from "./useFeedPage";
 import { FeedPostPage } from "./FeedPostPage";
@@ -63,7 +63,11 @@ import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollb
 
 type PostAction = Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"];
 
-export type FeedPage = number | "new";
+/**
+ * What stands over a channel: a post with its answers, by its id, a new post, or a post's page over
+ * the whole sheet, which goes back to where it was opened.
+ */
+export type FeedPage = number | "new" | { readonly whole: number; readonly back: number | null };
 
 interface TimelineProps {
   channel: Channel;
@@ -73,7 +77,6 @@ interface TimelineProps {
   connected: boolean;
   /** The channel was deleted while something was being written in it. */
   gone: boolean;
-  /** What stands over the channel: a post with its answers, by its id, or a new post. */
   page: FeedPage | null;
   onPage: (page: FeedPage | null) => void;
   onThread: (target: InboxThreadTarget) => void;
@@ -305,11 +308,13 @@ function TimelineList({
     setListVersion((previous) => previous + 1);
     registry.refresh(headAtom);
   }, [headAtom, onPage, registry]);
+  const pagePostId =
+    typeof page === "object" ? (page?.whole ?? null) : page === "new" ? null : page;
   const openPost = useOpenPost({
     environmentId,
     channelId: channel.id,
-    postId: typeof page === "number" ? page : null,
-    loaded: settledPosts.find((post) => post.id === page),
+    postId: pagePostId,
+    loaded: settledPosts.find((post) => post.id === pagePostId),
   });
   const shownPost = openPost.post;
   // The list clears the translucent iOS header with padding, which it counts when it opens at its
@@ -417,6 +422,7 @@ function TimelineList({
                   onToggle={toggle}
                   action={(value) => act(post, value)}
                   onAnswers={() => onPage(post.id)}
+                  onShowWhole={() => onPage({ whole: post.id, back: null })}
                   pageFailed={post.page !== undefined && unshowable.has(post.page.attachmentId)}
                   onPageFailed={pageFailed}
                   pageOpen={openPages.includes(post.id)}
@@ -473,6 +479,15 @@ function TimelineList({
             >
               {openPost.gone ? "This post was deleted." : "Loading the post…"}
             </Text>
+          ) : typeof page === "object" ? (
+            <WholePage
+              post={shownPost}
+              environmentId={environmentId}
+              onFailed={() => {
+                if (shownPost.page) pageFailed(shownPost.page.attachmentId);
+                onPage(page.back);
+              }}
+            />
           ) : (
             <FeedPostPage
               key={shownPost.id}
@@ -497,12 +512,32 @@ function TimelineList({
                 }
                 onPageFailed={pageFailed}
                 action={(value) => act(shownPost, value)}
+                onShowWhole={() => onPage({ whole: shownPost.id, back: shownPost.id })}
                 onThread={onThread}
               />
             </FeedPostPage>
           )}
         </View>
       )}
+    </View>
+  );
+}
+
+function WholePage({
+  post,
+  environmentId,
+  onFailed,
+}: Pick<TimelineProps, "environmentId"> & {
+  readonly post: ChannelPost;
+  readonly onFailed: () => void;
+}) {
+  const barOverlap = useBarOverlap();
+  const cleaned = useFeedPage(environmentId, post.page);
+  return cleaned ? (
+    <FeedWholePage cleaned={cleaned} title={post.title} onFailed={onFailed} />
+  ) : (
+    <View className="px-4" style={{ paddingTop: barOverlap + 12 }}>
+      <FeedPostBody body={post.body} />
     </View>
   );
 }
@@ -681,6 +716,7 @@ function PostCard({
   onAnswers,
   pageFailed,
   onPageFailed,
+  onShowWhole,
   pageOpen = true,
   action,
   onThread,
@@ -695,6 +731,8 @@ function PostCard({
   readonly pageFailed: boolean;
   /** The post's page turned out not to be showable, after its frame stood there. */
   readonly onPageFailed: (attachmentId: string) => void;
+  /** Opens the post's page over the whole sheet. */
+  readonly onShowWhole: () => void;
   /** False for a page too far from the screen to be worth a browser. */
   readonly pageOpen?: boolean;
   readonly action: (value: PostAction) => void;
@@ -752,6 +790,7 @@ function PostCard({
           page={post.page}
           cleaned={page}
           open={pageOpen}
+          onShowWhole={onShowWhole}
           title={post.title}
           body={post.body}
           onFailed={() => {
