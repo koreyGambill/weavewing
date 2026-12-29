@@ -762,6 +762,8 @@ describe("sidebar computer filter", () => {
     await userEvent.click(computers.getByRole("combobox", { name: "All computers" }));
     await expect.element(page.getByText("laptop", { exact: true })).toBeVisible();
     await expect.element(page.getByText("desk-pc", { exact: true })).toBeVisible();
+    // Before the focus is in the list, Escape closes the whole panel.
+    await expect.element(page.getByRole("combobox", { name: "Search computers" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await userEvent.click(local);
 
