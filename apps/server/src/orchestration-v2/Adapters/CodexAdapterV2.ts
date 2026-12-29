@@ -8442,7 +8442,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               channelGuidance:
                 mcpSession === undefined || isDelegatedAppThread(turnInput.appThread)
                   ? ""
-                  : yield* readChannelGuidance(notifications),
+                  : yield* readChannelGuidance(notifications, turnInput.appThread.id),
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               questionToolsAvailable: mcpSession?.capabilities?.has("questions") ?? false,

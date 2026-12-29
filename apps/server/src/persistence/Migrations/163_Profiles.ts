@@ -37,6 +37,22 @@ export default Effect.gen(function* () {
     CREATE TRIGGER IF NOT EXISTS profile_moves_deleted AFTER DELETE ON profiles
     BEGIN UPDATE profile_moves SET moves = moves + 1; END
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS channel_profiles (
+      channel_id TEXT NOT NULL,
+      party_kind TEXT NOT NULL,
+      party_id TEXT NOT NULL,
+      may_post INTEGER NOT NULL DEFAULT 1,
+      listener_wakes INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (channel_id, party_kind, party_id)
+    )
+  `;
+  // The profile of the day, because the author can move later. Null for the first.
+  for (const table of ["notifications", "channel_replies"] as const) {
+    const known = yield* sql<{ name: string }>`PRAGMA table_info(${sql.literal(table)})`;
+    if (!known.some(({ name }) => name === "author_profile_id"))
+      yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN author_profile_id TEXT`;
+  }
   const columns = yield* sql<{ name: string }>`PRAGMA table_info(scheduled_tasks)`;
   if (!columns.some(({ name }) => name === "home_profile_id"))
     yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN home_profile_id TEXT`;

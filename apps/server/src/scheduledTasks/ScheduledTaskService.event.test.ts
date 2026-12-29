@@ -3226,6 +3226,64 @@ it.effect("a task hears of threads in its own profile only, and its runs act for
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "a task hears an agent's post only in its own profile, and a person's in any it reads",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+          const personal = ProfileId.make("personal");
+          const [shared, own] = [yield* createChannel("shared"), yield* createChannel("own")];
+          const { dispatchChannel } = yield* NotificationService.NotificationService;
+          for (const [channelId, belongsTo] of [
+            [shared, { kind: "all" }],
+            [own, { kind: "profiles", ids: [personal] }],
+          ] as const)
+            yield* dispatchChannel(
+              { type: "channel.set-profiles", channelId, belongsTo },
+              { kind: "user", id: "user" },
+            );
+          const tasks = new Map<string, string>();
+          for (const [name, channel, home] of [
+            ["work shared", shared, undefined],
+            ["personal shared", shared, personal],
+            ["work own", own, undefined],
+            ["personal own", own, personal],
+          ] as const) {
+            const { task } = yield* service.upsert({
+              ...(yield* channelPostTask(channel)),
+              ...(home === undefined ? {} : { homeProfileId: home }),
+            });
+            tasks.set(task.id, name);
+          }
+          const heard = Effect.map(
+            sql<{ task: string }>`SELECT task_id AS task FROM scheduled_task_event_subjects`,
+            (rows) => rows.map(({ task }) => tasks.get(task)).toSorted(),
+          );
+          const agents = { kind: "agent", id: "thread:private" } as const;
+          const byAgent = yield* postTo("shared", "Rent", agents).pipe(
+            Effect.provideService(ActsFor, { homeProfileId: personal }),
+          );
+          yield* queued(`channel:${shared}`, byAgent);
+          expect(yield* heard).toEqual(["personal shared"]);
+          for (const [name, channel] of [
+            ["shared", shared],
+            ["own", own],
+          ] as const)
+            yield* queued(
+              `channel:${channel}`,
+              yield* postTo(name, "Look here", { kind: "user", id: "user" }),
+            );
+          expect(yield* heard).toEqual(["personal own", "personal shared", "work shared"]);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a wake says nothing about a thread that moved to another profile", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

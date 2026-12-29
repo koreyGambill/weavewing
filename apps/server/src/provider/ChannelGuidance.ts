@@ -1,5 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A stable digest compares guidance across restarts.
 import * as NodeCrypto from "node:crypto";
+import type { ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import type { NotificationService } from "../notifications/NotificationService.ts";
 
@@ -37,9 +38,11 @@ export function renderChannelGuidance(
 /** Read the current notes without making a provider turn depend on a working inbox. */
 export const readChannelGuidance = Effect.fn("ChannelGuidance.read")(function* (
   notifications: NotificationService["Service"] | undefined,
+  /** The thread it is for, whose profile decides which channels it hears of. */
+  threadId: ThreadId,
 ) {
   if (notifications === undefined) return "";
-  return yield* notifications.channelGuidance().pipe(
+  return yield* notifications.channelGuidance(threadId).pipe(
     Effect.map(renderChannelGuidance),
     Effect.orElseSucceed(() => ""),
   );

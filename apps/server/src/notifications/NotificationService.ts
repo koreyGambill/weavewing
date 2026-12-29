@@ -36,6 +36,7 @@ import {
   type GroupId,
   ProjectId,
   ScheduledTaskId,
+  type ProfileId,
   ThreadId,
 } from "@weave/contracts";
 import * as Clock from "effect/Clock";
@@ -72,6 +73,9 @@ import {
   threadMessages,
 } from "../scheduledTasks/FeedListeners.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
+import { ALERTS_ID, belongsTo, partiesJson, storeParties } from "../profiles/channels.ts";
+import { agentHome, groupHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { countMove } from "../profiles/moves.ts";
 
 export const ALERTS_POSTS_PER_HOUR = 20;
 const WAKE_RETRY = Duration.minutes(1);
@@ -144,7 +148,10 @@ interface TaskNews {
 export class NotificationService extends Context.Service<
   NotificationService,
   {
-    readonly channelGuidance: () => Effect.Effect<
+    /** The owner's notes on the channels that this thread's profile reads. */
+    readonly channelGuidance: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
       ReadonlyArray<{ readonly slug: string; readonly guidance: string }>,
       ChannelError
     >;
@@ -244,6 +251,7 @@ export class NotificationService extends Context.Service<
 
 interface ReplyRow {
   readonly refused_by: string | null;
+  readonly author_profile_id: ProfileId | null;
   readonly id: number;
   readonly notification_id: string;
   readonly source_json: string;
@@ -278,9 +286,21 @@ interface Row {
   readonly page_json: string | null;
   readonly taken_json: string | null;
   readonly refused_by: string | null;
+  readonly author_profile_id: ProfileId | null;
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
+const isChannelError = Schema.is(ChannelError);
+const decodeParties = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ kind: Schema.String, id: Schema.String }))),
+);
+/** Nothing for a channel of the first profile alone, as nothing is stored for it. */
+const profilesOf = (parties: ReadonlyArray<{ readonly kind: string; readonly id: string }>) =>
+  parties.length === 0
+    ? {}
+    : parties.some(({ kind }) => kind === "all")
+      ? { belongsTo: { kind: "all" as const } }
+      : { belongsTo: { kind: "profiles" as const, ids: parties.map(({ id }) => id) } };
 const channelAuthorJson = Schema.fromJsonString(ChannelPost.fields.author);
 const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
 const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
@@ -314,7 +334,6 @@ const encodeVerification = Schema.encodeEffect(Schema.fromJsonString(Notificatio
 
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 1, critical: 2 };
 
-const ALERTS_ID = "00000000-0000-4000-8000-000000000001";
 const slugForChannelName = channelSlugFor;
 
 /** A Post-to-feeds grant as a post sees it: its session, which its rate is counted by, and feeds. */
@@ -526,7 +545,8 @@ const make = Effect.gen(function* () {
 
   const publishChannelSnapshot = Effect.fn("NotificationService.publishChannelSnapshot")(
     function* () {
-      const snapshot = yield* listChannels().pipe(Effect.option);
+      // For the user's clients, whoever's work caused it.
+      const snapshot = yield* readChannels(true).pipe(Effect.option);
       if (Option.isSome(snapshot)) yield* PubSub.publish(channelChanges, snapshot.value);
     },
   );
@@ -729,17 +749,24 @@ const make = Effect.gen(function* () {
             posts_per_hour: number;
           }>`SELECT posts_per_hour FROM channels WHERE id = ${ALERTS_ID}`;
           yield* reservePost(ALERTS_ID, alerts?.posts_per_hour ?? ALERTS_POSTS_PER_HOUR);
+          // Of the agent that raises it, else of the thread the server raises it about.
+          const home = (
+            (yield* agentHome(sql)) ??
+            (input.threadId === null
+              ? undefined
+              : { homeProfileId: yield* threadHome(sql, input.threadId) })
+          )?.homeProfileId;
           const displaced = yield* displace(victim, nowIso);
           const id = existing?.id ?? `notification:${yield* random.uuidV4()}`;
           if (existing === undefined) {
-            yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count)
-            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0)`;
+            yield* sql`INSERT INTO notifications (id, created_at, updated_at, severity, title, body, source_json, thread_id, project_id, verification_json, dedupe_key, repeat_count, author_profile_id)
+            VALUES (${id}, ${nowIso}, ${nowIso}, ${input.severity}, ${input.title}, ${input.body ?? null}, ${sourceJson}, ${input.threadId}, ${input.projectId}, ${verificationJson}, ${dedupeKey}, 0, ${home ?? null})`;
           } else {
             // New activity resurfaces a dismissed one but keeps a snooze; unread, it keeps its highest severity.
             yield* sql`UPDATE notifications SET updated_at = ${nowIso},
             severity = CASE WHEN read_at IS NULL AND ${severityRank} > ${SEVERITY_RANK[input.severity]} THEN severity ELSE ${input.severity} END,
             title = ${input.title}, body = coalesce(${input.body ?? null}, body), source_json = ${sourceJson},
-            thread_id = ${input.threadId}, project_id = ${input.projectId},
+            thread_id = ${input.threadId}, project_id = ${input.projectId}, author_profile_id = ${home ?? null},
             read_at = NULL, acknowledged_by = NULL, dismissed_at = NULL, repeat_count = repeat_count + 1 WHERE id = ${id}`;
           }
           const rows = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${id}`;
@@ -764,7 +791,7 @@ const make = Effect.gen(function* () {
             : "pending_verification",
       } satisfies RaiseResult;
     },
-    Effect.catchTags({ SqlError: raiseFailed }),
+    Effect.catchTags({ SqlError: raiseFailed, SchemaError: raiseFailed }),
   );
 
   const taskRunFinished = Effect.fn("NotificationService.taskRunFinished")(
@@ -946,6 +973,7 @@ const make = Effect.gen(function* () {
       ...(Option.isNone(taken) ? {} : { taken: taken.value }),
       ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
       ...recordedOrigin(source, row.event_json !== null),
+      ...(row.author_profile_id === null ? {} : { authorProfileId: row.author_profile_id }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1000,9 +1028,11 @@ const make = Effect.gen(function* () {
         );
 
   const channelGuidance = Effect.fn("NotificationService.channelGuidance")(
-    function* () {
+    function* (threadId: ThreadId) {
+      const home = yield* threadHome(sql, threadId);
       return yield* sql<{ slug: string; guidance: string }>`
         SELECT c.slug, c.guidance FROM channels c WHERE c.guidance IS NOT NULL
+          AND ${belongsTo(sql, sql`c.id`, home)}
         ORDER BY (
           SELECT n.updated_at FROM notifications n WHERE n.channel_id = c.id
           ORDER BY n.updated_at DESC LIMIT 1
@@ -1011,14 +1041,36 @@ const make = Effect.gen(function* () {
     Effect.catch(failChannelStorage("read guidance")),
   );
 
-  const listChannels = Effect.fn("NotificationService.listChannels")(
-    function* (includeOverrideAlerts = true) {
+  /** An agent reads the alerts of its own profile, though every agent may raise one. */
+  const alertOf = (home: ProfileId | undefined) => sql`author_profile_id IS ${home ?? null}`;
+
+  /** Whether the current work reaches a channel. The user, and work for the user, reaches all. */
+  const reaches = Effect.fnUntraced(function* (channelId: string) {
+    const caller = yield* agentHome(sql);
+    if (caller === undefined) return true;
+    const rows =
+      yield* sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId}`, caller.homeProfileId)}`;
+    return rows.length > 0;
+  });
+
+  const hasSecondProfile = Effect.map(
+    sql`SELECT 1 FROM profiles LIMIT 1`,
+    (rows) => rows.length > 0,
+  );
+
+  /** All channels, as the user sees them, or those `reader` reads. */
+  const readChannels = Effect.fn("NotificationService.listChannels")(
+    function* (
+      includeOverrideAlerts: boolean,
+      reader?: { readonly homeProfileId: ProfileId | undefined },
+    ) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`WITH listeners AS MATERIALIZED (${feedListeners(sql)})
       SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       c.subscriptions_json, c.listener_messages, c.listener_outside_thread_id,
+      ${partiesJson(sql, sql`c.id`)} AS parties_json,
       ${threadMessages(sql, sql`c.id`)} AS thread_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
@@ -1038,8 +1090,10 @@ const make = Effect.gen(function* () {
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity <> 'critical' THEN n.id END) AS important
       FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}
-        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))) n
+        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
+        AND ${reader === undefined ? sql`1 = 1` : sql`(channel_id <> ${ALERTS_ID} OR ${alertOf(reader.homeProfileId)})`}) n
         ON n.channel_id = c.id
+      WHERE ${reader === undefined ? sql`1 = 1` : belongsTo(sql, sql`c.id`, reader.homeProfileId)}
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
       const unseen = yield* sql<{ id: string; count: number; postId: number; answerId: number }>`
         SELECT n.channel_id AS id, count(*) AS count, min(n.channel_sequence) AS postId,
@@ -1069,6 +1123,7 @@ const make = Effect.gen(function* () {
               ...(row.guidance === null ? {} : { guidance: row.guidance }),
             },
             unreadHasIssues: Number(row.unreadIssues) > 0,
+            ...profilesOf(yield* decodeParties(row.parties_json)),
             ...(row.unread_dot !== "muted" && unreadAnswers.has(String(row.id))
               ? { unreadAnswers: unreadAnswers.get(String(row.id)) }
               : {}),
@@ -1077,10 +1132,11 @@ const make = Effect.gen(function* () {
               : Number(row.thread_messages) >= MAX_LISTENER_THREAD_MESSAGES
                 ? { listenerPausedAfter: MAX_LISTENER_THREAD_MESSAGES }
                 : {}),
-            ...(withoutFolder.has(String(row.id))
+            // Which thread listens is the user's to know, as it can be another profile's.
+            ...(reader === undefined && withoutFolder.has(String(row.id))
               ? { listenerWithoutFolder: withoutFolder.get(String(row.id)) }
               : {}),
-            ...(row.listener_outside_thread_id === null
+            ...(reader !== undefined || row.listener_outside_thread_id === null
               ? {}
               : { listenerOutsideThreadId: row.listener_outside_thread_id }),
             ...(row.kind === "alerts"
@@ -1095,6 +1151,11 @@ const make = Effect.gen(function* () {
     },
     Effect.catch(failChannelStorage("list")),
   );
+  const listChannels = (includeOverrideAlerts = true) =>
+    agentHome(sql).pipe(
+      Effect.catch(failChannelStorage("list")),
+      Effect.flatMap((caller) => readChannels(includeOverrideAlerts, caller)),
+    );
 
   // Decoding runs per row under the span for the page.
   const toReply = Effect.fnUntraced(function* (row: ReplyRow) {
@@ -1107,6 +1168,7 @@ const make = Effect.gen(function* () {
       createdAt: row.created_at,
       ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
       ...recordedOrigin(source, false),
+      ...(row.author_profile_id === null ? {} : { authorProfileId: row.author_profile_id }),
       ...(source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1137,8 +1199,91 @@ const make = Effect.gen(function* () {
     return replies;
   });
 
+  /**
+   * Posts as an agent reads them. One from another profile is text under the name of its thread and
+   * profile, without anything that leads there; one from its own names no thread elsewhere.
+   */
+  const asReadBy = Effect.fn("NotificationService.asReadBy")(function* (
+    reader: { readonly homeProfileId: ProfileId | undefined } | undefined,
+    posts: ReadonlyArray<ChannelPost>,
+  ) {
+    if (reader === undefined || !(yield* hasSecondProfile)) return posts;
+    const home = reader.homeProfileId;
+    const threadIds = posts.flatMap((post) =>
+      [
+        post.author,
+        ...(post.replies ?? []).map(({ author }) => author),
+        { kind: "agent", id: post.taken?.threadId },
+        { kind: "agent", id: post.taken?.passedTo },
+        { kind: "agent", id: post.refusedBy },
+        ...(post.replies ?? []).map(({ refusedBy }) => ({ kind: "agent", id: refusedBy })),
+      ].flatMap(({ kind, id }) => (kind === "agent" && id != null ? [ThreadId.make(id)] : [])),
+    );
+    const elsewhere = yield* threadsElsewhere(sql, home, threadIds);
+    const names = new Map(
+      (threadIds.length === 0
+        ? []
+        : yield* sql<{ id: string; title: string }>`SELECT thread_id AS id, title
+            FROM orchestration_v2_projection_threads WHERE ${sql.in("thread_id", threadIds)}`
+      ).map(({ id, title }) => [id, title]),
+    );
+    const profiles = yield* sql<{ id: ProfileId; name: string; is_first: number }>`
+      SELECT profile_id AS id, name, is_first FROM profiles`;
+    const isElsewhere = (id: string | null | undefined) =>
+      id != null && elsewhere.has(ThreadId.make(id));
+    const isForeign = ({
+      author,
+      authorProfileId,
+    }: Pick<ChannelReply, "author" | "authorProfileId">) =>
+      author.kind !== "user" &&
+      (authorProfileId !== home || (author.kind === "agent" && isElsewhere(author.id)));
+    const hidden = (said: Pick<ChannelReply, "author" | "authorProfileId">) =>
+      said.author.kind === "agent" && isForeign(said);
+    const authorElsewhere = (said: Pick<ChannelReply, "author" | "authorProfileId">) => {
+      const profile = profiles.find(({ id, is_first }) =>
+        said.authorProfileId === undefined ? is_first === 1 : id === said.authorProfileId,
+      );
+      const title = names.get(said.author.id) ?? "A thread";
+      return {
+        kind: "agent" as const,
+        id: [...`${title} · ${profile?.name ?? "another profile"}`].slice(0, 200).join(""),
+      };
+    };
+    const asReply = ({ refusedBy, ...reply }: ChannelReply): ChannelReply => ({
+      ...reply,
+      ...(refusedBy === undefined || isElsewhere(refusedBy) ? {} : { refusedBy }),
+      ...(hidden(reply) ? { author: authorElsewhere(reply) } : {}),
+    });
+    return posts.map((post): ChannelPost => {
+      const { taken, refusedBy, ...rest } = post;
+      const replies = post.replies === undefined ? {} : { replies: post.replies.map(asReply) };
+      if (!isForeign(post))
+        return {
+          ...rest,
+          ...replies,
+          ...(taken === undefined || isElsewhere(taken.threadId) || isElsewhere(taken.passedTo)
+            ? {}
+            : { taken }),
+          ...(refusedBy === undefined || isElsewhere(refusedBy) ? {} : { refusedBy }),
+        };
+      const {
+        link: _link,
+        linkLabel: _label,
+        page: _page,
+        event: _event,
+        goalCheck: _check,
+        reminder: _reminder,
+        ...text
+      } = rest;
+      return { ...text, ...replies, ...(hidden(post) ? { author: authorElsewhere(post) } : {}) };
+    });
+  });
+
   const pageChannel = Effect.fn("NotificationService.pageChannel")(
     function* (input: ChannelPostsInput, includeOverrideAlerts = true) {
+      if (!(yield* reaches(input.channelId)))
+        return yield* new ChannelError({ reason: "channel-not-found" });
+      const reader = yield* agentHome(sql);
       const limit = input.limit ?? 50;
       const before = input.before ?? null;
       const postId = input.postId ?? null;
@@ -1149,6 +1294,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<Row>`SELECT * FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
         AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
+        AND (channel_id <> ${ALERTS_ID} OR ${reader === undefined ? sql`1 = 1` : alertOf(reader.homeProfileId)})
         AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
         AND (${postId} IS NULL OR channel_sequence = ${postId})
@@ -1188,11 +1334,11 @@ const make = Effect.gen(function* () {
         ),
       );
       return {
-        posts: decoded.flatMap(Option.toArray),
+        posts: yield* asReadBy(reader, decoded.flatMap(Option.toArray)),
         nextCursor: rows.length > limit ? (rows[limit - 1]?.channel_sequence ?? null) : null,
       };
     },
-    Effect.catch(failChannelStorage("page")),
+    Effect.catchIf((error) => !isChannelError(error), failChannelStorage("page")),
   );
 
   const findChannelByName = Effect.fn("NotificationService.findChannelByName")(function* (
@@ -1256,7 +1402,10 @@ const make = Effect.gen(function* () {
     input: Omit<ChannelPostsInput, "channelId">,
   ) {
     const channel = yield* findChannelByName(name).pipe(Effect.catch(failChannelStorage("lookup")));
-    if (!channel) return yield* new ChannelError({ reason: "channel-not-found" });
+    const found =
+      channel !== undefined &&
+      (yield* reaches(channel.id).pipe(Effect.catch(failChannelStorage("lookup"))));
+    if (!found) return yield* new ChannelError({ reason: "channel-not-found" });
     return yield* pageChannel({ ...input, channelId: channel.id }, false);
   });
 
@@ -1333,6 +1482,12 @@ const make = Effect.gen(function* () {
           if (existing === undefined && options?.channelId !== undefined) {
             return yield* new ChannelError({ reason: "channel-not-found" });
           }
+          const poster = yield* agentHome(sql);
+          if (existing !== undefined && !(yield* reaches(existing.id)))
+            return yield* new ChannelError({
+              reason:
+                options?.channelId === undefined ? "channel-name-unavailable" : "channel-not-found",
+            });
           const requestId = options?.requestId;
           const send =
             requestId === undefined
@@ -1449,6 +1604,11 @@ const make = Effect.gen(function* () {
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
+            if (poster?.homeProfileId !== undefined)
+              yield* storeParties(sql, channelId, {
+                kind: "profiles",
+                ids: [poster.homeProfileId],
+              });
           }
           const postId = fold ?? repeat?.id ?? id;
           if (fold !== undefined) {
@@ -1458,12 +1618,12 @@ const make = Effect.gen(function* () {
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json,
               dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed,
-              page_json
+              page_json, author_profile_id
             ) VALUES (
               ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
               ${sourceJson}, ${dedupeKey}, ${existing?.id ?? channelId},
               ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false},
-              ${pageColumn}
+              ${pageColumn}, ${poster?.homeProfileId ?? null}
             )`;
           } else {
             yield* sql`UPDATE notifications SET updated_at = ${now},
@@ -1554,6 +1714,10 @@ const make = Effect.gen(function* () {
     },
   ) {
     if (channelId === ALERTS_ID) return yield* new ChannelError({ reason: "invalid-input" });
+    // In the transaction that stores it, so a move just before is seen.
+    const writer = yield* agentHome(sql);
+    if (!(yield* reaches(channelId)))
+      return yield* new ChannelError({ reason: "channel-not-found" });
     // An expired post stays stored until the next post prunes it, but nobody can read it.
     const [row] = yield* sql<Row & { readonly channel_name: string }>`
       SELECT notifications.*, (SELECT name FROM channels WHERE id = channel_id) AS channel_name
@@ -1572,8 +1736,8 @@ const make = Effect.gen(function* () {
       origin,
     });
     const [added] = yield* sql<ReplyRow>`
-      INSERT INTO channel_replies (notification_id, source_json, body, created_at)
-      VALUES (${postId}, ${source}, ${body}, ${now}) RETURNING *`;
+      INSERT INTO channel_replies (notification_id, source_json, body, created_at, author_profile_id)
+      VALUES (${postId}, ${source}, ${body}, ${now}, ${writer?.homeProfileId ?? null}) RETURNING *`;
     if (send !== undefined) yield* rememberSent(send, channelId, send.postSequence, now);
     const tasksChanged = author.kind === "user" && (yield* resumeListener(channelId));
     const answer = added === undefined ? null : yield* toReply(added);
@@ -1601,7 +1765,8 @@ const make = Effect.gen(function* () {
     ) {
       const [channel] = yield* sql<{ id: string; name: string; posts_per_hour: number }>`
         SELECT id, name, posts_per_hour FROM channels WHERE id = ${input.channelId}`;
-      if (channel === undefined) return yield* new ChannelError({ reason: "channel-not-found" });
+      if (channel === undefined || !(yield* reaches(channel.id)))
+        return yield* new ChannelError({ reason: "channel-not-found" });
       const now = DateTime.formatIso(yield* DateTime.now);
       const [row] = yield* sql<Row>`SELECT * FROM notifications
         WHERE channel_id = ${channel.id} AND channel_sequence = ${input.postId}
@@ -1640,7 +1805,8 @@ const make = Effect.gen(function* () {
       yield* publishChannelSnapshot();
       const [stored] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id}`;
       if (stored === undefined) return yield* channelStorageError();
-      return yield* toPost(stored);
+      const [answered] = yield* asReadBy(yield* agentHome(sql), [yield* toPost(stored)]);
+      return answered!;
     },
     (effect) =>
       serialized(Effect.uninterruptible(effect)).pipe(
@@ -1724,10 +1890,11 @@ const make = Effect.gen(function* () {
         case "channel.delete":
           if (alerts) return yield* new ChannelError({ reason: "built-in" });
           yield* sql.withTransaction(
-            Effect.andThen(
+            Effect.all([
               forgetFeedMessages(input.channelId).pipe(withSql),
+              sql`DELETE FROM channel_profiles WHERE channel_id = ${input.channelId}`,
               sql`DELETE FROM channels WHERE id = ${input.channelId}`,
-            ),
+            ]),
           );
           break;
         case "channel.resume-listener":
@@ -1744,6 +1911,14 @@ const make = Effect.gen(function* () {
             }),
           );
           break;
+        case "channel.set-profiles": {
+          if (alerts) return yield* new ChannelError({ reason: "invalid-input" });
+          const stored = yield* sql.withTransaction(
+            Effect.tap(storeParties(sql, input.channelId, input.belongsTo), () => countMove(sql)),
+          );
+          if (!stored) return yield* new ChannelError({ reason: "invalid-input" });
+          break;
+        }
         case "channel.rename": {
           if (alerts || slugForChannelName(input.name) === "alerts") {
             return yield* new ChannelError({ reason: "channel-name-reserved" });
@@ -1954,14 +2129,23 @@ const make = Effect.gen(function* () {
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
           if (event.kind === "goal-check" && !(yield* event.claim)) return false;
-          const created = event.kind !== "initiative-done" && (yield* ensureProgress(now));
+          const home =
+            event.threadId !== null
+              ? yield* threadHome(sql, event.threadId)
+              : event.groupIds[0] === undefined
+                ? undefined
+                : yield* groupHome(sql, event.groupIds[0]);
+          // Progress belongs to the first profile, so another one's goal is no reason to create it.
+          const created =
+            home === undefined && event.kind !== "initiative-done" && (yield* ensureProgress(now));
           const channels = yield* sql<{
             id: string;
             name: string;
             posts_per_hour: number;
             subscriptions_json: string;
           }>`SELECT id, name, posts_per_hour, subscriptions_json FROM channels
-            WHERE subscriptions_json IS NOT NULL AND id <> ${ALERTS_ID} ORDER BY id`;
+            WHERE subscriptions_json IS NOT NULL AND id <> ${ALERTS_ID}
+              AND ${belongsTo(sql, sql`channels.id`, home)} ORDER BY id`;
           const targets: Array<(typeof channels)[number]> = [];
           for (const channel of channels) {
             const subscriptions = yield* decodeSubscriptions(channel.subscriptions_json).pipe(
@@ -2021,11 +2205,11 @@ const make = Effect.gen(function* () {
             const id = `notification:${yield* random.uuidV4()}`;
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json, dedupe_key,
-              thread_id, project_id, channel_id, outcome, event_json
+              thread_id, project_id, channel_id, outcome, event_json, author_profile_id
             ) VALUES (
               ${id}, ${now}, ${now}, 'info', ${title}, ${event.body ?? null}, ${source}, ${id},
               ${event.threadId}, ${event.projectId}, ${channel.id}, ${event.kind === "goal-check" ? event.outcome : "ok"},
-              ${eventColumn}
+              ${eventColumn}, ${home ?? null}
             )`;
             yield* pruneChannel(channel.id, now);
             wrote = true;
@@ -2065,7 +2249,7 @@ const make = Effect.gen(function* () {
         serialized(
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(channelChanges);
-            const initial = yield* listChannels();
+            const initial = yield* readChannels(true);
             return Stream.concat(Stream.succeed(initial), Stream.fromSubscription(subscription));
           }),
         ),

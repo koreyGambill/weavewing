@@ -25,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
+import { ActsFor } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -63,6 +64,7 @@ const caller = ThreadId.make("thread:caller");
 const hidden = ThreadId.make("thread:hidden");
 /** Shares the profile of `hidden` until that one moves away. */
 const peer = ThreadId.make("thread:peer");
+const hiddenChannel = "00000000-0000-4000-8000-00000000000a";
 const hiddenOverride = "00000000-0000-4000-8000-000000000009";
 const adapter = {
   instanceId,
@@ -139,7 +141,9 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   ],
   // The thread it belongs to has changed it once by then.
   override_end: [{ id: hiddenOverride, expectedRevision: 2, reason: "R" }],
-  weave_channel_read: [{}, { name: "alerts" }],
+  weave_channel_read: [{}, { name: "alerts" }, { name: "hidden-channel" }],
+  weave_channel_post: [{ name: "hidden-channel", title: "Taken over", body: "B" }],
+  weave_channel_answer: [{ channelId: hiddenChannel, postId: 1, body: "Taken over" }],
   thread_record_read: [{}],
   thread_record_preview: [{}],
   override_apply: [
@@ -328,6 +332,17 @@ const seed = Effect.fnUntraced(function* (root: string) {
     hidden,
     Effect.void,
   );
+  const notifications = yield* NotificationService.NotificationService;
+  yield* notifications
+    .postChannel(
+      { name: "hidden-channel", title: SECRET, body: SECRET },
+      { kind: "agent", id: hidden },
+      { origin: { runtimeMode: "full-access", interactionMode: "default" } },
+    )
+    .pipe(Effect.provideService(ActsFor, { threadId: hidden }));
+  yield* sql`UPDATE channels SET id = ${hiddenChannel} WHERE slug = 'hidden-channel'`;
+  yield* sql`UPDATE channel_profiles SET channel_id = ${hiddenChannel}`;
+  yield* sql`UPDATE notifications SET channel_id = ${hiddenChannel} WHERE title = ${SECRET}`;
 });
 
 /** Everything stored about the other profile, whoever would have changed it. */
@@ -341,6 +356,9 @@ const stored = Effect.gen(function* () {
     members: yield* sql`SELECT * FROM orchestration_group_membership_projection
       WHERE thread_id = ${hidden} OR group_id IN (${hiddenArc}, ${hiddenGoal})`,
     records: yield* sql`SELECT * FROM thread_record_revisions WHERE thread_id = ${hidden}`,
+    channel: yield* sql`SELECT * FROM channels WHERE id = ${hiddenChannel}`,
+    posts: yield* sql`SELECT * FROM notifications WHERE channel_id = ${hiddenChannel}`,
+    answers: yield* sql`SELECT * FROM channel_replies`,
   };
 });
 
@@ -434,6 +452,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           "weave_thread_read",
           "weave_group_list",
           "thread_record_read",
+          "weave_channel_read",
         ],
       );
     }).pipe(Effect.provide(makeLayer(root)));

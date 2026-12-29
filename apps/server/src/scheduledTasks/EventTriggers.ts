@@ -11,6 +11,7 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { belongsTo } from "../profiles/channels.ts";
 import { threadHome } from "../profiles/homes.ts";
 import {
   cameFromOutside,
@@ -88,6 +89,8 @@ export interface EventFact {
   readonly runOrdinal?: number;
   /** Set on a channel post fact: the channel it went to and the post as the prompt lists it. */
   readonly channelId?: string;
+  /** The profile the message was written in; absent for the first. */
+  readonly authorHome?: ProfileId | undefined;
   readonly post?: ListedPost;
   /** Set on a channel post fact: what decides whether the channel's listening thread hears it. */
   readonly message?: Omit<FeedMessageAddress, "answersListener"> & {
@@ -203,6 +206,7 @@ export function factFromChannelPost(
     key,
     threadId: author.kind === "agent" ? (author.id as ThreadId) : null,
     channelId: post.channelId,
+    authorHome: (answer ?? post).authorProfileId,
     message: {
       postId: post.id,
       answer: answer !== undefined,
@@ -535,6 +539,25 @@ export interface CandidateTask {
 }
 
 /**
+ * The profiles whose tasks hear a post: those the channel belongs to and, for an agent's post, only
+ * the one it was written in. A person's post is heard in all of them.
+ */
+const homesHearing = Effect.fnUntraced(function* (
+  { channelId, message, authorHome }: EventFact,
+  candidates: ReadonlyArray<CandidateTask>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const homes = new Set(candidates.map(({ homeProfileId }) => homeProfileId ?? undefined));
+  const hearing = new Set<ProfileId | undefined>();
+  for (const home of homes) {
+    if (channelId === undefined || (message?.byPerson !== true && home !== authorHome)) continue;
+    const rows = yield* sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId}`, home)}`;
+    if (rows.length > 0) hearing.add(home);
+  }
+  return hearing;
+});
+
+/**
  * Queue a fire for each enabled event task the fact matches. The run waits for the coalescing window
  * after the first event and for the subject's cooldown; later events replace the pending one.
  * Returns the tasks whose next run or turn count moved.
@@ -552,10 +575,14 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
   if (fact.occurredAt < isoAfter(nowIso, -EVENT_FACT_MAX_AGE_MS)) return [];
   const thread = fact.threadId === null ? null : yield* loadThreadContext(fact);
   const home = fact.threadId === null ? undefined : yield* threadHome(sql, fact.threadId);
+  const heardIn =
+    fact.kind === "channel_post"
+      ? yield* homesHearing(fact, candidates)
+      : new Set<ProfileId | undefined>([home]);
   const matching = candidates.filter(
     (task) =>
       (fact.threadId === null || !task.disabledThreadIds.includes(fact.threadId)) &&
-      (fact.kind === "channel_post" || (task.homeProfileId ?? undefined) === home) &&
+      heardIn.has(task.homeProfileId ?? undefined) &&
       matchesEventSchedule(task.schedule, fact, thread, listener),
   );
   if (matching.length === 0) return [];

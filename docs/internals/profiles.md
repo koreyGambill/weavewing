@@ -24,6 +24,12 @@ Only the user can move anything, so an agent cannot make others start again. Whi
 
 Threads, arcs and automations without a home belong to the first profile, so nothing had to be rewritten when profiles arrived.
 
+## Channels
+
+A channel belongs to one profile, several or all (`channel_profiles`, `channels.ts`). No row means the first profile. `NotificationService` asks `belongsTo` for every list, read, post and answer, for the notes a new turn gets, and for automations on posts. A channel out of reach is "not found"; posting under its name says the name isn't available. The user sees every channel, and what is published to clients is always read for the user, whoever's work caused it.
+
+A post keeps the profile its author was in when it was written. An agent of another profile reads it as text, under the name of the thread and its profile, without ids or links (`asReadBy`). An automation hears an agent's post only in the profile it was written in. Every agent may raise an alert and reads those of its own profile.
+
 ## What stays open on purpose
 
 Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`) are not limited, because the server must see every user of a folder before it removes one. No agent tool returns them. A profile does not protect files: an agent that may run commands can read any file on the computer.

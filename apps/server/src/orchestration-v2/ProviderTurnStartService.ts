@@ -3941,7 +3941,7 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.context.deliversChannelGuidance === true ||
         isDelegatedAppThread(projection.thread)
           ? ""
-          : yield* readChannelGuidance(notifications);
+          : yield* readChannelGuidance(notifications, projection.thread.id);
       const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
       const brief =
         workspacePreview === undefined

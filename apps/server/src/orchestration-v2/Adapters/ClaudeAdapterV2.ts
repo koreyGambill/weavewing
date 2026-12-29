@@ -13799,7 +13799,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : {
                   onUserPromptSubmit: (_input, _toolUseId, { signal }) =>
                     runPromise(
-                      readChannelGuidance(notifications).pipe(
+                      readChannelGuidance(notifications, turnInput.appThread.id).pipe(
                         Effect.map((guidance) =>
                           guidance === ""
                             ? {}

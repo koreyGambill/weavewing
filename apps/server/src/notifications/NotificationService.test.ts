@@ -1720,7 +1720,7 @@ it.effect("stores owner guidance separately from reports and orders it by channe
     yield* TestClock.adjust("1 second");
     const second = yield* service.postChannel({ name: "Second", title: "Recent" }, author);
     yield* service.postChannel({ name: "Auto", title: "Other" }, author);
-    assert.deepStrictEqual(yield* service.channelGuidance(), [
+    assert.deepStrictEqual(yield* service.channelGuidance(ThreadId.make("thread:reader")), [
       { slug: "second", guidance: "Finished second reports." },
       { slug: "first", guidance: "Finished first reports." },
     ]);
@@ -1728,7 +1728,7 @@ it.effect("stores owner guidance separately from reports and orders it by channe
       { type: "channel.set-settings", channelId: second.channelId, settings },
       author,
     );
-    assert.deepStrictEqual(yield* service.channelGuidance(), [
+    assert.deepStrictEqual(yield* service.channelGuidance(ThreadId.make("thread:reader")), [
       { slug: "first", guidance: "Finished first reports." },
     ]);
   }).pipe(Effect.provide(testLayer)),

@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  ProfileId,
   ProjectId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -125,6 +126,16 @@ const ChannelBody = Schema.String.check(
 );
 
 /** Channel metadata and the retained unread count for this environment. */
+/** Whose agents read and write a channel. The user sees every channel. */
+export const ChannelProfiles = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("all") }),
+  Schema.Struct({
+    kind: Schema.Literal("profiles"),
+    ids: Schema.Array(ProfileId).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  }),
+]);
+export type ChannelProfiles = typeof ChannelProfiles.Type;
+
 export const Channel = Schema.Struct({
   id: ChannelId,
   slug: ChannelSlug,
@@ -154,6 +165,8 @@ export const Channel = Schema.Struct({
   listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
+  /** Absent for a channel of the first profile, and on servers without profiles. */
+  belongsTo: Schema.optionalKey(ChannelProfiles),
   latestPostAt: Schema.NullOr(Timestamp),
 });
 export type Channel = typeof Channel.Type;
@@ -239,6 +252,8 @@ export const ChannelReply = Schema.Struct({
   postedThrough: Schema.optionalKey(PostedThrough),
   refusedBy: Schema.optionalKey(ChannelThreadId),
   origin: ChannelMessageOrigin,
+  /** The profile its author was in when it was written; absent for the first. */
+  authorProfileId: Schema.optionalKey(ProfileId),
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -292,6 +307,8 @@ export const ChannelPost = Schema.Struct({
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   /** The first answer the user has not seen: from here on, all but the user's own are new. */
   newAnswersFrom: Schema.optionalKey(ChannelReply.fields.id),
+  /** The profile its author was in when it was written; absent for the first. */
+  authorProfileId: Schema.optionalKey(ProfileId),
   taken: Schema.optionalKey(ChannelPostTaken),
   origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
@@ -414,6 +431,12 @@ export const ChannelDispatchInput = Schema.Union([
     channelId: ChannelId,
     threadId: Schema.NullOr(ChannelThreadId),
   }),
+  /** Whose agents read and write it. Alerts belong to every profile. Needs `access:write`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-profiles"),
+    channelId: ChannelId,
+    belongsTo: ChannelProfiles,
+  }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 
@@ -421,6 +444,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
   reason: Schema.Literals([
     "channel-not-found",
     "channel-name-taken",
+    "channel-name-unavailable",
     "channel-limit",
     "unacknowledged-limit",
     "rate-limited",
@@ -457,6 +481,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
           : `${this.channel} takes at most ${this.postsPerHour} posts an hour. Try again later.`;
       case "channel-name-taken":
         return "A channel already uses that name.";
+      case "channel-name-unavailable":
+        return "This name isn't available.";
       case "channel-name-reserved":
         return "That name is reserved for the built-in Alerts channel.";
       case "channel-not-found":
