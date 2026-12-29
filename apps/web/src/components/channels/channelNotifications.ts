@@ -1,6 +1,6 @@
 import type { Channel, ChannelPost, NotificationSeverity } from "@weave/contracts";
 
-import { newAnswers } from "./channelAnswers";
+import { newAnswers } from "@weave/shared/feedPostState";
 
 /** Emits new feed reports after the first page primes the observer. */
 export function createChannelNotificationObserver() {

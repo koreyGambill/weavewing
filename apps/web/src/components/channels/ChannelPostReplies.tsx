@@ -17,10 +17,11 @@ import { ThreadSymbol } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
-import { newAnswers, newAnswersText, useAnswersSeen } from "./channelAnswers";
+import { useAnswersSeen } from "./channelAnswers";
 import { channelPostTime } from "./channelPostTime";
 import { channelSender, channelSenderThread } from "./channelSender";
 import type { FeedDestination } from "@weave/shared/feedLinkDestination";
+import { newAnswers, newAnswersText } from "@weave/shared/feedPostState";
 
 /** The answers under a post: one line until opened, then the conversation and a field to add to it. */
 export function ChannelPostReplies({

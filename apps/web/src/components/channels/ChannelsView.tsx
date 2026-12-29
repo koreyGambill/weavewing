@@ -18,7 +18,11 @@ import {
 } from "./ChannelBrowser";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
-import { alertReadThrough, isChannelPostSnoozed } from "@weave/shared/feedPostState";
+import {
+  alertReadThrough,
+  isChannelPostSnoozed,
+  newAnswersText,
+} from "@weave/shared/feedPostState";
 import { channelPostTime } from "./channelPostTime";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -93,7 +97,6 @@ import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks
 import { channelSender, channelSenderThread } from "./channelSender";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { ChannelPostPage } from "./ChannelPostPage";
-import { newAnswersText } from "./channelAnswers";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";

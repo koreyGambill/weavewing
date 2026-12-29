@@ -44,6 +44,18 @@ const pages = vi.hoisted(() => new Map<string, { html: string; links: boolean } 
 /** Tells the timeline which posts are on screen, as the list does while it scrolls. */
 const list = vi.hoisted(() => ({ shows: (_ids: readonly number[]) => {} }));
 const phone = vi.hoisted(() => ({ os: "ios" }));
+/** Tells an element what the phone measured, as the native views do. */
+const measured = vi.hoisted(() => new Map<Element, (nativeEvent: object) => void>());
+const reports = vi.hoisted(
+  () =>
+    (...handlers: (((event: { nativeEvent: never }) => void) | undefined)[]) =>
+    (element: Element | null) => {
+      if (element && handlers.some(Boolean))
+        measured.set(element, (nativeEvent) =>
+          handlers.forEach((handler) => handler?.({ nativeEvent: nativeEvent as never })),
+        );
+    },
+);
 const clock = vi.hoisted(() => ({ minute: 0 }));
 
 beforeEach(() => {
@@ -121,16 +133,24 @@ vi.mock("react-native", () => ({
     children,
     accessibilityElementsHidden,
     pointerEvents,
+    onLayout,
   }: {
     children?: ReactNode;
+    onLayout?: () => void;
     accessibilityElementsHidden?: boolean;
     pointerEvents?: string;
   }) => (
-    <div aria-hidden={accessibilityElementsHidden} data-pointer-events={pointerEvents}>
+    <div
+      ref={reports(onLayout)}
+      aria-hidden={accessibilityElementsHidden}
+      data-pointer-events={pointerEvents}
+    >
       {children}
     </div>
   ),
-  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  Text: ({ children, onTextLayout }: { children?: ReactNode; onTextLayout?: () => void }) => (
+    <span ref={reports(onTextLayout)}>{children}</span>
+  ),
   Pressable: ({
     children,
     onPress,
@@ -144,7 +164,24 @@ vi.mock("react-native", () => ({
       {children}
     </button>
   ),
-  ScrollView: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
+  ScrollView: ({
+    children,
+    onLayout,
+    onScroll,
+  }: {
+    children?: ReactNode;
+    onLayout?: (event: { nativeEvent: never }) => void;
+    onScroll?: (event: { nativeEvent: never }) => void;
+  }) => (
+    <section
+      data-answers
+      ref={reports((event) =>
+        ("contentOffset" in (event.nativeEvent as object) ? onScroll : onLayout)?.(event),
+      )}
+    >
+      {children}
+    </section>
+  ),
   TextInput: ({
     accessibilityLabel,
     value,
@@ -2035,6 +2072,150 @@ it("says of a waiting text that it may have arrived when its sending broke off",
   expect(container.textContent).toContain("may have arrived");
   await act(async () => setComposerDraftFeedRequest(key, null));
   await act(async () => root.unmount());
+});
+
+it("leads to new answers, marks them until the channel closes, and counts only those seen", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("test-environment");
+  const onPage = vi.fn();
+  const answer = (id: number, body: string, kind: "agent" | "user" = "agent"): ChannelReply => ({
+    id,
+    author: { kind, id: "sam" },
+    body,
+    createdAt: "2026-12-01T00:00:00Z",
+  });
+  let revision = 0;
+  const show = async (
+    posts: readonly ChannelPost[],
+    unreadAnswers?: Channel["unreadAnswers"],
+    over: FeedPage | null = null,
+    readThroughPostId = 9,
+  ) => {
+    server.set(undefined, { posts, nextCursor: null });
+    revision += 1;
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <FeedTimeline
+            connected
+            gone={false}
+            page={over}
+            onPage={onPage}
+            channel={{
+              ...channel,
+              readThroughPostId,
+              postsRevision: revision,
+              ...(unreadAnswers && { unreadAnswers }),
+            }}
+            environmentId={environmentId}
+            canManage
+            onThread={() => {}}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  };
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+  const measure = (element: Element | null | undefined, event: object) =>
+    act(async () => measured.get(element!)?.(event));
+  const wait = () => act(async () => vi.advanceTimersByTime(700));
+  const sent = () => {
+    const calls = vi.mocked(updateFeed).mock.calls.map(([, input]) => input);
+    vi.mocked(updateFeed).mockClear();
+    return calls;
+  };
+  const read = (answerId: number, postId?: number) => ({
+    type: "channel.mark-answers-read",
+    channelId: channel.id,
+    ...(postId === undefined ? {} : { postId }),
+    answerId,
+  });
+  const replies = [answer(3, "It is 187.70."), answer(4, "Thanks", "user"), answer(5, "Until 5.")];
+  const asked = { ...post, id: 1, replies, newAnswersFrom: 3 };
+  const other = { ...post, id: 2 };
+
+  await show([other, asked], { count: 2, postId: 1, answerId: 5 });
+  await act(async () => list.shows([2]));
+  expect(button("3 answers")).toBeUndefined();
+  // The post's own button says the same as the one that floats over the list.
+  const lines = [...container.querySelectorAll("button")].filter(
+    (item) => item.textContent === "2 new answers",
+  );
+  expect(lines).toHaveLength(2);
+  await act(async () => lines.at(-1)?.click());
+  expect(onPage).toHaveBeenLastCalledWith(1);
+
+  // In the answers, only what stood on screen for a moment counts.
+  await show([other, asked], { count: 2, postId: 1, answerId: 5 }, 1);
+  const page = container.querySelector("[data-answers]");
+  const row = (text: string) =>
+    [...measured.keys()].findLast(
+      (item) => item.tagName === "DIV" && page?.contains(item) && item.innerHTML.includes(text),
+    );
+  expect(row("187.70")?.textContent).toContain("New");
+  expect(row("Thanks")?.textContent).not.toContain("New");
+  await measure(page, { layout: { height: 400 } });
+  await measure(row("187.70"), { layout: { y: 100, height: 100 } });
+  await measure(row("Until 5."), { layout: { y: 500, height: 100 } });
+  expect(sent()).toEqual([]);
+  await wait();
+  expect(sent()).toEqual([read(3, 1)]);
+  await measure(page, { contentOffset: { y: 250 } });
+  await wait();
+  expect(sent()).toEqual([read(5, 1)]);
+  await show([other, { ...asked, newAnswersFrom: undefined } as ChannelPost], undefined, 1);
+  expect(row("Until 5.")?.textContent).toContain("New");
+  await show([other, { ...asked, newAnswersFrom: undefined } as ChannelPost]);
+  expect(button("2 new answers")).toBeDefined();
+  expect(button("Mark all read")).toBeUndefined();
+  sent();
+
+  // The lines below a post count when they show all of a single new answer.
+  const short = { ...other, replies: [answer(6, "Done.")], newAnswersFrom: 6 };
+  const news = { count: 1, postId: 2, answerId: 6 };
+  const under = () =>
+    [...measured.keys()].findLast(
+      (item) =>
+        container.contains(item) && item.tagName === "SPAN" && item.textContent?.includes("Done"),
+    );
+  await show([short, asked], news, "new");
+  await measure(under(), { lines: [{}] });
+  await act(async () => list.shows([2]));
+  await wait();
+  expect(sent()).toEqual([]);
+  await show([short, asked], news);
+  // Its own post says so already.
+  expect(button("Mark all read")).toBeUndefined();
+  await wait();
+  expect(sent()).toEqual([read(6, 2)]);
+  const cut = { ...short, replies: [answer(6, "Done. " + "And more. ".repeat(30))] };
+  await show([cut, asked], news);
+  await measure(under(), { lines: [{}, {}, {}] });
+  await wait();
+  expect(sent()).toEqual([]);
+
+  // Only answers are new: they are cleared, and the list stays where it is.
+  await act(async () => list.shows([1]));
+  vi.mocked(updateFeed).mockResolvedValue(true);
+  const scroller = container.querySelector("[data-scroll]");
+  await act(async () => button("Mark all read")?.click());
+  expect(sent()).toEqual([read(6)]);
+  expect(container.querySelector("[data-scroll]")).toBe(scroller);
+  await show([cut, asked], news, null, 1);
+  await act(async () => list.shows([1]));
+  sent();
+  await act(async () => button("Mark all read")?.click());
+  expect(sent()).toEqual([
+    { type: "channel.mark-read", channelId: channel.id, postId: 2 },
+    read(6),
+  ]);
+  await act(async () => root.unmount());
+  registry.dispose();
+  vi.useRealTimers();
 });
 
 it("shows the newest answer under its post, and all of them one tap away", async () => {

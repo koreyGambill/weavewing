@@ -1,14 +1,7 @@
-import type { ChannelReply } from "@weave/contracts";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
-
-/** The answers under a post that the user has not seen, from its `newAnswersFrom` on. */
-export const newAnswers = (replies: readonly ChannelReply[] = [], from = Infinity) =>
-  replies.filter(({ id, author }) => id >= from && author.kind !== "user");
-
-export const newAnswersText = (count: number) => `${count} new answer${count === 1 ? "" : "s"}`;
 
 /**
  * Calls `report` with the last of the new answers in `list` whose end was on screen in a visible

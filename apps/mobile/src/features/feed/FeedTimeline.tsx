@@ -16,6 +16,7 @@ import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/fee
 import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
+import { newAnswers, newAnswersText } from "@weave/shared/feedPostState";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert, Platform, Pressable, View } from "react-native";
@@ -100,6 +101,8 @@ const ANY_PART = { viewAreaCoveragePercentThreshold: 0 };
  * guesses how tall posts are, so a moment has to pass, or too many count.
  */
 const SEEN = { viewAreaCoveragePercentThreshold: 50, minimumViewTime: 300 };
+/** All of the post, with the answer at its end. */
+const WHOLE = { itemVisiblePercentThreshold: 100, minimumViewTime: 300 };
 
 const pagesAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -332,6 +335,7 @@ function TimelineList({
     setStart("end");
     setSeen(null);
     setInView([]);
+    setWhole([]);
     setAtBottom(true);
     setListVersion((previous) => previous + 1);
   };
@@ -341,6 +345,7 @@ function TimelineList({
     restartAtEnd();
   };
   const [onScreen, setOnScreen] = useState<readonly number[] | null>(null);
+  const [whole, setWhole] = useState<readonly number[]>([]);
   // The list keeps the first ones it is given.
   const [viewability] = useState(() => [
     {
@@ -351,7 +356,20 @@ function TimelineList({
       viewabilityConfig: { id: "seen", ...SEEN },
       onViewableItemsChanged: (info: Viewable) => setInView(postIds(info)),
     },
+    {
+      viewabilityConfig: { id: "whole", ...WHOLE },
+      onViewableItemsChanged: (info: Viewable) => setWhole(postIds(info)),
+    },
   ]);
+  const newest = channel.unreadAnswers;
+  // While its post is on screen, its own line says so and can settle it.
+  const answersBeyond =
+    newest !== undefined &&
+    connected &&
+    !gone &&
+    !(newest.count === 1 && whole.includes(newest.postId))
+      ? newest
+      : null;
   const markAll =
     filter === "all" && canManage && connected && !gone
       ? feedMarkAllRead({
@@ -365,19 +383,30 @@ function TimelineList({
           now,
         })
       : null;
+  const canMarkAll = markAll !== null || (filter === "all" && canManage && answersBeyond !== null);
   const [marking, setMarking] = useState(false);
-  const markAllRead = async (postId: number) => {
+  const markAllRead = async () => {
+    const channelId = channel.id;
     setMarking(true);
-    const ok = await updateFeed(
-      environmentId,
-      { type: "channel.mark-read", channelId: channel.id, postId },
-      false,
-    );
+    const ok =
+      (markAll === null ||
+        (await updateFeed(
+          environmentId,
+          { type: "channel.mark-read", channelId, postId: markAll },
+          false,
+        ))) &&
+      (newest === undefined ||
+        (await updateFeed(
+          environmentId,
+          { type: "channel.mark-answers-read", channelId, answerId: newest.answerId },
+          false,
+        )));
     setMarking(false);
     if (!ok) return;
     AccessibilityInfo.announceForAccessibility("Marked as read");
-    latest();
+    if (markAll !== null) latest();
   };
+  const seesAnswers = canManage && connected && !gone && page === null;
   const openPages = openFeedPages([...posts].reverse(), onScreen);
   const pageFailed = (attachmentId: string) => {
     if (unshowable.has(attachmentId)) return;
@@ -416,6 +445,13 @@ function TimelineList({
     loaded: settledPosts.find((post) => post.id === pagePostId),
   });
   const shownPost = openPost.post;
+  // They count as seen at once, so the channel keeps showing which ones were new.
+  const [newFrom, setNewFrom] = useState<ReadonlyMap<number, number>>(() => new Map());
+  const arrived = [...settledPosts, ...(shownPost ? [shownPost] : [])].flatMap(
+    ({ id, newAnswersFrom }) =>
+      newAnswersFrom === undefined || newFrom.has(id) ? [] : [[id, newAnswersFrom] as const],
+  );
+  if (arrived.length > 0) setNewFrom(new Map([...newFrom, ...arrived]));
   const unsent = useUnsentFeedTexts().filter(
     (text) => text.environmentId === environmentId && text.channelId === channel.id,
   );
@@ -460,6 +496,9 @@ function TimelineList({
               now,
               unshowable,
               open: openPages.join(),
+              newFrom,
+              seesAnswers,
+              whole,
             }}
             viewabilityConfigCallbackPairs={viewability}
             keyExtractor={(post) => String(post.id)}
@@ -546,6 +585,8 @@ function TimelineList({
                     environmentId={environmentId}
                     canManage={canManage}
                     now={now}
+                    newFrom={newFrom.get(post.id)}
+                    whole={seesAnswers && whole.includes(post.id)}
                     full={expanded.has(post.id)}
                     onToggle={toggle}
                     action={(value) => act(post, value)}
@@ -560,20 +601,26 @@ function TimelineList({
               );
             }}
           />
-          {markAll === null ? null : (
-            // Over the list, so that nothing moves when it comes and goes.
-            <View pointerEvents="box-none" className="absolute inset-x-4 bottom-2 items-center">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: marking, busy: marking }}
-                disabled={marking}
-                onPress={() => void markAllRead(markAll)}
-                className="min-h-11 justify-center rounded-full border border-foreground/20 bg-card-alt px-5 py-2 shadow-md shadow-black/10 active:opacity-70"
-              >
-                <Text className="text-center font-weave-medium text-foreground">Mark all read</Text>
-              </Pressable>
-            </View>
-          )}
+          {/* Over the list, so that nothing moves when they come and go. */}
+          <View
+            pointerEvents="box-none"
+            className="absolute inset-x-4 bottom-2 flex-row flex-wrap-reverse justify-center gap-2"
+          >
+            {answersBeyond === null ? null : (
+              <FloatingButton
+                label={newAnswersText(answersBeyond.count)}
+                hint="Opens the oldest one"
+                onPress={() => onPage(answersBeyond.postId)}
+              />
+            )}
+            {canMarkAll ? (
+              <FloatingButton
+                label="Mark all read"
+                busy={marking}
+                onPress={() => void markAllRead()}
+              />
+            ) : null}
+          </View>
         </View>
         <View
           className="gap-2 bg-sheet px-4 pt-3"
@@ -656,6 +703,7 @@ function TimelineList({
               connected={connected}
               gone={gone || openPost.gone}
               now={now}
+              newFrom={newFrom.get(shownPost.id)}
               onSent={refresh}
             >
               <PostCard
@@ -870,6 +918,8 @@ function PostCard({
   environmentId,
   canManage,
   now,
+  newFrom,
+  whole = false,
   full,
   onToggle,
   onAnswers,
@@ -882,6 +932,10 @@ function PostCard({
 }: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread"> & {
   readonly post: ChannelPost;
   readonly now: number;
+  /** The first answer that was new since the channel was opened, seen by now or not. */
+  readonly newFrom?: number | undefined;
+  /** All of the post was on screen, so an answer that fits below it was seen. */
+  readonly whole?: boolean;
   readonly full: boolean;
   /** Absent where the post always stands in full. */
   readonly onToggle?: () => void;
@@ -920,6 +974,35 @@ function PostCard({
     (channel.kind === "alerts" || channel.settings.mustAcknowledge);
   const answers = post.replies?.length ?? 0;
   const newestAnswer = post.replies?.at(-1);
+  const fresh = newAnswers(post.replies, newFrom).length;
+  const preview = newestAnswer && feedAnswerPreview(newestAnswer.body);
+  const [fitting, setFitting] = useState<string | null>(null);
+  const unseen = newAnswers(post.replies, post.newAnswersFrom);
+  // The lines below the post can hold all of a single new answer in plain words.
+  const isShort =
+    preview !== undefined &&
+    unseen.length === 1 &&
+    unseen[0] === newestAnswer &&
+    preview === newestAnswer?.body.trim();
+  const seenAnswer = whole && isShort && fitting === preview ? newestAnswer?.id : undefined;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells the server that the answer below the post was on screen
+  useEffect(() => {
+    if (seenAnswer === undefined) return;
+    // One that just came makes the post taller, and the list first has to say whether it still fits.
+    const timer = setTimeout(
+      () =>
+        void updateFeed(environmentId, {
+          type: "channel.mark-answers-read",
+          channelId: channel.id,
+          postId: post.id,
+          answerId: seenAnswer,
+        }),
+      2 * WHOLE.minimumViewTime,
+    );
+    return () => clearTimeout(timer);
+  }, [environmentId, channel.id, post.id, seenAnswer]);
+  const answersText =
+    fresh > 0 ? newAnswersText(fresh) : answers === 1 ? "1 answer" : `${answers} answers`;
   const showsAnswers = onAnswers && !post.alert && (canManage || answers > 0);
   const presets = resolveSnoozePresets(new Date(now), { presets: INBOX_SNOOZE_PRESETS });
   return (
@@ -970,8 +1053,27 @@ function PostCard({
         >
           <Text numberOfLines={2} className="text-sm text-foreground">
             <FeedAuthorName environmentId={environmentId} message={newestAnswer} />
-            {`  ${feedAnswerPreview(newestAnswer.body)}`}
+            {`  ${preview}`}
           </Text>
+          {isShort ? (
+            // iOS reports the same lines whether or not it cut them off, so an uncut copy tells.
+            <View
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              className="absolute inset-x-3 top-2 opacity-0"
+            >
+              <Text
+                className="text-sm"
+                onTextLayout={({ nativeEvent }) =>
+                  setFitting(nativeEvent.lines.length <= 2 ? preview : null)
+                }
+              >
+                <FeedAuthorName environmentId={environmentId} message={newestAnswer} />
+                {`  ${preview}`}
+              </Text>
+            </View>
+          ) : null}
         </Pressable>
       ) : null}
       {(long && onToggle) || destination || openThread || acknowledges || showsAnswers ? (
@@ -986,11 +1088,9 @@ function PostCard({
           ) : null}
           {showsAnswers ? (
             <Button
-              label={answers === 0 ? "Answer" : answers === 1 ? "1 answer" : `${answers} answers`}
+              label={answers === 0 ? "Answer" : answersText}
               accessibilityLabel={
-                answers === 0
-                  ? `Answer ${post.title}`
-                  : `${answers} ${answers === 1 ? "answer" : "answers"} to ${post.title}`
+                answers === 0 ? `Answer ${post.title}` : `${answersText} to ${post.title}`
               }
               tone="outline"
               size="compact"
@@ -1063,6 +1163,30 @@ function PostCard({
         </View>
       ) : null}
     </View>
+  );
+}
+
+function FloatingButton(props: {
+  readonly label: string;
+  readonly hint?: string;
+  readonly busy?: boolean;
+  readonly onPress: () => void;
+}) {
+  const busy = props.busy === true;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={props.hint}
+      accessibilityState={{ disabled: busy, busy }}
+      disabled={busy}
+      onPress={props.onPress}
+      className="min-h-11 justify-center rounded-full border border-foreground/20 bg-card-alt px-5 py-2 shadow-md shadow-black/10 active:opacity-70"
+    >
+      {/* Two of them would cover a third of the posts at the largest text. */}
+      <Text maxFontSizeMultiplier={1.6} className="text-center font-weave-medium text-foreground">
+        {props.label}
+      </Text>
+    </Pressable>
   );
 }
 
