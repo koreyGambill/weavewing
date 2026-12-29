@@ -70,6 +70,8 @@ import { questionIndex } from "./questionIndex";
 import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 
 const NOTE_SAVE_DELAY_MS = 600;
+/** Send appears where Add to message stood, so the second tap of a double tap must not send. */
+const SEND_IGNORES_TAPS_MS = 700;
 
 export interface ThreadQuestionCardProps {
   readonly threadRef: QuestionThreadRef;
@@ -86,6 +88,17 @@ export interface ThreadQuestionCardProps {
   readonly renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
   /** In a frame, a deferred question must be reopened before Add to message takes it. */
   readonly addRequiresReopen?: boolean;
+  /**
+   * Sends the message with every answer in it. While this question's answer is one of them, Cancel
+   * and Send take the place of the other actions.
+   */
+  readonly send?: QuestionSend;
+}
+
+interface QuestionSend {
+  readonly label: string;
+  readonly sending: boolean;
+  readonly onSend: () => void;
 }
 
 /**
@@ -109,6 +122,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       composerActionsDisabled={props.composerActionsDisabled ?? false}
       renderFrame={props.renderFrame}
       addRequiresReopen={props.addRequiresReopen ?? false}
+      send={props.send}
       question={question}
       correction={correction}
       onRevealCorrectionSource={props.onRevealCorrectionSource}
@@ -341,6 +355,7 @@ function QuestionCard(props: {
   readonly revision: number;
   readonly renderFrame: ThreadQuestionCardProps["renderFrame"];
   readonly addRequiresReopen: boolean;
+  readonly send: QuestionSend | undefined;
 }) {
   const { threadRef, question, correction } = props;
   const original = correction?.prior[0] ?? question;
@@ -366,6 +381,7 @@ function QuestionCard(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [addedAt, setAddedAt] = useState(0);
   const [pickingTimeFor, setPickingTimeFor] = useState<string | null>(null);
 
   // The shared saver still holds edits an earlier mount made, or a failed write keeps for retry.
@@ -379,7 +395,8 @@ function QuestionCard(props: {
   );
   const agentWithdrew = threadQuestionAgentWithdrew(question);
   const waiting = threadQuestionAnswerable(question);
-  const editable = waiting && status !== "sent";
+  // What is on its way to the agent holds still.
+  const editable = waiting && status !== "sent" && props.send?.sending !== true;
   const usable = canAct && !busy && editable;
   const form = useChatFormField(editable);
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
@@ -458,8 +475,10 @@ function QuestionCard(props: {
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
     // The message box waits below the keyboard, and shows the chip once the keyboard closes.
-    if (latest !== null && addQuestionResponseToComposer(threadRef, latest, original.id))
+    if (latest !== null && addQuestionResponseToComposer(threadRef, latest, original.id)) {
+      setAddedAt(Date.now());
       Keyboard.dismiss();
+    }
   };
 
   const reopenable = question.state === "answered" || question.state === "withdrawn";
@@ -691,7 +710,41 @@ function QuestionCard(props: {
       />
     </View>
   );
-  const actions = (
+  const cancelAction = (
+    <View className={largeText ? undefined : "flex-1"}>
+      <Button
+        fullWidth
+        size="row"
+        label="Cancel"
+        accessibilityLabel={`Cancel, take ${original.id} out of your message`}
+        accessibilityHint="Your choices and note stay on the question"
+        disabled={!canAdd}
+        onPress={() => removeQuestionResponseFromComposer(threadRef, question.id)}
+      />
+    </View>
+  );
+  const sendActions =
+    props.send !== undefined && staged ? (
+      <View className={largeText ? "gap-2" : "flex-row gap-2"} {...form.actions}>
+        {largeText ? null : cancelAction}
+        <View className={largeText ? undefined : "flex-[1.6]"}>
+          <Button
+            fullWidth
+            size="row"
+            tone="primary"
+            label={props.send.label}
+            accessibilityHint="Sends your message with these answers and returns to the thread"
+            loading={props.send.sending}
+            disabled={!canAdd}
+            onPress={() => {
+              if (Date.now() - addedAt >= SEND_IGNORES_TAPS_MS) props.send?.onSend();
+            }}
+          />
+        </View>
+        {largeText ? cancelAction : null}
+      </View>
+    ) : null;
+  const actions = sendActions ?? (
     <View className={largeText ? "gap-2" : "flex-row gap-2"} {...form.actions}>
       {largeText ? addAction : null}
       <View className={largeText ? undefined : "flex-1"}>

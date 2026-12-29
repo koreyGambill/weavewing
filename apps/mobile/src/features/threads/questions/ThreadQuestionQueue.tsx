@@ -45,8 +45,9 @@ import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * One question at a time, with its note and Snooze, Dismiss and Add to message pinned below it.
- * Only swipes and the arrows move between questions; adding, editing, snoozing or dismissing
- * keeps the question shown. Review also includes answers added from All questions.
+ * Once its answer is in the message, Cancel and Send stand there instead. Only swipes and the
+ * arrows move between questions; adding, editing, snoozing or dismissing keeps the question shown.
+ * Review also includes answers added from All questions.
  */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
@@ -113,6 +114,7 @@ export function ThreadQuestionQueue(props: {
   const goTo = (target: string | "review" | null) => {
     if (target === null || sending) return;
     Keyboard.dismiss();
+    setSendError(null);
     setAt(target);
   };
   const swipe = (direction: "previous" | "next") =>
@@ -183,6 +185,66 @@ export function ThreadQuestionQueue(props: {
     </View>
   );
 
+  if (workspace == null)
+    return (
+      <Text
+        className="px-5 font-sans text-sm text-foreground-secondary"
+        style={{ paddingTop: barOverlap + 12 }}
+      >
+        {error === null ? "Loading…" : `Could not load questions: ${error}`}
+      </Text>
+    );
+
+  const answers = questionReviewAnswers(questions, seen, answered);
+  const listed = answers.map((question) => question.id);
+  const skipped = order.filter((id) => waiting.has(id) && !answered.has(id)).length;
+  // The message carries what the review lists: edits still saving land first, a failed save
+  // stops the send, answers the review leaves out leave the message, and a message that no
+  // longer matches the review once saved stops the send so the user reviews it again.
+  const settleAnswers = async (): Promise<string | null> => {
+    for (const id of answered) {
+      if (!listed.includes(id)) removeQuestionRecordFromComposer(props.threadRef, id);
+    }
+    const flushed = await Promise.all(
+      answers.map((question) => questionDraft(props.threadRef, question.id).flush()),
+    );
+    const failed = answers.find((_, index) => flushed[index] === null);
+    if (failed !== undefined)
+      return `${threadQuestionRefLabel(corrections.get(failed.id)?.prior[0] ?? failed)}'s answer did not save. Try again once the connection is back.`;
+    const newest = flushed.reduce<Pick<ThreadWorkspace, "revision" | "questions">>(
+      (latest, flush) =>
+        flush?.saved != null && flush.saved.revision > latest.revision ? flush.saved : latest,
+      workspace,
+    );
+    syncQuestionRecordsInComposer(props.threadRef, newest);
+    const held = questionAnswersInComposer(props.threadRef);
+    const now = questionReviewAnswers(currentThreadQuestions(newest.questions), seen, held).map(
+      (question) => question.id,
+    );
+    return held.size === listed.length && now.join("\n") === listed.join("\n")
+      ? null
+      : "Your questions changed while the answers saved. Check them and send again.";
+  };
+  const send = async () => {
+    Keyboard.dismiss();
+    setSending(true);
+    setSendError(null);
+    const refusal = (await settleAnswers()) ?? (await props.onSend());
+    setSending(false);
+    if (refusal === null) props.onSent();
+    else setSendError(refusal);
+  };
+  const sendLabel = answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`;
+  const sendErrorNotice =
+    sendError === null ? null : (
+      <Notice
+        tone="danger"
+        message={`${sendError} Your answers stay in the message.`}
+        dismissLabel="Dismiss error"
+        onDismiss={() => setSendError(null)}
+      />
+    );
+
   if (current !== undefined) {
     // Large text would leave the chat name and a pinned footer most of the screen, so there both
     // scroll with the body.
@@ -252,59 +314,23 @@ export function ThreadQuestionQueue(props: {
         composerActionsDisabled={props.composerActionsDisabled}
         // Review leaves out a question set aside while the queue was open, so it is reopened first.
         addRequiresReopen={seen.has(current.id)}
-        renderFrame={(body, footer) => frame(<View className="gap-3">{body}</View>, footer)}
+        // Only what the review would list can go, so an answer it leaves out offers no Send.
+        {...(listed.includes(current.id)
+          ? { send: { label: sendLabel, sending, onSend: () => void send() } }
+          : {})}
+        renderFrame={(body, footer) =>
+          frame(
+            <View className="gap-3">{body}</View>,
+            <View className="gap-2">
+              {sendErrorNotice}
+              {footer}
+            </View>,
+          )
+        }
       />
     );
   }
 
-  if (workspace == null)
-    return (
-      <Text
-        className="px-5 font-sans text-sm text-foreground-secondary"
-        style={{ paddingTop: barOverlap + 12 }}
-      >
-        {error === null ? "Loading…" : `Could not load questions: ${error}`}
-      </Text>
-    );
-
-  const answers = questionReviewAnswers(questions, seen, answered);
-  const listed = answers.map((question) => question.id);
-  const skipped = order.filter((id) => waiting.has(id) && !answered.has(id)).length;
-  // The message carries what the review lists: edits still saving land first, a failed save
-  // stops the send, answers the review leaves out leave the message, and a message that no
-  // longer matches the review once saved stops the send so the user reviews it again.
-  const settleAnswers = async (): Promise<string | null> => {
-    for (const id of answered) {
-      if (!listed.includes(id)) removeQuestionRecordFromComposer(props.threadRef, id);
-    }
-    const flushed = await Promise.all(
-      answers.map((question) => questionDraft(props.threadRef, question.id).flush()),
-    );
-    const failed = answers.find((_, index) => flushed[index] === null);
-    if (failed !== undefined)
-      return `${threadQuestionRefLabel(corrections.get(failed.id)?.prior[0] ?? failed)}'s answer did not save. Try again once the connection is back.`;
-    const newest = flushed.reduce<Pick<ThreadWorkspace, "revision" | "questions">>(
-      (latest, flush) =>
-        flush?.saved != null && flush.saved.revision > latest.revision ? flush.saved : latest,
-      workspace,
-    );
-    syncQuestionRecordsInComposer(props.threadRef, newest);
-    const held = questionAnswersInComposer(props.threadRef);
-    const now = questionReviewAnswers(currentThreadQuestions(newest.questions), seen, held).map(
-      (question) => question.id,
-    );
-    return held.size === listed.length && now.join("\n") === listed.join("\n")
-      ? null
-      : "Your questions changed while the answers saved. Check them and send again.";
-  };
-  const send = async () => {
-    setSending(true);
-    setSendError(null);
-    const refusal = (await settleAnswers()) ?? (await props.onSend());
-    setSending(false);
-    if (refusal === null) props.onSent();
-    else setSendError(refusal);
-  };
   return (
     <View className="flex-1">
       {header}
@@ -349,19 +375,12 @@ export function ThreadQuestionQueue(props: {
               <Button label="Answer" disabled={sending} onPress={() => setAt(null)} />
             </View>
           ) : null}
-          {sendError === null ? null : (
-            <Notice
-              tone="danger"
-              message={`${sendError} Your answers stay in the message.`}
-              dismissLabel="Dismiss error"
-              onDismiss={() => setSendError(null)}
-            />
-          )}
+          {sendErrorNotice}
           {answers.length === 0 ? null : (
             <Button
               fullWidth
               tone="primary"
-              label={answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`}
+              label={sendLabel}
               accessibilityHint="Sends your message with these answers and returns to the thread"
               loading={sending}
               disabled={sending}
