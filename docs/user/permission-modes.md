@@ -131,6 +131,26 @@ When Plan mode ends, the thread's own permission mode applies again. That Claude
 and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check
 (2.1.80, for example) asks in Plan mode with every permission mode.
 
+## Stricter permissions while work continues
+
+A subagent or background command keeps the permissions it started with. While one still runs, Claude and
+Codex threads refuse a stricter permission mode, and Plan mode: wait for the work to finish, or press
+**Stop**, then try again. On Codex you can still choose a wider mode in the meantime; it applies from the
+next turn.
+
+On Codex, Stop does not reach the following work. The message then suggests a restart of Weavewing instead:
+
+- a subagent from before a restart, and what it started
+- a command left over from a failed turn or a failed Stop
+- a subagent's own subagent, once everything above it has finished
+
+Once a stricter permission mode is set, earlier Codex subagents follow it too when they get new work.
+They keep it when you widen the mode again, so an earlier subagent can still ask.
+
+Codex gives Plan mode to the main agent only. Its subagents, earlier and new ones, work with the thread's
+permission mode. If you switch Codex to Plan mode while it is answering, that answer goes on as before, and
+Plan mode applies from the next turn.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.

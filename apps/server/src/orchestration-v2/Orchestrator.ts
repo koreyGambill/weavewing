@@ -247,7 +247,10 @@ import * as ProviderContinuationRequests from "@weave/provider-core/server/Provi
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { providerSessionHasBackgroundWork } from "./providerBackgroundWork.ts";
+import {
+  providerSessionHasBackgroundWork,
+  providerSessionHasWorkBeyondStop,
+} from "./providerBackgroundWork.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   followsCurrentConversation,
@@ -2460,8 +2463,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    onlyIfKeepsAccessLevel = false,
   ) {
-    return yield* providerSessionHasBackgroundWork(providerSessions, detaching, providerThreads);
+    return yield* providerSessionHasBackgroundWork(
+      providerSessions,
+      detaching,
+      providerThreads,
+      onlyIfKeepsAccessLevel,
+    );
   });
 
   const checkpointRollbackPending = Effect.fn("Orchestrator.checkpointRollbackPending")(function* (
@@ -6104,9 +6113,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((session) => session.id)
             : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
+    const becomesStricter =
+      (command.type === "thread.runtime-mode.set" &&
+        isRuntimeModeAbove(thread.runtimeMode, command.runtimeMode)) ||
+      (changesPlanMode && command.interactionMode === "plan");
     const liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
-        detachSessionIds.has(session.id) &&
+        (detachSessionIds.has(session.id) || becomesStricter) &&
         session.status !== "stopped" &&
         session.status !== "error",
     );
@@ -6123,13 +6136,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(
+            session,
+            providerThreads,
+            !detachSessionIds.has(session.id),
+          )
+        ) {
+          const wayOut = (yield* providerSessionHasWorkBeyondStop(
+            providerSessions,
+            session,
+            providerThreads,
+          ))
+            ? "Wait for them to finish, or restart Weavewing, then try again."
+            : "Wait for them to finish, or press Stop, then try again.";
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: changesPlanMode
-              ? "Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. Wait for them to finish, or press Stop, then try again."
-              : "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+              ? `Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. ${wayOut}`
+              : `The current session is still running background agents or commands, and this change would end them. ${wayOut}`,
           });
         }
       }
