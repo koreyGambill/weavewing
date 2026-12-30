@@ -6,6 +6,7 @@ import { useLongLivedAssetUrl } from "../../assets/longLivedAssetUrls";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { observeResize } from "../../lib/observeResize";
 import { Button } from "../ui/button";
+import type { FollowEvent } from "./FeedLinkDialog";
 import { FeedPageFrame } from "./FeedPageFrame";
 
 const COLLAPSED_HEIGHT = 360;
@@ -25,7 +26,7 @@ export function ChannelPostPage({
   page: Page;
   title: string;
   onFailed: () => void;
-  onOpenLink: (url: string) => void;
+  onOpenLink: (url: string, event: FollowEvent) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [near, setNear] = useState(false);

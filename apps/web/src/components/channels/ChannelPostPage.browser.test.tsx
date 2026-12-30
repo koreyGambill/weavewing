@@ -58,7 +58,10 @@ it("keeps the feed still while a tall page loads and asks before its links open"
   expect(top()).toBe(reserved);
 
   await page.frameLocator(screen.getByTitle("Chart")).getByText("Full report").click();
-  expect(onOpenLink).toHaveBeenCalledExactlyOnceWith("https://example.com/report");
+  expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
+    "https://example.com/report",
+    expect.anything(),
+  );
   expect(opened).not.toHaveBeenCalled();
 
   await showAll.click();
@@ -122,7 +125,11 @@ it("runs nothing in a page and lets it reach no address, not even by a click", a
   await frame.getByText("Own address").click();
   await frame.getByText("Send").click();
   await frame.getByText("Drawn link").click();
-  expect(onOpenLink.mock.calls).toEqual([[`${at}/link`], [`${at}/svg-link`]]);
+  expect(onOpenLink.mock.calls.map(([url, { button }]) => [url, button])).toEqual([
+    [`${at}/link`, 0],
+    [`${at}/link`, 1],
+    [`${at}/svg-link`, 0],
+  ]);
 
   // The policy would block outside media as well; it must not even get that far.
   const shown = (title.element() as HTMLIFrameElement).contentDocument!;

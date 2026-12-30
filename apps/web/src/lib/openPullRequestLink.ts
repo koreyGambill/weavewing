@@ -47,6 +47,42 @@ function shouldOpenPullRequestExternally(
   return event.metaKey || event.ctrlKey || event.button === 1;
 }
 
+/**
+ * Opens a pull request of a project in the thread's environment beside the thread. Reads everything
+ * when a link is followed, so a page can offer it on every post without subscribing to anything.
+ */
+export function openProjectPullRequest(
+  threadRef: ScopedThreadRef,
+  event: Parameters<typeof shouldOpenPullRequestExternally>[0],
+  url: string,
+): boolean {
+  const { pullRequestLinksOpenInApp, linkTileDestination } = getClientSettings();
+  if (!pullRequestLinksOpenInApp || shouldOpenPullRequestExternally(event)) return false;
+  const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const target = resolveChangeRequestLinkTarget({
+    url,
+    projects: readProjects(),
+    configLoaded: (environmentId) => serverConfigs.has(environmentId),
+    environmentId: threadRef.environmentId,
+    lendHostProject: false,
+  });
+  if (target === null) return false;
+  const { project, host, repository, number } = target;
+  useRightPanelStore.getState().openPullRequest(
+    threadRef,
+    {
+      projectId: project.id,
+      ...(host === undefined ? {} : { host }),
+      repository,
+      number,
+      url,
+      ...(parsePullRequestAnchor(url) === null ? {} : { revealUrl: url }),
+    },
+    linkTileDestination,
+  );
+  return true;
+}
+
 export function useOpenChangeRequestLink(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,

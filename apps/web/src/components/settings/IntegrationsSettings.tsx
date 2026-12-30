@@ -104,6 +104,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getClientSettings,
   persistClientSettingsUpdate,
+  updateClientSettings,
   useClientSettings,
   useClientSettingsHydrated,
   useUpdatePrimarySettings,
@@ -860,6 +861,35 @@ export function PullRequestLinksOpenInAppSetting() {
         />
       }
     />
+  );
+}
+
+export function LinkHostsOpenedDirectlySetting() {
+  const hosts = useClientSettings((settings) => settings.linkHostsOpenedDirectly);
+  return (
+    <SettingsRow
+      {...searchableSetting("link-hosts-opened-directly")}
+      devicePreference
+      description='Links in posts to exactly these sites open at once. Add one by ticking "Don&apos;t ask again" when a link asks.'
+    >
+      {hosts.map((host) => (
+        <div key={host} className="flex items-center justify-between gap-2 py-1 text-sm">
+          <span className="min-w-0 wrap-anywhere">{host}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={`Remove ${host}`}
+            onClick={() =>
+              void updateClientSettings({
+                linkHostsOpenedDirectly: hosts.filter((one) => one !== host),
+              })
+            }
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+    </SettingsRow>
   );
 }
 

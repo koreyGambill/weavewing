@@ -1,8 +1,8 @@
 import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
-import { createContext, use, useState } from "react";
-import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
+import { createContext, use } from "react";
+import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 
-import { FeedLinkDialog } from "../channels/FeedLinkDialog";
+import { useFeedLink } from "../channels/FeedLinkDialog";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { Button } from "../ui/button";
 import { resolveProtocolRelativeMediaUrl } from "./mediaContent";
@@ -17,7 +17,7 @@ export function OpenMediaLink(props: {
   readonly className?: string | undefined;
 }) {
   const untrusted = use(UntrustedMediaContext);
-  const [prompt, setPrompt] = useState<FeedDestination | null>(null);
+  const { follow, question } = useFeedLink();
   const originalUrl =
     resolveExternalWebLinkHost(props.originalUrl) !== null ? props.originalUrl : undefined;
   const source = originalUrl ?? props.src;
@@ -42,20 +42,20 @@ export function OpenMediaLink(props: {
           size="sm"
           variant="secondary"
           className={props.className}
-          onClick={() => setPrompt(destination)}
+          onClick={(event) => follow(destination, event)}
           onMouseDown={(event) => {
             if (event.button === 1) event.preventDefault();
           }}
           onAuxClick={(event) => {
             if (event.button !== 1) return;
             event.preventDefault();
-            setPrompt(destination);
+            follow(destination, event);
           }}
         >
           <ExternalLinkIcon />
           {label}
         </Button>
-        {prompt ? <FeedLinkDialog destination={prompt} close={() => setPrompt(null)} /> : null}
+        {question}
       </>
     );
   }

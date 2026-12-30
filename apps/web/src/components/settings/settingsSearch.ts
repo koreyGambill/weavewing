@@ -1309,6 +1309,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "link-hosts-opened-directly",
+    title: "Sites opened without asking",
+    to: "/settings/diffs",
+    searchTerms: ["links feed posts trusted hosts domains don't ask again confirm github"],
+  },
+  {
     id: "browser-auto-show-floating-preview",
     title: "Auto-show floating preview",
     to: "/settings/browser",
