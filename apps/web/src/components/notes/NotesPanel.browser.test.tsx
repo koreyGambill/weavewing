@@ -266,8 +266,10 @@ it("follows another window's change to the computer's page, and keeps its own te
   // Text that arrives above the cursor moves the cursor along with the words it stands in.
   const editor = field.element() as HTMLTextAreaElement;
   editor.setSelectionRange("other ".length, "other ".length);
-  fromOtherWindow("Their line\nother window, longer");
-  await expect.element(field).toHaveValue("Their line\nother window, longer");
+  fromOtherWindow("Their line\nother window\n\n![Plan](Notes-images/0123.png)");
+  await expect
+    .element(field)
+    .toHaveValue("Their line\nother window\n\n![Plan](Notes-images/0123.png)");
   expect(editor.selectionStart).toBe("Their line\nother ".length);
 
   await field.fill("mine");
