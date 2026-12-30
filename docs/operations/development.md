@@ -253,7 +253,11 @@ gate names each one it takes over. Every test run the pipelines start remembers 
 on the machine, for a week, so a helper's run in one checkout counts for the landing in another. A pass is
 recorded with the content of every module and file the test read, the configs, the installed packages and
 the environment. A test that runs in a browser, starts a program or writes in the checkout is never
-remembered. Only the gate takes passes over; the full suites always run everything. Pass `--no-memo` to
+remembered that way. A web browser test counts by the change instead, for a day: it need not run again
+while the files the change touches have the same content and everything else that differs is already on
+main. It does run again when main touched one of those files, when the test setup or the lockfile
+changed, and while the file is red in the newest nightly run. Two changes that break only together are
+left to that run. `xwing app test` records all of this by itself. Only the gate takes passes over; the full suites always run everything. Pass `--no-memo` to
 `sparkwing run gate` to run them all. See [green-tests.ts](../../scripts/lib/green-tests.ts).
 
 `xwing env land` runs the same checks as `land-check`. When the landing changes the database or

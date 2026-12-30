@@ -50,67 +50,53 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide([".sparkwing/jobs/gate.ts"], packages, false).affected, []);
   });
 
-  it.effect(
-    "keeps weighted steps within the budget, in order, and serial steps one at a time",
-    () =>
-      Effect.gen(function* () {
-        const startedAt: Record<string, number> = {};
-        let active = 0;
-        let maxActive = 0;
-        let serialActive = 0;
-        let maxSerial = 0;
-        const step = (
-          name: string,
-          options: { weight?: number; serial?: boolean } = {},
-        ): Step<never> => {
-          const slots = Math.min(options.weight ?? 1, 3);
-          return {
-            name,
-            ...options,
-            run: () =>
-              Effect.gen(function* () {
-                startedAt[name] = (yield* Clock.currentTimeMillis) / 1000;
-                active += slots;
-                maxActive = Math.max(maxActive, active);
-                if (options.serial) maxSerial = Math.max(maxSerial, ++serialActive);
-                yield* Effect.sleep("1 second");
-                active -= slots;
-                if (options.serial) serialActive--;
-                return { ok: true, output: "" };
-              }),
-          };
+  it.effect("keeps weighted steps within the budget, in order", () =>
+    Effect.gen(function* () {
+      const startedAt: Record<string, number> = {};
+      let active = 0;
+      let maxActive = 0;
+      const step = (name: string, options: { weight?: number } = {}): Step<never> => {
+        const slots = Math.min(options.weight ?? 1, 3);
+        return {
+          name,
+          ...options,
+          run: () =>
+            Effect.gen(function* () {
+              startedAt[name] = (yield* Clock.currentTimeMillis) / 1000;
+              active += slots;
+              maxActive = Math.max(maxActive, active);
+              yield* Effect.sleep("1 second");
+              active -= slots;
+              return { ok: true, output: "" };
+            }),
         };
-        const fiber = yield* runSteps(
-          [
-            step("light 1"),
-            // Above the budget, so it holds every slot rather than never starting.
-            step("heavy", { weight: 5 }),
-            step("pair", { weight: 2 }),
-            step("light 2"),
-            step("test 1", { serial: true }),
-            step("test 2", { serial: true }),
-          ],
-          { concurrency: 3, timeoutSeconds: 60 },
-        ).pipe(Effect.forkChild);
-        yield* TestClock.adjust("10 seconds");
-        const results = yield* Fiber.join(fiber);
+      };
+      const fiber = yield* runSteps(
+        [
+          step("light 1"),
+          // Above the budget, so it holds every slot rather than never starting.
+          step("heavy", { weight: 5 }),
+          step("pair", { weight: 2 }),
+          step("light 2"),
+        ],
+        { concurrency: 3, timeoutSeconds: 60 },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      const results = yield* Fiber.join(fiber);
 
-        assert.deepStrictEqual(
-          results.map((result) => result.outcome),
-          ["pass", "pass", "pass", "pass", "pass", "pass"],
-        );
-        assert.strictEqual(maxActive, 3);
-        // Lighter steps queued behind the heavy one never start ahead of it.
-        assert.deepStrictEqual(startedAt, {
-          "light 1": 0,
-          heavy: 1,
-          pair: 2,
-          "light 2": 2,
-          "test 1": 3,
-          "test 2": 4,
-        });
-        assert.strictEqual(maxSerial, 1);
-      }),
+      assert.deepStrictEqual(
+        results.map((result) => result.outcome),
+        ["pass", "pass", "pass", "pass"],
+      );
+      assert.strictEqual(maxActive, 3);
+      // Lighter steps queued behind the heavy one never start ahead of it.
+      assert.deepStrictEqual(startedAt, {
+        "light 1": 0,
+        heavy: 1,
+        pair: 2,
+        "light 2": 2,
+      });
+    }),
   );
 
   it.effect("lets a test step run on while files finish, and names what stands still", () =>
@@ -593,6 +579,9 @@ function launcherFixture(committed: Record<string, string> = {}) {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/lib/browser-passes.ts",
+    "scripts/lib/green-tests-reporter.ts",
+    "scripts/lib/green-tests.ts",
     "scripts/lib/importing-tests.ts",
     "scripts/lib/slow-tests.json",
     "scripts/lib/test-progress-reporter.ts",
@@ -750,6 +739,34 @@ it("runs the checks again for the landing gate, whatever an earlier run left", (
   expect(project.run().status).toBe(0);
   expect(project.run("lint").stdout).toContain("Nothing changed since the last passing run.");
   expect(project.run("lint", { CHECK_CHANGED_CACHE: "off" }).status).toBe(1);
+});
+
+it("takes a browser test over that passed with the same change, unless it is red on main", () => {
+  using project = launcherFixture();
+  for (const args of [
+    ["remote", "add", "origin", "https://example.invalid/repo"],
+    ["update-ref", "refs/remotes/origin/main", "HEAD"],
+  ])
+    NodeChildProcess.execFileSync("git", args, { cwd: project.root, env });
+  const test = "apps/web/src/page.browser.test.tsx";
+  project.write(test, "");
+  const run = (failStep: string, red: ReadonlyArray<string> = []) =>
+    project.run(failStep, {
+      CHECK_CHANGED_CACHE: "off",
+      CHECK_CHANGED_GREEN_TESTS: NodePath.join(project.root, "node_modules/store"),
+      CHECK_CHANGED_GREEN_TESTS_ENV: "fixture",
+      CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(red),
+    });
+  const takenOver =
+    /passed with exactly this change:\n(?: {2}.*\n)*? {2}apps\/web\/src\/page\.browser\.test\.tsx \(passed in \S+, 0 minutes ago, main has moved by 0 commits\)/;
+  // Only a run in which everything passed leaves a pass behind.
+  expect(run("lint").stdout).not.toMatch(takenOver);
+  expect(run("test").stdout).not.toMatch(takenOver);
+  expect(run("").stdout).not.toMatch(takenOver);
+  expect(run("").stdout).toMatch(takenOver);
+  expect(run("", [test]).stdout).not.toMatch(takenOver);
+  project.write(test, "// edited");
+  expect(run("").stdout).not.toMatch(takenOver);
 });
 
 it("rejects a failing migration consumer when only a migration changes", () => {

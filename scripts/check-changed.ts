@@ -42,6 +42,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { importingTests } from "./lib/importing-tests.ts";
+import { browserPasses, RED_ON_MAIN, recordBrowserPasses } from "./lib/browser-passes.ts";
 import { GREEN_TESTS_DIR, GREEN_TESTS_ENV, greenTests } from "./lib/green-tests.ts";
 import slowTests from "./lib/slow-tests.json" with { type: "json" };
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -83,8 +84,6 @@ export interface Step<R> {
   readonly weight?: number;
   // Replaces the timeout for a step whose length grows with the change.
   readonly progress?: TestProgress;
-  // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
-  readonly serial?: boolean;
 }
 
 export interface TestProgress {
@@ -153,7 +152,6 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   // Steps claim budget one at a time, in order: Semaphore lets a light request
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
   const admission = yield* Semaphore.make(1);
-  const serial = yield* Semaphore.make(1);
   return yield* Effect.forEach(
     steps,
     (step) => {
@@ -184,12 +182,11 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
         return { name: step.name, outcome, time };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
-      const limited = Effect.acquireUseRelease(
+      return Effect.acquireUseRelease(
         admission.withPermit(budget.take(slots)),
         () => timed,
         () => budget.release(slots),
       );
-      return step.serial ? serial.withPermit(limited) : limited;
     },
     { concurrency: "unbounded" },
   );
@@ -198,6 +195,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
 const CacheEntry = Schema.fromJsonString(
   Schema.Struct({ key: Schema.String, summary: Schema.Array(Schema.String) }),
 );
+const decodeRedOnMain = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
 const decodeRootPackageJson = Schema.decodeEffect(
@@ -602,7 +600,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     store && environment
       ? greenTests({ store, root, tests: chosenTests, environment, now: time })
       : new Map<string, number>();
-  const vitestTests = chosenTests.filter((test) => !green.has(test));
+  const change = store && environment ? { store, environment, root, base, files } : undefined;
+  const red = Option.getOrElse(yield* Config.option(Config.String(RED_ON_MAIN)), () => "[]");
+  const redOnMain = yield* decodeRedOnMain(red).pipe(Effect.orDie);
+  const passedWithChange = change
+    ? browserPasses(
+        { ...change, now: time },
+        chosenTests.filter((test) => !green.has(test)),
+        redOnMain,
+      )
+    : new Map<string, string>();
+  const vitestTests = chosenTests.filter((test) => !green.has(test) && !passedWithChange.has(test));
+  if (passedWithChange.size > 0)
+    yield* Console.log(
+      `Taken over, ${passedWithChange.size} browser test files that passed with exactly this change:\n  ${[
+        ...passedWithChange,
+      ]
+        .map(([test, how]) => `${test} (${how})`)
+        .toSorted()
+        .join("\n  ")}`,
+    );
   if (green.size > 0)
     yield* Console.log(
       `Taken over, ${green.size} test files that already passed with exactly this content:\n  ${[
@@ -878,7 +895,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               stallSeconds: TEST_STALL_SECONDS,
               maxSeconds: TEST_MAX_SECONDS,
             },
-            serial: true,
           },
         ]
       : []),
@@ -898,11 +914,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             ...command(`react compiler (${compilerFiles} files)`, [
               "test",
               "run",
+              // Runs beside the tests; two Vitest runs that share a cache race to rebuild it (ENOTEMPTY).
+              "--fsModuleCachePath=node_modules/.vitest-cache-compiler",
               ...compilerApps.map((app) => app.test),
               "-t",
               compilerApps.flatMap((app) => app.pattern).join("|"),
             ]),
-            serial: true,
           },
         ]
       : []),
@@ -928,7 +945,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
-  if (green.size > 0) summary.push(`  ${green.size} test files taken over from earlier passes`);
+  const takenOver = green.size + passedWithChange.size;
+  if (takenOver > 0) summary.push(`  ${takenOver} test files taken over from earlier passes`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
   for (const { module, specifier, tests: count, throughImporters } of importers.skipped) {
@@ -943,6 +961,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     yield* Console.log("  pass not cached: files changed during the run");
     return true;
   }
+  if (change) recordBrowserPasses({ ...change, now: yield* Clock.currentTimeMillis }, vitestTests);
   // Write then rename, so a concurrent run never reads half a file.
   const temp = `${cachePath}.${process.pid}`;
   yield* Effect.gen(function* () {

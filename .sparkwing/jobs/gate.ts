@@ -21,6 +21,7 @@ import {
   testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
+import { knownFailuresFile, redOnMain } from "../lib/confirm.ts";
 import { serverRunMissing } from "../lib/server-run.ts";
 import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
@@ -133,7 +134,7 @@ definePipeline({
       const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
         ...checkChangedEnv,
         ...testWorkersEnv(ctx.args),
-        ...(ctx.run.noMemo ? {} : greenTestsEnv()),
+        ...(ctx.run.noMemo ? {} : { ...greenTestsEnv(), CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(redOnMain(knownFailuresFile())) }),
       });
       const after = checkChangedInputs(co.root, base, checksEnv(co));
       if (after.sources !== before.sources)
