@@ -1259,6 +1259,78 @@ export const layer: Layer.Layer<
       return found;
     });
 
+    /** Takes back the words of handoffs that are out of reach, wherever the thread keeps them. */
+    const withdrawHandoffs = Effect.fn("ProviderTurnStartService.withdrawHandoffs")(function* (
+      { thread, contextTransfers }: TurnStartProjection,
+      handoffs: ReadonlySet<OrchestrationV2ContextHandoff>,
+    ) {
+      if (handoffs.size === 0) return;
+      const now = yield* DateTime.now;
+      const withoutSummary = ({
+        summary: _summary,
+        ...item
+      }: Extract<OrchestrationV2TurnItem, { readonly type: "handoff" }>) => ({
+        ...item,
+        status: "failed" as const,
+        updatedAt: now,
+      });
+      const changes = yield* Effect.forEach(
+        handoffs,
+        Effect.fnUntraced(function* (handoff) {
+          // It can belong to an earlier turn, which failed before it was sent.
+          const item = yield* projectionStore.getTurnItem({
+            threadId: thread.id,
+            itemId: idAllocator.derive.runSignalTurnItem({
+              runId: handoff.targetRunId,
+              signal: `context-handoff:${handoff.id}`,
+            }),
+          });
+          const { history: _words, ...record } = handoff;
+          const transfer = contextTransfers.find(
+            ({ id, type }) => id === handoff.transferId && type === "merge_back",
+          );
+          return [
+            {
+              type: "context-handoff.updated" as const,
+              payload: { ...record, status: "failed" as const, summaryText: "", updatedAt: now },
+            },
+            ...(item?.type === "handoff"
+              ? [
+                  {
+                    type: "turn-item.updated" as const,
+                    payload: withoutSummary(item),
+                  },
+                ]
+              : []),
+            // So that it can be brought back once both share a profile again.
+            ...(transfer === undefined
+              ? []
+              : [
+                  {
+                    type: "context-transfer.updated" as const,
+                    payload: {
+                      ...transfer,
+                      status: "failed" as const,
+                      error: ContextHandoffService.HANDOFF_OUT_OF_REACH,
+                      updatedAt: now,
+                    },
+                  },
+                ]),
+          ];
+        }),
+      );
+      yield* eventSink.write({
+        events: yield* Effect.forEach(changes.flat(), (change) =>
+          Effect.map(idAllocator.allocate.event({ threadId: thread.id }), (id) => ({
+            ...change,
+            id,
+            threadId: thread.id,
+            occurredAt: now,
+          })),
+        ),
+      });
+    });
+
     const readTurnHandoffInputs = Effect.fn("ProviderTurnStartService.readTurnHandoffInputs")(
       function* (projection: TurnStartProjection, run: OrchestrationV2Run) {
         const inputs = turnHandoffInputs(projection, run);
@@ -1273,6 +1345,7 @@ export const layer: Layer.Layer<
             inputs.sideChatHandoff !== undefined && elsewhere.has(inputs.sideChatHandoff)
               ? undefined
               : inputs.sideChatHandoff,
+          elsewhere,
           /** This turn only brings back what is out of reach now. */
           outOfReach: inputs.handoffs.some(
             (handoff) => handoff.targetRunId === run.id && elsewhere.has(handoff),
@@ -1752,6 +1825,7 @@ export const layer: Layer.Layer<
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
+        elsewhere,
         outOfReach,
       } = yield* readTurnHandoffInputs(projection, run);
       const nativeForkTransfer = projection.contextTransfers.find(
@@ -1897,6 +1971,7 @@ export const layer: Layer.Layer<
           return;
         }
       }
+      yield* withdrawHandoffs(projection, elsewhere);
       if (outOfReach) {
         yield* settleStartFailure({
           signal: "handoff-out-of-reach",
@@ -3353,11 +3428,13 @@ export const layer: Layer.Layer<
               if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
               rebuilds += 1;
               begunAt = now;
-              // The next try leaves them out, or says why it cannot start.
-              if (
-                (yield* handoffsElsewhere(projection, [...allHandoffs, sideChatHandoff])).size > 0
-              )
+              // The run counts as running by now, so it fails and the user sends again. That
+              // message goes out without these words.
+              const gone = yield* handoffsElsewhere(projection, [...allHandoffs, sideChatHandoff]);
+              if (gone.size > 0) {
+                yield* withdrawHandoffs(projection, gone);
                 return yield* new ThreadsMovedError();
+              }
               const current = yield* readRefresh;
               refresh = current.explicitRefresh ?? current.automaticRefresh;
               prompts = yield* preparePrompt(promptInput);

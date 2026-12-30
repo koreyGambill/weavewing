@@ -2138,6 +2138,17 @@ it.effect("a Bring back is not delivered once the side chat is in another profil
     const parent = yield* orchestrator.getThreadProjection(h.parentId);
     assert.equal(parent.runs.at(-1)?.status, "failed");
     assert.include(JSON.stringify(parent.turnItems.at(-1)), "out of reach");
+    // Nor does the thread keep the words anywhere its agent could read them.
+    assert.notInclude(JSON.stringify(parent), "SIDE_ONE");
+    const shown = parent.turnItems.find((item) => item.type === "handoff");
+    assert.equal(shown?.status, "failed");
+
+    // Together again, the same words can be brought back.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_remove(payload_json, '$.homeProfileId')`;
+    yield* h.bringBack("bring-back-late-move-2", 1);
+    assert.include((yield* h.bringBacks).at(-1)!.summary, "SIDE_ONE");
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
@@ -2162,6 +2173,31 @@ it.effect("a side chat in another profile hears nothing its parent did since", (
       const told = JSON.stringify(contextHandoffs);
       (moved ? assert.notInclude : assert.include)(told, "PARENT_SINCE");
     }
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a side chat keeps nothing of its parent once that is in another profile", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("side-chat-kept-parent");
+    const sideChatId = ThreadId.make("side-chat-kept");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("side-chat-kept-parent-1"),
+      ordinal: 1,
+      status: "running",
+      text: "PARENT_SINCE",
+    });
+    yield* forkSideChat("side-chat-kept-fork", parentId, sideChatId);
+    yield* askSideChat(sideChatId, "side-chat-kept-ask");
+    const kept = Effect.map(orchestrator.getThreadProjection(sideChatId), (all) =>
+      JSON.stringify([all.turnItems, all.contextHandoffs]),
+    );
+    assert.include(yield* kept, "PARENT_SINCE");
+    yield* moveToSecondProfile(sideChatId);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    assert.notInclude(yield* kept, "PARENT_SINCE");
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
