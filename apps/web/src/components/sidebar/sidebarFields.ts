@@ -6,7 +6,9 @@ export const SIDEBAR_FIELDS = [
   { id: "reply", label: "Unread reply", part: "Row", compact: false, detailed: false },
   { id: "time", label: "Time", part: "Row", compact: true, detailed: true },
   { id: "wrap", label: "Wrap titles", part: "Row", compact: false, detailed: false },
-  { id: "small", label: "Smaller titles", part: "Row", compact: false, detailed: false },
+  // Both off is the normal size. Two switches, as saved lists already hold the first of them.
+  { id: "small", label: "Small", part: "Title size", compact: false, detailed: false },
+  { id: "extraSmall", label: "Extra small", part: "Title size", compact: false, detailed: false },
   { id: "numbers", label: "Numbers", part: "Row", compact: false, detailed: false },
   { id: "project", label: "Project", part: "Details", compact: false, detailed: false },
   { id: "branch", label: "Branch", part: "Details", compact: false, detailed: true },

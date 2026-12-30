@@ -68,7 +68,8 @@ button and the eye button close them either way.
   work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
   you choose whether new threads go to the top or the bottom.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
-  A dot marks a field you changed, and **Reset** puts them all back.
+  A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
+  **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
 In Detailed, the line under the title starts with the computer, then names the project and the branch. Its
 symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
@@ -83,8 +84,8 @@ Point at a sign to read the questions, the approval, the error or the start of t
 list itself, turn on **What it needs** or **Unread reply** under **Fields**. While you point at the list or
 scroll it, those lines stay as they are, so no row moves under the pointer.
 
-Point at a row to snooze or settle its thread: the buttons take the place of the time, which the row's card
-still shows. To discard an unsent draft, click the pen before the title.
+Point at a row to settle or snooze its thread: the buttons appear over the time and reach a little past the
+list. The row's card still shows the time. To discard an unsent draft, click the pen before the title.
 
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to

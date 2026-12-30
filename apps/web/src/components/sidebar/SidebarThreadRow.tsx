@@ -1192,7 +1192,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
       <ThreadPullRequestBadgeControl
-        presentation={prPresentation}
+        presentation={
+          prPresentation && fields.extraSmall
+            ? {
+                ...prPresentation,
+                toneClassName: cn(prPresentation.toneClassName, "text-2xs"),
+              }
+            : prPresentation
+        }
         render={<InlineButton />}
         badge={prBadgeShape}
         pullRequests={thread.pullRequests}
@@ -1356,7 +1363,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
 
   const underArc = props.homeArcId !== undefined;
-  const smallGlyph = underArc || compact;
+  const smallGlyph = underArc || compact || fields.extraSmall;
+  // What stands beside or under a title is never larger than it.
+  const detailText = fields.extraSmall ? "text-2xs" : "text-xs";
   // The lines under the title start where the title does, past the icon and its gap.
   const textIndent = "ps-6";
   // Busy threads are what the user looks for, so only threads at rest step back.
@@ -1484,7 +1493,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {workingAgentCount > 0 ? <SidebarWorkingAgents count={workingAgentCount} /> : null}
       {diff === null ? null : (
         <Tooltip>
-          <TooltipTrigger render={<span className="shrink-0 font-mono text-xs" />}>
+          <TooltipTrigger render={<span className="shrink-0 font-mono" />}>
             <span className="text-diff-addition-foreground">
               +{formatDiffCount(diff.insertions)}
             </span>{" "}
@@ -1508,7 +1517,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       branchItem
     );
   const inlineDetails = (
-    <span className="flex h-5 min-w-0 shrink-0 items-center gap-1.5 empty:hidden">
+    <span className={cn("flex h-5 min-w-0 shrink-0 items-center gap-1.5 empty:hidden", detailText)}>
       {ownBranch}
       {projectMark(false)}
       {icons}
@@ -1546,7 +1555,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const timeSlot = (
     <span
       className={cn(
-        "flex h-5 shrink-0 items-center justify-end text-xs tabular-nums",
+        "flex h-5 shrink-0 items-center justify-end tabular-nums",
+        detailText,
         // With no time to cover, what stands at the end makes room for the pill only while it shows.
         timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7.5",
       )}
@@ -1665,7 +1675,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 rowSurfaceClassName,
                 "scroll-my-12 pe-2 opacity-100",
                 underArc ? "ps-3" : "ps-2",
-                compact ? "py-0.5" : "py-1.5",
+                compact
+                  ? fields.extraSmall
+                    ? "py-px"
+                    : "py-0.5"
+                  : fields.extraSmall
+                    ? "py-1"
+                    : "py-1.5",
               )}
               onClick={handleClick}
               {...intentPrefetch}
@@ -1681,8 +1697,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           />
           <div
             className={cn(
-              "flex min-h-5 min-w-0 gap-1.5",
-              fields.wrap ? "items-start" : "h-5 items-center",
+              "flex min-w-0 gap-1.5",
+              fields.extraSmall ? "min-h-4.5" : "min-h-5",
+              fields.wrap
+                ? "items-start"
+                : fields.extraSmall
+                  ? "h-4.5 items-center"
+                  : "h-5 items-center",
             )}
           >
             <ThreadGlyph
@@ -1700,7 +1721,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <span
                 aria-hidden
                 data-thread-position
-                className="shrink-0 text-xs leading-5 tabular-nums text-sidebar-muted-foreground"
+                className={cn("shrink-0 tabular-nums text-sidebar-muted-foreground", detailText)}
               >
                 {props.positionLabel}
               </span>
@@ -1722,8 +1743,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <span
                 dir={textDirection(thread.title)}
                 className={cn(
-                  "min-w-0 flex-1 leading-5",
-                  fields.small ? "text-xs" : "text-sm",
+                  "min-w-0 flex-1",
+                  fields.extraSmall
+                    ? "text-2xs leading-4.5"
+                    : fields.small
+                      ? "text-xs leading-5"
+                      : "text-sm leading-5",
                   fields.wrap ? "line-clamp-3 wrap-break-word" : "truncate",
                   quiet && !props.isActive
                     ? "text-sidebar-muted-foreground group-hover/sidebar-row:text-sidebar-foreground"
@@ -1755,7 +1780,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <div
             className={cn(
               // Everything stands at the start, and the names give way before a symbol does.
-              "-my-0.5 flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
+              "flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-sidebar-muted-foreground empty:hidden",
+              detailText,
+              fields.extraSmall ? "-my-1" : "-my-0.5",
               textIndent,
             )}
           >
@@ -1792,7 +1819,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <span
               dir={textDirection(replyLine)}
               className={cn(
-                "flex min-w-0 text-xs leading-4 text-sidebar-muted-foreground",
+                "flex min-w-0 leading-4 text-sidebar-muted-foreground",
+                detailText,
                 textIndent,
               )}
             >
@@ -1801,7 +1829,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ) : null}
           {haltReason && fields.need ? (
             <span
-              className={cn("flex text-xs leading-4 text-sidebar-muted-foreground", textIndent)}
+              className={cn("flex leading-4 text-sidebar-muted-foreground", detailText, textIndent)}
             >
               <span className="min-w-0 truncate">{haltReason}</span>
             </span>
@@ -1822,7 +1850,7 @@ function SidebarWorkingAgents(props: { count: number }) {
           <span
             role="img"
             aria-label={label}
-            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground tabular-nums"
+            className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums"
           />
         }
       >
