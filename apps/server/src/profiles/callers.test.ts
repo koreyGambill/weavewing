@@ -88,7 +88,10 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "a folder is removed only when no thread uses it",
   ],
   "git/GitManager.ts": ["a checkout is changed only while no thread works in it"],
-  "mcp/OrchestratorMcpService.ts": ["builds rows for a list that holds only the caller's profile"],
+  "mcp/OrchestratorMcpService.ts": [
+    "builds rows for a list that holds only the caller's profile",
+    "reads every goal's standing to show that of one the caller sees",
+  ],
   "mcp/toolkits/thread/handlers.ts": ["sees whether the agent on an alert still works"],
   "notifications/DeletedPostPages.ts": ["removes the files of deleted posts, whoever wrote them"],
   "orchestration-v2/CheckpointRestoreSafety.ts": [

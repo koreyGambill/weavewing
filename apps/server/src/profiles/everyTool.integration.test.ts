@@ -240,6 +240,9 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
 };
 
+/** Refused another profile's thread before their stand-in: context records, and a checkout's branches. */
+const REACHES_A_STAND_IN = ["weave_context_read", "weave_worktree_list"];
+
 /** The tools that showed the private item to an agent of its own profile, and to no other. */
 const SHOWS_ITS_OWNER = [
   "list_scheduled_tasks",
@@ -373,7 +376,14 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           )
             problems.push(`${tool.name} needs an entry in CALLS: ${result.slice(0, 300)}`);
           // The same call by an agent of that profile, to know that there was something to see.
-          if ((yield* callAs(hidden, tool.name, args)).includes(SECRET)) shown.add(tool.name);
+          const own = yield* callAs(hidden, tool.name, args);
+          if (own.includes(SECRET)) shown.add(tool.name);
+          if (
+            doubt === undefined &&
+            !REACHES_A_STAND_IN.includes(tool.name.replace(/^t3_/, "weave_")) &&
+            doubtOf(own) === "a service behind it is a stand-in"
+          )
+            problems.push(`${tool.name} ${JSON.stringify(args)} fails for its owner: ${own}`);
           before = JSON.stringify(yield* stored);
         }
       }

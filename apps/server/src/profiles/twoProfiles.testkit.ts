@@ -30,6 +30,7 @@ import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexA
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
+import * as GoalLanes from "../orchestration-v2/groups/GoalLanes.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -169,6 +170,17 @@ export const makeLayer = (root: string) => {
     comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
+    GoalLanes.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          base,
+          settings,
+          Layer.succeed(ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      ),
+    ),
     ThreadReplies.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

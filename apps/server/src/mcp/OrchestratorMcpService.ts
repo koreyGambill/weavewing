@@ -5003,7 +5003,12 @@ const make = Effect.gen(function* () {
           .goalStanding(goal)
           .pipe(Effect.mapError(threadManagementFailure));
         const lanes = Option.isSome(goalLanes)
-          ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
+          ? yield* goalLanes.value.read.pipe(
+              Effect.mapError(threadManagementFailure),
+              actingFor(
+                theServer("reads every goal's standing to show that of one the caller sees"),
+              ),
+            )
           : undefined;
         const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
         const planned = yield* service
