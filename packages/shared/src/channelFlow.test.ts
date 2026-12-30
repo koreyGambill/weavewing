@@ -1,4 +1,5 @@
 import type { ChannelPost, ChannelReply } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -11,7 +12,8 @@ import {
   searchWord,
 } from "./channelFlow.ts";
 
-const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const at = (minute: number) =>
+  DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 11, 1, 10, minute)));
 const reply = (id: number, minute: number, kind: "agent" | "user" = "agent") =>
   ({ id, body: "Yes", createdAt: at(minute), author: { kind, id: kind } }) as ChannelReply;
 const post = (id: number, minute: number, fields: Partial<ChannelPost> = {}) => ({
