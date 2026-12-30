@@ -9,10 +9,6 @@ const SOON_MS = 5 * MINUTE_MS;
 /** How long a running event is announced, unless it ends sooner. */
 const RUNNING_MS = 10 * MINUTE_MS;
 
-/** An event written without a length still counts as running for a while. */
-const isOverAt = ({ start, end }: Pick<UpcomingEvent, "start" | "end">) =>
-  end > start ? end : start + RUNNING_MS;
-
 /**
  * The agenda's timed events that are not over, as they may be shown to anyone who sees the screen.
  * A calendar that has not answered for a day is left out, because its times may no longer hold.
@@ -30,7 +26,7 @@ export function upcomingEvents(
     const calendar = calendars.get(event.subscriptionId);
     const start = Date.parse(event.start);
     const end = Date.parse(event.end);
-    if (event.allDay || !calendar || !(isOverAt({ start, end }) > now)) return [];
+    if (event.allDay || !calendar || !(end > now)) return [];
     const { lastRefreshedAt, error } = calendar.status;
     return [
       {
@@ -79,9 +75,7 @@ export function announcedEvents(
   titleLength = 30,
 ): AnnouncedEvents | null {
   const running = events
-    .filter(
-      (event) => event.start <= now && now < Math.min(isOverAt(event), event.start + RUNNING_MS),
-    )
+    .filter(({ start, end }) => start <= now && now < Math.min(end, start + RUNNING_MS))
     .map(({ start }) => start);
   const coming = events
     .filter(({ start }) => start > now && start - now <= ANNOUNCE_MS)
@@ -104,7 +98,7 @@ export function announcedEvents(
 /** "10:00 – 10:15 · Office", in the reader's own time and notation. */
 export function eventTimeAndCalendar({ start, end, calendar, tentative }: UpcomingEvent): string {
   return [
-    end > start ? `${CLOCK.format(start)} – ${CLOCK.format(end)}` : CLOCK.format(start),
+    `${CLOCK.format(start)} – ${CLOCK.format(end)}`,
     calendar,
     ...(tentative ? ["Tentative"] : []),
   ].join(" · ");

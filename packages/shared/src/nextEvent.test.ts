@@ -45,7 +45,6 @@ describe("announcedEvents", () => {
     ["while it runs", [event("Standup", 0, 15)], "Standup now!"],
     ["for its first ten minutes", [event("Standup", -10, 15)], null],
     ["no longer than it lasts", [event("Standup", -5, 0)], null],
-    ["one without a length", [event("Standup", -5, -5)], "Standup now!"],
     ["never an all-day event", [event("Holiday", 30, 60, { allDay: true })], null],
     ["the earliest first", [event("Later", 40, 50), event("Standup", 30, 60)], "Standup in 30m"],
     ["several at once", [event("Standup", 30, 45), event("Budget", 30, 60)], "Standup +1 in 30m"],

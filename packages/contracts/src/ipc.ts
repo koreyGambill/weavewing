@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
+import { UpcomingEvent } from "./calendar.ts";
 import { EnvironmentId, TailcatAddress, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
@@ -33,6 +34,15 @@ export interface ContextMenuItem<T extends string = string> {
   checked?: boolean;
   children?: readonly ContextMenuItem<T>[];
 }
+
+/** What the desktop app itself announces. It carries on from the last list with no window open. */
+export const DesktopNextEvents = Schema.Struct({
+  events: Schema.Array(UpcomingEvent).check(Schema.isMaxLength(2000)),
+});
+export type DesktopNextEvents = typeof DesktopNextEvents.Type;
+
+/** What the user chose there, for the window to carry out. */
+export type DesktopNextEventAction = { readonly type: "open-calendar" | "turn-off" };
 
 export type QuitShortcutHintEvent =
   | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }
@@ -1095,6 +1105,9 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  /** Null stops it. Resolves to true when the user asked for the calendar with no window open. */
+  setNextEvents?: (input: DesktopNextEvents | null) => Promise<boolean>;
+  onNextEventAction?: (listener: (action: DesktopNextEventAction) => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**

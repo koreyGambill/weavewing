@@ -44,6 +44,10 @@ and gives way when the title needs the room. While an incident is open, its labe
 Select it for the time, place and calendar, and to join. **Join** appears for links to known meeting
 services, such as Google Meet, Zoom, Microsoft Teams and Webex, and names the address it opens.
 
+In the desktop app on a Mac, the text is in the menu bar at the top of the screen instead, once for
+the whole app. It stays while every window is closed, for up to an hour, because only an open window
+brings new events. macOS hides menu bar entries that don't fit.
+
 - All-day events are never announced.
 - An event its calendar marks as private shows as "Private event", without its place.
 - A calendar feed doesn't say which guest you are, so events you declined are announced too.

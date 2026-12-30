@@ -6,17 +6,11 @@ const MEETING_SERVICES: ReadonlyArray<{ readonly host: string; readonly path: Re
   { host: "meet.google.com", path: /^\/(?:[a-z]{3,}-[a-z]{3,}-[a-z]{3,}|lookup\/.+)/ },
   { host: "zoom.us", path: /^\/(?:j|s|w|my|wc)\/./ },
   { host: "zoom.com", path: /^\/(?:j|s|w|my|wc)\/./ },
-  { host: "zoomgov.com", path: /^\/(?:j|s|w|my|wc)\/./ },
   { host: "teams.microsoft.com", path: /^\/(?:l\/meetup-join|meet)\/./ },
   { host: "teams.live.com", path: /^\/meet\/./ },
   { host: "webex.com", path: /\/(?:j\.php|meet\/.|join\/.|wbxmjs\/)/ },
   { host: "whereby.com", path: /^\/./ },
   { host: "meet.jit.si", path: /^\/./ },
-  { host: "chime.aws", path: /^\/\d/ },
-  { host: "meet.goto.com", path: /^\/./ },
-  { host: "gotomeet.me", path: /^\/./ },
-  { host: "global.gotomeeting.com", path: /^\/join\/./ },
-  { host: "facetime.apple.com", path: /^\/join/ },
 ];
 const MAX_LENGTH = 2000;
 

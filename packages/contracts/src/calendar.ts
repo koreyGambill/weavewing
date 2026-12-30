@@ -109,6 +109,9 @@ export const CalendarAgendaInput = Schema.Struct({
 });
 export type CalendarAgendaInput = typeof CalendarAgendaInput.Type;
 
+// A click opens it outside the app, so no other scheme may ever pass.
+const MeetingUrl = Schema.String.check(Schema.isMaxLength(2000), Schema.isPattern(/^https?:\/\//));
+
 export const CalendarEvent = Schema.Struct({
   /** Stable per occurrence: subscription, UID, and recurrence. */
   id: Schema.String,
@@ -125,8 +128,8 @@ export const CalendarEvent = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
   /** The feed marks the event as private or confidential. */
   private: Schema.optionalKey(Schema.Boolean),
-  /** Where to join, only ever an http(s) link to a known meeting service. */
-  meetingUrl: Schema.optionalKey(Schema.String),
+  /** Where to join: a link to a known meeting service. */
+  meetingUrl: Schema.optionalKey(MeetingUrl),
 });
 export type CalendarEvent = typeof CalendarEvent.Type;
 
@@ -143,7 +146,7 @@ export const UpcomingEvent = Schema.Struct({
   calendar: Name,
   color: CalendarColor,
   place: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
-  meetingUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  meetingUrl: Schema.optionalKey(MeetingUrl),
   /** When its calendar last answered; set only while fetching it fails. */
   staleSince: Schema.optionalKey(Timestamp),
 });

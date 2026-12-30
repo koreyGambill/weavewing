@@ -18,7 +18,9 @@ import { useUpcomingEvents } from "./useUpcomingEvents";
 const GAP_PX = 24;
 
 /** The desktop app on a Mac announces the next event in the menu bar instead of the title row. */
-export const announcesInMenuBar = () => window.desktopBridge?.getClientPlatform() === "darwin";
+export const announcesInMenuBar = () =>
+  window.desktopBridge?.setNextEvents !== undefined &&
+  window.desktopBridge.getClientPlatform() === "darwin";
 
 /**
  * How much of the title row is free left of `place`. The row's content sits in another layer, so
@@ -32,11 +34,11 @@ function observeRoom(place: HTMLElement, onRoom: (room: number) => void) {
   let stopResize = () => {};
   const follow = () => {
     stopResize();
-    const content = [...row.querySelectorAll("header")].flatMap((header) => {
-      // A conversation's header wraps its row once more.
-      const items = header.childElementCount === 1 ? header.firstElementChild! : header;
-      return [...items.children];
-    });
+    // A conversation's header wraps its content once more.
+    const headers = [...row.querySelectorAll("header")].map((header) =>
+      header.childElementCount === 1 ? header.firstElementChild! : header,
+    );
+    const content = headers.flatMap((header) => [...header.children]);
     const measure = () => {
       const ends = content
         .map((element) => element.getBoundingClientRect())
@@ -44,14 +46,15 @@ function observeRoom(place: HTMLElement, onRoom: (room: number) => void) {
         .map(({ right }) => right);
       onRoom(place.getBoundingClientRect().right - Math.max(0, ...ends) - GAP_PX);
     };
-    stopResize = observeResize([row, ...content], measure);
+    // Content that only moves keeps its size, but the header around it does not.
+    stopResize = observeResize([row, ...headers, ...content], measure);
     measure();
   };
-  const headers = new MutationObserver(follow);
-  headers.observe(row, { childList: true, subtree: true });
+  const changes = new MutationObserver(follow);
+  changes.observe(row, { childList: true, subtree: true });
   follow();
   return () => {
-    headers.disconnect();
+    changes.disconnect();
     stopResize();
   };
 }

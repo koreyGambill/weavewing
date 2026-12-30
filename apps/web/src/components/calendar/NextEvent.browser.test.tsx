@@ -28,10 +28,10 @@ vi.mock("./useUpcomingEvents", () => ({
 }));
 
 /** A title row of 600 pixels whose title takes `title` of them. */
-const TitleRow = ({ title }: { readonly title: number }) => (
+const TitleRow = ({ title, indent = 0 }: { readonly title: number; readonly indent?: number }) => (
   <div data-tool-sidebar-layout style={{ position: "relative", width: 600, height: 40 }}>
     <div data-workspace-titlebar style={{ position: "absolute", inset: 0 }}>
-      <header>
+      <header style={{ paddingLeft: indent }}>
         <div style={{ display: "flex" }}>
           <span style={{ width: title, flex: "none" }}>Title</span>
         </div>
@@ -48,8 +48,10 @@ it("takes only the room the title leaves, and says less before it goes", async (
   const label = page.getByRole("button", { name: "Platform standup in 30m" });
   await expect.element(label).toHaveTextContent("Platform standupin 30m");
 
-  await screen.rerender(<TitleRow title={490} />);
-  await expect.element(label).toHaveTextContent(/^30m$/);
+  // The title moves without changing its size.
+  await screen.rerender(<TitleRow title={200} indent={290} />);
+  await expect.element(label).not.toHaveTextContent("Platform");
+  await expect.element(label).toHaveTextContent("30m");
 
   await screen.rerender(<TitleRow title={560} />);
   await expect.element(label).not.toBeInTheDocument();
