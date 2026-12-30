@@ -41,6 +41,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
@@ -648,6 +649,7 @@ export const make = Effect.gen(function* () {
   ) =>
     sweep(mergedPullRequest, threadId).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      actingFor(theServer("settles the finished threads of every profile")),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
@@ -752,7 +754,10 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "thread.settled":
-        return cleanUpSettledThread(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
+        return cleanUpSettledThread(event.threadId).pipe(
+          actingFor({ threadId: event.threadId }),
+          Effect.andThen(enqueueFullSweep()),
+        );
       case "thread.archived":
       case "thread.deleted":
         return enqueueFullSweep();

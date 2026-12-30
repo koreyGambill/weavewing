@@ -38,12 +38,18 @@ export const threadHome = Effect.fn("profiles.threadHome")(function* (
   return (yield* readHomes(sql, threadId))?.homeProfileId;
 });
 
+/** Whether there is a second profile, so that anything can be out of reach. */
+const hasProfiles = (sql: SqlClient.SqlClient) =>
+  Effect.map(sql`SELECT 1 FROM profiles LIMIT 1`, (rows) => rows.length > 0);
+
 /** The profile the calling agent is kept to; see `callerHome`. */
 export const agentHome = (sql: SqlClient.SqlClient) =>
-  callerHome((threadId) =>
-    Effect.map(threadHome(sql, threadId), (homeProfileId) =>
-      homeProfileId === undefined ? {} : { homeProfileId },
-    ),
+  callerHome(
+    (threadId) =>
+      Effect.map(threadHome(sql, threadId), (homeProfileId) =>
+        homeProfileId === undefined ? {} : { homeProfileId },
+      ),
+    hasProfiles(sql),
   );
 
 /** The profile of an arc, goal or folder, which is the one its outermost container belongs to. */

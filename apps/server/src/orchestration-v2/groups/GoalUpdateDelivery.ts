@@ -38,6 +38,7 @@ import {
   renderGoalUpdates,
   withoutNamesElsewhere,
 } from "./GoalUpdates.ts";
+import { actingFor, theServer } from "../../profiles/callerHome.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -448,6 +449,7 @@ const make = Effect.gen(function* () {
     // One recipient's trouble must not keep the others waiting.
     for (const { thread_id: threadId, since } of owed)
       yield* deliverTo(threadId, Date.parse(since)).pipe(
+        actingFor({ threadId }),
         Effect.catch((cause) => {
           isDue(now + MINUTE);
           return Effect.logWarning("Could not deliver goal updates", { threadId, cause });
@@ -479,6 +481,7 @@ const make = Effect.gen(function* () {
     ),
     sweeps.withPermit,
     Effect.withSpan("GoalUpdateDelivery.sweep"),
+    actingFor(theServer("finds which threads are owed news, for whom all else is read")),
   );
 
   const start: GoalUpdateDelivery["Service"]["start"] = Effect.fn("GoalUpdateDelivery.start")(

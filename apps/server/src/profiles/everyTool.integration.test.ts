@@ -28,7 +28,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { ActsFor } from "./callerHome.ts";
+import { actingFor } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -546,7 +546,7 @@ const seed = Effect.fnUntraced(function* (root: string) {
       { kind: "agent", id: hidden },
       { origin: { runtimeMode: "full-access", interactionMode: "default" } },
     )
-    .pipe(Effect.provideService(ActsFor, { threadId: hidden }));
+    .pipe(actingFor({ threadId: hidden }));
   yield* sql`UPDATE channels SET id = ${hiddenChannel} WHERE slug = 'hidden-channel'`;
   yield* sql`UPDATE channel_profiles SET channel_id = ${hiddenChannel}`;
   yield* sql`UPDATE notifications SET channel_id = ${hiddenChannel} WHERE title = ${SECRET}`;
@@ -785,6 +785,85 @@ it.live("tools for special callers show only what their own profile holds", () =
       assert.deepEqual(yield* planned, before);
       assert.include(yield* plan(hidden), '"isError":false');
       assert.notDeepEqual(yield* planned, before);
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("a comment's next check hands its words to no fork that moved to another profile", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-moved-check-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-12-29T09:00:00.000Z";
+      /** The comment of a private thread waits for a check in this fork; returns what that hears. */
+      const check = Effect.fnUntraced(function* (commentId: string, fork: ThreadId) {
+        yield* sql`INSERT INTO orchestration_v2_projection_comments ${sql.insert({
+          thread_id: hidden,
+          comment_id: commentId,
+          comment_number: Number(commentId.slice(1)),
+          check_state: "queued",
+          updated_at: at,
+          payload_json: JSON.stringify({
+            id: commentId,
+            threadId: hidden,
+            anchor: {
+              kind: "message",
+              messageId: `said:${hidden}`,
+              text: SECRET,
+              start: 0,
+              end: SECRET.length,
+              prefix: "",
+              suffix: "",
+            },
+            state: "open",
+            check: {
+              state: "queued",
+              forkThreadId: fork,
+              requested: true,
+              ordinal: 0,
+              updatedAt: at,
+            },
+            note: null,
+            revisedAt: null,
+            createdAt: at,
+            updatedAt: at,
+          }),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_comment_entries ${sql.insert({
+          thread_id: hidden,
+          comment_id: commentId,
+          ordinal: 0,
+          kind: "question",
+          author_kind: "user",
+          updated_at: at,
+          payload_json: JSON.stringify({
+            commentId,
+            threadId: hidden,
+            ordinal: 0,
+            kind: "question",
+            author: { kind: "user" },
+            depth: "short",
+            status: "complete",
+            text: `Why ${SECRET}?`,
+            createdAt: at,
+            updatedAt: at,
+          }),
+        })}`;
+        yield* (yield* CommentService.CommentService)
+          .startChecks({ threadId: hidden })
+          .pipe(actingFor({ threadId: hidden }));
+        const heard = yield* sql<{ payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id = ${fork}`;
+        return JSON.stringify(heard);
+      });
+      assert.include(yield* check("C1", peer), SECRET);
+      assert.notInclude(yield* check("C2", caller), SECRET);
+      const [tried] = yield* sql<{ check_state: string }>`SELECT check_state
+        FROM orchestration_v2_projection_comments WHERE comment_id = 'C2'`;
+      assert.notEqual(tried!.check_state, "queued", "it was the wall, not a missing slot");
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

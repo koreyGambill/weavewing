@@ -15,17 +15,18 @@ interface Homed {
  */
 export const makeProfileWall = <E>(
   getThread: (threadId: ThreadId) => Effect.Effect<Homed | null, E>,
+  hasProfiles: Effect.Effect<boolean, E>,
 ) => ({
   /** Whether the current work may reach this thread. An unknown one passes, to be missed as usual. */
   admits: Effect.fnUntraced(function* (threadId: ThreadId) {
-    const caller = yield* callerHome(getThread);
+    const caller = yield* callerHome(getThread, hasProfiles, threadId);
     if (caller === undefined || caller.threadId === threadId) return true;
     const thread = yield* getThread(threadId);
     return thread === null || thread.homeProfileId === caller.homeProfileId;
   }),
   /** The threads among these that the current work may know of. */
   within: Effect.fnUntraced(function* <T extends Homed>(threads: ReadonlyArray<T>) {
-    const caller = yield* callerHome(getThread);
+    const caller = yield* callerHome(getThread, hasProfiles);
     return caller === undefined
       ? threads
       : threads.filter(({ homeProfileId }) => homeProfileId === caller.homeProfileId);

@@ -27,6 +27,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readHandoffSources } from "./ContextHandoffService.ts";
+import { actingFor } from "../profiles/callerHome.ts";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1465,6 +1467,17 @@ it.effect(
         SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
         WHERE thread_id = ${sibling}`;
       const since = yield* readAll;
+      // What a fork began with is its own. Nothing else of the moved thread reaches it.
+      const sources = [{ threadId: sibling, itemIds: [TurnItemId.make("not-stored")] }];
+      const kept = readHandoffSources(store, null, sources);
+      assert.deepEqual(yield* kept.pipe(actingFor({ threadId: child })), []);
+      const records = store.getThreadRecords(sibling, ["messages"]);
+      const items = store.getHandoffSourceItems(sibling, sources[0]!.itemIds);
+      for (const refused of [
+        yield* records.pipe(actingFor({ threadId: child }), Effect.flip),
+        yield* items.pipe(actingFor({ threadId: child }), Effect.flip),
+      ])
+        assert.equal(refused._tag, "ProjectionStoreThreadNotFoundError");
       assert.notInclude(since, "Later sibling update");
       assert.include(since, "Parent update at submit");
     }).pipe(Effect.provide(forkCases[0]!.layer)),

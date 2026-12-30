@@ -204,7 +204,7 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { ActsFor, isKeptToProfile } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, isKeptToProfile, theServer } from "../profiles/callerHome.ts";
 import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import { BegunAt, CurrentReading, ThreadsMovedError } from "../profiles/moves.ts";
 import { makeProfileWall } from "../profiles/ProfileWall.ts";
@@ -1093,7 +1093,7 @@ const MOVED_MEANWHILE = "moved-meanwhile" as const;
 
 /** All a parent learns of a helper that the user moved to another profile. */
 const HELPER_IS_ELSEWHERE =
-  "This helper has ended. Its thread was moved to another profile, so its report is not available here.";
+  "This helper was moved to another profile; its reports no longer arrive here.";
 
 /** A message the server words itself, for an agent to read. */
 const isServerMessage = (command: OrchestrationV2ServerCommand) =>
@@ -18217,6 +18217,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : delegatedTaskResultRun(delegatedTaskRuns(child, taskId));
   };
 
+  /** Whether the user moved the helper or its lead, so that nothing more of it crosses over. */
+  const isElsewhere = Effect.fnUntraced(function* (childId: ThreadId, parentId: ThreadId) {
+    const child = yield* projectionStore.getThreadHome(childId);
+    const parent = yield* projectionStore.getThreadHome(parentId);
+    return child?.homeProfileId !== parent?.homeProfileId;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -18246,16 +18253,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
+    const parentThreadId = childControls.thread.lineage.parentThreadId;
+    // Its task then ends at once, whatever the helper still does where it is now.
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
     const taskRuns = delegatedTaskRuns(childControls, options.task.id);
     const childRun =
-      taskRuns.length === 0
+      (taskRuns.length === 0
         ? options.task.id === forkedFrom.nodeId
           ? options.resultRun
           : undefined
-        : delegatedTaskResultRun(taskRuns);
+        : delegatedTaskResultRun(taskRuns)) ?? (elsewhere ? childControls.runs.at(-1) : undefined);
     if (childRun === undefined) return;
-    if (childRun.checkpointPending === true) return;
-    let outcome = runOutcome(childRun);
+    if (!elsewhere && childRun.checkpointPending === true) return;
+    let outcome = elsewhere ? ("completed" as const) : runOutcome(childRun);
     let terminalStatus = delegatedTaskTerminalStatus(outcome);
     if (terminalStatus === null) {
       if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
@@ -18317,6 +18327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // work its follow-up runs await. A cancelled task does not wait for the background work its
     // cancel is stopping.
     if (
+      !elsewhere &&
       terminalStatus === "completed" &&
       (options.childrenPending === true ||
         delegatedTaskAwaitsWork(
@@ -18328,22 +18339,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     if (
+      !elsewhere &&
       options.task.cancelledRunId === undefined &&
       ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
         (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
     )
       return;
     if (
-      yield* childAwaitsRestartContinuation(
+      !elsewhere &&
+      (yield* childAwaitsRestartContinuation(
         taskRuns.length === 0 ? childControls.runs : taskRuns,
         childRun,
         options?.settledContinuationOf,
-      )
+      ))
     ) {
       return;
     }
 
-    const parentThreadId = childControls.thread.lineage.parentThreadId;
     const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
       transfer.type === "subagent_result" &&
       transfer.sourceThreadId === childThreadId &&
@@ -18459,6 +18471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A turn that only noticed the end of a background job has nothing to report.
     const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
     const emptyWake =
+      !elsewhere &&
       openedBy !== undefined &&
       subagentEndedWithoutResult(terminalStatus, reportedText) &&
       inputMessages(childControls, openedBy).every(
@@ -18470,19 +18483,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
         candidate.type === "subagent" && candidate.subagentId === task.id,
     );
-    // The user can have moved the helper to another profile, where its words then stay.
-    const isElsewhere = Effect.gen(function* () {
-      const [child, parent] = [
-        yield* projectionStore.getThreadHome(childThreadId),
-        yield* projectionStore.getThreadHome(parentThreadId),
-      ];
-      return child?.homeProfileId !== parent?.homeProfileId;
-    });
-    const elsewhere = yield* isElsewhere;
     const settledText = elsewhere ? HELPER_IS_ELSEWHERE : reportedText;
     const settledTask: OrchestrationV2Subagent = {
       ...task,
-      providerThreadId: childRun.providerThreadId,
+      ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
       status: terminalStatus,
       result: elsewhere
         ? settledText
@@ -18531,9 +18535,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetThreadId: parentThreadId,
       sourcePoint: {
         ...contextSourcePointForRun(childProjection, childRun),
-        ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
+        ...(elsewhere || result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
       },
-      reportedRunIds: result.reportedRunIds,
+      reportedRunIds: elsewhere ? [childRun.id] : result.reportedRunIds,
       basePoint: null,
       sourceProviderInstanceId: childRun.providerInstanceId,
       targetProviderInstanceId:
@@ -18577,7 +18581,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               payload: {
                 ...parentNode,
                 status: terminalStatus,
-                providerThreadId: childRun.providerThreadId,
+                ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
                 completedAt: now,
               },
             },
@@ -18620,10 +18624,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageRoles: ["user"],
       })
       .pipe(
-        Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
+        Effect.map((current) => elsewhere || reportingRun(current, task.id)?.id === childRun.id),
         // Read in the transaction that writes, so no move comes between.
         Effect.flatMap((reports) =>
-          reports ? Effect.map(isElsewhere, (now) => now === elsewhere) : Effect.succeed(false),
+          reports
+            ? Effect.map(isElsewhere(childThreadId, parentThreadId), (now) => now === elsewhere)
+            : Effect.succeed(false),
         ),
         Effect.orDie,
       );
@@ -18633,9 +18639,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     if (written.length === 0) {
       // Moved in between: what it says is decided again.
-      return (yield* isElsewhere) === elsewhere ? undefined : MOVED_MEANWHILE;
+      return (yield* isElsewhere(childThreadId, parentThreadId)) === elsewhere
+        ? undefined
+        : MOVED_MEANWHILE;
     }
-    yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
+    if (!elsewhere) yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
     return {
       resultTransfer: runReported ? undefined : resultTransfer,
@@ -18715,6 +18723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runs: originalTaskRuns(childControls, originalTaskId),
     };
     const originalResultRun = delegatedTaskProgress(originalControls).resultRun;
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
     // Offered once every task is settled, so tasks with one report share the message that brings it.
     const offerRunIds = new Set<RunId>();
     const settleTask = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
@@ -18724,6 +18733,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
+          !elsewhere &&
           (cancelled
             ? progress.state === "working"
             : progress.state !== "result_available" && !wakeFailed)) ||
@@ -19129,10 +19139,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
   });
 
-  const profileWall = makeProfileWall((threadId) =>
-    projectionStore
-      .getThreadHome(threadId)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  const profileWall = makeProfileWall(
+    (threadId) =>
+      projectionStore
+        .getThreadHome(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    projectionStore.hasProfiles.pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    ),
   );
   const outOfReach = (threadId: ThreadId) =>
     new OrchestratorProjectionError({
@@ -19269,13 +19285,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const childShells =
       childIds.length === 0
         ? []
-        : (yield* projectionStore
-            .getShellSnapshot({ threadIds: childIds })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-              ),
-            )).threads;
+        : (yield* projectionStore.getShellSnapshot({ threadIds: childIds }).pipe(
+            actingFor(theServer("sees whether a thread's own helpers still work")),
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          )).threads;
     const children = new Map(childShells.map((child) => [child.id, child]));
     const working = new Set<string>();
     const key = (
@@ -20883,6 +20898,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
+  const settlesRuns = theServer(
+    "a helper's report is written only where helper and lead share a profile",
+  );
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.
@@ -20909,6 +20927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -20975,6 +20994,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -21027,6 +21047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }).pipe(Effect.asVoid);
         }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
   yield* Stream.merge(
@@ -21056,6 +21077,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     ),
+    actingFor(settlesRuns),
     Effect.forkScoped,
   );
 
@@ -21483,204 +21505,120 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }),
     searchThreadStream: (input) =>
-      Stream.unwrap(
-        refuseBehindWall(input.threadId).pipe(Effect.as(projectionStore.searchThreadStream(input))),
-      ).pipe(
-        Stream.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+      projectionStore
+        .searchThreadStream(input)
+        .pipe(
+          Stream.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
         ),
-      ),
     searchThread: Effect.fn("OrchestratorV2.searchThread")(function (input) {
-      return refuseBehindWall(input.threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .searchThread(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            ),
-        ),
-      );
+      return projectionStore
+        .searchThread(input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
     }),
     getThreadHistoryPage: Effect.fn("OrchestratorV2.getThreadHistoryPage")(
       function (threadId, cursor, throughEntryId, conversationOnly, workMode) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getTimelinePage: Effect.fn("OrchestratorV2.getTimelinePage")(function (threadId, options) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getTimelinePage(threadId, options)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getTimelinePage(threadId, options)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getMessageCount: Effect.fn("OrchestratorV2.getMessageCount")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getMessageCount(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getMessageCount(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getCurrentUserMessageId: Effect.fn("OrchestratorV2.getCurrentUserMessageId")(
       function (threadId, options) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getCurrentUserMessageId(threadId, options)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getCurrentUserMessageId(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getCurrentCorrectionPrompt: Effect.fn("OrchestratorV2.getCurrentCorrectionPrompt")(
       function (threadId) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getCurrentCorrectionPrompt(threadId)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getCurrentCorrectionPrompt(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     countUserPromptsAfter: Effect.fn("OrchestratorV2.countUserPromptsAfter")(
       function (threadId, after) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .countUserPromptsAfter(threadId, after)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .countUserPromptsAfter(threadId, after)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getMessagesById: Effect.fn("OrchestratorV2.getMessagesById")(function (threadId, messageIds) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getMessagesById(threadId, messageIds)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getMessagesById(threadId, messageIds)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getTranscriptByteFloor: Effect.fn("OrchestratorV2.getTranscriptByteFloor")(
       function (threadId, limit) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getTranscriptByteFloor(threadId, limit)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getTranscriptByteFloor(threadId, limit)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getTurnItem: Effect.fn("OrchestratorV2.getTurnItem")(function (input) {
-      return refuseBehindWall(input.threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getTurnItem(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            ),
-        ),
-      );
+      return projectionStore
+        .getTurnItem(input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
     }),
     getRunOutlines: Effect.fn("OrchestratorV2.getRunOutlines")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getRunOutlines(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getRunOutlines(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadRecords(threadId, fields, filter)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadRecords(threadId, fields, filter)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .listAppOwnedChildThreadIds(threadId)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .listAppOwnedChildThreadIds(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getThreadProjection: Effect.fn("OrchestratorV2.getThreadProjection")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getThreadProjection(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getThreadProjection(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getCheckpointContext: Effect.fn("OrchestratorV2.getCheckpointContext")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getCheckpointContext(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getCheckpointContext(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadSnapshot: Effect.fn("OrchestratorV2.getThreadSnapshot")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getThreadSnapshot(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getThreadSnapshot(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadSnapshotWindow: Effect.fn("OrchestratorV2.getThreadSnapshotWindow")(
       function (threadId, options) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadSnapshotWindow(threadId, options)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadSnapshotWindow(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot")(function (options) {
@@ -21695,8 +21633,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
-    // The lists below serve the server itself, which must see who else uses a checkout before it
-    // removes one. No agent tool returns them.
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),
@@ -21719,7 +21655,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(function (projectId) {
       return projectionStore
         .listActiveThreads(projectId)
-        .pipe(Effect.flatMap(profileWall.within), Effect.mapError(shellProjectionError));
+        .pipe(Effect.mapError(shellProjectionError));
     }),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
@@ -21735,12 +21671,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
     }),
     getThreadShell: Effect.fn("OrchestratorV2.getThreadShell")(function (threadId) {
-      return profileWall.admits(threadId).pipe(
-        Effect.flatMap((admitted) =>
-          admitted ? projectionStore.getThreadShell(threadId) : Effect.succeed(null),
-        ),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
+      return projectionStore
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     canSettleDelegate,
     getThreadLinkMetadata: Effect.fn("OrchestratorV2.getThreadLinkMetadata")(function (threadIds) {

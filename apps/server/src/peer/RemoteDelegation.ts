@@ -58,7 +58,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { isDeliveryToolName } from "@weave/shared/toolOutput";
-import { ActsFor } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, theServer } from "../profiles/callerHome.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
@@ -1345,7 +1345,9 @@ const make = Effect.gen(function* () {
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(followers, { startImmediately: true }),
         );
-        const open = yield* projections.getOpenRemoteDelegatedTasks;
+        const open = yield* projections.getOpenRemoteDelegatedTasks.pipe(
+          actingFor(theServer("finds tasks still open elsewhere, each then read for its lead")),
+        );
         yield* Effect.forEach(
           open,
           ({ parentThreadId, taskId }) => followOne(parentThreadId, taskId),

@@ -244,6 +244,7 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 import { CurrentReading } from "../profiles/moves.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -4886,6 +4887,7 @@ const make = Effect.gen(function* () {
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),
+                actingFor(theServer("builds rows for a list that holds only the caller's profile")),
               );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;

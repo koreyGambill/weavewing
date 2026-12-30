@@ -43,6 +43,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { codexExactCommand, CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { actingFor } from "../profiles/callerHome.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -2074,6 +2075,34 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       taskIds: [followup.delegatedTaskId],
       childThreadId: task.childThreadId!,
     });
+
+    // Once the user moved the helper away, its lead hears of no further question.
+    const heard = Effect.map(
+      projections.getThreadRecords(parentThreadId, ["messages"]),
+      ({ messages }) => messages.length,
+    );
+    const ask = Effect.fnUntraced(function* (name: string) {
+      const next = requestEvent(
+        `event:${name}`,
+        `request:${name}`,
+        "message",
+        "user_input",
+        followup,
+      );
+      yield* eventSink.write({ events: [next] });
+      yield* reactor.handle(next).pipe(actingFor({ threadId: parentThreadId }));
+    });
+    const before = yield* heard;
+    yield* ask("still-here");
+    assert.equal(yield* heard, before + 1);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${task.childThreadId}`;
+    yield* ask("moved-away");
+    assert.equal(yield* heard, before + 1);
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
