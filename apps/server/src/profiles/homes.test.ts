@@ -118,6 +118,22 @@ it.effect("keeps helpers with their parent and a stored home through late writes
     const grandchild = helper("grandchild", child);
     yield* store("thread.created", grandchild);
     assert.equal(yield* homeOf(grandchild.id), personal);
+    // A fork and a side chat, too, even when their maker asks for another profile.
+    for (const sideChat of [false, true]) {
+      const fork = {
+        ...before,
+        id: ThreadId.make(`fork:${sideChat}`),
+        homeProfileId: work,
+        lineage: {
+          parentThreadId: mine,
+          relationshipToParent: "fork" as const,
+          rootThreadId: mine,
+          sideChat,
+        },
+      };
+      yield* store("thread.created", fork);
+      assert.equal(yield* homeOf(fork.id), personal);
+    }
 
     // A writer that read the thread before the move can't take it back.
     yield* store("thread.metadata-updated", { ...before, title: "Renamed" });
