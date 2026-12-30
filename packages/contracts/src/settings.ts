@@ -841,7 +841,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 
   pullRequestLinksOpenInApp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Hosts the user chose to follow links in posts to without a question, with any port. */
+  /** Exact hosts, including the port, whose links in posts open without a question. */
   linkHostsOpenedDirectly: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
