@@ -216,7 +216,7 @@ it("jumps from the end to the first match of the thread", async () => {
 it("takes a step made while the server still counts once it has counted", async () => {
   server.answer = () => null;
   const detach = showing(4, 4);
-  type("needle");
+  type("unanswered");
   await using screen = await render(<Find />);
   await screen.getByText("Up").click();
   const says = screen.getByRole("status");
