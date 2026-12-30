@@ -35,7 +35,7 @@ interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
    * A side chat inside another chat leaves the window to the outer chat. It runs only
-   * composer chords, for keys pressed inside `composerElement`.
+   * composer chords and find, for keys pressed inside `composerElement`.
    */
   readonly embedded?: boolean;
   readonly relatedPaneKey?: string | null;
@@ -172,7 +172,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       leader,
       readContext: () => input.getShortcutContext(event.target),
     });
-    const run = command ? composerCommands[command] : undefined;
+    const run = command
+      ? (composerCommands[command] ??
+        (command === "chat.find" ? input.commands[command] : undefined))
+      : undefined;
     if (!run || run({ event, terminalFocusOwner: null }) === false) return false;
     event.preventDefault();
     event.stopPropagation();
