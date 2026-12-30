@@ -206,9 +206,12 @@ describe("readUsagePriceEnvironment", () => {
       } as never,
     });
     const session = AsyncResult.initial<AuthSessionState>();
-    expect(readUsagePriceEnvironment(presentation({}), session).supported).toBe(false);
+    expect(readUsagePriceEnvironment("Workstation", presentation({}), session).supported).toBe(
+      false,
+    );
     expect(
-      readUsagePriceEnvironment(presentation({ usagePriceOverrides: true }), session).supported,
+      readUsagePriceEnvironment("Workstation", presentation({ usagePriceOverrides: true }), session)
+        .supported,
     ).toBe(true);
   });
 });
