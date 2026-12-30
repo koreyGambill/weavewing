@@ -478,11 +478,21 @@ export function WaitingTool({
     clearTimeout(held.timer);
     held.settle?.();
   };
-  const holdKey = (key: Omit<HeldKey, "timer">, ms: number) => {
-    heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, ms) };
+  const holdKey = (key: Omit<HeldKey, "timer" | "over">) => {
+    const timer = setTimeout(() => {
+      if (key.settle) settleHeldKey();
+      else held.over = true;
+    }, key.ms);
+    const held: HeldKey = { ...key, timer };
+    heldKeyRef.current = held;
   };
-  const wordGoesOn = (letter: string) => {
+  // A busy computer hands keys over late, so the time between the presses counts as well.
+  const readHeldKey = (pressedAt: number) => {
     const held = heldKeyRef.current;
+    return held?.over && pressedAt - held.pressedAt > held.ms ? null : held;
+  };
+  const wordGoesOn = (letter: string, pressedAt: number) => {
+    const held = readHeldKey(pressedAt);
     return held !== null && (held.opened || continuesWord(letter));
   };
   const typeIntoOpenNote = (letter: string): boolean => {
@@ -514,17 +524,18 @@ export function WaitingTool({
       rootRef.current?.focus({ preventScroll: true });
       return;
     }
+    const pressedAt = event.timeStamp;
     // A space presses what has the keyboard, except in "2 weeks" just begun with no question open.
     const letter =
       event.key.length === 1 &&
-      (event.key !== " " || heldKeyRef.current?.opened) &&
+      (event.key !== " " || readHeldKey(pressedAt)?.opened) &&
       !event.nativeEvent.isComposing
         ? event.key
         : null;
     if (event.key !== "Escape" && isEditableFocused(event.target)) {
       // A key has just opened this field. What is typed in it stays, but "keep" belongs to the
       // question it was begun on.
-      if (letter === null || !wordGoesOn(letter)) settleHeldKey();
+      if (letter === null || !wordGoesOn(letter, pressedAt)) settleHeldKey();
       else if (typeIntoOpenNote(letter)) event.preventDefault();
       return;
     }
@@ -551,7 +562,13 @@ export function WaitingTool({
       );
       if (next === null) return;
       showRow({ key: next });
-      if (from) holdKey({ text: event.key, takeBack: () => showRow(from) }, WORD_AFTER_MOVE_MS);
+      if (from)
+        holdKey({
+          text: event.key,
+          pressedAt,
+          ms: WORD_AFTER_MOVE_MS,
+          takeBack: () => showRow(from),
+        });
       return;
     }
     // On another button of the card, such as Dismiss, a letter is no choice among the options.
@@ -561,7 +578,7 @@ export function WaitingTool({
     if (action !== null) {
       event.preventDefault();
       settleHeldKey();
-      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_MS);
+      if (key === "n") return holdKey({ text: event.key, pressedAt, ms: WORD_MS, settle: action });
       action();
       // Ctrl+Enter adds the answer only from inside the card.
       if (!inDetail(event.target)) useWaitingToolStore.setState({ focusCardKey: openKey });
@@ -574,11 +591,11 @@ export function WaitingTool({
       const next = placeInOrder(keys, placeRef.current, 1) ?? keys.at(-1)!;
       // Answering unread would be a guess, so the first press only opens what the next one answers.
       showRow({ key: next });
-      holdKey({ text: event.key, opened: true }, WORD_MS);
+      holdKey({ text: event.key, pressedAt, ms: WORD_MS, opened: true });
       return;
     }
     if (letter === null) return;
-    if (!wordGoesOn(letter)) settleHeldKey();
+    if (!wordGoesOn(letter, pressedAt)) settleHeldKey();
     if (typeIntoOpenNote(letter)) event.preventDefault();
   };
   // A letter without a meaning goes to the open question's note, else to the message box.
@@ -1301,6 +1318,12 @@ interface Dismissal {
 
 interface HeldKey {
   readonly text: string;
+  /** When it was pressed, on the clock of the key events. */
+  readonly pressedAt: number;
+  /** How long after it a letter still makes a word of the two. */
+  readonly ms: number;
+  /** That long has passed here, though a letter pressed in time can still be on its way. */
+  over?: true;
   readonly timer: ReturnType<typeof setTimeout>;
   /** Ends what the key did, as it was the first letter of a word. */
   readonly takeBack?: () => void;

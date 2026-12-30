@@ -19,7 +19,7 @@ import {
 } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -112,6 +112,8 @@ const question = (id: string, prompt: string): ThreadQuestion => ({
 });
 
 const workspaces = vi.hoisted(() => new Map<string, unknown>());
+/** Shows a saved draft on the open cards, as the app does with the answer to its save. */
+const saved = vi.hoisted(() => ({ show: () => {} }));
 // Turn ages as the server would answer them, by `turnAgeKey`; empty unless a test sets some.
 const turnAges = vi.hoisted(() => ({
   ages: new Map<string, number>(),
@@ -160,6 +162,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         }),
       };
       workspaces.set(input.threadId, value);
+      saved.show();
       return { _tag: "Success", value };
     }) as never,
 }));
@@ -173,6 +176,9 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
   const actual = await original();
   const enabled = Atom.make<ReadonlyArray<EnvironmentId>>([ENV]).pipe(Atom.keepAlive);
   const knownOff = Atom.make(false).pipe(Atom.keepAlive);
+  const { useAtomValue } = await import("@effect/atom-react");
+  const saves = Atom.make(0).pipe(Atom.keepAlive);
+  saved.show = () => appAtomRegistry.set(saves, appAtomRegistry.get(saves) + 1);
   cards.set = (ids, known = true) => {
     appAtomRegistry.set(enabled, ids);
     appAtomRegistry.set(knownOff, known && ids.length === 0);
@@ -190,6 +196,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       permissionAtom: () => Atom.make(permission.allowed),
     } as never,
     useThreadQuestionsWorkspace: (ref: { threadId: string } | null, enabled: boolean) => {
+      useAtomValue(saves);
       if (enabled && ref) workspaceReads(ref.threadId);
       return {
         workspace: (enabled && ref ? workspaces.get(ref.threadId) : null) as ThreadWorkspace,
@@ -658,6 +665,27 @@ const deferrals = () =>
   commands.mock.calls.filter(([input]) => (input as { state?: string }).state === "deferred");
 
 /** Closes the open card and waits for its note, as an unsaved one would show in the next test. */
+// Chrome gives a key pressed before the page was opened the time 0. Read here, as fake timers
+// replace the page's own.
+const KEY_CLOCK_START = performance.timeOrigin + 60_000;
+
+/**
+ * Presses the keys of `text` 60 ms apart by their own clock, the first at `from` ms, however long
+ * each takes to arrive. `userEvent` waits for each key's round trip, which a busy computer stretches.
+ */
+const pressKeys = (text: string, from = 0) =>
+  Promise.all(
+    [...text].map((key, index) =>
+      cdp().send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key,
+        text: key,
+        modifiers: /[A-Z?]/.test(key) ? 8 : 0,
+        timestamp: (KEY_CLOCK_START + from + index * 60) / 1000,
+      }),
+    ),
+  );
+
 async function closeSaved(thread: typeof here, id: string) {
   await userEvent.keyboard("{Escape}");
   const writer = questionDraftWriter(`${thread.environmentId}:${thread.threadId}`);
@@ -752,12 +780,36 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
     await using screen = await renderList();
     await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
     await act(() => (screen.getByRole("radio", { name: /^Yes/ }).element() as HTMLElement).focus());
-    await userEvent.keyboard(words);
+    await pressKeys(words);
     const field = screen.getByRole("textbox", { name: "Note for Q1" });
     await expect.element(field).toHaveValue(words);
     expect(deferrals()).toEqual([]);
     expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
     await closeSaved(here, "Q1");
+  },
+);
+
+it.each([
+  { pressed: 120, question: "Q1", note: "just the first" },
+  { pressed: 900, question: "Q2", note: "ust the first" },
+])(
+  "puts letters that arrive late after J by when they were pressed: $pressed ms after it, in $question",
+  async ({ pressed, question, note }) => {
+    setup();
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+    {
+      using _timers = fakeTimers();
+      await pressKeys("j");
+      expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q2 /);
+      // Past the time J waits for a second letter, so only the letters' own times can tell.
+      vi.advanceTimersByTime(400);
+    }
+    await pressKeys("ust the first", pressed);
+    const field = screen.getByRole("textbox", { name: `Note for ${question}` });
+    await expect.element(field).toHaveValue(note);
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${question} `)).toBe(true);
+    await closeSaved(here, question);
   },
 );
 
@@ -800,7 +852,7 @@ it.each(["20 per cent", "2 weeks", "nice idea"])(
     await act(() =>
       (screen.getByLabelText("Collaboration").first().element() as HTMLElement).focus(),
     );
-    await userEvent.keyboard(words);
+    await pressKeys(words);
     await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveValue(words);
     expect(deferrals()).toEqual([]);
     expect(screen.getByRole("radio", { checked: true }).elements()).toEqual([]);
