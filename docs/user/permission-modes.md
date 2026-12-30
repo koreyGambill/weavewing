@@ -87,6 +87,22 @@ asks first. Choose **Send and decline**, **Queue message** to keep the request w
 the turn ends, or **Answer tool call** to go back with your draft kept. A message you queue is sent
 without asking. A subagent with its own thread keeps its request when you message the parent.
 
+## Plan mode with Claude
+
+An agent or a scheduled task can put a Claude thread into Plan mode, and Claude can switch to it by
+itself. Claude is then told to investigate and to propose a plan. That is an instruction, not a lock:
+the thread's permission mode still decides what asks you first.
+
+- **Supervised** and **Auto-accept edits:** Claude asks before every command it does not recognize as
+  only reading, and before it changes a file.
+- **Auto** and **Full access:** Claude's own check judges each command. What it finds harmless runs
+  without asking, even if it changes something. What it stops does not run, and after several stops in a
+  row Claude asks you. Claude also asks before it changes a file with its own tools.
+
+What your own Claude settings allow runs without asking here too. When Plan mode ends, the thread's own
+permission mode applies again. A Claude Code too old to have its own check (2.1.80, for example) asks
+in Plan mode with every permission mode.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.

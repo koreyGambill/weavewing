@@ -55,6 +55,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  type RuntimeMode,
 } from "@weave/contracts";
 import { mcpAppFromToolItem } from "@weave/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
@@ -1115,6 +1116,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         ...(runtimeMode === "full-access" ? {} : { additionalDirectories: ["/linked/repo"] }),
         tools: ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
         allowedTools: ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+        autoModeDuringPlan: false,
         installPermissionCallback: false,
       });
     },
@@ -1143,6 +1145,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       cwd: "/workspace",
       permissionMode: "dontAsk",
       tools: ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+      autoModeDuringPlan: false,
       installPermissionCallback: false,
     });
   });
@@ -1203,6 +1206,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(queryPolicy, {
       cwd: "/workspace",
       permissionMode: "default",
+      autoModeDuringPlan: false,
       installPermissionCallback: true,
     });
     // An automation's limits keep Claude's own subagent tool out of the session.
@@ -1217,6 +1221,47 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ).disallowedTools,
       ["Agent", "Task"],
     );
+  });
+
+  // Claude Code's Auto mode check would otherwise answer commands in Plan mode for the user.
+  it.each([
+    ["approval-required", false],
+    ["auto-accept-edits", false],
+    ["auto", undefined],
+    ["full-access", undefined],
+  ] as const)(
+    "lets Claude judge commands in Plan mode as outside it, in %s",
+    (runtimeMode, own) => {
+      const policies = (["default", "plan"] as const).map((interactionMode) =>
+        ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode,
+            interactionMode,
+            cwd: "/workspace",
+          }),
+        ),
+      );
+      assert.equal(policies[1]?.permissionMode, "plan");
+      assert.deepEqual(
+        policies.map((policy) => policy.autoModeDuringPlan),
+        [own, own],
+      );
+    },
+  );
+
+  it("starts a new process when only the permissions behind Plan mode change", () => {
+    const key = (runtimeMode: "approval-required" | "full-access") =>
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+        ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode,
+            interactionMode: "plan",
+            cwd: "/workspace",
+          }),
+        ),
+        {},
+      );
+    assert.notEqual(key("approval-required"), key("full-access"));
   });
 });
 
@@ -7394,7 +7439,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   describe("Plan-mode tool approval", () => {
     const openPlanTurn = Effect.fn("openPlanTurn")(function* (
-      runtimeMode: "auto" | "full-access",
+      runtimeMode: RuntimeMode,
       approvalPolicy?: "never",
     ) {
       const harness = yield* makeWakeHarness;
@@ -7500,6 +7545,32 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
           ),
         ),
+    );
+
+    it.effect.each([
+      ["approval-required", false],
+      ["auto-accept-edits", false],
+      ["auto", undefined],
+      ["full-access", undefined],
+    ] as const)("tells Claude who decides about commands in %s Plan", ([runtimeMode, own]) =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn(runtimeMode);
+        const settings = turn.getOpenedOptions()?.settings;
+        assert.equal(
+          typeof settings === "object" ? settings.useAutoModeDuringPlan : undefined,
+          own,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
     );
 
     it.effect("allows again only what the user allowed, and only to the agent they allowed", () =>
@@ -7631,6 +7702,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const request = ruled.first.event.runtimeRequest;
         assert.equal(request.status, "pending");
         yield* turn.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "decline" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect.each([
+      ["approval-required", "default"],
+      ["auto-accept-edits", "acceptEdits"],
+      ["auto", "auto"],
+      ["full-access", "bypassPermissions"],
+    ] as const)("gives a %s thread its own permissions back after Plan", ([runtimeMode, mode]) =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn(runtimeMode);
+        yield* turn.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: turn.promptUuid(0),
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000009803",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* turn.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000009804", result: "Planned." }),
+        );
+        yield* Queue.take(turn.terminalReceipts);
+        yield* turn.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: turn.threadId,
+            providerThread: turn.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-after-plan"),
+            providerTurnOrdinal: 2,
+            text: "Go on.",
+            attachments: [],
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode,
+              interactionMode: "default",
+              cwd: "/workspace",
+            }),
+          }),
+          resume: true,
+        });
+        assert.equal(turn.getOpenedOptions()?.permissionMode, mode);
       }).pipe(
         Effect.scoped,
         Effect.provide(
