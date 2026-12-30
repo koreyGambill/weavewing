@@ -4,7 +4,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import { ProfileId, ThreadId } from "@weave/contracts";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 
 import { actingFor, backgroundCaller, callerHome, theServer, theUser } from "./callerHome.ts";
@@ -54,6 +57,28 @@ it.effect(
     }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => logged.push(message))])));
   },
 );
+
+it.effect("fails in a test what a service starts by itself and for nobody", () => {
+  const outcome = Deferred.makeUnsafe<string>();
+  /** Reads on its own once it is built, and when it is asked. */
+  class Sweeper extends Context.Service<Sweeper, { readonly sweep: typeof read }>()("Sweeper") {}
+  const read = readAs(true).pipe(
+    Effect.exit,
+    Effect.map(({ _tag }) => _tag),
+  );
+  const layer = Layer.effect(
+    Sweeper,
+    read.pipe(
+      Effect.flatMap((tag) => Deferred.succeed(outcome, tag)),
+      Effect.forkScoped,
+      Effect.as({ sweep: read }),
+    ),
+  );
+  return Effect.gen(function* () {
+    assert.equal(yield* Deferred.await(outcome), "Failure");
+    assert.equal(yield* (yield* Sweeper).sweep, "Success", "the test's own call is the user's");
+  }).pipe(Effect.provide(layer), actingFor(theUser));
+});
 
 /** The product files of the server, by their path from `src`. */
 const serverSources = () => {
