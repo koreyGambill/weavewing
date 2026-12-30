@@ -13,7 +13,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded" | "Sorted";
   undo: () => Promise<AtomCommandResult<unknown, unknown>>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -34,9 +34,11 @@ const UNDONE_ACTION = {
   Unpinned: "unpin",
   Archived: "archive",
   Discarded: "discard",
+  Sorted: "sort",
 } satisfies Record<UndoOptions["action"], string>;
 
 function countLabel(action: UndoOptions["action"], count: number) {
+  if (action === "Sorted") return "the thread list";
   const noun = action === "Discarded" ? "draft" : "thread";
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }

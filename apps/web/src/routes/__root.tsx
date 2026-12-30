@@ -1,3 +1,4 @@
+import { routeForNewWindow } from "../profiles/switchProfile";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ChangeThreadFolderDialogHost } from "../components/chat/ChangeThreadFolderDialog";
 import { HandoffWorktreeDialogHost } from "../components/chat/HandoffWorktreeDialog";
@@ -22,6 +23,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { DropdownTerminalHost } from "../components/DropdownTerminal";
 import { AskThreadsDialogHost } from "../components/AskThreadsDialog";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { ThreadMenuHost } from "../components/ThreadMenu";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ApprovalDeclineDialogHost } from "../components/chat/ApprovalDeclineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -225,6 +227,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <GoalReviewDialogHost />
       <ApprovalDeclineDialogHost />
+      <ThreadMenuHost />
       <CustomSnoozeDialogHost />
       <AskThreadsDialogHost />
       <ChangeThreadFolderDialogHost />
@@ -425,14 +428,12 @@ function EventRouter({
       if (handledBootstrapThreadIdRef.current === payload.bootstrapThreadId) {
         return;
       }
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: {
-          environmentId: payload.environment.environmentId,
-          threadId: payload.bootstrapThreadId,
-        },
-        replace: true,
+      const route = await routeForNewWindow({
+        environmentId: payload.environment.environmentId,
+        threadId: payload.bootstrapThreadId,
       });
+      if (route === null || readPathname() !== "/") return;
+      await navigate({ ...route, replace: true });
       handledBootstrapThreadIdRef.current = payload.bootstrapThreadId;
     })().catch(() => undefined);
   });

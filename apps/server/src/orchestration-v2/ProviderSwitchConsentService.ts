@@ -22,6 +22,7 @@ import {
   proposeProviderSwitch,
 } from "./ProviderSwitchConsent.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { outsideSource } from "../profiles/wordsOf.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 type Schemas = typeof OrchestrationV2RpcSchemas;
@@ -70,7 +71,7 @@ const isAttachment = Schema.is(AttachmentClaimError);
 const asUserSend = (command: SwitchCommand): SwitchCommand => {
   const admitted = ThreadManagementService.withCreationProvenance(command, {
     createdBy: "user",
-    creationSource: command.creationSource ?? "web",
+    creationSource: outsideSource(command.creationSource),
   });
   return admitted.type === "message.dispatch" ? admitted : command;
 };

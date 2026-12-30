@@ -28,7 +28,9 @@ import { PinnedFileActions } from "../files/PinnedFileActions";
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { randomUUID } from "../../lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { toastManager } from "../ui/toast";
 import {
+  copyAndLoadNote,
   editNote,
   flushNote,
   insertNoteText,
@@ -97,6 +99,7 @@ export function NotesPanel({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const attachField = (editor: HTMLTextAreaElement | null) => {
     field.current = editor;
@@ -149,6 +152,21 @@ export function NotesPanel({
     if (links.length > 0 && !insertNoteText(environmentId, threadId, anchor, links.join("\n")))
       failures.push("The notes directory changed while the image was saving.");
     if (failures.length > 0) setError(failures.join(" "));
+  }
+  async function copyAndLoad() {
+    setError(null);
+    setReplacing(true);
+    try {
+      if (await copyAndLoadNote(environmentId, threadId))
+        toastManager.add({ type: "success", title: "Your text is on the clipboard" });
+      field.current?.focus();
+      query.refresh();
+    } catch (cause) {
+      setError(
+        `${cause instanceof Error ? cause.message : "Could not load the saved note."} Your text is still here.`,
+      );
+    }
+    setReplacing(false);
   }
   async function shareSelection(threadId: ThreadId) {
     const selectedText = draft?.text.slice(selection.start, selection.end);
@@ -363,7 +381,18 @@ export function NotesPanel({
       {(query.error || error || draft?.error) && (
         <div role="alert" className="rounded-lg border border-destructive p-3 text-sm">
           <p>{draft?.error ?? error ?? query.error}</p>
-          {draft?.error && (
+          {draft?.error && error && <p>{error}</p>}
+          {draft?.conflict && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={replacing}
+              onClick={() => void copyAndLoad()}
+            >
+              Copy my text and load the saved note
+            </Button>
+          )}
+          {draft?.error && !draft.conflict && (
             <Button
               variant="outline"
               size="sm"
@@ -374,7 +403,7 @@ export function NotesPanel({
               Retry save
             </Button>
           )}
-          {!draft?.unsent && (
+          {!draft?.unsent && !draft?.conflict && (
             <>
               <Button
                 variant="outline"
@@ -416,6 +445,7 @@ export function NotesPanel({
                 aria-label={threadId === null ? "Notes" : "Personal thread notes"}
                 value={draft.text}
                 disabled={!canWrite || sending}
+                readOnly={replacing}
                 className="min-h-0 flex-1 overflow-auto"
                 placeholder="Write your own notes in Markdown…"
                 onChange={(event) =>

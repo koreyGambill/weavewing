@@ -1,3 +1,5 @@
+import { useOnlyProfileOn } from "../profiles/otherComputers";
+import { profilePaletteItems } from "../profiles/paletteItems";
 import { confirmCloseArc } from "./initiative/closeArc";
 import { openInitiative } from "./initiative/openInitiative";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
@@ -10,7 +12,8 @@ import {
   useLinksNeedingRenewal,
   usePeerLinkHosts,
 } from "../state/peerLinks";
-import { ArrowRightIcon, CircleCheckIcon, QrCodeIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, ArrowRightIcon, CircleCheckIcon, QrCodeIcon } from "lucide-react";
+import { sidebarSort } from "./sidebar/sidebarSort";
 import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
 import { projectSettleTargets } from "../state/delegateSettlement.logic";
@@ -1440,9 +1443,14 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   };
+  const onlyProfileOn = useOnlyProfileOn();
   const targetProject =
-    currentProject ??
-    projects.find((project) => writableGroupEnvironments.has(project.environmentId));
+    currentProject && onlyProfileOn(currentProject.environmentId) === null
+      ? currentProject
+      : (projects.find(
+          ({ environmentId }) =>
+            writableGroupEnvironments.has(environmentId) && onlyProfileOn(environmentId) === null,
+        ) ?? currentProject);
   if (targetProject && writableGroupEnvironments.has(targetProject.environmentId)) {
     const kinds = initiativesEnabled ? (["group", "initiative"] as const) : (["group"] as const);
     for (const kind of kinds) {
@@ -2494,6 +2502,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const sortSidebar = sidebarSort();
+  if (sortSidebar !== null) {
+    for (const scope of ["threads", "everything"] as const) {
+      actionItems.push({
+        kind: "action",
+        value: `action:sort-${scope}-by-recency`,
+        title: `Sort ${scope} by recency`,
+        searchTerms: ["thread list", "sidebar", "order", "reorder", "recent", "latest"],
+        icon: <ArrowDownWideNarrowIcon className={ITEM_ICON_CLASS} />,
+        run: async () => sortSidebar(scope),
+      });
+    }
+  }
+
   if (activeThread !== null && canReadDecisions) {
     actionItems.push({
       kind: "action",
@@ -2552,6 +2574,8 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/settings/connections" });
     },
   });
+
+  actionItems.push(...profilePaletteItems(ITEM_ICON_CLASS));
 
   actionItems.push({
     kind: "action",

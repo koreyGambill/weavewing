@@ -45,6 +45,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as DevelopmentEnvironmentCheckouts from "./DevelopmentEnvironmentCheckouts.ts";
 import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export {
   DevelopmentEnvironmentPersistenceError,
@@ -194,10 +195,9 @@ const make = Effect.gen(function* () {
   const readWorktreeOccupants = Effect.fn("DevelopmentEnvironments.readWorktreeOccupants")(
     function* (worktreePath: string) {
       const root = yield* canonical(worktreePath);
-      const bindings = yield* projections.getThreadWorktreePaths({
-        includeArchived: true,
-        includeProjectRoots: true,
-      });
+      const bindings = yield* projections
+        .getThreadWorktreePaths({ includeArchived: true, includeProjectRoots: true })
+        .pipe(actingFor(theServer("a folder is removed only when no thread uses it")));
       const byPath = Map.groupBy(bindings, (binding) => binding.worktreePath);
       const occupiedPaths = yield* Effect.filter(
         byPath.keys(),

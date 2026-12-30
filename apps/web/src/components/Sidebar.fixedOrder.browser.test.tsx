@@ -159,6 +159,8 @@ interface Fixture {
   readonly agentLabel?: string;
   /** Leaves out the operate grant, which group edits need. */
   readonly readOnly?: boolean;
+  /** When the user last wrote to each thread, by position, as days of a month. */
+  readonly wroteOn?: readonly number[];
   /** Pins the thread outside the folder. */
   readonly pinnedOutside?: boolean;
   /** Makes the server refuse group edits. */
@@ -174,6 +176,11 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
       1,
       fixture.otherModel && index === 2 ? otherModel : base.modelSelection,
     );
+    const day = fixture.wroteOn?.[index];
+    if (day !== undefined) {
+      const latestUserAuthoredMessageAt = DateTime.makeUnsafe(Date.UTC(2027, 0, day));
+      return { ...thread, shell: { latestUserAuthoredMessageAt } };
+    }
     const tags = fixture.tags?.[index];
     if (tags === undefined) return thread;
     const agentTags = tags
@@ -322,6 +329,97 @@ it("keeps a thread in its own Model section under Fixed order", async () => {
   );
 });
 
+it("sorts once by recency, and gives the order from before back", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupId, byTitle } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    wroteOn: [1, 2, 3],
+  });
+  const all = [...threads, outside];
+  const [oldest, middle, latest] = threads.map(({ title }) => title);
+  // The thread outside sits above the folder, where the user put it.
+  __setClientSettingsForTests({
+    ...getClientSettings(),
+    sidebarThreadOrder: all.map(keyOf),
+    sidebarArcOrder: [keyOf(outside), groupId],
+  });
+  await using _sidebar = await mountSidebar(stack, all);
+  const before = [outside.title, oldest, middle, latest];
+  const undo = page.getByRole("button", { name: /undo/i });
+  expect(shownOrder(all)).toEqual(before);
+
+  await choose("Thread list options");
+  await choose("Sort threads by recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([outside.title, latest, middle, oldest]));
+  await userEvent.click(undo);
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(before));
+
+  // The click outside closed the options.
+  await choose("Thread list options");
+  await choose("Sort everything by recency");
+  const sorted = [latest, middle, oldest, outside.title];
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(before));
+
+  await choose("Sort everything by recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  // Undo must not take back what the user moves by hand.
+  await dragAbove(byTitle(oldest), byTitle(latest));
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([oldest, latest, middle, outside.title]));
+  await expect.element(undo).not.toBeInTheDocument();
+  await choose("Recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  await expect
+    .element(page.getByRole("button", { name: "Sort threads by recency" }))
+    .not.toBeInTheDocument();
+});
+
+it("holds the folders while threads follow recency, and keeps the hand order for Fixed", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupId, byTitle, groupCommands } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    wroteOn: [1, 2, 3],
+  });
+  const all = [...threads, outside];
+  const [oldest, middle, latest] = threads.map(({ title }) => title);
+  __setClientSettingsForTests({
+    ...getClientSettings(),
+    sidebarThreadOrder: all.map(keyOf),
+    sidebarArcOrder: [keyOf(outside), groupId],
+  });
+  await using _sidebar = await mountSidebar(stack, all);
+  const byHand = [outside.title, oldest, middle, latest];
+  const followed = [outside.title, latest, middle, oldest];
+  expect(shownOrder(all)).toEqual(byHand);
+  await choose("Thread list options");
+  await choose("Fixed folders");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(followed));
+  // Recency decides the place in a folder, so a drop there changes nothing.
+  await dragAbove(byTitle(oldest), byTitle(latest));
+  expect(shownOrder(all)).toEqual(followed);
+  expect(groupCommands).not.toHaveBeenCalled();
+
+  const folder = page
+    .getByTestId("sidebar-area-heading")
+    .getByRole("button", { name: "Demo", exact: true });
+  await userEvent.click(folder, { button: "right" });
+  await userEvent.click(page.getByText("Move folder up", { exact: true }));
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([latest, middle, oldest, outside.title]));
+  await dragAbove(outside, byTitle(middle));
+  await vi.waitFor(() =>
+    expect(groupCommands).toHaveBeenCalledWith([
+      expect.objectContaining({ type: "membership.add", groupId, threadId: outside.id }),
+    ]),
+  );
+  await choose("Fixed");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([oldest, middle, latest, outside.title]));
+});
+
 it("leaves Ungrouped in send order when dragged under Recency", async () => {
   await using stack = new AsyncDisposableStack();
   const { threads, byTitle } = await setup(stack, { group: "none", order: "recency" });
@@ -413,7 +511,7 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
   });
   await using _sidebar = await mountSidebar(stack, threads);
   await page.getByRole("button", { name: /^Thread alpha/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Edit labels…" }).click();
+  await page.getByRole("menuitem", { name: "Labels…" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit labels" });
   const name = dialog.getByRole("textbox", { name: "New label" });
   const add = dialog.getByRole("button", { name: "Add", exact: true });
@@ -434,6 +532,26 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
       ["api", false],
     ]),
   );
+});
+
+it("filters the list by a value of the thread from its menu, and hides it with Ctrl", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => localStorage.removeItem("weave:sidebar:hidden-filter"));
+  const { threads } = await setup(stack, { group: "none", order: "fixed", tags: [["web"]] });
+  await using _sidebar = await mountSidebar(stack, threads);
+  const all = shownOrder(threads);
+  const tagged = threads[0]!.title;
+  const chooseLabel = async (name: RegExp, held: { modifiers?: ["ControlOrMeta"] } = {}) => {
+    await page.getByRole("button", { name: new RegExp(`^${tagged}`) }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Filter by" }).click();
+    await page.getByRole("menuitem", { name }).click(held);
+  };
+  await chooseLabel(/^Label, web$/);
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual([tagged]));
+  await chooseLabel(/^Label, web, shown only$/);
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(all));
+  await chooseLabel(/^Label, web$/, { modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(all.filter((it) => it !== tagged)));
 });
 
 it("reorders Ungrouped under Fixed order without the grant group edits need", async () => {

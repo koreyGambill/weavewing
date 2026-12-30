@@ -79,6 +79,46 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   },
 );
 
+const describeDatabase = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const schema = yield* sql<{ readonly type: string; readonly name: string }>`
+    SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name
+  `;
+  const rows: Record<string, unknown> = {};
+  for (const { type, name } of schema) {
+    if (type !== "table") continue;
+    const found = yield* sql<Record<string, unknown>>`SELECT * FROM ${sql(name)}`;
+    // Only the times the migrations ran at may differ.
+    rows[name] = found.map(({ created_at: _created, updated_at: _updated, ...row }) => row);
+  }
+  const settings = yield* Effect.forEach(
+    ["auto_vacuum", "foreign_keys", "journal_mode", "synchronous", "temp_store", "encoding"],
+    (name) => sql.unsafe(`PRAGMA ${name}`),
+  );
+  return { schema, rows, settings };
+});
+
+it.effect("starts every test database exactly as the migrations leave an empty one", () =>
+  Effect.gen(function* () {
+    const migrated = yield* describeDatabase.pipe(
+      Effect.provide(SqlitePersistence.layerMemoryMigrated),
+    );
+    const changed = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM effect_sql_migrations`;
+      yield* sql`CREATE TABLE left_over (id INTEGER)`;
+    });
+    for (let start = 0; start < 2; start++) {
+      assert.deepStrictEqual(
+        yield* describeDatabase.pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        migrated,
+      );
+      yield* changed.pipe(Effect.provide(SqlitePersistence.layerMemory));
+    }
+    assert.isAtLeast(migrated.schema.length, 100);
+  }),
+);
+
 it.effect("drops planner statistics a database already has", () => {
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-sqlite-stats-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");

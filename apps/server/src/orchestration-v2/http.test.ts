@@ -38,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
+import { layerRequestsAreTheUsers } from "../profiles/requests.ts";
 import * as OrchestrationHttp from "./http.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -179,7 +180,10 @@ const serveOrchestrationHttp = (allowed: () => boolean) =>
       Layer.provide(Etag.layerWeak),
       Layer.provide(NodeServices.layer),
     );
-    const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      routes.pipe(Layer.provide(layerRequestsAreTheUsers)),
+      { disableLogger: true },
+    );
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     return { services, eventSink, handler };
   });

@@ -50,8 +50,10 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { actingFor, theUser } from "../profiles/callerHome.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -1356,6 +1358,23 @@ it.effect("keeps a looks-only thread here, where its mark holds", () => {
     });
     const refusal = yield* handoff.move(request).pipe(Effect.flip);
     expect(refusal.message).toBe("This thread may only look, so it stays on this machine.");
+    expect(scenario.peerActions).toEqual([]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
+it.effect("keeps a thread of another profile here, even when the user hands it over", () => {
+  const scenario = stopFirstScenario("stop-settles");
+  return Effect.gen(function* () {
+    const { handoff, threadId, request } = yield* receiveThread("completed");
+    const sql = yield* SqlClient.SqlClient;
+    for (const [place, name] of ["Work", "Personal"].entries())
+      yield* sql`INSERT INTO profiles VALUES (${name}, ${name}, 'home', 'indigo', ${place},
+        ${place === 0 ? 1 : 0}, '', '')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'Personal')
+      WHERE thread_id = ${threadId}`;
+    const refusal = yield* handoff.move(request).pipe(actingFor(theUser), Effect.flip);
+    expect(refusal.message).toContain("Only in Work for now");
     expect(scenario.peerActions).toEqual([]);
   }).pipe(Effect.provide(scenario.layer));
 });

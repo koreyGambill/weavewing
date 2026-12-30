@@ -25,6 +25,7 @@ import {
   runReplayFixture,
 } from "./ProviderReplayFixtures.ts";
 import { layerProviderReplay } from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
@@ -138,9 +139,11 @@ describe("ACP registry replay fixtures", () => {
           const isFirstTurn =
             testCase.firstTurn && command.type === "message.dispatch" && index === 1;
           yield* orchestrator.dispatch(
-            command.type === "message.dispatch" && !isFirstTurn
-              ? { ...command, modelSelection }
-              : command,
+            unattributed(
+              command.type === "message.dispatch" && !isFirstTurn
+                ? { ...command, modelSelection }
+                : command,
+            ),
           );
           if (isFirstTurn) {
             // Wait for the committed terminal event before switching models.

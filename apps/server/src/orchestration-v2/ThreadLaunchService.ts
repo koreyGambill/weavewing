@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ProfileId,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -62,7 +63,9 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import { attribution, type Attributed } from "../profiles/wordsOf.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { actingFor, isKeptToProfile, theServer } from "../profiles/callerHome.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -92,11 +95,12 @@ export interface ThreadLaunchInitialMessage {
   readonly refreshSideChatContext?: boolean;
 }
 
-export interface ThreadLaunchInput {
+interface LaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly groupSource?: GroupThreadSource;
+  readonly homeProfileId?: ProfileId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -104,7 +108,6 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
-  readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
       readonly driver: ProviderDriverKind;
@@ -126,11 +129,16 @@ export interface ThreadLaunchInput {
   readonly developmentEnvironment?: OrchestrationV2DevelopmentEnvironmentCheckout;
 }
 
+/** A launch whose first message the server wrote names whose words it holds. */
+export type ThreadLaunchInput =
+  | (LaunchInput & { readonly initialMessage?: undefined; readonly wordsOf?: undefined })
+  | Attributed<LaunchInput & { readonly initialMessage: ThreadLaunchInitialMessage }>;
+
 type PreparationInput = Pick<
   ThreadLaunchInput,
   "commandId" | "projectId" | "modelSelection" | "workspaceStrategy" | "developmentEnvironment"
 > & {
-  readonly initialMessage?: Omit<ThreadLaunchInitialMessage, "origin">;
+  readonly initialMessage?: Omit<ThreadLaunchInitialMessage, "origin"> | undefined;
   readonly reusedWorktree?: { readonly baseRef: string };
 };
 
@@ -623,6 +631,19 @@ const make = Effect.gen(function* () {
         },
       );
 
+      /** An agent leaves the branch alone in a folder that a thread of another profile works in. */
+      const mayRenameIn = Effect.fn("ThreadLaunchService.mayRenameIn")(
+        function* (worktreePath: string, threadId: ThreadId) {
+          if (!(yield* isKeptToProfile)) return true;
+          const snapshot = yield* threads
+            .getShellSnapshot({ worktreePath })
+            .pipe(actingFor(theServer("sees whether another profile works in the folder")));
+          const sharing = [...snapshot.threads, ...snapshot.archivedThreads];
+          const own = sharing.find(({ id }) => id === threadId);
+          return sharing.every(({ homeProfileId }) => homeProfileId === own?.homeProfileId);
+        },
+        Effect.orElseSucceed(() => false),
+      );
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
         input.workspaceStrategy.type === "worktree" && requestedBranch === undefined;
@@ -861,7 +882,8 @@ const make = Effect.gen(function* () {
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        (generatedTemporaryBranch ||
+          (isTemporaryWorktreeBranch(branch) && (yield* mayRenameIn(worktreePath, threadId))))
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
@@ -933,7 +955,7 @@ const make = Effect.gen(function* () {
                     );
                 }
               }
-            }),
+            }).pipe(actingFor(theServer("a branch is renamed for every thread in its folder"))),
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("Thread worktree branch rename failed", {
@@ -1397,6 +1419,7 @@ const make = Effect.gen(function* () {
                   : {}),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        const authored = input.initialMessage === undefined ? undefined : attribution(input);
         const claimDispatch =
           input.reuseExistingThread === true
             ? threads.dispatch({
@@ -1411,6 +1434,9 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 projectId: input.projectId,
                 ...(input.groupSource === undefined ? {} : { groupSource: input.groupSource }),
+                ...(input.homeProfileId === undefined
+                  ? {}
+                  : { homeProfileId: input.homeProfileId }),
                 title: input.title,
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
@@ -1426,10 +1452,9 @@ const make = Effect.gen(function* () {
                   : { delegatedFrom: input.delegatedFrom }),
                 ...(developmentEnvironment === undefined ? {} : { developmentEnvironment }),
                 createdBy: input.createdBy,
-                creationSource: input.creationSource,
-                ...(initialMessage === undefined
-                  ? {}
-                  : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                ...(initialMessage === undefined || authored === undefined
+                  ? { creationSource: input.creationSource }
+                  : { ...authored, initialMessage: { ...initialMessage, workspaceStrategy } }),
               });
         const claimed = yield* claimDispatch.pipe(
           Effect.mapError(
@@ -1468,7 +1493,7 @@ const make = Effect.gen(function* () {
         let runId: RunId | null = null;
         let messageSequence: number | undefined;
         let messageWasAlreadyAccepted = false;
-        if (initialMessage !== undefined) {
+        if (initialMessage !== undefined && authored !== undefined) {
           // A new thread's claim carries its first message. A reused thread, or a replayed
           // claim that carried none, takes it in a command of its own.
           let accepted = claimed;
@@ -1485,7 +1510,7 @@ const make = Effect.gen(function* () {
                 modelSelection: input.modelSelection,
                 dispatchMode: { type: "defer_start", workspaceStrategy },
                 createdBy: input.createdBy,
-                creationSource: input.creationSource,
+                ...authored,
               })
               .pipe(
                 // An agent's launch can land on a thread that a replay, or a concurrent

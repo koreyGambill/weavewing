@@ -1,8 +1,9 @@
-import type {
-  EnvironmentId,
-  MessageFollowUp,
-  MessageFollowUpUpdateInput,
-  SideChatAnchor,
+import {
+  markSource,
+  type EnvironmentId,
+  type MessageFollowUp,
+  type MessageFollowUpUpdateInput,
+  type SideChatAnchor,
 } from "@weave/contracts";
 
 import {
@@ -174,12 +175,19 @@ export const shownThreadMarks = (bookmarks: ReadonlyArray<MessageFollowUp>, show
     (bookmark) => isBookmarkTodo(bookmark) && (showDone || bookmark.doneAt === null),
   );
 
+/** A mark whose message in a channel was deleted. It can only be finished or removed. */
+export const isLeftOver = (bookmark: MessageFollowUp) =>
+  bookmark.sourceGone === true && markSource(bookmark.messageId).kind === "channel-post";
+
 /** What a bookmark's menus offer, in order; to-do changes need a server with bookmarks. */
 export function bookmarkMenuActions(bookmark: MessageFollowUp): ReadonlyArray<{
   readonly label: string;
   readonly action: MessageFollowUpUpdateInput["action"];
 }> {
   const todo = isBookmarkTodo(bookmark);
+  const remove = { label: "Remove bookmark", action: "unflag" } as const;
+  if (isLeftOver(bookmark))
+    return todo && !bookmark.doneAt ? [{ label: "Mark done", action: "done" }, remove] : [remove];
   return [
     ...(todo
       ? [
@@ -197,7 +205,7 @@ export function bookmarkMenuActions(bookmark: MessageFollowUp): ReadonlyArray<{
             action: todo ? "untodo" : "todo",
           } as const,
         ]),
-    { label: "Remove bookmark", action: "unflag" },
+    remove,
   ];
 }
 

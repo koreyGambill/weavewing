@@ -9,6 +9,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   DROPDOWN_TERMINAL_THREAD_ID,
   EnvironmentId,
+  isDropdownTerminalThreadId,
   type OutsideWorkspaceEditGrant,
   type ProjectReadFileInput,
   type ProjectReadFileResult,
@@ -61,6 +62,8 @@ const fixture = vi.hoisted(() => {
     projects: [] as ReadonlyArray<EnvironmentProject>,
     projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    /** Every thread asked for since the file started, because an answer can be kept. */
+    askedThreads: [] as string[],
     /** Answers a command in place of the empty success. */
     answer: null as ((input: unknown) => Promise<unknown> | undefined) | null,
     notesOffered: false,
@@ -123,6 +126,20 @@ vi.mock("../state/entities", async (load) => ({
       updatedAt: "2026-01-01T00:00:00.000Z",
     })),
 }));
+vi.mock("../state/threads", async (load) => {
+  const actual = await load<typeof import("../state/threads")>();
+  const { quietThreadAtom } = actual.environmentThreadDetails;
+  return {
+    ...actual,
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      quietThreadAtom: (ref: Parameters<typeof quietThreadAtom>[0]) => {
+        fixture.askedThreads.push(ref.threadId);
+        return quietThreadAtom(ref);
+      },
+    },
+  };
+});
 vi.mock(import("../state/threadNotes"), async (load) => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const answer =
@@ -1057,6 +1074,14 @@ it("opens the chooser as a tab where the tile is too narrow to split, and holds 
   await userEvent.keyboard("c");
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
   expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
+});
+
+it("asks the server for no thread under the id of a drop-down tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  expect(fixture.askedThreads.filter(isDropdownTerminalThreadId)).toEqual([]);
 });
 
 it("opens the computer's notes with one letter, ready to type", async () => {

@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
   INDEFINITE_THREAD_SNOOZE_UNTIL,
+  ProfileId,
   ProjectId,
   EventId,
   ProviderInstanceId,
@@ -37,6 +38,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
+import { isKeptToProfile } from "../profiles/callerHome.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -763,6 +765,13 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       getThread: (threadId) => {
         if (options.projections) return options.projections.getThread(threadId);
         const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
+        // As the store answers an agent's work about a thread of another profile.
+        if (thread?.homeProfileId !== undefined)
+          return Effect.flatMap(isKeptToProfile, (kept) =>
+            kept
+              ? Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }))
+              : Effect.succeed(thread),
+          );
         return thread
           ? Effect.succeed(thread)
           : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
@@ -2246,37 +2255,45 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }),
   );
 
-  it.effect("skips the settle script for a subagent in its parent's worktree", () =>
-    Effect.gen(function* () {
-      const parent = appThread("subagent-parent", "settled", "/worktrees/parent");
-      const subagent = (id: string, worktreePath: string) => ({
-        ...appThread(id, "settled", worktreePath),
-        lineage: {
-          parentThreadId: parent.id,
-          relationshipToParent: "subagent" as const,
-          rootThreadId: parent.id,
-        },
-      });
-      const shared = subagent("subagent-shared", "/worktrees/parent");
-      const own = subagent("subagent-own", "/worktrees/own");
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([]),
-        currentThreads: [parent, shared, own],
-        existingWorktreePaths: ["/worktrees/parent", "/worktrees/own"],
-      });
+  it.effect.each([
+    { home: "the same", moved: {} },
+    { home: "another", moved: { homeProfileId: ProfileId.make("personal") } },
+  ])(
+    "skips the settle script for a subagent in its parent's worktree, $home profile",
+    ({ moved }) =>
+      Effect.gen(function* () {
+        const parent = {
+          ...appThread("subagent-parent", "settled", "/worktrees/parent"),
+          ...moved,
+        };
+        const subagent = (id: string, worktreePath: string) => ({
+          ...appThread(id, "settled", worktreePath),
+          lineage: {
+            parentThreadId: parent.id,
+            relationshipToParent: "subagent" as const,
+            rootThreadId: parent.id,
+          },
+        });
+        const shared = subagent("subagent-shared", "/worktrees/parent");
+        const own = subagent("subagent-own", "/worktrees/own");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads: [parent, shared, own],
+          existingWorktreePaths: ["/worktrees/parent", "/worktrees/own"],
+        });
 
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        // Events run in order, so the first run belongs to the second event
-        // only if the shared-worktree child was skipped. Both still close.
-        yield* fixture.publishEvent(settledEvent(shared));
-        yield* fixture.publishEvent(settledEvent(own));
-        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: shared.id });
-        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: own.id });
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          // Events run in order, so the first run belongs to the second event
+          // only if the shared-worktree child was skipped. Both still close.
+          yield* fixture.publishEvent(settledEvent(shared));
+          yield* fixture.publishEvent(settledEvent(own));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: shared.id });
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: own.id });
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect("runs the settle script once when a settlement is re-emitted", () =>

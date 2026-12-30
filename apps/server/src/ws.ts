@@ -168,6 +168,7 @@ import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as Profiles from "./profiles/Profiles.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerTest from "./mcp/McpServerTest.ts";
@@ -351,6 +352,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import { outsideSource } from "./profiles/wordsOf.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -1605,6 +1607,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const calendar = yield* CalendarService.CalendarService;
+      const profiles = yield* Profiles.Profiles;
       const mcpSignIn = yield* McpServerSignIn.McpServerSignIn;
       const mcpServerTest = yield* McpServerTest.McpServerTest;
       const notifications = yield* NotificationService.NotificationService;
@@ -2478,6 +2481,9 @@ export const layerWsRpc = (
                         ...(input.groupSource === undefined
                           ? {}
                           : { groupSource: input.groupSource }),
+                        ...(input.homeProfileId === undefined
+                          ? {}
+                          : { homeProfileId: input.homeProfileId }),
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
@@ -2503,7 +2509,7 @@ export const layerWsRpc = (
                               },
                             }),
                         createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
+                        creationSource: outsideSource(input.creationSource),
                       }),
                     ),
                     Effect.provide(intakeContext),
@@ -2651,6 +2657,7 @@ export const layerWsRpc = (
         [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
         [WS_METHODS.messageFollowUpsList]: (input) => followUps.list(input),
         [WS_METHODS.messageFollowUpsUpdate]: (input) => followUps.update(input),
+        [WS_METHODS.profilesSubscribe]: () => profiles.subscribe(),
         [WS_METHODS.calendarSubscribe]: () => calendar.subscribe(),
         [WS_METHODS.calendarUpsert]: (input) => calendar.upsert(input),
         [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),

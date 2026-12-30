@@ -1,3 +1,4 @@
+import { OnlyIn } from "../profiles/OnlyIn";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { formatFilePathForClipboard } from "@weave/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
@@ -392,7 +393,9 @@ const RunContextSelector = memo(function RunContextSelector({
                   <MenuRadioItem
                     key={env.environmentId}
                     disabled={
-                      envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                      envLocked ||
+                      (env.environmentId !== environmentId &&
+                        (!onEnvironmentChange || env.onlyIn !== undefined))
                     }
                     value={env.environmentId}
                     closeOnClick
@@ -401,6 +404,7 @@ const RunContextSelector = memo(function RunContextSelector({
                       <EnvironmentMachineIcon kind={env.machine} className="size-3" />
                       <span className="min-w-0 truncate">{env.label}</span>
                       <BranchToolbarEnvironmentBadge environment={env} />
+                      <OnlyIn profileName={env.onlyIn} />
                     </span>
                   </MenuRadioItem>
                 ))}

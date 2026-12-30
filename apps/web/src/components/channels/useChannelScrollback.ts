@@ -67,7 +67,8 @@ function positionInViewport(row: HTMLElement, viewport: HTMLElement): number {
   return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
 }
 
-function visiblePostKeys(viewport: HTMLElement): Set<string> {
+/** The rows that show at least in part. */
+export function visiblePostKeys(viewport: HTMLElement): Set<string> {
   const { top, bottom } = viewport.getBoundingClientRect();
   const rows = postRows(viewport);
   const visible = new Set<string>();
@@ -510,6 +511,9 @@ export function useChannelScrollback({
       lastSize.current.top = node.scrollTop;
       return;
     }
+    // The event of a jump may come only after the room shrank below it. The reader did not leave the
+    // end then, and the new size brings them back to it.
+    if (resized && pinnedNow.current && !gap && node.scrollTop >= top) return;
     const atBottom = isAtBottom(node);
     noteSize(node);
     setPinned(atBottom && !gap);

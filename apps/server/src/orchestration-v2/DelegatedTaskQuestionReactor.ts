@@ -23,6 +23,7 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** The task a helper's run works on; without that run, the task of its latest one. */
 export function delegatedTaskIdForRun(
@@ -82,6 +83,7 @@ const make = Effect.gen(function* () {
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
+      wordsOf: { by: "subagent question", threadId: task.childThreadId },
     });
   });
 
@@ -238,6 +240,17 @@ const make = Effect.gen(function* () {
     },
     (effect, event) =>
       effect.pipe(
+        // The user moved the helper away from its lead, whose task then ends.
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: ({ threadId }) =>
+            engine
+              .recoverDelegatedTask(threadId)
+              .pipe(
+                actingFor(
+                  theServer("a report is written only where helper and lead share a profile"),
+                ),
+              ),
+        }),
         Effect.catchCause((cause) =>
           Effect.logWarning("waking the parent of a delegated task question failed", {
             threadId: event.threadId,
@@ -273,10 +286,14 @@ const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) =>
         parentOf(event).pipe(
+          actingFor(theServer("finds the lead of a helper, for whom all else is read")),
           Effect.flatMap((parentThreadId) =>
             parentThreadId === null
               ? Effect.void
-              : parentReactions.run(parentThreadId, handle(event)),
+              : parentReactions.run(
+                  parentThreadId,
+                  handle(event).pipe(actingFor({ threadId: parentThreadId })),
+                ),
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("finding the parent of a delegated task question failed", {

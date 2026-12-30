@@ -4,12 +4,14 @@ import {
   ChannelIncident,
   MAX_CHANNEL_INCIDENTS,
   NotificationSource,
+  type ProfileId,
   type ThreadId,
 } from "@weave/contracts";
 import { LOCAL_CLI_LABEL, plainLine, recordedSenderName } from "@weave/shared/feedSender";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 /** How long clients still hear of an incident that ended, so what recovered overnight is news. */
 export const ENDED_INCIDENT_SHOWN_MS = 24 * 60 * 60 * 1000;
@@ -43,6 +45,8 @@ export interface IncidentRow {
   readonly summary: string;
   /** The alert's source when its sender wrote last, or the agent that did. */
   readonly said_by_json: string;
+  /** The profile whose agents may know of an incident in Alerts, as its post says. */
+  readonly author_profile_id: ProfileId | null;
   readonly need: string | null;
   readonly need_by_json: string | null;
   readonly worker_thread_id: string | null;
@@ -146,9 +150,15 @@ export const toIncident = Effect.fnUntraced(function* (row: IncidentRow) {
 export const incidentStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const openByKey = Effect.fnUntraced(function* (channelId: string, key: string) {
+  const openByKey = Effect.fnUntraced(function* (
+    channelId: string,
+    key: string,
+    /** The profile it must have come from, when a program names it by a key of its own choice. */
+    from?: { readonly home: ProfileId | undefined },
+  ) {
     const [row] = yield* sql<IncidentRow>`SELECT * FROM incidents
-      WHERE channel_id = ${channelId} AND incident_key = ${key} AND ended_at IS NULL`;
+      WHERE channel_id = ${channelId} AND incident_key = ${key} AND ended_at IS NULL
+        AND ${from === undefined ? sql`1 = 1` : sql`author_profile_id IS ${from.home ?? null}`}`;
     return row;
   });
 
@@ -160,7 +170,11 @@ export const incidentStore = Effect.gen(function* () {
 
   const change = Effect.fnUntraced(function* (
     open: IncidentRow,
-    news: IncidentNews & { readonly postId?: number; readonly workerThreadId?: ThreadId },
+    news: IncidentNews & {
+      readonly postId?: number;
+      readonly workerThreadId?: ThreadId;
+      readonly home?: ProfileId | null;
+    },
     now: string,
     loud: boolean,
   ) {
@@ -172,6 +186,7 @@ export const incidentStore = Effect.gen(function* () {
       need_by_json = ${news.need === undefined ? open.need_by_json : news.need === null ? null : news.by},
       channel_sequence = ${news.postId ?? open.channel_sequence},
       worker_thread_id = ${news.workerThreadId ?? open.worker_thread_id},
+      author_profile_id = ${news.home === undefined ? open.author_profile_id : news.home},
       updated_at = ${now}, loud_at = ${loud ? now : open.loud_at}
       WHERE id = ${open.id}`;
   });
@@ -185,6 +200,7 @@ export const incidentStore = Effect.gen(function* () {
       readonly title: string;
       readonly summary: string;
       readonly by: string;
+      readonly home: ProfileId | null;
       readonly need: string | null;
     },
     now: string,
@@ -194,12 +210,13 @@ export const incidentStore = Effect.gen(function* () {
     const [count] = yield* sql<{ open: number }>`SELECT count(*) AS open FROM incidents i
       JOIN notifications n ON n.channel_id = i.channel_id AND n.channel_sequence = i.channel_sequence
       WHERE i.ended_at IS NULL AND instr(i.incident_key, ${sender}) = 1
+        AND i.author_profile_id IS ${input.home}
         AND n.read_at IS NULL AND n.dismissed_at IS NULL`;
     if ((count?.open ?? 0) >= MAX_OPEN_INCIDENTS_PER_SENDER) return;
     yield* sql`INSERT INTO incidents (id, channel_id, channel_sequence, incident_key, title, summary,
-        said_by_json, need, need_by_json, opened_at, updated_at, loud_at)
+        said_by_json, need, need_by_json, opened_at, updated_at, loud_at, author_profile_id)
       VALUES (${input.id}, ${input.channelId}, ${input.postId}, ${input.key}, ${input.title},
-        ${cut(input.summary)}, ${input.by}, ${input.need}, ${input.need === null ? null : input.by}, ${now}, ${now}, ${now})`;
+        ${cut(input.summary)}, ${input.by}, ${input.need}, ${input.need === null ? null : input.by}, ${now}, ${now}, ${now}, ${input.home})`;
   });
 
   /** Open incidents this thread took on. */
@@ -270,14 +287,19 @@ export const incidentStore = Effect.gen(function* () {
    * By channel: what is open, first what the user has not seen, then what ended lately, each newest
    * first. Says how many more are open than there is room for.
    */
-  const shown = Effect.fnUntraced(function* (endedAfter: string, now: string) {
+  const shown = Effect.fnUntraced(function* (
+    endedAfter: string,
+    now: string,
+    /** Which of them the reader may know; all of them for the user. */
+    readable: Statement.Fragment,
+  ) {
     const rows = yield* sql<IncidentRow & { readonly open_count: number }>`
       WITH shown AS (
         SELECT i.*, coalesce(n.read_at, n.dismissed_at,
           CASE WHEN julianday(n.snoozed_until) > julianday(${now}) THEN ${now} END) AS seen_at
         FROM incidents i LEFT JOIN notifications n
           ON n.channel_id = i.channel_id AND n.channel_sequence = i.channel_sequence
-        WHERE i.ended_at IS NULL OR i.ended_at > ${endedAfter}
+        WHERE (i.ended_at IS NULL OR i.ended_at > ${endedAfter}) AND ${readable}
       )
       SELECT * FROM (
         SELECT *, count(CASE WHEN ended_at IS NULL THEN 1 END) OVER (PARTITION BY channel_id)

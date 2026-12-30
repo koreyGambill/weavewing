@@ -155,6 +155,37 @@ it.effect("takes effect only once confirmed, and then reaches the threads its sc
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps a project's decision in its profile, and shares one made for everywhere", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const decisions = yield* Decisions.Decisions;
+    const [mine, beside, other] = ["mine", "beside", "other"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    for (const threadId of [mine, beside, other]) yield* createThread(threadId);
+    const project = yield* decisions.create(proposal(mine));
+    yield* decisions.confirm({
+      id: project.id,
+      scope: { kind: "project", projectId: ProjectId.make("project"), label: "project" },
+    });
+    const everywhere = yield* decisions.create(proposal(mine));
+    yield* decisions.confirm({ id: everywhere.id, scope: { kind: "everywhere" } });
+    const inForce = (threadId: ThreadId) =>
+      Effect.map(decisions.inForce(threadId), (all) => all.map(({ id }) => id));
+    expect(yield* inForce(other)).toEqual([project.id, everywhere.id]);
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id IN (${mine}, ${beside})`;
+    expect(yield* inForce(mine)).toEqual([project.id, everywhere.id]);
+    expect(yield* inForce(beside)).toEqual([project.id, everywhere.id]);
+    expect(yield* inForce(other)).toEqual([everywhere.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("takes the user's condition with a correction, and marks a replaced decision", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;

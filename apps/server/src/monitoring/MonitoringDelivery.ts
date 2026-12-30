@@ -187,6 +187,8 @@ export const layer = Layer.effect(
             : { mode: "queue" as const }),
           createdBy: "system",
           creationSource: "server",
+          // The review saw this thread alone.
+          wordsOf: { by: "monitoring advisory", threadId: finding.threadId },
         })
         .pipe(
           Effect.as(true),

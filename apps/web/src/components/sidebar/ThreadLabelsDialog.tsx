@@ -1,6 +1,10 @@
 import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { agentThreadLabels, canAddThreadLabel } from "@weave/client-runtime/state/sidebar-grouping";
+import {
+  agentThreadLabels,
+  canAddThreadLabel,
+  sidebarThreadLabels,
+} from "@weave/client-runtime/state/sidebar-grouping";
 import { BotIcon, CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -19,7 +23,6 @@ const isLabel = Schema.is(ThreadTag);
 
 export function ThreadLabelsDialog(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly labels: readonly string[];
   readonly onClose: () => void;
 }) {
   const { threadRef } = props;
@@ -33,7 +36,9 @@ export function ThreadLabelsDialog(props: {
   const attached = thread?.tags ?? [];
   const threads = useThreadShells();
   const byAgents = thread ? agentThreadLabels(thread, threads) : [];
-  const available = [...new Set([...attached, ...props.labels])].sort((a, b) => a.localeCompare(b));
+  const available = [...new Set([...attached, ...sidebarThreadLabels(threads)])].sort((a, b) =>
+    a.localeCompare(b),
+  );
   const canEdit = canOperate && thread !== null && !saving;
   // Adding a label an agent put here makes it the user's own.
   const canAdd = canEdit && isLabel(tag) && canAddThreadLabel(thread, tag);

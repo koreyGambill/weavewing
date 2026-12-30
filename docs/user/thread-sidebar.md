@@ -30,7 +30,7 @@ When two servers have the same name, mobile puts what tells them apart in front,
 **test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
 the chats says so.
 
-To label a thread, open its row menu and choose **Edit labels** on web or desktop,
+To label a thread, open its [menu](#the-thread-menu) and choose **Labels…** on web or desktop,
 or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
 on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
 do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
@@ -44,9 +44,9 @@ Drag the chosen ones, or use their arrows, to set the order. Threads with none o
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
 
-Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Labels…** a small
 robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
-off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+off. The row menu has the same under **Remove an agent's label**. An agent cannot remove a label you set.
 To make an agent's label yours, type its name and choose **Add**.
 
 Labels do not travel along when a thread moves to another computer.
@@ -64,9 +64,19 @@ button and the eye button close them either way.
   arcs, whatever the list is grouped by. It can also hold other folders, one level deep. It does not
   change where files are on disk. Choose the button beside Show and Hide to make one.
 - **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
-- **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
-  work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
+- **Order** is **Recency**, **Fixed folders** or **Fixed**. Recency raises a thread when you write to
+  it, when its work ends, or when it asks you something, and its folder or arc with it. **Fixed
+  folders** keeps folders, arcs and other headings where you put them, while the threads in and
+  outside them follow recency. You can still drag a thread into a folder, but not to a place in it.
+  Fixed keeps the order you drag things into, and lets
   you choose whether new threads go to the top or the bottom.
+- **Sort by recency** is there while the order is Fixed. It sorts the list once, and Fixed then keeps
+  the result. **Threads** sorts the threads inside each heading, and those outside among their own
+  places, so folders, arcs and other headings stay where they are. **All** moves the headings too,
+  to where Recency would put them. Threads a filter hides are sorted along; pinned, snoozed and
+  settled ones stay as they are. Choose **Undo**, or press `mod+z`, right after it to get the old
+  order back. The command palette has both, as **Sort threads by recency** and **Sort everything by
+  recency**.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
   **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
@@ -92,7 +102,7 @@ saved view to go back to it; what the list is filtered to stays as it is. If you
 that view and **Save as new** makes another. All views share the order you dragged.
 
 A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
-where the row is. To choose the main arc, right-click the thread or choose **Also in**, or the number
+where the row is. To choose the main arc, right-click the thread and open **Arc or folder**, or choose **Also in** or the number
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
@@ -111,7 +121,7 @@ A thick edge runs beside everything in a folder, and a thinner colored line besi
 A folder that already holds another cannot go into one.
 **Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it
 out. With **Recency**, the folder you are over is highlighted, because recent activity decides the
-place inside it. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
+place inside it. With **Fixed folders** that is so for threads. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
 outside arcs share one order there, so any of them can sit above or below another. Press Escape to
 cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
 arcs.
@@ -170,6 +180,8 @@ its own.
   computer or provider, its row is left out.
 - `mod`-click one to hide its threads instead. What you hide stays hidden, whatever else is on. Arcs
   cannot be hidden. Click it the same way again to take it off.
+- A thread's menu has the same under **Filter by**, for that thread's own project, computer, provider,
+  labels and arcs.
 - In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
 - The symbols in a thread's row filter too: its computer, the arrow, project, provider, labels and arc.
   Click one to show only the threads that share it, and again to show all. `mod`-click hides them. A
@@ -276,7 +288,7 @@ Choose a repository folder to search inside it. Ask the agent to create its own
 Xwing environment for code changes and keep throwaway files in `/tmp`.
 Sandboxed agents can edit linked worktrees but need approval to commit.
 
-Choose **Change folder** from a thread's menu or details to work somewhere else.
+Choose **Change working folder…** from a thread's menu, or **Change folder** in its details, to work somewhere else.
 Pick a recent folder, a project, or a linked Xwing environment, or enter a path.
 The thread moves to the matching project when the folder belongs to one. Other
 folders appear under **No project**, with the current folder name in the sidebar.
@@ -420,23 +432,34 @@ to see only that one. Channels with news come first. When two computers have a c
 name, the computer's name stands behind it.
 
 A channel with news opens at the line **New**, above the first message you have not read. **Jump to
-newest** goes to the end and marks nothing as read; **Mark all as read** stands at the line and in the
-**…** menu. A blue dot marks a message you have not read. It fades once you have had that message and
-all earlier ones of its channel on screen for a moment, in the window you work in; **Settings → Mark
-as read** can leave that to you. Your other devices show the same.
+newest** goes to the end and marks nothing as read. A line there says how many unread messages are
+above, and a click on it leads back to **New**. **Mark all as read** stands beside it, at **New** and in the
+**…** menu. A blue dot marks a message you have not read. It fades once you have had that message on
+screen for a moment, in the window you work in; **Settings → Mark as read** can leave that to you.
+Your other devices show the same.
 
-**Everything**, **Unread** and **Saved** choose what shows, and with Alerts open also **Waiting for
-you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
+**Mark as unread** brings a message's dot back for later. It stays while you go on reading, and also
+when you leave and come back within a few seconds. Once you have closed Channels or had its window out
+of sight for longer than that, the message counts like any other: it is read when you see it again.
+Marked on another device while Channels is open here, it waits the same way. **Mark all as read**
+clears it too. The mobile app does not show it yet, but leaves it alone.
+
+**Everything**, **Unread**, **To do** and **Saved** choose what shows, and with Alerts open also
+**Waiting for you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
 loads them. A message you began to write stays with its channel, and an answer with its message.
 
-Point at a message, or tap it, for its buttons: mark the channel as read up to there,
-save, answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
-message says how long ago it came; point at that for the exact time.
+Point at a message, or tap it, for its buttons: mark it as read or unread, save it, take it as a to-do,
+answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
+message says how long ago it came; point at that for the exact time. A to-do's button becomes
+**Done**. Saved messages and to-dos are [Marks](#marks) too, so **All** in Marks lists them under their
+channel, and they stay when the channel deletes old messages. A to-do that is done goes with the
+others. Only the app shows what you read, saved or took as a to-do: no agent sees it, and neither does the `weavewing` command. A computer with an older version has neither **Mark as unread** nor to-dos.
 
 Type in the search field to find messages. **Show only these** and **Hide these** keep a word, and
 you can add more. Enter keeps the word too, and a **-** before it hides what it finds.
 
-**Catch up** goes through the channels with news, one card each. Swipe right or press → to mark a
+**Catch up** goes through the channels with news, one card each. In a narrow panel its button shows only a symbol,
+and some of a message's buttons are in its **…** menu. Swipe right or press → to mark a
 channel as read, also the messages the card has no room for, and swipe left or press ← to keep it
 unread. **Undo** or Z takes a step back, and
 nothing is saved before you go **Back**.
@@ -458,6 +481,20 @@ sent by itself.
 The gear opens the settings: every channel at the left, and what the chosen one can do at the right.
 Choose **New channel** there or in the **…** menu to add one where you have permission.
 
+A channel's settings say what counts at the Channels button:
+
+- **All messages**: every new message.
+- **Only what is for me**: answers to you, failures and warnings. Other messages show in the list.
+
+**Desktop notifications** adds a pop-up for whatever counts. In a channel with **Must acknowledge**,
+messages that wait for you always count too, unless you mute it. Alerts has its own two settings:
+**Raise the bell** for the button, and which alerts pop up.
+
+In a channel you set up before this choice, everything that counted still counts. One that showed
+messages only in the list now counts failures and warnings too, or all messages if it notified for
+every one. One that notified for failures and warnings now also notifies you of answers to you.
+Messages that must be acknowledged count even where **Raise the bell** was off.
+
 To silence a channel, open **Mute** in its settings, right-click the channel, or search the command
 palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A muted channel
 shows no number at the Channels button, for new answers either. An urgent alert that is still open
@@ -469,10 +506,10 @@ in the conversation at its own time, with a line of what it answers. A message c
 alerts take none. An answer reaches an agent only through a thread that listens to the channel.
 
 When someone else answers a message you wrote or answered, the channel's number and the Channels
-button show it as new, also when the channel's posts show only in the list. A muted channel stays
+button show it as new, whatever counts there otherwise. A muted channel stays
 silent. The answer stops being new, on all your devices, once it was on your screen or you chose
-**Mark all as read**. On desktop you also get a notification if the channel notifies for every message
-and the answered one is among its ten newest.
+**Mark all as read**. On desktop you also get a notification if the channel's **Desktop notifications** are
+on and the answered message is among its ten newest.
 
 To have a thread listen, open the channel's settings and choose one under **Who listens here?**. A channel
 has at most one, on the same machine. Then choose what it hears:
@@ -1109,6 +1146,23 @@ in a new thread's model picker to add or remove them. A regular click returns to
 single model. Choose a base branch and send. Each selection starts a separate thread
 and worktree while you stay in the new thread composer. This requires a Git project.
 
+## The thread menu
+
+On web and desktop, right-click a thread in the list, or its header, to open its menu. With the
+keyboard, use the Menu key or `Shift+F10` on a row.
+
+The symbols at the top are **Pin**, **Settle**, **Snooze**, **Mark unread**, **Rename** and, apart from
+the others, **Delete**. Point at one to read its name and shortcut. A symbol turns around when it
+applies, such as **Unpin** on a pinned thread. **Delete** always asks first here, also when **Settings**
+says not to ask.
+
+Below them is every other action, in groups. **Filter by** shows only the threads with the same
+project, computer, provider, label or arc. `mod`-click one to hide those threads instead; an arc can't
+be hidden. A check or a crossed circle marks what is on. **Arc or folder** checks the ones the thread
+is in: choose one to add the thread to it or take it out.
+
+The left and right arrow keys go along the symbols, and up and down go through the lines.
+
 ## Pin and reorder threads
 
 Pin a thread from its menu to keep it above your active work.
@@ -1177,7 +1231,7 @@ environment. Pinned and active reordering require server support. Threads from o
 their default order until the server is updated.
 
 To generate a fresh title from the conversation, open a thread's menu and choose
-**Regenerate title**. The action is unavailable while title generation is in progress
+**New title**. The action is unavailable while title generation is in progress
 or when the connected environment needs a server update.
 
 To ask several threads the same thing, open the thread that should get the replies. Select the
@@ -1241,8 +1295,8 @@ section is off. Each device keeps its own choice.
 
 ## Settle finished work
 
-Choose **Settle thread** from its menu to move finished work out of the active list
-without deleting the conversation. **Un-settle thread** restores it to active work
+Choose **Settle** in its menu to move finished work out of the active list
+without deleting the conversation. **Un-settle** restores it to active work
 and prevents automatic settlement until new activity resumes the usual rules.
 On web and desktop, settling or snoozing the open thread opens the one below it in the list, or else
 the one above. With no other thread to go to, it stays open.
@@ -1285,7 +1339,7 @@ resumed after it closed. Only your own messages count as resuming. A turn that
 finished background work or a pull request watch starts on its own does not.
 
 To keep one thread out of the settled shelf no matter how long it sits idle, open its menu,
-choose **Auto-settle behavior**, and pick **Never**. The current option is checked. Pick
+open **Auto-settle**, and pick **Never**. The current option is checked. Pick
 **Follow settings** to return to the rules in **Settings → Threads**. While those rules are off,
 a thread on **Follow settings** does not settle automatically either. Manual settle, snooze, and
 archive still work while it is set to **Never**.
@@ -1582,10 +1636,10 @@ selected, the options apply to every connected environment, and the mobile app u
 Choose **Snooze → Custom…** from a thread's menu to pick a date and time in your
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
-several selected threads together. Choose **Wake thread** to bring a thread back early.
+several selected threads together. Choose **Wake** to bring a thread back early.
 
 Choose **Snooze → Until I unsnooze** to skip the wake timer. Find the thread in **Snoozed**
-with the label **until you wake it** and choose **Wake thread** to bring it back.
+with the label **until you wake it** and choose **Wake** to bring it back.
 
 Snoozed threads can keep working in the background. An approval, a new question,
 a failed run, or a message or answer you send can bring a thread back early.

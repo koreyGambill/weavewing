@@ -1,3 +1,4 @@
+import { ActsFor, theUser } from "./profiles/callerHome.ts";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -94,6 +95,7 @@ it.effect.each([
     );
     const threadId = ThreadId.make("bootstrap-thread");
     const events: ServerLifecycleStreamEvent[] = [];
+    const lookedFor: unknown[] = [];
     const cleanup = yield* Deferred.make<void>();
     const workerStarted = yield* Deferred.make<void>();
     const gitStarterModes: string[] = [];
@@ -274,9 +276,12 @@ it.effect.each([
       Layer.mock(ThreadManagement.ThreadManagementService)({
         countThreads: () => Effect.succeed(0),
         listActiveShellIndex: () =>
-          Effect.succeed(
-            scenario === "reopened" ? [{ id: threadId, projectId, lineage: {} } as never] : [],
-          ),
+          Effect.map(ActsFor, (actor) => {
+            lookedFor.push(actor);
+            return scenario === "reopened"
+              ? [{ id: threadId, projectId, lineage: {} } as never]
+              : [];
+          }),
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
@@ -322,6 +327,9 @@ it.effect.each([
       yield* startup.markHttpListening;
       const ready = yield* Effect.exit(startup.awaitCommandReady);
       assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
+      // Unstated, the look at the threads would stop the start once there is a second profile.
+      for (const actor of lookedFor) assert.strictEqual(actor, theUser);
+      if (scenario === "reopened") assert.lengthOf(lookedFor, 1);
       if (scenario === "slow-cleanup") {
         assert.isFalse(yield* Deferred.isDone(workerStarted));
         yield* Deferred.succeed(cleanup, undefined);

@@ -1,3 +1,4 @@
+import { canUseComputer } from "../profiles/otherComputers";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@weave/client-runtime/environment";
 import {
@@ -190,6 +191,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       draftId &&
       draft &&
       !draft.promotedTo &&
+      canUseComputer(targetRef.environmentId) &&
       draft.environmentId === request.projectRef.environmentId &&
       draft.projectId === request.projectRef.projectId
     ) {

@@ -37,8 +37,10 @@ import * as Orchestrator from "../Orchestrator.ts";
 import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderSwitchConsentService from "../ProviderSwitchConsentService.ts";
+import { actingFor, theUser } from "../../profiles/callerHome.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 export const threadId = ThreadId.make("thread:switch-consent-service");
@@ -259,23 +261,27 @@ export const withConsent = <A, E, R>(
       });
       for (const run of [1, 2, 3, 4, 5, 6]) {
         yield* orchestrator.dispatch(
-          send(
-            run === 6 && options.lastRequestText !== undefined
-              ? options.lastRequestText
-              : `Request ${run}`,
-            options.codexFirstUsedTokens !== undefined && run <= 2
-              ? CODEX_MODEL_SELECTION
-              : CLAUDE_MODEL_SELECTION,
+          unattributed(
+            send(
+              run === 6 && options.lastRequestText !== undefined
+                ? options.lastRequestText
+                : `Request ${run}`,
+              options.codexFirstUsedTokens !== undefined && run <= 2
+                ? CODEX_MODEL_SELECTION
+                : CLAUDE_MODEL_SELECTION,
+            ),
           ),
         );
         if (run === 6 && options.stopLastRun !== undefined) yield* Deferred.await(lastRunHeld);
         else yield* settle;
       }
       if (options.queueBehindStop === true) {
-        yield* orchestrator.dispatch({
-          ...send("Queued request", CLAUDE_MODEL_SELECTION),
-          dispatchMode: { type: "queue_after_active" },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            ...send("Queued request", CLAUDE_MODEL_SELECTION),
+            dispatchMode: { type: "queue_after_active" },
+          }),
+        );
       }
       let stoppedRunId: RunId | undefined;
       if (options.stopLastRun !== undefined) {
@@ -310,6 +316,8 @@ export const withConsent = <A, E, R>(
                 Layer.mock(ThreadWorkspace)({}),
               ),
             ),
+            // The app's requests arrive as the user's, and the service keeps services of its start.
+            actingFor(theUser),
           ),
         upload: () =>
           Effect.gen(function* () {
@@ -353,7 +361,7 @@ export const withConsent = <A, E, R>(
             .pipe(Effect.asVoid, Effect.orDie),
         settle: settle.pipe(Effect.provideContext(services), Effect.orDie),
         stoppedRunId,
-        dispatch: (command) => orchestrator.dispatch(command).pipe(Effect.asVoid),
+        dispatch: (command) => orchestrator.dispatch(unattributed(command)).pipe(Effect.asVoid),
         planSwitch: (command) => orchestrator.planProviderSwitch(command),
         projection: orchestrator.getThreadProjection(threadId).pipe(Effect.orDie),
         claudeTurns: Ref.get(capturedTurns).pipe(

@@ -104,6 +104,7 @@ import {
   waitForIdle,
 } from "./ScriptedSwitchAdapter.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -9455,23 +9456,25 @@ describe("orchestration v2 provider switching", () => {
           });
           yield* dispatch("Original work", CODEX_MODEL_SELECTION);
           yield* Deferred.await(started);
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            commandId: CommandId.make("wake"),
-            messageId: MessageId.make("wake"),
-            threadId,
-            text: "Review the new PR comments",
-            attachments: [],
-            createdBy: "agent",
-            creationSource: "server",
-            dispatchMode: { type: "queue_after_active" },
-            notification: {
-              source: { kind: "monitor" },
-              outcome: "updated",
-              summary: "New PR comments",
-            },
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              commandId: CommandId.make("wake"),
+              messageId: MessageId.make("wake"),
+              threadId,
+              text: "Review the new PR comments",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "server",
+              dispatchMode: { type: "queue_after_active" },
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "updated",
+                summary: "New PR comments",
+              },
+            }),
+          );
           const [active, wake] = (yield* orchestrator.getThreadProjection(threadId)).runs;
           assert.isDefined(active);
           assert.isDefined(wake);
@@ -10416,21 +10419,23 @@ describe("orchestration v2 provider switching", () => {
       > = {},
     ) {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`rewind-summary:send:${targetThreadId}:${text}`),
-        origin: { kind: "user" },
-        createdBy: "user",
-        creationSource: "web",
-        threadId: targetThreadId,
-        messageId: MessageId.make(`rewind-summary:message:${targetThreadId}:${text}`),
-        text,
-        attachments: [],
-        modelSelection: CLAUDE_MODEL_SELECTION,
-        deliveryIntent: "auto",
-        dispatchMode: { type: "start_immediately" },
-        ...overrides,
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          commandId: CommandId.make(`rewind-summary:send:${targetThreadId}:${text}`),
+          origin: { kind: "user" },
+          createdBy: "user",
+          creationSource: "web",
+          threadId: targetThreadId,
+          messageId: MessageId.make(`rewind-summary:message:${targetThreadId}:${text}`),
+          text,
+          attachments: [],
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          deliveryIntent: "auto",
+          dispatchMode: { type: "start_immediately" },
+          ...overrides,
+        }),
+      );
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       yield* waitForIdle(targetThreadId);
     });

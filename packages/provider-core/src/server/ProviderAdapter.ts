@@ -819,8 +819,30 @@ export interface ProviderAdapterV2SessionRuntime {
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
-    options?: { readonly includeSubagents?: boolean },
+    options?: {
+      readonly includeSubagents?: boolean;
+      /** Leaves out what the thread's own running turn does itself; a change of level restarts that turn. */
+      readonly exceptRunningTurn?: boolean;
+    },
   ) => Effect.Effect<boolean>;
+  /**
+   * Set if a session can take another access level while subagents and background commands keep the
+   * one they started with. A stricter level is then refused while such work runs.
+   */
+  readonly workKeepsAccessLevel?: true;
+  /** Whether the thread's subagents or commands do work that `interruptTurn` cannot reach. */
+  readonly hasWorkBeyondStop?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
+  /**
+   * Whether what the thread's earlier turns started may still do more than the policy allows.
+   * `until_archived`: also its idle subagents; archiving the thread through `unloadThread` must end
+   * that. `while_working`: only what still runs.
+   */
+  readonly holdsWiderAccess?: (
+    providerThread: OrchestrationV2ProviderThread,
+    runtimePolicy: ProviderAdapterV2RuntimePolicy,
+  ) => "until_archived" | "while_working" | false;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
    * session then clears its task roster and interrupts its open tool calls; otherwise threads

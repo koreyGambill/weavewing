@@ -42,6 +42,7 @@ import {
 import { useLongSilences } from "../state/silentEnvironments";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { ThreadMenuHost } from "./ThreadMenu";
 import { useUiStateStore } from "../uiStateStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -793,6 +794,7 @@ describe("sidebar computer filter", () => {
     await using screen = await render(
       <>
         {sidebar()}
+        <ThreadMenuHost />
         <ConfirmDialogHost />
       </>,
     );
@@ -806,7 +808,7 @@ describe("sidebar computer filter", () => {
     );
 
     await userEvent.click(row("Laptop thread"), { button: "right" });
-    await expect.element(page.getByText("Archive thread")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Archive" })).toBeVisible();
     await expect.element(page.getByText(/from this device/)).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
 

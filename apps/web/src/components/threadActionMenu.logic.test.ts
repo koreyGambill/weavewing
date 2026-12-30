@@ -9,7 +9,8 @@ import {
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
+  filters: [],
+  canEditLabels: true,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -55,24 +56,24 @@ describe("buildThreadActionMenuItems", () => {
             "unsettle",
             "unsnooze",
             "rename",
+            "delete",
             "edit-labels",
-            "reroll-glyph",
             "regenerate-title",
+            "reroll-glyph",
             "auto-settle",
             "archive",
-            "delete",
           ]
         : [
             "pin",
             "settle",
             "snooze",
             "rename",
+            "delete",
             "edit-labels",
-            "reroll-glyph",
             "regenerate-title",
+            "reroll-glyph",
             "auto-settle",
             "archive",
-            "delete",
           ];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
@@ -81,6 +82,52 @@ describe("buildThreadActionMenuItems", () => {
       ).toBe(true);
     },
   );
+
+  it("puts what is done most in the row and everything else in four groups, each with a symbol", () => {
+    const items = buildThreadActionMenuItems(
+      {
+        ...baseState,
+        branch: "main",
+        canOpenInWorkmap: true,
+        canChangeFolder: true,
+        canHandoffThread: true,
+        canSettleDelegates: true,
+        order: { canMoveUp: true, canMoveDown: true },
+        filters: [
+          { kind: "arc", id: "arc-1", label: "Launch", mode: "only" },
+          { kind: "project", id: "shop", label: "shop", mode: null },
+        ],
+      },
+      {
+        groups: [{ id: "group-new", label: "New thread folder…" }],
+        removeEnvironment: { id: "remove-environment", label: "Remove", icon: "monitor-x" },
+      },
+    );
+    expect(items.filter((item) => item.inRow).map((item) => item.id)).toEqual([
+      "pin",
+      "settle",
+      "snooze",
+      "mark-unread",
+      "rename",
+      "delete",
+    ]);
+    const groups: string[][] = [[]];
+    for (const item of items.filter((entry) => !entry.inRow)) {
+      if (item.separatorBefore) groups.push([]);
+      groups.at(-1)!.push(item.id);
+    }
+    expect(groups).toEqual([
+      ["new-thread-on-branch", "open-in-workmap", "filter"],
+      ["edit-labels", "group-add", "regenerate-title", "reroll-glyph", "move-up", "move-down"],
+      ["change-folder", "handoff-thread", "settle-delegates", "auto-settle", "remove-environment"],
+      ["copy", "project-settings", "archive"],
+    ]);
+    expect(items.every((item) => item.icon !== undefined)).toBe(true);
+    expect(items.find((item) => item.id === "filter")?.children).toMatchObject([
+      { id: "filter:project:shop", label: "Project", detail: "shop", filterMode: null },
+      { id: "filter:arc:arc-1", label: "Arc", detail: "Launch", filterMode: "only" },
+    ]);
+  });
 
   it("disables archive, handoff and changing folder while the thread is running", () => {
     const items = buildThreadActionMenuItems({

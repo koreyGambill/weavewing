@@ -24,7 +24,7 @@ of the selected theme.
 ## Thread glyphs
 
 Web and desktop threads have a colored outline glyph for quick recognition. Click the glyph beside
-the conversation header, or choose **Reroll glyph** from the thread menu, to pick another. The glyph
+the conversation header, or choose **New symbol** from the thread menu, to pick another. The glyph
 stays the same when you rename the thread or reopen it on another connected client. While an agent
 works, two contrasting embers follow a tilted orbit around the glyph.
 

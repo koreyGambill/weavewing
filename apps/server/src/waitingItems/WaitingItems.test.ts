@@ -21,7 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
+import { ProjectionStoreV2, emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
@@ -126,6 +126,10 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
       }),
   });
   const dependencies = Layer.mergeAll(
+    Layer.mock(ProjectionStoreV2)({
+      getThreadHome: (id) => Effect.succeed({ id }),
+      hasProfiles: Effect.succeed(false),
+    }),
     Layer.succeed(ServerConfig.ServerConfig, config),
     orchestrator,
     Layer.mock(TicketTracker.TicketTracker)({ get: () => Effect.succeed(null) }),

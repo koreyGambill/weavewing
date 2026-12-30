@@ -1,4 +1,5 @@
 import { quotedText } from "@weave/provider-core/server/quotedText";
+import type { Attributed } from "../profiles/wordsOf.ts";
 import {
   CommandId,
   type MessageId,
@@ -79,7 +80,7 @@ export function contextRewindContinuationCommand(input: {
   readonly messageId: MessageId;
   readonly removedToolCalls: number;
   readonly summary: string;
-}): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> {
+}): Attributed<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>> {
   return {
     type: "message.dispatch",
     origin: CONTEXT_REWIND_ORIGIN,
@@ -93,6 +94,7 @@ export function contextRewindContinuationCommand(input: {
     dispatchMode: { type: "queue_after_active" },
     createdBy: "agent",
     creationSource: "server",
+    wordsOf: { by: "context rewind", threadId: input.threadId },
   };
 }
 
