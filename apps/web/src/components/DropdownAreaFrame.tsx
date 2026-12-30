@@ -1,5 +1,4 @@
-import type { ScopedThreadRef } from "@weave/contracts";
-import { useContext, type CSSProperties } from "react";
+import { useContext, type CSSProperties, type ReactNode } from "react";
 
 import { TileAppearanceContext } from "../hooks/tileAppearance";
 import { useTheme } from "../hooks/useTheme";
@@ -9,23 +8,19 @@ import {
   type ThemeColorRole,
   type ThemeDefinition,
 } from "../themePalette";
-import type { ViewSurface } from "../views/viewTiles.logic";
-import { ViewTile } from "./chat/ViewTile";
 
 /**
  * An area in a drop-down tile. A session's theme gives the panel only its terminal colors, which
  * an area's own controls would clash with, so the area takes the whole theme.
  */
-export function DropdownViewTile({
-  surface,
-  owner,
-  visible,
+export function DropdownAreaFrame({
+  area,
   theme,
+  children,
 }: {
-  readonly surface: ViewSurface;
-  readonly owner: ScopedThreadRef;
-  readonly visible: boolean;
+  readonly area: string;
   readonly theme: ThemeDefinition | undefined;
+  readonly children: ReactNode;
 }) {
   const { resolvedTheme } = useTheme();
   const tileTheme = useContext(TileAppearanceContext);
@@ -45,10 +40,10 @@ export function DropdownViewTile({
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background text-foreground"
-      data-dropdown-area={surface.viewId}
+      data-dropdown-area={area}
       style={style}
     >
-      <ViewTile surface={surface} owner={owner} visible={visible} threadless />
+      {children}
     </div>
   );
 }

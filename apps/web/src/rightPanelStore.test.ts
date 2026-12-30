@@ -1565,6 +1565,34 @@ describe("rightPanelStore", () => {
     ).toBe("files");
   });
 
+  it("opens a file in the tile of the file tree it replaces, and goes back up there", () => {
+    const store = useRightPanelStore.getState();
+    const tiles = () =>
+      getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA)).map(
+        (group) => group.tabs,
+      );
+    store.openTerminal(refA, "term-1");
+    store.applyTileAction(refA, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+    store.applyTileAction(refA, {
+      type: "new-group",
+      targetGroupId: getTileGroups(
+        selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA),
+      )[0]!.id,
+      axis: "horizontal",
+      side: "after",
+      groupId: "files-group",
+      splitId: "files-split",
+    });
+    store.openFile(refA, ".");
+    expect(tiles()).toEqual([["terminal:term-1"], ["files"]]);
+
+    store.openFile(refA, "README.md");
+    expect(tiles()).toEqual([["terminal:term-1"], ["file:README.md"]]);
+
+    store.navigateFolder(refA, "file:README.md", "", "");
+    expect(tiles()).toEqual([["terminal:term-1"], ["files"]]);
+  });
+
   it("walks a folder browser up and back down in one tab", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
