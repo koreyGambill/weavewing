@@ -29,7 +29,8 @@ import { FeedSendingNotice, sendUnlessUnsure } from "./FeedSendingNotice";
 import { feedAnswerTime } from "./feedLabels";
 import { feedAnswerDraftKey, sendFeedDrafts, typeFeedDraft, useFeedDraft } from "./feedSending";
 import { updateFeed } from "./updateFeed";
-import { answersReadThrough, useAnswersSeen } from "./useAnswersSeen";
+import { useAnswersSeen } from "./useAnswersSeen";
+import { answersReadThrough } from "@weave/shared/feedPostState";
 import { useFeedWriting } from "./useFeedWriting";
 
 const MAX_ANSWER_LENGTH = 4_000;

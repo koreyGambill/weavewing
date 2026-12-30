@@ -17,12 +17,6 @@ export const fillsView = ({ y, height }: Place, top: number, bottom: number) => 
   return shown > 0 && (shown >= height || shown >= (bottom - top) / 2);
 };
 
-/** How far new answers are read: to the last one seen before any that was not. */
-export const answersReadThrough = (fresh: readonly number[], seen: ReadonlySet<number>) => {
-  const unseen = fresh.findIndex((id) => !seen.has(id));
-  return unseen === -1 ? fresh.at(-1) : fresh[unseen - 1];
-};
-
 /**
  * Which answers were on screen, from the events of the scroll view they stand in. `barOverlap` is
  * how much of its top the header covers. It starts at `startAt` when that would be out of sight.
