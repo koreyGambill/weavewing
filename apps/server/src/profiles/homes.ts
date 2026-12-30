@@ -54,6 +54,12 @@ export const agentHome = (sql: SqlClient.SqlClient) =>
     hasProfiles(sql),
   );
 
+/** A thread's stored home. One unreadable thread must not end every read across the others. */
+const readableHome = (sql: SqlClient.SqlClient, payload: string) =>
+  sql.literal(
+    `CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$.homeProfileId') END`,
+  );
+
 /** The profile of an arc, goal or folder, which is the one its outermost container belongs to. */
 export const groupHome = Effect.fn("profiles.groupHome")(function* (
   sql: SqlClient.SqlClient,
@@ -107,7 +113,7 @@ export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function*
           ? sql`1 = 1`
           : sql`thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))`
       }
-      AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
+      AND ${readableHome(sql, "payload_json")} IS NOT ${home ?? null}
   `;
   return new Set(rows.map(({ thread_id }) => thread_id));
 });

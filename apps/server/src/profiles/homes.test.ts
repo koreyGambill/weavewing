@@ -11,12 +11,14 @@ import {
   type OrchestrationV2AppThread,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import { localCliIdentity } from "../mcp/McpInvocationContext.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ActsFor } from "./callerHome.ts";
+import { threadsElsewhere } from "./homes.ts";
 import {
   as,
   environmentId,
@@ -251,5 +253,18 @@ it.effect("starts no thread for an agent in an arc or goal of another profile", 
     );
     // The user may start a thread there from wherever they are.
     assert.equal(yield* homeOf(yield* start("by-user", inGoal)), personal);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads the other homes beside a thread that nobody can read", () =>
+  Effect.gen(function* () {
+    yield* setUp;
+    const sql = yield* SqlClient.SqlClient;
+    const mine = yield* start("mine", { homeProfileId: personal });
+    yield* start("beside");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = 'beside'`;
+    assert.deepEqual([...(yield* threadsElsewhere(sql, undefined))], [mine]);
+    assert.deepEqual([...(yield* threadsElsewhere(sql, personal))], ["beside"]);
   }).pipe(Effect.provide(layer)),
 );
