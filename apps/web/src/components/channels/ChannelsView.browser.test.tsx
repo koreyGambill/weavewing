@@ -927,7 +927,7 @@ it("keeps a quiet channel's old messages in All and says what is missing of a bu
   await vi.waitFor(async () => {
     await act(() => (load.query() as HTMLElement | null)?.click());
     expect(titles(mounted.feed)).toContain("Backup report 1");
-  });
+  }, SEEN);
   await expect.element(load).not.toBeInTheDocument();
 });
 

@@ -522,7 +522,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     parentAwaitingUser: Boolean(
       activePendingApproval || activePendingUserInput || activeThreadShell?.hasPendingUserInput,
     ),
-    onOpenThread: onOpenRelatedThreadStable,
+    // The line lists only this thread's own children, also where their shells don't name the parent.
+    onOpenThread: (threadId, threadEnvironmentId) =>
+      void onOpenRelatedThreadStable(threadId, threadEnvironmentId, undefined, undefined, true),
   });
 
   const sendStandaloneCommand = async (text: string, failureMessage: string) => {
