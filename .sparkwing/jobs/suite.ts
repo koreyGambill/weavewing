@@ -84,11 +84,12 @@ definePipeline({
         return { commit, tree, results: { [name]: "passed" } };
       }
       const before = testedTree(co.root);
-      const results = await everySuite(ctx, co);
+      const { results, passedAgain } = await everySuite(ctx, co);
       // Written only once every suite reached a result, so a stopped run reports nothing about main.
-      NodeFS.writeFileSync(NodePath.join(co.evidence, "results.json"), JSON.stringify({ commit, tree, results }));
+      NodeFS.writeFileSync(NodePath.join(co.evidence, "results.json"), JSON.stringify({ commit, tree, results, passedAgain }));
+      for (const { log, file } of passedAgain) ctx.log.warn(`Passed only when run again on its own: ${log}: ${file}`);
       const after = testedTree(co.root);
-      if (!recordReceipt(receiptsDir(), co.root, results, before, after))
+      if (!recordReceipt(receiptsDir(), co.root, results, before, after, passedAgain))
         ctx.log.warn(
           "No receipt: this run reports but confirms nothing, because it was not in a Sparkwing branch checkout, " +
             "a suite did not reach its tests, or the tree changed.",

@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { git } from "./checkout.ts";
-import { failingTestFiles } from "./suites.ts";
+import { failingTestFiles, type TestFile } from "./suites.ts";
 
 /** Text safe inside a Markdown table cell. */
 export function markdownCell(text: string): string {
@@ -43,7 +43,9 @@ export function readTested(logs: string): Tested | undefined {
   const results = Object.entries<unknown>(record.results ?? {});
   if (results.length === 0 || results.some(([, result]) => result !== "passed" && result !== "failed")) return undefined;
   const failedSuites = results.filter(([, result]) => result === "failed").map(([suite]) => suite);
-  const files = failingTestFiles(logs).map(({ log, file }) => `${markdownCell(log)} | ${markdownCell(file)}`);
+  const passedAgain = new Set((record.passedAgain ?? []).map(({ log, file }: TestFile) => `${log}\0${file}`));
+  const stillFailing = failingTestFiles(logs).filter(({ log, file }) => !passedAgain.has(`${log}\0${file}`));
+  const files = stillFailing.map(({ log, file }) => `${markdownCell(log)} | ${markdownCell(file)}`);
   return {
     commit: String(record.commit ?? ""),
     failedSuites,

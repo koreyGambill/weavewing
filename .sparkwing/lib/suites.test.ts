@@ -213,7 +213,7 @@ test("web and server run side by side, packages wait for both, and one failure s
   try {
     const context = { log: { error: () => {} } } as unknown as Context;
     const checkout = { root: dir, evidence: dir, env: {} } as Checkout;
-    const results = await everySuite(context, checkout, {
+    const { results } = await everySuite(context, checkout, {
       web: suite("web", ["test-web", "test-renders"], true),
       server: suite("server", ["test-server"]),
       packages: suite("packages", []),
@@ -224,4 +224,50 @@ test("web and server run side by side, packages wait for both, and one failure s
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a failed file runs once more on its own, is named when it passes, and stays red when it fails twice", async () => {
+  const run = async (logs: Record<string, string>, alone: (file: string) => boolean) => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "again-"));
+    const tried: string[] = [];
+    const summary = " Test Files  1 failed | 9 passed (10)\n";
+    const suite = (names: readonly string[]) => ({
+      cores: 1,
+      run: async () => {
+        for (const name of names) FS.writeFileSync(Path.join(dir, `${name}.log`), (logs[name] ?? "") + summary);
+        if (names.some((name) => logs[name])) throw new Error("failed");
+      },
+    });
+    try {
+      const run = await everySuite(
+        { log: { error: () => {} } } as unknown as Context,
+        { root: dir, evidence: dir, env: {} } as unknown as Checkout,
+        { web: suite(["test-web", "test-renders"]), server: suite(["test-server"]), packages: suite(["packages--weave-a"]) },
+        () => ["@weave/a"],
+        async ({ file }) => (tried.push(file), alone(file)),
+      );
+      return { ...run, tried };
+    } finally {
+      FS.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const fails = (...files: string[]) => files.map((file) => ` FAIL  ${file} > case\n`).join("");
+
+  const chance = await run({ "test-web": fails("src/a.test.ts"), "packages--weave-a": fails("src/p.test.ts") }, () => true);
+  assert.deepEqual(chance.results, { web: "passed", server: "passed", packages: "passed" });
+  assert.deepEqual(chance.passedAgain, [
+    { log: "test-web", file: "src/a.test.ts" },
+    { log: "packages--weave-a", file: "src/p.test.ts" },
+  ]);
+
+  const twice = await run({ "test-server": fails("src/a.test.ts", "src/b.test.ts") }, (file) => file === "src/a.test.ts");
+  assert.equal(twice.results.server, "failed");
+  assert.deepEqual([twice.tried, twice.passedAgain], [["src/a.test.ts", "src/b.test.ts"], []]);
+
+  const outside = await run({ "test-server": `${fails("src/a.test.ts")}     Errors  1 error\n` }, () => true);
+  assert.deepEqual([outside.results.server, outside.tried], ["failed", []], "an error outside any test");
+  const elsewhere = await run({ "test-web": fails("src/a.test.ts"), "test-renders": "     Errors  1 error\n" }, () => true);
+  assert.equal(elsewhere.results.web, "failed", "an error in another log of the suite");
+  const broken = await run({ "test-web": fails(...Array.from({ length: 11 }, (_, index) => `src/${index}.test.ts`)) }, () => true);
+  assert.deepEqual([broken.results.web, broken.tried], ["failed", []], "too many to be chance");
 });
