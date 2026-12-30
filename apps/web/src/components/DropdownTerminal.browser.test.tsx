@@ -1176,12 +1176,26 @@ it("opens an area from the Areas menu beside the tile in use, or where it is dro
 
   await areas.click();
   const shell = () => page.elementLocator(areaTile("terminal:term-1")!);
+  // The desktop app's Chromium ends a drag whose source has left the pointer when dragstart is done.
+  let sourceStaysUnderPointer: boolean | undefined;
+  const watch = new AbortController();
+  stack.defer(() => watch.abort());
+  window.addEventListener(
+    "dragstart",
+    ({ target, clientX, clientY }) =>
+      queueMicrotask(() => {
+        sourceStaysUnderPointer =
+          target instanceof Node && target.contains(document.elementFromPoint(clientX, clientY));
+      }),
+    { signal: watch.signal },
+  );
   await userEvent.dragAndDrop(menu().getByRole("button", { name: "Channels" }), shell(), {
     targetPosition: { x: 8, y: 120 },
   });
   await vi.waitFor(() =>
     expect(tabsIn(ref)).toEqual(["view:inbox", "terminal:term-1", "view:calendar"]),
   );
+  expect(sourceStaysUnderPointer).toBe(true);
   await expect.element(menu()).not.toBeInTheDocument();
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:inbox"));
   // The shell went on running, and a click there types into it again.
