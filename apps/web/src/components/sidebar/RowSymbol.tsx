@@ -6,10 +6,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 /** One symbol of a thread row, as tall as a pointer needs, with its name on hover. */
 export function RowSymbol({
   name,
+  detail,
   className,
   children,
 }: {
   readonly name: string;
+  /** More to read on hover. */
+  readonly detail?: string;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }) {
@@ -26,7 +29,16 @@ export function RowSymbol({
       >
         {children}
       </TooltipTrigger>
-      <TooltipPopup side="top">{name}</TooltipPopup>
+      <TooltipPopup side="top">
+        {detail === undefined ? (
+          name
+        ) : (
+          <>
+            <p className="font-medium">{name}</p>
+            <p className="mt-0.5 line-clamp-6">{detail}</p>
+          </>
+        )}
+      </TooltipPopup>
     </Tooltip>
   );
 }

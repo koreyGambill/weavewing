@@ -420,11 +420,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   }
 }
 
-/* Ends a text where the two buttons of a thread row stand over it. */
-@utility mask-row-buttons {
-  mask-image: linear-gradient(to left, transparent --spacing(11), black --spacing(11));
-}
-
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));

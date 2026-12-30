@@ -163,7 +163,7 @@ import { SidebarArcChoice } from "./SidebarArcChoice";
 import { ArcRing } from "./SidebarHeadingMarks";
 import { SidebarCutOffSign, SidebarNeedSigns } from "./SidebarNeedSigns";
 import { RowSymbol } from "./RowSymbol";
-import { ROW_LOOK } from "./sidebarRowLook";
+import { rowPillButtonClass, SidebarRowPill } from "./SidebarRowPill";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -305,7 +305,8 @@ function SidebarThreadTooltip({
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   return (
-    <ThreadHoverCardPopup side="right" align="start" sideOffset={4}>
+    // Clear of the buttons that reach past the row.
+    <ThreadHoverCardPopup side="right" align="start" sideOffset={32}>
       <ThreadHoverCard
         title={thread.title}
         wrapTitle
@@ -456,7 +457,7 @@ function SnoozeMenuButton(props: {
                   aria-label="Snooze thread"
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
-                  className="inline-flex h-full cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground hover:text-foreground"
+                  className={rowPillButtonClass(false)}
                 />
               }
             />
@@ -920,11 +921,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     mark !== "new reply" &&
     (variantAction !== "unsnooze" || mark === "needs you" || mark === "blocked");
   // Shows beside every other mark, or a question left open would hide each reply after it.
+  const endedUnread = isUnread && thread.latestRun?.status !== "failed";
   const hasNewReply =
-    live && isUnread && thread.latestRun?.status !== "failed" && variantAction !== "unsnooze";
-  const replyText = useHeldRowLine(
-    hasNewReply && variantAction !== "unsettle" ? (thread.unreadReplyLine ?? null) : null,
-  );
+    live &&
+    (endedUnread || thread.unreadEarlierReply !== undefined) &&
+    variantAction !== "unsnooze";
+  const newReplyLine =
+    (hasNewReply && (endedUnread ? thread.unreadReplyLine : thread.unreadEarlierReply)) || null;
+  const replyText = useHeldRowLine(variantAction !== "unsettle" ? newReplyLine : null);
   const replyLine = fields.reply && need === null && !haltReason ? replyText : null;
   const markText =
     mark === null
@@ -1320,24 +1324,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     !isRenaming &&
     props.sweepAction === null &&
     (action.supported || showSnoozeButton) ? (
-      <span
-        data-row-actions
-        className={cn(
-          // Mouse clicks leave Settle focused; focus-within would pin controls over
-          // the title after the pointer leaves. Use focus-visible instead.
-          "pointer-events-none absolute inset-y-0 end-0 flex items-stretch opacity-0 @max-[11rem]/thread-list:bg-sidebar has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-          snoozeMenuOpen && "pointer-events-auto opacity-100",
-        )}
-      >
-        {showSnoozeButton ? (
-          <SnoozeMenuButton
-            open={snoozeMenuOpen}
-            onOpenChange={setSnoozeMenuOpen}
-            onSnooze={handleSnoozePreset}
-            timestampFormat={props.timestampFormat}
-            environmentId={thread.environmentId}
-          />
-        ) : null}
+      <SidebarRowPill held={snoozeMenuOpen}>
         {action.supported ? (
           <Tooltip>
             <TooltipTrigger
@@ -1347,7 +1334,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   aria-label={action.label}
                   onClick={action.click}
                   onPointerDown={handleActionPointerDown}
-                  className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground hover:text-foreground"
+                  className={rowPillButtonClass(true)}
                 />
               }
             >
@@ -1356,7 +1343,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <TooltipPopup>{action.label}</TooltipPopup>
           </Tooltip>
         ) : null}
-      </span>
+        {showSnoozeButton ? (
+          <SnoozeMenuButton
+            open={snoozeMenuOpen}
+            onOpenChange={setSnoozeMenuOpen}
+            onSnooze={handleSnoozePreset}
+            timestampFormat={props.timestampFormat}
+            environmentId={thread.environmentId}
+          />
+        ) : null}
+      </SidebarRowPill>
     ) : null;
 
   const underArc = props.homeArcId !== undefined;
@@ -1389,9 +1385,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       />
     ) : null;
   const namedArc = props.namesArc ? arcs[0] : undefined;
-  const arcAsRing = compact && ROW_LOOK.compactArc === "ring";
   const arcNames =
-    !fields.arc || arcAsRing ? null : namedArc ? (
+    !fields.arc || compact ? null : namedArc ? (
       <span className="flex min-w-0 items-center gap-1">
         <ArcRing goals={namedArc.goals} lastKnown={isLastKnown(namedArc)} className="size-3" />
         <span className="truncate">{namedArc.name}</span>
@@ -1402,7 +1397,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     );
   const arcNamesText = arcs.map(({ name }) => name).join(", ");
   const arcRing =
-    !fields.arc || !arcAsRing ? null : namedArc ? (
+    !fields.arc || !compact ? null : namedArc ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1523,38 +1518,38 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     props.environmentSilentFor !== null && !(compact && props.environmentDistinction)
       ? `No answer for ${props.environmentSilentFor}`
       : null;
-  // Buttons cover the end of the time, which is as wide in every row, so nothing beside it moves.
-  const timeSlot = (
-    <span className="relative flex h-5 min-w-10.5 shrink-0 items-center justify-end text-xs tabular-nums @max-[11rem]/thread-list:min-w-0">
+  const timeText =
+    wakeLabel !== null ? (
+      <span className="inline-flex items-center gap-1 text-info-foreground">
+        {/* The clock tells a wake time from an age at a glance. */}
+        <AlarmClockIcon aria-hidden className="size-3" />
+        {wakeLabel}
+      </span>
+    ) : silence !== null || fields.time ? (
       <span
         className={cn(
-          "text-end",
-          actions !== null &&
-            "group-any-hover/sidebar-row:mask-row-buttons group-has-[[data-row-actions]_:focus-visible]/sidebar-row:mask-row-buttons group-has-[[data-row-actions]_[data-popup-open]]/sidebar-row:mask-row-buttons",
-          wakeLabel !== null
-            ? "inline-flex items-center gap-1 text-info-foreground"
-            : "@max-[11rem]/thread-list:hidden",
-          wakeLabel === null &&
-            (isBusy ? workStatusTextClass("working") : "text-sidebar-muted-foreground"),
+          "min-w-6 text-end @max-[11rem]/thread-list:hidden",
+          isBusy ? workStatusTextClass("working") : "text-sidebar-muted-foreground",
         )}
       >
-        {wakeLabel !== null ? (
-          <>
-            {/* The clock tells a wake time from an age at a glance. */}
-            <AlarmClockIcon aria-hidden className="size-3" />
-            {wakeLabel}
-          </>
-        ) : (
-          (silence ??
-          (fields.time ? (
-            <RelativeTimeLabel
-              timestamp={
-                isBusy ? (resolveWorkingStartedAt(thread) ?? activityTimestamp) : activityTimestamp
-              }
-            />
-          ) : null))
+        {silence ?? (
+          <RelativeTimeLabel
+            timestamp={
+              isBusy ? (resolveWorkingStartedAt(thread) ?? activityTimestamp) : activityTimestamp
+            }
+          />
         )}
       </span>
+    ) : null;
+  const timeSlot = (
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center justify-end text-xs tabular-nums",
+        // With no time to cover, what stands at the end makes room for the pill only while it shows.
+        timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7.5",
+      )}
+    >
+      {timeText}
       {actions}
     </span>
   );
@@ -1624,9 +1619,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {ownBranch}
             </span>
           ) : null}
-          {ROW_LOOK.symbols === "left" ? icons : null}
           <span className="ms-auto flex shrink-0 items-center gap-1.5">
-            {ROW_LOOK.symbols === "right" ? icons : null}
+            {icons}
             {timeSlot}
           </span>
         </>
@@ -1661,12 +1655,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
-              aria-description={
-                need?.text ??
-                (hasNewReply ? thread.unreadReplyLine : undefined) ??
-                scratchFolder ??
-                undefined
-              }
+              aria-description={need?.text ?? newReplyLine ?? scratchFolder ?? undefined}
               aria-current={accessibility.current}
               data-testid="sidebar-row-quiet"
               aria-busy={isRegeneratingTitle || undefined}
@@ -1749,25 +1738,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <JumpHintBadge label={jumpHintLabel} />
             ) : null}
             {pinIndicator}
-            {compact ? markSign : null}
-            {compact ? (
-              <>
-                {inlineDetails}
-                {timeSlot}
-              </>
-            ) : null}
-            {compact ? null : markSign}
+            {compact ? inlineDetails : null}
+            {markSign}
             {hasNewReply ? (
-              <WorkStatusMark
-                status="new reply"
-                text={[WORK_STATUS["new reply"].word, thread.unreadReplyLine]
-                  .filter(Boolean)
-                  .join(": ")}
-              />
-            ) : compact ? (
-              // Keeps the times under each other.
-              <span aria-hidden className="w-3.5 shrink-0" />
+              <RowSymbol
+                name={WORK_STATUS["new reply"].word}
+                {...(newReplyLine !== null && { detail: newReplyLine })}
+              >
+                <WorkStatusMark status="new reply" decorative />
+              </RowSymbol>
             ) : null}
+            {compact ? timeSlot : null}
           </div>
           <div
             className={cn(
