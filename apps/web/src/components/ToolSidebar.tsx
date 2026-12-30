@@ -1,5 +1,6 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { NextEvent } from "./calendar/NextEvent";
 import { barLabelPlace, besideLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
@@ -322,7 +323,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   // Where the title bar is a strip of its own, the panel starts below it and covers nothing there.
   const [belowTitlebar, setBelowTitlebar] = useState(false);
   // The drop-down reaches up to the panel, so then the label joins the controls above it.
-  const labelBeside = useDropdownTerminalStore((state) => !state.open) && beside && !belowTitlebar;
+  const dropdownOpen = useDropdownTerminalStore((state) => state.open);
+  const labelBeside = !dropdownOpen && beside && !belowTitlebar;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -477,7 +479,12 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           data-incident-label-beside
           className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
           style={{ right: `var(--side-area-cover-right, ${stripWidth + panelWidth}px)` }}
-        />
+        >
+          {/* The label of an open incident joins it here, and wins. */}
+          <div className="contents not-only:hidden">
+            <NextEvent />
+          </div>
+        </div>
       ) : null}
       <div
         data-workspace-global-controls=""
@@ -488,7 +495,18 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         )}
       >
         {labelBeside ? null : (
-          <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
+          <>
+            <div
+              ref={coversContent ? overPanelLabelPlace : barLabelPlace}
+              className="contents peer/incident"
+            />
+            {coversContent || dropdownOpen ? null : (
+              // The label of an open incident wins.
+              <div className="contents peer-not-empty/incident:hidden">
+                <NextEvent />
+              </div>
+            )}
+          </>
         )}
         <Tooltip>
           <TooltipTrigger

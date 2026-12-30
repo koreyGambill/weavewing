@@ -1,0 +1,151 @@
+// @effect-diagnostics globalTimers:off - The menu bar's clock outlives every window's fiber.
+import { DesktopNextEvents, type DesktopNextEventAction } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
+import * as Electron from "electron";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { NEXT_EVENT_ACTION_CHANNEL, SET_NEXT_EVENTS_CHANNEL } from "../ipc/channels.ts";
+import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { menuBarEntry, type MenuBarRow } from "./menuBarEntry.ts";
+import { MENU_BAR_ICON } from "./menuBarIcon.ts";
+
+const MINUTE_MS = 60_000;
+/** How long the last list holds with no window open to bring a newer one. */
+const LIST_HOLDS_MS = 60 * MINUTE_MS;
+
+function menuBarIcon(): Electron.NativeImage {
+  const icon = Electron.nativeImage.createEmpty();
+  icon.addRepresentation({ scaleFactor: 1, dataURL: MENU_BAR_ICON[1] });
+  icon.addRepresentation({ scaleFactor: 2, dataURL: MENU_BAR_ICON[2] });
+  icon.setTemplateImage(true);
+  return icon;
+}
+
+/** The entry in the menu bar of a Mac. It exists only while there is an event to announce. */
+class MenuBar {
+  private tray: Electron.Tray | null = null;
+  private title = "";
+  private rows = "";
+  private readonly onRow: (row: MenuBarRow) => void;
+
+  constructor(onRow: (row: MenuBarRow) => void) {
+    this.onRow = onRow;
+  }
+
+  show(entry: ReturnType<typeof menuBarEntry>): void {
+    if (entry === null) {
+      this.tray?.destroy();
+      this.tray = null;
+      this.title = "";
+      this.rows = "";
+      return;
+    }
+    this.tray ??= new Electron.Tray(menuBarIcon());
+    if (entry.title !== this.title) {
+      this.title = entry.title;
+      this.tray.setTitle(entry.title, { fontType: "monospacedDigit" });
+    }
+    // A new menu closes the one being read, so an unchanged one stays.
+    const rows = JSON.stringify(entry.rows);
+    if (rows === this.rows) return;
+    this.rows = rows;
+    this.tray.setContextMenu(
+      Electron.Menu.buildFromTemplate(
+        entry.rows.map((row) =>
+          row.type === "separator"
+            ? row
+            : {
+                // A single ampersand would mark a shortcut letter and vanish.
+                label: row.label.replaceAll("&", "&&"),
+                enabled: row.type !== "text",
+                click: () => this.onRow(row),
+              },
+        ),
+      ),
+    );
+  }
+}
+
+/**
+ * Announces the next event from the main process, so it appears once, and stays while every window
+ * is closed. The windows only bring the list.
+ */
+export const installNextEvents = Effect.fn("desktop.nextEvents.install")(function* () {
+  const ipc = yield* DesktopIpc.DesktopIpc;
+  const shell = yield* ElectronShell.ElectronShell;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+  const platform = yield* HostProcess.Platform;
+  const clock = yield* Clock.Clock;
+  const run = Effect.runForkWith(yield* Effect.context<never>());
+
+  let list: (DesktopNextEvents & { readonly receivedAt: number }) | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let calendarAskedFor = false;
+
+  const act = Effect.fn("desktop.nextEvents.act")(
+    function* (action: DesktopNextEventAction) {
+      const window = yield* electronWindow.main;
+      if (Option.isSome(window) && !window.value.isDestroyed()) {
+        window.value.webContents.send(NEXT_EVENT_ACTION_CHANNEL, action);
+        if (action.type === "open-calendar") yield* desktopWindow.activate;
+      } else if (action.type === "open-calendar") {
+        // The new window asks for it once it is ready to show it.
+        calendarAskedFor = true;
+        yield* desktopWindow.activate;
+      } else {
+        const settings = yield* clientSettings.get;
+        if (Option.isSome(settings))
+          yield* clientSettings.set({ ...settings.value, showNextEvent: false });
+      }
+    },
+    Effect.catchCause((cause) => Effect.logWarning("Could not carry out a menu bar choice", cause)),
+  );
+
+  const menuBar = new MenuBar((row) => {
+    if (row.type === "join") run(shell.openExternal(row.event.meetingUrl));
+    if (row.type === "turn-off") {
+      list = null;
+      update();
+    }
+    if (row.type === "turn-off" || row.type === "open-calendar") run(act({ type: row.type }));
+  });
+
+  const update = () => {
+    clearTimeout(timer);
+    const now = clock.currentTimeMillisUnsafe();
+    if (list !== null && now - list.receivedAt > LIST_HOLDS_MS) list = null;
+    menuBar.show(list && platform === "darwin" ? menuBarEntry(list.events, now) : null);
+    if (list !== null) timer = setTimeout(update, MINUTE_MS - (now % MINUTE_MS));
+  };
+
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SET_NEXT_EVENTS_CHANNEL,
+      payload: Schema.NullOr(DesktopNextEvents),
+      result: Schema.Boolean,
+      handler: (input) =>
+        Effect.sync(() => {
+          list = input && { ...input, receivedAt: clock.currentTimeMillisUnsafe() };
+          update();
+          const openCalendar = calendarAskedFor;
+          calendarAskedFor = false;
+          return openCalendar;
+        }),
+    }),
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      list = null;
+      update();
+    }),
+  );
+});

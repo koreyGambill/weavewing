@@ -27,6 +27,14 @@
       "types": "./src/messageReactions.ts",
       "import": "./src/messageReactions.ts"
     },
+    "./meetingUrl": {
+      "types": "./src/meetingUrl.ts",
+      "import": "./src/meetingUrl.ts"
+    },
+    "./nextEvent": {
+      "types": "./src/nextEvent.ts",
+      "import": "./src/nextEvent.ts"
+    },
     "./personalTodos": {
       "types": "./src/personalTodos.ts",
       "import": "./src/personalTodos.ts"
