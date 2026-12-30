@@ -143,9 +143,8 @@ export interface WaitingReferences {
 }
 
 export interface TimelineRowActivityState {
-  /** The turn whose live line holds its place at the end. */
-  liveLineTurn: string | null;
-  lastMessageId: string | null;
+  /** Counts the turns whose live line holds its place at the end. */
+  liveLineTurn: number | null;
   isWorking: boolean;
   isCompacting: boolean;
   isRevertingCheckpoint: boolean;

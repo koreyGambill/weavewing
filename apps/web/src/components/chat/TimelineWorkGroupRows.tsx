@@ -476,22 +476,17 @@ const MESSAGE_MIN_HEIGHT = 28;
  * Keeps the live line as tall as it has been in its turn, so that text above it never moves back
  * down when a thought gets shorter or the turn ends. Each new message uses some of the space up.
  */
-export function LiveLineFrame({ children }: { readonly children: ReactNode }) {
-  const { liveLineTurn, lastMessageId } = use(TimelineRowActivityCtx);
-  return (
-    <TurnLiveLineFrame key={liveLineTurn} lastMessageId={lastMessageId}>
-      {children}
-    </TurnLiveLineFrame>
-  );
+export function LiveLineFrame(props: LiveLineFrameProps) {
+  const { liveLineTurn } = use(TimelineRowActivityCtx);
+  return <TurnLiveLineFrame key={liveLineTurn} {...props} />;
 }
 
-function TurnLiveLineFrame({
-  lastMessageId,
-  children,
-}: {
-  readonly lastMessageId: string | null;
+interface LiveLineFrameProps {
+  readonly lastMessageId: string | undefined;
   readonly children: ReactNode;
-}) {
+}
+
+function TurnLiveLineFrame({ lastMessageId, children }: LiveLineFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const filledForRef = useRef(lastMessageId);
@@ -520,30 +515,11 @@ function TurnLiveLineFrame({
   );
 }
 
-export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
-  const ctx = use(TimelineRowCtx);
-  if (row.empty) return null;
-  const activity = <ThinkingLine label={row.label} />;
-  const { groupId } = row;
-  if (groupId === undefined) return activity;
-  return (
-    <button
-      type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-      aria-expanded={row.expanded === true}
-      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
-    >
-      {activity}
-    </button>
-  );
-}
-
-function ThinkingLine({ label }: { label?: string | undefined }) {
+export function ThinkingLine({ label }: { label?: string | undefined }) {
   const ctx = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
     use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
   return (
     <LiveActivityRow
@@ -737,11 +713,10 @@ export function LiveWorkEntryTimelineRow({
       ) : null}
       <span className="grid max-w-full *:col-start-1 *:row-start-1">
         <span
-          aria-hidden={row.thinking}
           className={cn(
             "min-w-0",
             row.thinking &&
-              "opacity-0 transition-opacity delay-600 duration-200 starting:opacity-100",
+              "invisible opacity-0 transition-[opacity,visibility] delay-600 duration-200 motion-reduce:duration-0 starting:visible starting:opacity-100",
           )}
         >
           <LiveActivityRow
@@ -779,7 +754,7 @@ export function LiveWorkEntryTimelineRow({
           />
         </span>
         {row.thinking ? (
-          <span className="transition-opacity delay-600 duration-200 starting:opacity-0">
+          <span className="transition-[opacity,visibility] delay-600 duration-200 motion-reduce:duration-0 starting:invisible starting:opacity-0">
             <ThinkingLine />
           </span>
         ) : null}

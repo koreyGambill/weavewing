@@ -16,6 +16,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
+  assistantItem,
   emitThreadEvent,
   installFakeEnvironment,
   runningRun,
@@ -137,4 +138,57 @@ it("tool steps of the running turn redraw no older message", async () => {
   expect(components.ConversationTimeline).toBeGreaterThanOrEqual(TOOL_STEPS);
   expect(components.UserTimelineRow).toBeUndefined();
   expect(components.AssistantTimelineRow).toBeUndefined();
+});
+
+it("a streamed word redraws the reply it belongs to and no other row", async () => {
+  const turns = 12;
+  const thread = threadWithHistory("thread-words", turns);
+  using _environment = installFakeEnvironment([thread], { rewindToReply: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(
+    <div style={{ height: 800 }}>
+      <AppRoot router={router} />
+    </div>,
+    { router: false },
+  );
+  await expect.element(page.getByText(`Answer ${turns - 1} for ${thread.id}.`)).toBeVisible();
+  const live = runningRun(thread.id, "live-run", turns + 1, "live-user");
+  await act(async () => {
+    await emitThreadEvent(thread.id, { type: "run.created", payload: live });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: userItem(thread.id, live.id, "live-user", turns * 2, "Continue"),
+    });
+  });
+  await expect.element(page.getByText("Continue", { exact: true })).toBeVisible();
+  await quiet();
+
+  const reply = (text: string) =>
+    act(() =>
+      emitThreadEvent(thread.id, {
+        type: "turn-item.updated",
+        payload: assistantItem(thread.id, live.id, "live-reply", turns * 2 + 1, text, true),
+      }),
+    );
+  await reply("The totals");
+  await expect.element(page.getByText("The totals")).toBeVisible();
+  await quiet();
+
+  startCounting();
+  const words = ["differ", "in", "the", "last", "column"];
+  let text = "The totals";
+  for (const word of words) await reply((text += ` ${word}`));
+  await quiet();
+  const { components } = stopCounting();
+
+  expect(components.AssistantTimelineRow).toBe(words.length);
+  expect(components.UserTimelineRow).toBeUndefined();
+  expect(components.TurnLiveLineFrame).toBeUndefined();
 });
