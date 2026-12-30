@@ -263,8 +263,11 @@ import { SidebarFilteredNeeds, SidebarFilterPills } from "./sidebar/SidebarFilte
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
+  type ThreadFilterValue,
+  threadFilterItemId,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
+import { showThreadMenu } from "./ThreadMenu";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import {
   applySidebarThreadDrop,
@@ -364,6 +367,7 @@ import {
   NOTHING_HIDDEN,
   OTHER_COMPUTERS,
   passesFilter,
+  pressedFilterMode,
   type SidebarFilterChoices,
   type SidebarFilterKindId,
   sidebarFilterMode,
@@ -1864,13 +1868,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
 
-  // A selection made under one scope can hold threads the next scope hides.
-  // The viewport outlives the scope and does not anchor, so a new list starts at the top.
-  const setProjectScopeKeys = useStableCallback((keys: readonly string[]) => {
-    clearSelection();
-    setPersistedProjectScopeKeys(keys);
-    scrollSidebarToTop(sidebarContentRef.current);
-  });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
@@ -5026,46 +5023,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const removals = availableGroups.filter((group) => membershipIds.has(group.id));
         const mainArcId = listLayout.homes.get(threadKey);
         const mainArcs = mainArcId === undefined ? [] : mainArcChoices(threadKey);
-        const actions = buildThreadActionMenuItems({
-          canHandoffThread:
-            thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
-          canSettleDelegates:
-            readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
-          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-          branch: thread.branch ?? null,
-          canOpenInWorkmap: canOpenThreadInWorkmap(thread),
-          // An archived project is not a filter choice.
-          projectFilter:
-            threadProjectGroup && !threadProjectGroup.archived
-              ? {
-                  label: threadProjectGroup.displayName,
-                  isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
-                }
-              : null,
-          isPinned,
-          isSettled,
-          autoSettleEnabled: thread.autoSettleDisabledAt == null,
-          isSnoozed,
-          canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-          isRegeneratingTitle,
-          isRunning: !threadRuntimeCanArchive(thread.runtime),
-          canChangeFolder: true,
-          order:
-            sectionByThreadKeyRef.current.get(threadKey) !== "active" || !placesThreadsByHand
-              ? null
-              : {
-                  canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
-                  canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
-                },
-          supports: {
-            settlement: configLoaded,
-            autoSettleOptOut: supportsAutoSettleOptOut,
-            snooze: configLoaded,
-            pinning: configLoaded,
-            titleRegeneration: configLoaded,
-          },
-          snoozePresets,
-        });
         const environmentName = environmentLabelById.get(thread.environmentId) ?? "this server";
         const agentLabels = readEnvironmentScope(
           threadRef.environmentId,
@@ -5073,87 +5030,122 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
           ? agentThreadLabels(thread, threads)
           : [];
-        // Archive and Delete stay last.
-        const ending = actions.findIndex(({ id }) => id === "archive");
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              ...actions.slice(0, ending),
-              ...(mainArcs.length > 1
-                ? ([
-                    {
-                      id: "main-arc",
-                      separatorBefore: true,
-                      label: "Main arc",
-                      children: mainArcs.map((arc) => ({
-                        id: `main-arc:${arc.id}` as const,
-                        label: arc.group.name,
-                        checked: arc.id === mainArcId,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(serverGroups.writable.has(thread.environmentId)
-                ? ([
-                    {
-                      id: "group-add",
-                      separatorBefore: mainArcs.length <= 1,
-                      label: "Add to arc or thread folder…",
-                      children: [
-                        ...additions.map((group) => ({
-                          id: `group-add:${group.id}` as const,
-                          label: group.name,
-                        })),
-                        {
-                          id: "group-new" as const,
-                          label: "New thread folder…",
-                          icon: "folder-plus",
-                          separatorBefore: additions.length > 0,
-                        },
-                      ],
-                    },
-                  ] as const)
-                : []),
-              ...(removals.length > 0
-                ? ([
-                    {
-                      id: "group-remove",
-                      label: "Remove from arc or thread folder…",
-                      children: removals.map((group) => ({
-                        id: `group-remove:${group.id}` as const,
-                        label: group.name,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(agentLabels.length > 0
-                ? ([
-                    {
-                      id: "agent-labels",
-                      label: "Remove an agent's label…",
-                      children: agentLabels.map(({ label, by }) => ({
-                        id: `agent-label:${label}` as const,
-                        label: `${label}, added by ${by}`,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(environmentSilences.has(thread.environmentId)
-                ? ([
-                    {
-                      id: "remove-environment",
-                      separatorBefore: true,
-                      label: `Remove ${environmentName} from this device…`,
-                    },
-                  ] as const)
-                : []),
-              ...actions.slice(ending),
-            ],
-            position,
-          ),
+        const filters: ThreadFilterValue[] = filterKinds.flatMap(
+          ({ id: kind, values, needsChoice, readValues }) => {
+            const ids = readValues()(thread);
+            return values.flatMap(({ id, label }) => {
+              const mode = sidebarFilterMode(filterChoices, kind, id);
+              // As in the panel: filtering by the only computer or provider would change nothing.
+              const offered = mode !== null || values.length > (needsChoice ? 1 : 0);
+              return offered && ids.includes(id) ? [{ kind, id, label, mode }] : [];
+            });
+          },
         );
-        if (clicked._tag === "Failure" || clicked.value === null) return;
-        const choice = clicked.value;
+        const groupItems = [
+          ...(serverGroups.writable.has(thread.environmentId)
+            ? [
+                ...[...removals, ...additions].map((group) => ({
+                  id: `${membershipIds.has(group.id) ? "group-remove" : "group-add"}:${group.id}` as const,
+                  label: group.name,
+                  checked: membershipIds.has(group.id),
+                })),
+                {
+                  id: "group-new" as const,
+                  label: "New thread folder…",
+                  icon: "folder-plus",
+                  separatorBefore: true,
+                },
+              ]
+            : []),
+          ...(mainArcs.length > 1
+            ? [
+                {
+                  id: "main-arc" as const,
+                  label: "Main arc",
+                  header: true,
+                  separatorBefore: true,
+                },
+                ...mainArcs.map((arc) => ({
+                  id: `main-arc:${arc.id}` as const,
+                  label: arc.group.name,
+                  checked: arc.id === mainArcId,
+                })),
+              ]
+            : []),
+        ];
+        const items = buildThreadActionMenuItems(
+          {
+            canHandoffThread:
+              thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
+            canSettleDelegates:
+              readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
+            canOperate: readEnvironmentScope(
+              threadRef.environmentId,
+              AuthOrchestrationOperateScope,
+            ),
+            branch: thread.branch ?? null,
+            canOpenInWorkmap: canOpenThreadInWorkmap(thread),
+            filters,
+            canEditLabels: true,
+            isPinned,
+            isSettled,
+            autoSettleEnabled: thread.autoSettleDisabledAt == null,
+            isSnoozed,
+            canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+            isRegeneratingTitle,
+            isRunning: !threadRuntimeCanArchive(thread.runtime),
+            canChangeFolder: true,
+            order:
+              sectionByThreadKeyRef.current.get(threadKey) !== "active" || !placesThreadsByHand
+                ? null
+                : {
+                    canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
+                    canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
+                  },
+            supports: {
+              settlement: configLoaded,
+              autoSettleOptOut: supportsAutoSettleOptOut,
+              snooze: configLoaded,
+              pinning: configLoaded,
+              titleRegeneration: configLoaded,
+            },
+            snoozePresets,
+          },
+          {
+            ...(agentLabels.length > 0
+              ? {
+                  agentLabels: {
+                    id: "agent-labels" as const,
+                    label: "Remove an agent's label",
+                    icon: "tag",
+                    children: agentLabels.map(({ label, by }) => ({
+                      id: `agent-label:${label}` as const,
+                      label: `${label}, added by ${by}`,
+                    })),
+                  },
+                }
+              : {}),
+            ...(groupItems.length > 0 ? { groups: groupItems } : {}),
+            ...(environmentSilences.has(thread.environmentId)
+              ? {
+                  removeEnvironment: {
+                    id: "remove-environment" as const,
+                    label: `Remove ${environmentName} from this device…`,
+                    icon: "monitor-x",
+                  },
+                }
+              : {}),
+          },
+        );
+        const clicked = await showThreadMenu(items, position);
+        if (clicked === null) return;
+        const choice = clicked.id;
+        const filter = filters.find((value) => threadFilterItemId(value) === choice);
+        if (filter) {
+          const row = document.querySelector(`[data-sidebar-row="${CSS.escape(threadKey)}"]`);
+          toggleSidebarFilter(filter.kind, filter.id, pressedFilterMode(clicked.event), row);
+          return;
+        }
         if (choice === "remove-environment") {
           await requestRemoveEnvironment(thread.environmentId, environmentName);
           return;
@@ -5189,7 +5181,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           choice === "main-arc" ||
           choice.startsWith("main-arc:") ||
           choice === "group-add" ||
-          choice === "group-remove" ||
           choice.startsWith("group-add:") ||
           choice.startsWith("group-remove:")
         )
@@ -5201,35 +5192,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread])
         )
           return;
-        if (clicked.value?.startsWith("snooze:")) {
+        if (choice.startsWith("snooze:")) {
           const preset =
-            clicked.value === "snooze:custom"
+            choice === "snooze:custom"
               ? await requestCustomSnooze()
               : pickSnoozePreset(
                   snoozePresets,
-                  clicked.value.slice("snooze:".length),
+                  choice.slice("snooze:".length),
                   timestampFormat,
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        switch (clicked.value) {
+        switch (choice) {
           case "open-in-workmap":
             openThreadInWorkmap(threadRef);
-            return;
-          case "filter-by-project":
-            if (threadProjectGroup) {
-              setHiddenFilter((current) => ({
-                ...current,
-                project: hiddenProjects.filter((key) => key !== threadProjectGroup.projectKey),
-              }));
-              setProjectScopeKeys(
-                projectScopeKeys.includes(threadProjectGroup.projectKey)
-                  ? []
-                  : [threadProjectGroup.projectKey],
-              );
-            }
             return;
           case "project-settings":
             if (threadProjectGroup)
@@ -5289,14 +5267,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "move-up":
           case "move-down":
-            threadStep(threadKey, clicked.value === "move-up" ? -1 : 1, groupRow)?.();
+            threadStep(threadKey, choice === "move-up" ? -1 : 1, groupRow)?.();
             return;
           case "auto-settle:enabled":
           case "auto-settle:disabled": {
-            const result = await setThreadAutoSettle(
-              threadRef,
-              clicked.value === "auto-settle:enabled",
-            );
+            const result = await setThreadAutoSettle(threadRef, choice === "auto-settle:enabled");
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(
@@ -5400,18 +5375,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
-            if (confirmThreadDelete) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    `Delete thread "${thread.title}"?`,
-                    "This permanently clears conversation history for this thread.",
-                  ].join("\n"),
-                  { variant: "destructive" },
-                ),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
+            // Always asked here, whatever the setting says: the symbol is one careless click away.
+            const confirmed = await settlePromise(() =>
+              api.dialogs.confirm(
+                [
+                  `Delete thread "${thread.title}"?`,
+                  "This permanently clears conversation history for this thread.",
+                ].join("\n"),
+                { variant: "destructive" },
+              ),
+            );
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
             const result = await deleteThread(threadRef);
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
@@ -5521,7 +5495,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {labelEditorThread === null ? null : (
         <ThreadLabelsDialog
           threadRef={labelEditorThread}
-          labels={labels}
           onClose={() => setLabelEditorThread(null)}
         />
       )}

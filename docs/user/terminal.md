@@ -50,10 +50,16 @@ belong to no thread, so the Library searches every thread. Library of a thread, 
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.
 
+Files starts in the folder you last chose on that computer. Click the folder's name to choose
+another, or type a path, such as `~/notes` or `C:\Work` on a Windows computer.
+
 In Files, a file that belongs to no project opens read-only and says so. Select its **Read-only** badge,
 then **Allow editing…**, to edit that one file; the badge also turns editing off again. The
 [rules for files outside the workspace](composer.md#files-outside-the-workspace) apply, and this computer
 needs at least one project.
+
+Browser needs the desktop app. It keeps its own sign-ins, apart from the browser in your threads, and
+agents can neither see nor use its page.
 
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of

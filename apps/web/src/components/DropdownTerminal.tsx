@@ -27,6 +27,8 @@ import {
   X,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -39,6 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { closeDropdownPage } from "../browser/dropdownPageCloses";
 import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
@@ -108,6 +111,7 @@ import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
 import { viewDefinition } from "../views/viewRegistry";
 import { DropdownAreaFrame } from "./DropdownAreaFrame";
 import { DropdownFilesTile } from "./DropdownFilesTile";
+import { useThreadPreviewState } from "../previewStateStore";
 import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
@@ -143,6 +147,10 @@ import {
 } from "./ui/menu";
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+
+const PreviewPanel = lazy(() =>
+  import("./preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+);
 
 const HEIGHT_STORAGE_KEY = "weave:dropdown-terminal-height";
 const PIN_STORAGE_KEY = "weave:dropdown-terminal-pinned";
@@ -699,7 +707,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
         },
       );
       const areas = selectThreadRightPanelState(store.byThreadKey, ref).surfaces.filter(
-        (surface) => surface.kind === "view",
+        (surface) => surface.kind !== "terminal",
       );
       return { ref, terminals, areas };
     });
@@ -709,7 +717,10 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
       }
     }
     for (const { ref, terminals, areas } of workspaces) {
-      for (const area of areas) store.closeSurface(ref, area.id);
+      for (const area of areas) {
+        store.closeSurface(ref, area.id);
+        if (area.kind === "preview" && area.resourceId) closeDropdownPage(ref, area.resourceId);
+      }
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);
         useTerminalUiStateStore.getState().closeTerminal(ref, terminalId);
@@ -1474,6 +1485,7 @@ function DropdownTerminalPanel() {
             root={root}
             themes={themes}
             sessionTheme={sessionTheme}
+            covered={sideSheetOpen}
           />
         </ChosenViewEnvironment>
       ) : activeTab === null ? (
@@ -1595,6 +1607,7 @@ function DropdownTerminalWorkspace({
   root,
   themes,
   sessionTheme,
+  covered,
 }: {
   sessionId: string;
   tabId: string;
@@ -1603,6 +1616,8 @@ function DropdownTerminalWorkspace({
   root: string;
   themes: ReadonlyArray<ThemeDefinition>;
   sessionTheme: ThemeDefinition | undefined;
+  /** The side panel's sheet hides the drop-down, but a page is drawn over the window. */
+  covered: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const [themeRules] = useTerminalThemeRules();
@@ -1631,6 +1646,7 @@ function DropdownTerminalWorkspace({
   const ref = dropdownTerminalRef(target.environmentId, tabId);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const canOperate = useEnvironmentScope(target.environmentId, AuthTerminalOperateScope);
+  const previewState = useThreadPreviewState(ref);
   const panelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, ref),
   );
@@ -1740,8 +1756,8 @@ function DropdownTerminalWorkspace({
     environmentId: target.environmentId,
     activeSurfaceId: panelState.activeSurfaceId,
     pendingSurfaceIds: NO_PENDING_SURFACES,
-    previewSessions: {},
-    desktopByTabId: {},
+    previewSessions: previewState.sessions,
+    desktopByTabId: previewState.desktopByTabId,
     terminalLabelsById,
     onActivate: (surface) => {
       useRightPanelStore.getState().activateSurface(ref, surface.id);
@@ -1821,12 +1837,25 @@ function DropdownTerminalWorkspace({
             />
           );
         }}
-        renderSurface={(surface, visible) => {
+        renderSurface={(surface, visible, layoutVersion) => {
           if (surface.kind === "view")
             return (
               <DropdownAreaFrame area={surface.viewId} theme={workspaceTheme ?? sessionTheme}>
                 <ViewTile surface={surface} owner={ref} visible={visible} threadless />
               </DropdownAreaFrame>
+            );
+          if (surface.kind === "preview")
+            return (
+              <Suspense fallback={null}>
+                <PreviewPanel
+                  mode="embedded"
+                  threadRef={ref}
+                  tabId={surface.resourceId}
+                  visible={visible && !covered}
+                  shortcutsEnabled={visible && panelState.activeSurfaceId === surface.id}
+                  layoutVersion={layoutVersion}
+                />
+              </Suspense>
             );
           if (surface.kind === "files" || surface.kind === "file")
             return (

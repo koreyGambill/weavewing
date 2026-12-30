@@ -1,0 +1,271 @@
+import { PrimaryConnectionTarget } from "@weave/client-runtime/connection";
+import { EnvironmentId, type PreviewSessionSnapshot } from "@weave/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { installFakeEnvironment } from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+import type { EnvironmentPresentation } from "../state/environments";
+import "../index.css";
+
+const LOCAL = vi.hoisted(() => "local" as EnvironmentId);
+const fixture = vi.hoisted(() => ({
+  environments: [] as EnvironmentPresentation[],
+  permitted: new Set<EnvironmentId>(),
+}));
+
+vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
+vi.mock(import("../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironments: (() => ({ environments: fixture.environments })) as never,
+  usePrimaryEnvironmentId: () => LOCAL,
+}));
+vi.mock(import("../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
+  useEnvironmentsWithScope: () => fixture.permitted,
+}));
+// The desktop app's bridge; a browser has none, and a <webview> there is only a box.
+vi.mock(import("./preview/previewBridge"), async (original) => ({
+  ...(await original()),
+  previewBridge: {
+    createTab: async () => undefined,
+    closeTab: async () => undefined,
+    registerWebview: async () => undefined,
+    getPreviewConfig: async () => ({
+      partition: "persist:drop-down",
+      webPreferences: "contextIsolation=yes",
+      preloadUrl: null,
+    }),
+    setAnnotationSendEnabled: async () => undefined,
+    cancelPickElement: async () => undefined,
+    onFindResult: () => () => undefined,
+    annotationVoice: { onEvent: () => () => {}, update: async () => {} },
+  } as never,
+}));
+vi.mock(import("./preview/usePreviewBridge"), async (original) => ({
+  ...(await original()),
+  usePreviewBridge: () => undefined,
+}));
+vi.mock(import("./preview/usePreviewSession"), async (original) => ({
+  ...(await original()),
+  usePreviewSession: () => undefined,
+  useDesktopHostedPreviewSessions: () => undefined,
+}));
+
+import { ElectronBrowserHost } from "../browser/ElectronBrowserHost";
+import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
+import { dropdownTerminalRef } from "../dropdownTerminal.logic";
+import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { ensureClientSettingsHydrated } from "../hooks/useSettings";
+import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../previewStateStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { previewEnvironment } from "../state/preview";
+import { CONVERSATION_TAB_ID } from "../threadTileLayout";
+import { useToolSidebarStore } from "../toolSidebarStore";
+import { AppRouteModal } from "./AppRouteModal";
+import { DropdownTerminalHost } from "./DropdownTerminal";
+import "./preview/PreviewPanel";
+
+const ref = dropdownTerminalRef(LOCAL);
+const snapshot = {
+  threadId: ref.threadId,
+  tabId: "tab_1",
+  navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
+  canGoBack: false,
+  canGoForward: false,
+  updatedAt: "2026-01-01T00:00:01.000Z",
+} as PreviewSessionSnapshot;
+
+/** The side panel at the layer it has in a narrow window, where it covers all of it. */
+function SideSheet() {
+  const open = useToolSidebarStore((state) => state.open);
+  return open ? (
+    <div data-testid="side-panel" className="fixed inset-0 z-[31] bg-background" />
+  ) : null;
+}
+
+const app = (settings: boolean) => (
+  <AppAtomRegistryProvider>
+    <SideSheet />
+    <ElectronBrowserHost />
+    <DropdownTerminalHost />
+    {settings ? (
+      <AppRouteModal label="Settings" floating>
+        <p>General</p>
+      </AppRouteModal>
+    ) : null}
+  </AppAtomRegistryProvider>
+);
+
+/** The rest of the desktop app: subscriptions that stay silent and calls that answer nothing. */
+const desktopBridge = new Proxy<Record<string, unknown>>(
+  { preview: {}, getWindowZoomFactor: () => 1, getClientSettings: async () => null },
+  {
+    get: (known, name: string) =>
+      known[name] ?? (name.startsWith("on") ? () => () => undefined : () => undefined),
+  },
+);
+
+async function openDropdown(width: number, open: () => void) {
+  await using stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(width, 800);
+  stack.use(installFakeEnvironment([]));
+  const bridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+  stack.defer(() => {
+    if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
+    else Reflect.deleteProperty(window, "desktopBridge");
+  });
+  Object.defineProperty(window, "desktopBridge", { configurable: true, value: desktopBridge });
+  fixture.environments = [
+    {
+      environmentId: LOCAL,
+      label: "This PC",
+      entry: {
+        target: new PrimaryConnectionTarget({
+          environmentId: LOCAL,
+          label: "This PC",
+          httpBaseUrl: "http://localhost",
+          wsBaseUrl: "ws://localhost",
+        }),
+      },
+      connection: { phase: "connected" },
+      serverConfig: {
+        homeDirectory: "/home/local",
+        scratchWorkspaceRoot: "/scratch",
+        environment: { platform: { machine: "laptop" } },
+        settings: { scratchStartDirectory: "" },
+      },
+    } as unknown as EnvironmentPresentation,
+  ];
+  stack.defer(() => {
+    resetPreviewStateForTests();
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useDropdownPageCloses.setState({ pages: [] });
+    useToolSidebarStore.setState({ open: false });
+    useDropdownTerminalStore.getState().close();
+  });
+  fixture.permitted.add(LOCAL);
+  useToolSidebarStore.setState({ open: false });
+  open();
+  useRightPanelStore
+    .getState()
+    .applyTileAction(ref, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+  const screen = stack.use(await render(app(false), { router: "/settings/general" }));
+  await act(() => ensureClientSettingsHydrated());
+  await act(() => useDropdownTerminalStore.getState().toggle());
+  await expect
+    .element(page.getByRole("region", { name: "Drop-down terminal" }))
+    .toBeInTheDocument();
+  const owned = stack.move();
+  return { screen, [Symbol.asyncDispose]: () => owned.disposeAsync() };
+}
+
+const showPage = () => {
+  useRightPanelStore.getState().openBrowser(ref, "tab_1");
+  reconcilePreviewServerSessions(ref, { sessions: [snapshot], serverEpoch: "run", revision: 1 });
+};
+const webPage = () => document.querySelector<HTMLElement>("[data-preview-viewport]")!;
+const onTop = (x: number, y: number) => document.elementFromPoint(x, y);
+const middleOf = (rect: { left: number; right: number; top: number; bottom: number }) =>
+  [(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2] as const;
+/** Waits until the page is what a person sees there, and returns where that is. */
+const shownPage = async () => {
+  await vi.waitFor(() => {
+    const rect = webPage().getBoundingClientRect();
+    expect(rect.width).toBeGreaterThan(100);
+    expect(webPage().contains(onTop(...middleOf(rect)))).toBe(true);
+  });
+  return webPage().getBoundingClientRect();
+};
+
+it("leaves the side panel uncovered in a window it fills, and shows the page again after", async () => {
+  await using _app = await openDropdown(900, showPage);
+  const rect = await shownPage();
+  await act(() => useToolSidebarStore.setState({ open: true }));
+  const panel = page.getByTestId("side-panel").element();
+  await vi.waitFor(() => expect(onTop(...middleOf(rect))).toBe(panel));
+  await act(() => useToolSidebarStore.setState({ open: false }));
+  await shownPage();
+});
+
+it("puts the page in its tile again after the drop-down has moved", async () => {
+  await using _app = await openDropdown(1280, showPage);
+  const inTile = async () => {
+    await vi.waitFor(() => {
+      const tile = document.querySelector("[data-browser-surface-slot]")!.getBoundingClientRect();
+      const { x, y, width, height } = webPage().getBoundingClientRect();
+      for (const [at, of] of [
+        [x, tile.x],
+        [y, tile.y],
+        [width, tile.width],
+        [height, tile.height],
+      ] as const)
+        expect(Math.abs(at - of)).toBeLessThan(1);
+    });
+    await shownPage();
+  };
+  await inTile();
+  // It slides in again, and this time the page is there from the start.
+  await act(() => useDropdownTerminalStore.getState().toggle());
+  await vi.waitFor(() => expect(webPage().getBoundingClientRect().left).toBeLessThan(-1000));
+  await act(() => useDropdownTerminalStore.getState().toggle());
+  await inTile();
+  await act(() => useDropdownTerminalStore.getState().toggleExpanded());
+  await vi.waitFor(() =>
+    expect(webPage().getBoundingClientRect().height).toBeGreaterThan(window.innerHeight / 2),
+  );
+  await inTile();
+  await act(() => useDropdownTerminalStore.getState().toggleExpanded());
+});
+
+it("leaves floating Settings uncovered", async () => {
+  await using app_ = await openDropdown(1280, showPage);
+  const rect = await shownPage();
+  await app_.screen.rerender(app(true));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toBeVisible();
+  await vi.waitFor(() => {
+    const over = settings.element().getBoundingClientRect();
+    const shared = {
+      left: Math.max(rect.left, over.left),
+      right: Math.min(rect.right, over.right),
+      top: Math.max(rect.top, over.top),
+      bottom: Math.min(rect.bottom, over.bottom),
+    };
+    expect(shared.right - shared.left).toBeGreaterThan(20);
+    expect(shared.bottom - shared.top).toBeGreaterThan(20);
+    expect(settings.element().contains(onTop(...middleOf(shared)))).toBe(true);
+  });
+});
+
+it("lets go of a page that arrives after its tile has closed", async () => {
+  let arrive = (_result: unknown) => {};
+  const arrival = new Promise<unknown>((resolve) => (arrive = resolve));
+  using _open = vi.spyOn(previewEnvironment.open, "run").mockReturnValue(arrival as never);
+  await using _app = await openDropdown(1280, () =>
+    useRightPanelStore.getState().openFile(ref, "."),
+  );
+  await page.getByRole("button", { name: "Areas", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Areas" })
+    .getByRole("button", { name: "Browser" })
+    .click();
+  await vi.waitFor(() => expect(previewEnvironment.open.run).toHaveBeenCalled());
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "browser:new"));
+  await act(async () => arrive(AsyncResult.success(snapshot)));
+  await vi.waitFor(() =>
+    expect(useDropdownPageCloses.getState().pages.map(({ tabId }) => tabId)).toEqual(["tab_1"]),
+  );
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.map(
+      ({ kind }) => kind,
+    ),
+  ).toEqual(["files"]);
+  expect(document.querySelectorAll("webview")).toHaveLength(0);
+});

@@ -30,7 +30,7 @@ When two servers have the same name, mobile puts what tells them apart in front,
 **test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
 the chats says so.
 
-To label a thread, open its row menu and choose **Edit labels** on web or desktop,
+To label a thread, open its [menu](#the-thread-menu) and choose **Labels…** on web or desktop,
 or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
 on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
 do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
@@ -44,9 +44,9 @@ Drag the chosen ones, or use their arrows, to set the order. Threads with none o
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
 
-Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Labels…** a small
 robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
-off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+off. The row menu has the same under **Remove an agent's label**. An agent cannot remove a label you set.
 To make an agent's label yours, type its name and choose **Add**.
 
 Labels do not travel along when a thread moves to another computer.
@@ -102,7 +102,7 @@ saved view to go back to it; what the list is filtered to stays as it is. If you
 that view and **Save as new** makes another. All views share the order you dragged.
 
 A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
-where the row is. To choose the main arc, right-click the thread or choose **Also in**, or the number
+where the row is. To choose the main arc, right-click the thread and open **Arc or folder**, or choose **Also in** or the number
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
@@ -180,6 +180,8 @@ its own.
   computer or provider, its row is left out.
 - `mod`-click one to hide its threads instead. What you hide stays hidden, whatever else is on. Arcs
   cannot be hidden. Click it the same way again to take it off.
+- A thread's menu has the same under **Filter by**, for that thread's own project, computer, provider,
+  labels and arcs.
 - In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
@@ -283,7 +285,7 @@ Choose a repository folder to search inside it. Ask the agent to create its own
 Xwing environment for code changes and keep throwaway files in `/tmp`.
 Sandboxed agents can edit linked worktrees but need approval to commit.
 
-Choose **Change folder** from a thread's menu or details to work somewhere else.
+Choose **Change working folder…** from a thread's menu, or **Change folder** in its details, to work somewhere else.
 Pick a recent folder, a project, or a linked Xwing environment, or enter a path.
 The thread moves to the matching project when the folder belongs to one. Other
 folders appear under **No project**, with the current folder name in the sidebar.
@@ -1141,6 +1143,23 @@ in a new thread's model picker to add or remove them. A regular click returns to
 single model. Choose a base branch and send. Each selection starts a separate thread
 and worktree while you stay in the new thread composer. This requires a Git project.
 
+## The thread menu
+
+On web and desktop, right-click a thread in the list, or its header, to open its menu. With the
+keyboard, use the Menu key or `Shift+F10` on a row.
+
+The symbols at the top are **Pin**, **Settle**, **Snooze**, **Mark unread**, **Rename** and, apart from
+the others, **Delete**. Point at one to read its name and shortcut. A symbol turns around when it
+applies, such as **Unpin** on a pinned thread. **Delete** always asks first here, also when **Settings**
+says not to ask.
+
+Below them is every other action, in groups. **Filter by** shows only the threads with the same
+project, computer, provider, label or arc. `mod`-click one to hide those threads instead; an arc can't
+be hidden. A check or a crossed circle marks what is on. **Arc or folder** checks the ones the thread
+is in: choose one to add the thread to it or take it out.
+
+The left and right arrow keys go along the symbols, and up and down go through the lines.
+
 ## Pin and reorder threads
 
 Pin a thread from its menu to keep it above your active work.
@@ -1209,7 +1228,7 @@ environment. Pinned and active reordering require server support. Threads from o
 their default order until the server is updated.
 
 To generate a fresh title from the conversation, open a thread's menu and choose
-**Regenerate title**. The action is unavailable while title generation is in progress
+**New title**. The action is unavailable while title generation is in progress
 or when the connected environment needs a server update.
 
 To ask several threads the same thing, open the thread that should get the replies. Select the
@@ -1273,8 +1292,8 @@ section is off. Each device keeps its own choice.
 
 ## Settle finished work
 
-Choose **Settle thread** from its menu to move finished work out of the active list
-without deleting the conversation. **Un-settle thread** restores it to active work
+Choose **Settle** in its menu to move finished work out of the active list
+without deleting the conversation. **Un-settle** restores it to active work
 and prevents automatic settlement until new activity resumes the usual rules.
 On web and desktop, settling or snoozing the open thread opens the one below it in the list, or else
 the one above. With no other thread to go to, it stays open.
@@ -1317,7 +1336,7 @@ resumed after it closed. Only your own messages count as resuming. A turn that
 finished background work or a pull request watch starts on its own does not.
 
 To keep one thread out of the settled shelf no matter how long it sits idle, open its menu,
-choose **Auto-settle behavior**, and pick **Never**. The current option is checked. Pick
+open **Auto-settle**, and pick **Never**. The current option is checked. Pick
 **Follow settings** to return to the rules in **Settings → Threads**. While those rules are off,
 a thread on **Follow settings** does not settle automatically either. Manual settle, snooze, and
 archive still work while it is set to **Never**.
@@ -1614,10 +1633,10 @@ selected, the options apply to every connected environment, and the mobile app u
 Choose **Snooze → Custom…** from a thread's menu to pick a date and time in your
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
-several selected threads together. Choose **Wake thread** to bring a thread back early.
+several selected threads together. Choose **Wake** to bring a thread back early.
 
 Choose **Snooze → Until I unsnooze** to skip the wake timer. Find the thread in **Snoozed**
-with the label **until you wake it** and choose **Wake thread** to bring it back.
+with the label **until you wake it** and choose **Wake** to bring it back.
 
 Snoozed threads can keep working in the background. An approval, a new question,
 a failed run, or a message or answer you send can bring a thread back early.

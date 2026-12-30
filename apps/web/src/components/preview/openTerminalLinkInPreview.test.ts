@@ -16,7 +16,8 @@ const browserDefaultsMocks = vi.hoisted(() => ({
   resolve: vi.fn(),
 }));
 
-vi.mock("~/browser/browserDefaults", () => ({
+vi.mock(import("~/browser/browserDefaults"), async (original) => ({
+  ...(await original()),
   resolveBrowserDefaults: browserDefaultsMocks.resolve,
 }));
 

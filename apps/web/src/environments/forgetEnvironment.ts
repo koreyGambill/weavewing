@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@weave/contracts";
 
+import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
@@ -34,6 +35,7 @@ const USE_STORAGE_KEYS = [
   "weave:right-panel-state:v2",
   "weave:library-pins:v1",
   "weave:dropdown-terminal-tabs",
+  "weave:dropdown-page-closes:v1",
   "weave:ui-state:v1",
   "weave.fileTreeExpandedDirectories",
   "weave.pullRequests.preferences",
@@ -104,6 +106,9 @@ export function forgetEnvironmentUse(
           entry.surface.environmentId === environmentId
         ),
     ),
+  }));
+  useDropdownPageCloses.setState(({ pages }) => ({
+    pages: pages.filter((page) => page.environmentId !== environmentId),
   }));
   useBrowserHistoryStore.setState((state) => ({
     byProjectKey: others(state.byProjectKey),

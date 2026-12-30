@@ -4,6 +4,7 @@ import {
   type AutomationThreadContext,
 } from "@weave/client-runtime/automations";
 import {
+  RUNTIME_MODE_LABELS,
   scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskRun,
@@ -85,6 +86,23 @@ export function automationHomeThread(
     return task.threadId;
   }
   return runs.find((run) => run.threadId !== null)?.threadId ?? null;
+}
+
+type RunModes = Pick<ScheduledTask, "runtimeMode" | "interactionMode">;
+
+/**
+ * The permissions a run really has. Only a thread of its own takes the automation's; in any other
+ * thread that thread's count, which `thread` holds where it is known.
+ */
+export function automationPermissionLabel(task: ScheduledTask, thread: RunModes | null): string {
+  const label = ({ runtimeMode, interactionMode }: RunModes) =>
+    `${RUNTIME_MODE_LABELS[runtimeMode]}${interactionMode === "plan" ? ", Plan mode" : ""}`;
+  const mode = scheduledTaskThreadMode(task);
+  if (mode === "new_thread") return label(task);
+  if (mode === "triggering_thread") return "Those of the thread that triggers it";
+  return thread === null
+    ? "Those of the thread it runs in"
+    : `${label(thread)}, from the thread it runs in`;
 }
 
 export const THREAD_MODE_LABELS = {

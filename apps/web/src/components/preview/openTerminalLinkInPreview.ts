@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
-import { resolveBrowserDefaults } from "~/browser/browserDefaults";
+import { newTabProfileId, resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { isWebUrl, resolveBrowserLinkTargetPreference } from "~/browser/browserLinkTarget";
 import { showOpenPreviewTab, type OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
@@ -57,7 +57,8 @@ export async function openTerminalLinkInPreview<E>(
   };
 
   const defaults = await resolveBrowserDefaults();
-  if (showOpenPreviewTab(rightPanelHostRef(input.threadRef), input.url, defaults.profileId)) {
+  const profileId = newTabProfileId(input.threadRef.threadId, defaults);
+  if (showOpenPreviewTab(rightPanelHostRef(input.threadRef), input.url, profileId)) {
     recordVisitForThread(input.threadRef, input.url);
     return;
   }
@@ -68,7 +69,7 @@ export async function openTerminalLinkInPreview<E>(
       threadId: input.threadRef.threadId,
       url: input.url,
       viewport: defaults.viewport,
-      profileId: defaults.profileId,
+      profileId,
       ...(runtime === undefined
         ? {}
         : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),

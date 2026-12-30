@@ -23,6 +23,7 @@ import {
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
+import { showThreadMenu } from "../components/ThreadMenu";
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -39,6 +40,7 @@ import {
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
 import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { dismissContextMenu } from "../contextMenuFallback";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -69,11 +71,13 @@ export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
   readonly onStartRename: () => void;
+  readonly onEditLabels: () => void;
   readonly onOpenSideChat?: (() => void) | undefined;
   readonly onOpenChanges?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, onOpenChanges, onOpenSideChat } = input;
+  const { threadRef, projectCwd, onStartRename, onEditLabels, onFind } = input;
+  const { onOpenChanges, onOpenSideChat } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -103,7 +107,6 @@ export function useThreadActionMenu(input: {
   });
   const handleNewThread = useNewThreadHandler();
   const settleFinishedDelegates = useSettleFinishedDelegates();
-  const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -146,7 +149,8 @@ export function useThreadActionMenu(input: {
         canOpenInWorkmap: canOpenThreadInWorkmap(thread),
         canOpenSideChat: onOpenSideChat !== undefined,
         branch: thread.branch ?? null,
-        projectFilter: null,
+        // The list that a filter applies to is not beside this menu.
+        filters: [],
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
@@ -161,10 +165,11 @@ export function useThreadActionMenu(input: {
         canSettleDelegates:
           readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
         canChangeFolder: true,
+        canEditLabels: true,
       });
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
-      if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
+      const clicked = await showThreadMenu(items, position);
+      if (clicked === null) return;
+      const action: ThreadActionMenuId = clicked.id;
       if (
         threadActionRequiresOperate(action) &&
         !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
@@ -289,6 +294,9 @@ export function useThreadActionMenu(input: {
         case "rename":
           onStartRename();
           return;
+        case "edit-labels":
+          onEditLabels();
+          return;
         case "regenerate-title": {
           if (isRegeneratingTitle) return;
           const toast = titleRegenerationToast([
@@ -359,18 +367,17 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "delete": {
-          if (confirmThreadDelete) {
-            const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(
-                [
-                  `Delete thread "${thread.title}"?`,
-                  "This permanently clears conversation history for this thread.",
-                ].join("\n"),
-                { variant: "destructive" },
-              ),
-            );
-            if (confirmed._tag === "Failure" || !confirmed.value) return;
-          }
+          // Always asked here, whatever the setting says: the symbol is one careless click away.
+          const confirmed = await settlePromise(() =>
+            api.dialogs.confirm(
+              [
+                `Delete thread "${thread.title}"?`,
+                "This permanently clears conversation history for this thread.",
+              ].join("\n"),
+              { variant: "destructive" },
+            ),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
           const deleted = await deleteThread(threadRef);
           if (
             deleted._tag === "Failure" &&
@@ -389,7 +396,7 @@ export function useThreadActionMenu(input: {
   };
 
   const closeMenu = () => {
-    void readLocalApi()?.contextMenu.close();
+    dismissContextMenu();
   };
 
   return { openMenu, closeMenu };

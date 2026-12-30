@@ -1,3 +1,5 @@
+import { useClientSettings } from "~/hooks/useSettings";
+import { clockOption } from "~/timestampFormat";
 import {
   systemActorLabel,
   type EnvironmentId,
@@ -31,6 +33,7 @@ export function GoalHistory({
 }) {
   const [cursors, setCursors] = useState<readonly number[]>([]);
   const { utc, setUtc } = useSideToolPreferences();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const beforeSequence = cursors.at(-1);
   const options = {
     environmentId,
@@ -135,6 +138,7 @@ export function GoalHistory({
                           day: "numeric",
                           hour: "numeric",
                           minute: "2-digit",
+                          ...clockOption(timestampFormat),
                           ...(utc ? { timeZone: "UTC", timeZoneName: "short" } : {}),
                         })}
                       </time>
