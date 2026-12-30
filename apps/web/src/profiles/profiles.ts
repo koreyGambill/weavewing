@@ -8,6 +8,7 @@ import {
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLinkMetadata,
+  type EnvironmentId,
   type Profile,
   ProfileList,
   type ScopedThreadRef,
@@ -24,6 +25,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
+import { ofBrowser, ofWindow, readStored, writeStored } from "./profileStorage";
 import { firstProfile, homeOf, isShownIn } from "./profiles.logic";
 
 const NO_PROFILES: ReadonlyArray<Profile> = [];
@@ -32,13 +34,12 @@ const LIST_KEY = "weave:profiles:v1";
 const listJson = Schema.fromJsonString(ProfileList);
 const decodeList = Schema.decodeUnknownOption(listJson);
 const encodeList = Schema.encodeSync(listJson);
-const rememberedList = () =>
-  Option.getOrElse(decodeList(localStorage.getItem(LIST_KEY)), () => NO_PROFILES);
 
-export function rememberProfiles(profiles: ReadonlyArray<Profile>) {
-  if (profiles.length > 0) localStorage.setItem(LIST_KEY, encodeList(profiles));
-  else localStorage.removeItem(LIST_KEY);
-}
+const rememberedList = () =>
+  Option.getOrElse(decodeList(readStored(ofBrowser, LIST_KEY)), () => NO_PROFILES);
+
+export const rememberProfiles = (profiles: ReadonlyArray<Profile>) =>
+  writeStored(ofBrowser, LIST_KEY, profiles.length > 0 ? encodeList(profiles) : null);
 
 const profilesSubscription = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "profiles:subscribe",
@@ -81,24 +82,21 @@ const decodeWindow = Schema.decodeUnknownOption(windowJson);
 const encodeWindow = Schema.encodeSync(windowJson);
 
 /** A reload keeps the window's own; a new window starts as the one last used, which opened it. */
-const readWindow = (): WindowProfiles => {
-  const none: WindowProfiles = { open: null, last: {} };
-  if (typeof window === "undefined") return none;
-  return Option.getOrElse(
-    Option.orElse(decodeWindow(sessionStorage.getItem(WINDOW_KEY)), () =>
-      decodeWindow(localStorage.getItem(WINDOW_KEY)),
+const readWindow = (): WindowProfiles =>
+  Option.getOrElse(
+    Option.orElse(decodeWindow(readStored(ofWindow, WINDOW_KEY)), () =>
+      decodeWindow(readStored(ofBrowser, WINDOW_KEY)),
     ),
-    () => none,
+    () => ({ open: null, last: {} }),
   );
-};
 
 const useWindowProfiles = create<WindowProfiles>(readWindow);
 
 /** Hands this window's profile to the next one that opens. */
 export function rememberWindowProfile() {
   const state = encodeWindow(useWindowProfiles.getState());
-  sessionStorage.setItem(WINDOW_KEY, state);
-  localStorage.setItem(WINDOW_KEY, state);
+  writeStored(ofWindow, WINDOW_KEY, state);
+  writeStored(ofBrowser, WINDOW_KEY, state);
 }
 
 const resolveOpen = (profiles: ReadonlyArray<Profile>, open: string | null) =>
@@ -171,11 +169,23 @@ export function profileElsewhere(place: ProfilePlace): Profile | null {
 }
 export const livesElsewhere = (place: ProfilePlace) => profileElsewhere(place) !== null;
 
-/** For what the user starts: the open profile. The first one is never named. */
-export function homeForNew(): { readonly homeProfileId?: Profile["id"] } {
+/** The open profile, as the home of what the user starts. The first one is never named. */
+export function openHome(): Profile["id"] | undefined {
   const { open } = readProfiles();
-  return open === null || open.first ? {} : { homeProfileId: open.id };
+  return open === null || open.first ? undefined : open.id;
 }
+
+/** A home as the wire carries it. Another computer knows none of this one's profiles. */
+export const homeOn = (
+  environmentId: EnvironmentId,
+  homeProfileId: Profile["id"] | undefined,
+): { readonly homeProfileId?: Profile["id"] } =>
+  homeProfileId === undefined || environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom)
+    ? {}
+    : { homeProfileId };
+
+/** For what the user starts right now, in the open profile. */
+export const homeForNew = (environmentId: EnvironmentId) => homeOn(environmentId, openHome());
 
 interface Crossing {
   readonly thread: ScopedThreadRef | null;
@@ -202,13 +212,8 @@ export function answerCrossing(go: boolean) {
 
 /** Resolves once the user says whether to go to a thread of another profile. */
 export function askToCross(thread: ScopedThreadRef) {
-  const current = useCrossing.getState();
-  if (
-    current.asking &&
-    current.thread &&
-    scopedThreadKey(current.thread) !== scopedThreadKey(thread)
-  )
-    answerCrossing(false);
+  // A question still open gets its answer, so nobody waits for it forever.
+  answerCrossing(false);
   const title = readThreadShell(thread)?.title ?? looked.get(scopedThreadKey(thread))?.title ?? "";
   return new Promise<boolean>((answer) =>
     useCrossing.setState({ thread, title, home: profileElsewhere(thread), asking: true, answer }),

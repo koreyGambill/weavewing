@@ -1,4 +1,4 @@
-import { homeForNew } from "../../profiles/profiles";
+import { openHome } from "../../profiles/profiles";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import type { UnifiedSettings } from "@weave/contracts";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -78,10 +78,9 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       activeProject,
       projectGroupingSettings,
     );
-    const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
-    const { homeProfileId } = homeForNew();
-    // One begun in another profile stays there.
-    if (storedDraftSession && storedDraftSession.homeProfileId === homeProfileId) {
+    const homeProfileId = openHome();
+    const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey, homeProfileId);
+    if (storedDraftSession) {
       setDraftThreadContext(storedDraftSession.draftId, input);
       setLogicalProjectDraftThreadId(
         logicalProjectKey,
@@ -119,12 +118,12 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     setLogicalProjectDraftThreadId(logicalProjectKey, activeProjectRef, nextDraftId, {
       threadId: nextThreadId,
       createdAt: new Date().toISOString(),
+      homeProfileId,
       runtimeMode: resolveProjectSettings(settings, activeProject.id, activeProject).settings
         .defaultRuntimeMode,
       interactionMode: DEFAULT_INTERACTION_MODE,
       ...input,
     });
-    setDraftThreadContext(nextDraftId, { homeProfileId: homeProfileId ?? null });
     await navigate({
       to: "/draft/$draftId",
       params: buildDraftThreadRouteParams(nextDraftId),

@@ -833,7 +833,11 @@ interface ComposerDraftStoreState {
   >;
   stickyActiveProvider: ProviderInstanceId | null;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
-  getDraftSessionByLogicalProjectKey: (logicalProjectKey: string) => ProjectDraftSession | null;
+  /** The entry of the first profile, or of `homeProfileId`. */
+  getDraftSessionByLogicalProjectKey: (
+    logicalProjectKey: string,
+    homeProfileId?: ProfileId,
+  ) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSession: (draftId: DraftId) => DraftSessionState | null;
@@ -861,6 +865,8 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      /** For a new draft; one that exists stays in its profile. */
+      homeProfileId?: ProfileId | undefined;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -898,8 +904,6 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Null leaves the group; omitted keeps it within the same environment. */
       groupSource?: GroupThreadSource | null;
-      /** Null is the first profile; omitted keeps the one it has. */
-      homeProfileId?: ProfileId | null;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -1891,9 +1895,22 @@ function projectDraftKey(projectRef: ScopedProjectRef): string {
   return scopedProjectKey(projectRef);
 }
 
-function logicalProjectDraftKey(logicalProjectKey: string): string {
-  return logicalProjectKey.trim();
+const PROFILE_MARK = "#profile:";
+
+/** Each profile has its own entry for a project's draft. The first one's is the bare key. */
+function logicalProjectDraftKey(
+  logicalProjectKey: string,
+  homeProfileId: ProfileId | undefined,
+): string {
+  const key = logicalProjectKey.trim();
+  return key.length === 0 || homeProfileId === undefined
+    ? key
+    : `${key}${PROFILE_MARK}${homeProfileId}`;
 }
+const projectKeyOfEntry = (entryKey: string) => {
+  const mark = entryKey.lastIndexOf(PROFILE_MARK);
+  return mark === -1 ? entryKey : entryKey.slice(0, mark);
+};
 
 export function composerTargetKey(target: ScopedThreadRef | DraftId): string {
   if (typeof target === "string") {
@@ -2239,6 +2256,7 @@ function createDraftThreadState(
     environmentSelection?: "auto" | "manual";
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
+    homeProfileId?: ProfileId | undefined;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -2274,6 +2292,8 @@ function createDraftThreadState(
     options?.checkoutPullRequest,
     projectChanged,
   );
+  const homeProfileId =
+    existingThread === undefined ? options?.homeProfileId : existingThread.homeProfileId;
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -2303,7 +2323,7 @@ function createDraftThreadState(
     ...(existingThread?.groupSource && existingThread.environmentId === projectRef.environmentId
       ? { groupSource: existingThread.groupSource }
       : {}),
-    ...(existingThread?.homeProfileId ? { homeProfileId: existingThread.homeProfileId } : {}),
+    ...(homeProfileId ? { homeProfileId } : {}),
     ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
     promotedTo: null,
   };
@@ -2564,16 +2584,17 @@ function normalizePersistedDraftThreads(
     rawProjectDraftThreadIdByProjectKey &&
     typeof rawProjectDraftThreadIdByProjectKey === "object"
   ) {
-    for (const [logicalProjectKey, threadKeyOrId] of Object.entries(
+    for (const [entryKey, threadKeyOrId] of Object.entries(
       rawProjectDraftThreadIdByProjectKey as Record<string, unknown>,
     )) {
       if (typeof threadKeyOrId !== "string" || threadKeyOrId.length === 0) {
         continue;
       }
+      const logicalProjectKey = projectKeyOfEntry(entryKey);
       const projectRef = parseScopedProjectKey(logicalProjectKey);
       const parsedThreadRef = parseScopedThreadKey(threadKeyOrId);
       const threadKey = normalizeLegacyComposerStorageKey(threadKeyOrId);
-      logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] = threadKey;
+      logicalProjectDraftThreadKeyByLogicalProjectKey[entryKey] = threadKey;
       const existingDraftThread = draftThreadsByThreadKey[threadKey];
       if (parsedThreadRef) {
         environmentIdByThreadId.set(parsedThreadRef.threadId, parsedThreadRef.environmentId);
@@ -3418,13 +3439,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
         getComposerDraft: (target) => getComposerDraftState(get(), target),
-        getDraftSessionByLogicalProjectKey: (logicalProjectKey) => {
-          const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
-          if (normalizedLogicalProjectKey.length === 0) {
+        getDraftSessionByLogicalProjectKey: (logicalProjectKey, homeProfileId) => {
+          const entryKey = logicalProjectDraftKey(logicalProjectKey, homeProfileId);
+          if (entryKey.length === 0) {
             return null;
           }
-          const draftId =
-            get().logicalProjectDraftThreadKeyByLogicalProjectKey[normalizedLogicalProjectKey];
+          const draftId = get().logicalProjectDraftThreadKeyByLogicalProjectKey[entryKey];
           if (!draftId) {
             return null;
           }
@@ -3508,14 +3528,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             (draftThread) => draftThread.environmentId === environmentId,
           ),
         setLogicalProjectDraftThreadId: (logicalProjectKey, projectRef, draftId, options) => {
-          const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
+          const normalizedLogicalProjectKey = logicalProjectKey.trim();
           if (normalizedLogicalProjectKey.length === 0 || draftId.length === 0) {
             return;
           }
           set((state) => {
             const existingThread = state.draftThreadsByThreadKey[draftId];
-            const previousThreadKeyForLogicalProject =
-              state.logicalProjectDraftThreadKeyByLogicalProjectKey[normalizedLogicalProjectKey];
             const nextDraftThread = createDraftThreadState(
               projectRef,
               options?.threadId ?? existingThread?.threadId ?? ThreadId.make(draftId),
@@ -3523,12 +3541,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
+            const entryKey = logicalProjectDraftKey(
+              normalizedLogicalProjectKey,
+              nextDraftThread.homeProfileId,
+            );
+            const previousThreadKeyForLogicalProject =
+              state.logicalProjectDraftThreadKeyByLogicalProjectKey[entryKey];
             const hasSameLogicalMapping = previousThreadKeyForLogicalProject === draftId;
             const hasNoStaleMappingsForDraft = Object.entries(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).every(
-              ([logicalKey, mappedDraftId]) =>
-                mappedDraftId !== draftId || logicalKey === normalizedLogicalProjectKey,
+              ([logicalKey, mappedDraftId]) => mappedDraftId !== draftId || logicalKey === entryKey,
             );
             if (
               hasSameLogicalMapping &&
@@ -3541,11 +3564,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               Object.fromEntries(
                 Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
                   ([logicalKey, mappedDraftId]) =>
-                    mappedDraftId !== draftId || logicalKey === normalizedLogicalProjectKey,
+                    mappedDraftId !== draftId || logicalKey === entryKey,
                 ),
               );
-            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[normalizedLogicalProjectKey] =
-              draftId;
+            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[entryKey] = draftId;
             const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
               ...state.draftThreadsByThreadKey,
               [draftId]: nextDraftThread,
@@ -3671,8 +3693,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : nextProjectRef.environmentId === existing.environmentId
                   ? existing.groupSource
                   : undefined;
-            const nextHome =
-              options.homeProfileId === undefined ? existing.homeProfileId : options.homeProfileId;
             const nextDraftThread: DraftThreadState = {
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
@@ -3699,7 +3719,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               startFromOrigin: nextStartFromOrigin,
               ...(nextXwingEnvironment === null ? {} : { xwingEnvironment: nextXwingEnvironment }),
               ...(nextGroupSource ? { groupSource: nextGroupSource } : {}),
-              ...(nextHome ? { homeProfileId: nextHome } : {}),
+              ...(existing.homeProfileId ? { homeProfileId: existing.homeProfileId } : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
@@ -3718,7 +3738,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftThread.startFromOrigin === existing.startFromOrigin &&
               (nextDraftThread.xwingEnvironment ?? null) === (existing.xwingEnvironment ?? null) &&
               groupSourcesEqual(nextDraftThread.groupSource, existing.groupSource) &&
-              nextDraftThread.homeProfileId === existing.homeProfileId &&
               checkoutPullRequestsEqual(
                 nextDraftThread.checkoutPullRequest,
                 existing.checkoutPullRequest,

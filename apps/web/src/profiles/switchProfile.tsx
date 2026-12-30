@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { KeybindingCommand, Profile, ScopedThreadRef } from "@weave/contracts";
 
 import { toastManager } from "~/components/ui/toast";
@@ -11,6 +12,7 @@ import {
   type ThreadRouteTarget,
 } from "~/threadRoutes";
 import {
+  answerCrossing,
   askToCross,
   learnHome,
   livesElsewhere,
@@ -133,26 +135,41 @@ function follow(place: ProfilePlace, asked: boolean) {
 /** While there are several profiles: the shortcuts, the question before crossing, and following. */
 export function startProfileSwitching(appRouter: AppRouter) {
   router = appRouter;
-  let allowed: ScopedThreadRef | null = null;
+  /** The latest way to a thread. One that still waits gives way to any newer step of the user's. */
+  interface Attempt {
+    allowed: string | null;
+  }
+  let attempt: Attempt = { allowed: null };
+  const begin = (): Attempt => {
+    answerCrossing(false);
+    return (attempt = { allowed: null });
+  };
   const stop = [
     // Every way to a thread passes here. Back and Forward retrace the user's own steps, unasked.
     appRouter.history.block({
       enableBeforeUnload: false,
-      blockerFn: async ({ nextLocation, action }) => {
+      blockerFn: async ({ currentLocation, nextLocation, action }) => {
+        // The page on screen keeping its own address up to date is no step of the user's.
+        if (action === "REPLACE" && nextLocation.pathname === currentLocation.pathname)
+          return false;
+        const mine = begin();
         const to = placeAt(nextLocation.pathname);
         if (to === null || "draftId" in to || (action !== "PUSH" && action !== "REPLACE"))
           return false;
         await learnHome(to);
+        if (mine !== attempt) return true;
         if (!livesElsewhere(to)) return false;
         const go = await askToCross(to);
-        allowed = go ? to : null;
-        return !go;
+        if (go) mine.allowed = scopedThreadKey(to);
+        return !go || mine !== attempt;
       },
     }),
-    appRouter.subscribe("onBeforeNavigate", ({ toLocation }) => {
+    appRouter.subscribe("onBeforeNavigate", ({ toLocation, pathChanged }) => {
+      if (!pathChanged) return;
       const to = placeAt(toLocation.pathname);
-      if (to !== null) follow(to, !("draftId" in to) && allowed?.threadId === to.threadId);
-      allowed = null;
+      const { allowed } = attempt;
+      begin();
+      if (to !== null) follow(to, !("draftId" in to) && allowed === scopedThreadKey(to));
     }),
     registerCommands({
       "profile.next": (event) => {
@@ -177,6 +194,7 @@ export function startProfileSwitching(appRouter: AppRouter) {
   window.addEventListener("focus", rememberWindowProfile);
   return () => {
     for (const end of stop) end();
+    begin();
     window.removeEventListener("focus", rememberWindowProfile);
     closeNote();
     router = null;

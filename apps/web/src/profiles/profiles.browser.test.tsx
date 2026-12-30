@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
+  EnvironmentId,
   type GroupProjection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -10,6 +11,7 @@ import {
   ThreadId,
   WS_METHODS,
 } from "@weave/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -21,7 +23,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -35,7 +37,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { homeForNew, openProfile } from "./profiles";
+import { askToCross, homeForNew, homeOn, openProfile, useCrossing } from "./profiles";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -72,6 +74,8 @@ async function mount(
     readonly profiles?: ReadonlyArray<Profile>;
     readonly open?: Profile;
     readonly path?: string;
+    /** False for a server from before profiles. */
+    readonly capability?: false;
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -96,7 +100,7 @@ async function mount(
       {
         acceptCommands: true,
         scopes: [...AuthStandardClientScopes],
-        profiles: options.profiles ?? PROFILES,
+        ...(options.capability === false ? {} : { profiles: options.profiles ?? PROFILES }),
         groups: {
           snapshot: NO_GROUPS,
           importGroups: () => NO_GROUPS,
@@ -209,6 +213,79 @@ it("asks for a thread that the app has not loaded, too", async () => {
   await expect.poll(listed).toEqual(IN_PERSONAL);
 });
 
+it("lets a newer step win over a link that still looks its thread up", async () => {
+  await using stack = new AsyncDisposableStack();
+  const archived = ThreadId.make("slow-trip");
+  const lookups: Array<Deferred.Deferred<void>> = [];
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () => {
+      const answer = Deferred.makeUnsafe<void>();
+      lookups.push(answer);
+      return Effect.as(Deferred.await(answer), {
+        [archived]: { title: "Slow trip", projectId: null, homeProfileId: personal },
+      });
+    }),
+  );
+  const { go, at } = await mount(stack);
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  const asked = vi.fn();
+  stack.defer(useCrossing.subscribe(({ asking }) => asking && asked()));
+  go(archived);
+  await expect.poll(() => lookups.length).toBe(1);
+  go("delivery");
+  await expect.poll(at).toBe("delivery");
+  Deferred.doneUnsafe(lookups[0]!, Effect.void);
+  // The same way again looks it up again. Had the old one gone on, it would have asked by now.
+  go(archived);
+  await expect.poll(() => lookups.length).toBe(2);
+  expect(asked).not.toHaveBeenCalled();
+  Deferred.doneUnsafe(lookups[1]!, Effect.void);
+  await expect.element(dialog.getByText("Slow trip")).toBeVisible();
+  expect(asked).toHaveBeenCalledTimes(1);
+  expect(at()).toBe("delivery");
+
+  // A second question about the same thread answers the first instead of forgetting it.
+  const target = { environmentId: ENVIRONMENT_ID, threadId: archived };
+  const [first, second] = [askToCross(target), askToCross(target)];
+  await expect(first).resolves.toBe(false);
+  await dialog.getByRole("button", { name: "Stay in Work" }).click();
+  await expect(second).resolves.toBe(false);
+  expect(at()).toBe("delivery");
+});
+
+it("switches where the browser refuses its storage", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, go, at, row } = await mount(stack);
+  const refuse = () => {
+    throw new DOMException("Refused", "SecurityError");
+  };
+  const { getItem, setItem, removeItem } = Storage.prototype;
+  const ofProfiles = (key: string) => key.includes("profile");
+  stack.use(
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      return ofProfiles(key) ? refuse() : getItem.call(this, key);
+    }),
+  );
+  stack.use(
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      return ofProfiles(key) ? refuse() : setItem.call(this, key, value);
+    }),
+  );
+  stack.use(
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, key) {
+      return ofProfiles(key) ? refuse() : removeItem.call(this, key);
+    }),
+  );
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  go("recipes");
+  await expect.poll(at).toBe("recipes");
+  await row.getByRole("button", { name: "Work" }).click();
+  await expect.poll(at).toBe("checkout");
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(at).toBe("recipes");
+});
+
 it("keeps a draft in the profile it was started in, and sends it there", async () => {
   await using stack = new AsyncDisposableStack();
   const launches: OrchestrationV2ThreadLaunchInput[] = [];
@@ -227,15 +304,24 @@ it("keeps a draft in the profile it was started in, and sends it there", async (
   const { listed, at, router, row } = await mount(stack);
   // Else a new thread waits for a project file that no server is there to read.
   setFakeServerSettings({ defaultThreadEnvMode: "local" });
+  // An empty draft of Work, prepared for a branch, is not in the way of one for the same project.
+  await page.getByRole("button", { name: "New thread in render" }).first().click();
+  await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
+  const prepared = DraftId.make(at()!);
+  await act(() =>
+    useComposerDraftStore.getState().setDraftThreadContext(prepared, { branch: "new-seats" }),
+  );
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.poll(listed).toEqual(IN_PERSONAL);
   await page.getByRole("button", { name: "New thread in render" }).first().click();
   await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
+  await expect.poll(at).not.toBe(prepared);
   const draft = at();
+  expect(useComposerDraftStore.getState().getDraftSession(prepared)?.branch).toBe("new-seats");
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("Book the train");
-  const draftRow = page.getByTestId("sidebar-draft-row");
+  const draftRow = page.getByTestId("sidebar-draft-row").filter({ hasText: "Book the train" });
 
   await row.getByRole("button", { name: "Work" }).click();
   await expect.poll(listed).toEqual(IN_WORK);
@@ -272,11 +358,15 @@ it("puts what the user starts into the open profile, and switches from the palet
   };
   // The first profile is never named, so an older server understands it too.
   expect(await createArc("Checkout")).not.toHaveProperty("homeProfileId");
-  expect(homeForNew()).toEqual({});
+  expect(homeForNew(ENVIRONMENT_ID)).toEqual({});
   await choose("Switch to Personal");
   await expect.poll(listed).toEqual(IN_PERSONAL);
   expect(await createArc("Cookbook")).toMatchObject({ name: "Cookbook", homeProfileId: personal });
-  expect(homeForNew()).toEqual({ homeProfileId: personal });
+  expect(homeForNew(ENVIRONMENT_ID)).toEqual({ homeProfileId: personal });
+  // A draft of Work is Work's, also when it is sent while Personal is open.
+  expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({});
+  // Another computer knows none of this one's profiles.
+  expect(homeForNew(EnvironmentId.make("other-computer"))).toEqual({});
   await choose("Switch to the next profile");
   await expect
     .element(row.getByRole("button", { name: "Work" }))
@@ -324,9 +414,13 @@ it("opens the server's own thread in a new window while there is one profile", a
   await expect.poll(at).toBe("checkout");
 });
 
-it("changes nothing while there is one profile", async () => {
+it.each([
+  { server: "that names no profile", options: { profiles: [] } },
+  { server: "that names exactly one", options: { profiles: [PROFILES[0]!] } },
+  { server: "from before profiles", options: { capability: false as const } },
+])("changes nothing with a server $server", async ({ options }) => {
   await using stack = new AsyncDisposableStack();
-  const { listed, go, at, row } = await mount(stack, { profiles: [] });
+  const { listed, go, at, row } = await mount(stack, options);
   const all = [...IN_WORK, "Plan the train", "Scale"].toSorted();
   await expect.poll(listed).toEqual(all);
   expect(row.query()).toBeNull();

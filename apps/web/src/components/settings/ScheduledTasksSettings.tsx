@@ -2263,7 +2263,7 @@ function ScheduledTaskEditorForm({
     };
     const target = draft.editingId
       ? { id: draft.editingId as ScheduledTaskId, requireExisting: true }
-      : homeForNew();
+      : homeForNew(environmentId);
     if (draft.script !== null) {
       const agent = scriptAgentFromDraft(draft.script);
       await save({

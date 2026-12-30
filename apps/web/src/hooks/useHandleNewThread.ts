@@ -1,4 +1,4 @@
-import { homeForNew } from "../profiles/profiles";
+import { openHome } from "../profiles/profiles";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -133,10 +133,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedDraft = (draftId: DraftId) => {
-      setDraftThreadContext(draftId, {
-        groupSource: options?.groupSource ?? null,
-        homeProfileId: homeForNew().homeProfileId ?? null,
-      });
+      setDraftThreadContext(draftId, { groupSource: options?.groupSource ?? null });
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
@@ -255,7 +252,8 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+    const homeProfileId = openHome();
+    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, homeProfileId);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -331,6 +329,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
+      latestActiveDraftThread.homeProfileId === homeProfileId &&
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
@@ -365,7 +364,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         return null;
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
-      const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey, homeProfileId);
       if (
         racedDraft &&
         racedDraft.draftId !== storedDraftThread?.draftId &&
@@ -396,6 +395,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
+        homeProfileId,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
         envMode: initialEnvMode,

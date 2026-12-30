@@ -60,7 +60,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                       type: "group.create",
                       groupId,
                       homeProjectId: project.projectId,
-                      ...homeForNew(),
+                      ...homeForNew(project.environmentId),
                       kind,
                       name: trimmedName,
                     },
