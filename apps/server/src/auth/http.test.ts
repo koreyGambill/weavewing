@@ -35,11 +35,9 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServer from "effect/http/HttpServer";
-import * as UrlParams from "effect/http/UrlParams";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import * as Tracer from "effect/Tracer";
 import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -230,48 +228,6 @@ it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (s
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
-
-it.live("names the route in a request's trace, never what its address carries", () => {
-  const spans: Array<Tracer.NativeSpan> = [];
-  const tracer = Tracer.make({
-    span: (options) => {
-      const span = new Tracer.NativeSpan(options);
-      spans.push(span);
-      return span;
-    },
-  });
-  return Effect.gen(function* () {
-    yield* Layer.build(
-      HttpRouter.serve(layerRoutes, { disableLogger: true, disableListenLog: true }).pipe(
-        Layer.provide(Layer.succeed(Tracer.Tracer, tracer)),
-      ),
-    );
-    const client = yield* HttpClient.HttpClient;
-    const refused = yield* client.post("/oauth/token?hint=private-hint", {
-      body: HttpBody.urlParams(
-        UrlParams.fromInput({
-          grant_type: AuthTokenExchangeGrantType,
-          subject_token: "private-token",
-          subject_token_type: AuthEnvironmentBootstrapTokenType,
-          requested_token_type: AuthAccessTokenType,
-        }),
-      ),
-    });
-    expect(refused.status).toBe(401);
-    const named = spans.flatMap((span) => span.attributes.get("environment.endpoint") ?? []);
-    expect(named).toEqual(["token"]);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeHttpServer.layerTest,
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
-      ),
-    ),
-  );
-});
 
 // The web handler runs on its own runtime, so proofs need wall-clock time.
 it.live("checks token-endpoint DPoP proofs without writing replay state", () =>

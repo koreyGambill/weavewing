@@ -442,7 +442,7 @@ export const layer = HttpApiBuilder.group(
         "session",
         Effect.fn("environment.auth.session")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
             const result = yield* serverAuth.getSessionState(request);
             const credential = EnvironmentAuth.selectRequestCredential(
@@ -494,7 +494,7 @@ export const layer = HttpApiBuilder.group(
         "serverProofToken",
         Effect.fn("environment.auth.serverProofToken")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
             yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
             yield* appendCredentialResponseHeaders;
@@ -513,7 +513,7 @@ export const layer = HttpApiBuilder.group(
         "browserSession",
         Effect.fn("environment.auth.browserSession")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
             yield* backoff.reserve(request);
             const previousCredential = EnvironmentAuth.selectRequestCredential(
@@ -570,7 +570,7 @@ export const layer = HttpApiBuilder.group(
         "token",
         Effect.fn("environment.auth.token")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
             yield* backoff.reserve(request);
             const requestedScopes =
@@ -642,7 +642,7 @@ export const layer = HttpApiBuilder.group(
         "webSocketTicket",
         Effect.fn("environment.auth.webSocketTicket")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
             yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
             yield* appendCredentialResponseHeaders;
@@ -657,7 +657,7 @@ export const layer = HttpApiBuilder.group(
         "webSocketTicketFor",
         Effect.fn("environment.auth.webSocketTicketFor")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
             // Only the connection's own ticket states a revision; media tickets ride on it.
             if (args.params.use === "rpc") {
@@ -675,7 +675,7 @@ export const layer = HttpApiBuilder.group(
         "pairingCredential",
         Effect.fn("environment.auth.pairingCredential")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
             const delegatedScopes =
               args.payload.feedChannels !== undefined
@@ -714,7 +714,7 @@ export const layer = HttpApiBuilder.group(
         "revokePairingLink",
         Effect.fn("environment.auth.revokePairingLink")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             yield* requireEnvironmentScope(AuthAccessWriteScope);
             const revoked = yield* serverAuth.revokePairingLink(args.payload.id);
             return { revoked };
@@ -728,7 +728,7 @@ export const layer = HttpApiBuilder.group(
         "revokeClient",
         Effect.fn("environment.auth.revokeClient")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
             const revoked = yield* serverAuth.revokeClientSession(
               session.sessionId,
@@ -749,7 +749,7 @@ export const layer = HttpApiBuilder.group(
         "setClientFeedChannels",
         Effect.fn("environment.auth.setClientFeedChannels")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             yield* requireEnvironmentScope(AuthAccessWriteScope);
             const updated = yield* serverAuth.setClientFeedChannels(
               args.payload.sessionId,
@@ -766,7 +766,7 @@ export const layer = HttpApiBuilder.group(
         "revokeOtherClients",
         Effect.fn("environment.auth.revokeOtherClients")(
           function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
             const revokedCount = yield* serverAuth.revokeOtherClientSessions(session.sessionId);
             return { revokedCount };
