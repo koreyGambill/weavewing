@@ -1246,9 +1246,10 @@ settle every thread in that section between it and the one you release on.
 The **Un-settle** and **Wake** buttons work the same way in their sections.
 Press `Escape` while dragging to cancel.
 
-By default, environments settle inactive threads after seven days and settle
-threads whose pull request merged. A closed pull request can also settle an idle
-thread. An empty thread's inactivity counts from when it was created.
+Threads stay in your list until you settle them. In **Settings → Threads** you can let environments
+settle threads by themselves: **Auto-settle inactive threads** after a number of days, seven to
+start with, and **Auto-settle merged threads** once their pull request merged. With either on, a closed
+pull request can also settle an idle thread. An empty thread's inactivity counts from when it was created.
 Work in progress, pending questions or approvals, and background work the agent
 is waiting on prevent automatic settlement. An unread tracked answer also prevents automatic
 settlement while **Waiting-on-you cards** are on.

@@ -49,6 +49,13 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
+/** Both rules are off by default. */
+const SETTLING_ON = {
+  ...DEFAULT_SERVER_SETTINGS,
+  sidebarAutoSettleAfterDays: 7,
+  sidebarAutoSettleOnMerge: true,
+};
+
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
@@ -642,7 +649,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const snapshotReadCount = yield* Ref.make(0);
   const snapshotReads = yield* Queue.unbounded<number>();
   const candidateReads = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-  const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
+  const settings = yield* Ref.make(options.settings ?? SETTLING_ON);
   const settingsReadCount = yield* Ref.make(0);
   const settingsChanges = yield* PubSub.unbounded<ContractServerSettings>();
   const mergedPullRequests = yield* PubSub.unbounded<PullRequestService.PullRequestMergeEvent>();
@@ -909,7 +916,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       );
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot(threads),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+        settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: 3 },
       });
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
@@ -955,7 +962,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([thread]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: null },
       });
 
       yield* Effect.gen(function* () {
@@ -977,7 +984,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([thread]),
         settings: {
-          ...DEFAULT_SERVER_SETTINGS,
+          ...SETTLING_ON,
           sidebarAutoSettleAfterDays: 3,
           sidebarAutoSettleKeepPullRequests: false,
         },
@@ -1002,7 +1009,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([thread, other]),
         settings: {
-          ...DEFAULT_SERVER_SETTINGS,
+          ...SETTLING_ON,
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
           projectSettingsOverrides: { [PROJECT_ID]: { sidebarAutoSettleAfterDays: 2 } },
@@ -1025,7 +1032,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       let disable: Effect.Effect<unknown> = Effect.void;
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot(threads),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+        settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: 3 },
         onDispatch: () => disable,
       });
       disable = fixture.updateSettings({ sidebarAutoSettleAfterDays: null });
@@ -1106,7 +1113,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const fixture = yield* makeHarness({
           snapshot: makeSnapshot([]),
           projections: store,
-          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
+          settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: 2 },
           onDispatch: (command) =>
             store.getThread(command.threadId).pipe(
               Effect.flatMap((thread) =>
@@ -1187,7 +1194,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const fixture = yield* makeHarness({
           snapshot: makeSnapshot([]),
           projections: store,
-          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
+          settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: 2 },
           onDispatch: (command) =>
             store.getThread(command.threadId).pipe(
               Effect.flatMap((thread) =>
@@ -1209,7 +1216,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
           expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
           // Avoid a settings-change sweep: the parent event must trigger the child dispatch.
           yield* Ref.set(fixture.settings, {
-            ...DEFAULT_SERVER_SETTINGS,
+            ...SETTLING_ON,
             sidebarAutoSettleAfterDays: null,
             sidebarAutoSettleOnMerge: false,
           });
@@ -1274,7 +1281,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         const fixture = yield* makeHarness({
           snapshot: makeSnapshot([]),
           settings: {
-            ...DEFAULT_SERVER_SETTINGS,
+            ...SETTLING_ON,
             sidebarAutoSettleAfterDays: null,
             sidebarAutoSettleOnMerge: false,
           },
@@ -2022,7 +2029,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
             latestUserAuthoredMessageAt: DateTime.makeUnsafe("2026-08-28T06:00:00.000Z"),
           }),
         ]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: null },
         branchPullRequest: (_input, lookupOptions) =>
           Ref.update(
             freshReads,
@@ -2055,7 +2062,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       const freshState = yield* Ref.make<"open" | "merged">("open");
       const fixture = yield* makeHarness({
         snapshot: makeSnapshot([makeThread("merged-branch", { branch: "merged-feature" })]),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+        settings: { ...SETTLING_ON, sidebarAutoSettleAfterDays: null },
         branchPullRequest: (_input, lookupOptions) =>
           readsFreshGitState(lookupOptions)
             ? Ref.get(freshState).pipe(Effect.map(makeBranchPullRequest))
@@ -2177,7 +2184,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         currentThreads: [settled],
         ...(settleKeepsTerminals
           ? {}
-          : { settings: { ...DEFAULT_SERVER_SETTINGS, settleKeepsTerminals: false } }),
+          : { settings: { ...SETTLING_ON, settleKeepsTerminals: false } }),
       });
 
       yield* Effect.gen(function* () {
