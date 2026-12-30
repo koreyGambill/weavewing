@@ -36,19 +36,23 @@ type Row = Pick<AnsweredApproval, "requestId" | "threadId" | "threadTitle" | "ki
   readonly status: string;
   readonly decision: string | null;
   readonly discussed: number | null;
+  readonly repeat: number | null;
   readonly allowedBy: string | null;
   readonly runtimeMode: AnsweredApproval["runtimeMode"] | null;
   readonly leadId: AnsweredApproval["threadId"] | null;
   readonly leadTitle: string | null;
 };
 
-function outcomeOf(row: Pick<Row, "status" | "decision" | "discussed">): ApprovalOutcome {
+function outcomeOf(
+  row: Pick<Row, "status" | "decision" | "discussed" | "repeat">,
+): ApprovalOutcome {
   if (row.status === "expired") return "expired";
   if (row.status === "cancelled") return "cancelled";
   if (row.discussed) return "discussed";
   switch (row.decision) {
     case "accept":
-      return "approved";
+      // "Always allow this command" travels as an approval that repeats.
+      return row.repeat ? "approved-always" : "approved";
     case "acceptForSession":
       return "approved-session";
     case "acceptAlways":
@@ -100,6 +104,7 @@ const make = Effect.gen(function* () {
           r.node_id AS "nodeId", r.kind, r.status, r.created_at AS "askedAt", ${ended} AS "endedAt",
           json_extract(r.payload_json, '$.decision') AS decision,
           json_extract(r.payload_json, '$.discussed') AS discussed,
+          json_extract(r.payload_json, '$.repeat') AS "repeat",
           json_extract(r.payload_json, '$.allowedBy') AS "allowedBy",
           json_extract(r.payload_json, '$.runtimeMode') AS "runtimeMode",
           lead.thread_id AS "leadId", lead.title AS "leadTitle"

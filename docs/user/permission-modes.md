@@ -57,7 +57,8 @@ single command itself, so those runs carry no such note.
 Claude's own suggestions, such as a folder, a command pattern or a website, can no longer be taken
 over from the card; add them to your Claude settings instead.
 
-Codex may remember a single command past a permission change. For the agents that offer only their own
+Codex may remember a single command past a permission change. **Allow all commands** also answers Codex when
+it asks to run a failed command again outside its sandbox. For the agents that offer only their own
 choice, the agent decides what it covers and for how long.
 
 If your agent's own settings have rules that always ask, what they do here depends on the agent:

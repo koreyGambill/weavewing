@@ -6552,7 +6552,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const artifacts = yield* buildApprovalRequestArtifacts({
             ...request,
             requestKind,
-            options: approvalChoices(kind && { kind, lasts: STANDING_APPROVAL_LASTS }),
+            options: approvalChoices(
+              kind && {
+                kind,
+                lasts:
+                  kind === "command"
+                    ? `${STANDING_APPROVAL_LASTS} This includes running a command again outside Codex's sandbox.`
+                    : STANDING_APPROVAL_LASTS,
+              },
+            ),
             repeat: repeats ? repeatCommand(command, nativeApprovalLasts("Codex")) : undefined,
           });
           const allowedBy = allowance.allowedBy({ kind });
