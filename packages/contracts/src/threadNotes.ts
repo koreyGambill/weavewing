@@ -8,8 +8,10 @@ const THREAD_NOTES_IMAGE_DATA_URL_MAX_CHARS =
 
 export const ThreadNotesSettings = Schema.Struct({ directory: Schema.String });
 export type ThreadNotesSettings = typeof ThreadNotesSettings.Type;
+/** Whose note it is: a thread's, or with null the environment's one page of its own. */
+const NoteOwner = Schema.NullOr(ThreadId);
 export const ThreadNote = Schema.Struct({
-  threadId: ThreadId,
+  threadId: NoteOwner,
   path: Schema.String,
   text: Schema.String,
   revision: Schema.NullOr(Schema.String),
@@ -18,10 +20,10 @@ export const ThreadNote = Schema.Struct({
   resumeExplanation: Schema.String,
 });
 export type ThreadNote = typeof ThreadNote.Type;
-export const ThreadNotesGetInput = Schema.Struct({ threadId: ThreadId });
+export const ThreadNotesGetInput = Schema.Struct({ threadId: NoteOwner });
 export type ThreadNotesGetInput = typeof ThreadNotesGetInput.Type;
 export const ThreadNotesSaveInput = Schema.Struct({
-  threadId: ThreadId,
+  threadId: NoteOwner,
   expectedRevision: Schema.NullOr(Schema.String),
   text: Schema.String,
   includeThreadId: Schema.Boolean,
@@ -37,7 +39,7 @@ export const ThreadNotesSendSelectionInput = Schema.Struct({
 });
 export type ThreadNotesSendSelectionInput = typeof ThreadNotesSendSelectionInput.Type;
 export const ThreadNotesSaveImageInput = Schema.Struct({
-  threadId: ThreadId,
+  threadId: NoteOwner,
   dataUrl: Schema.String.check(Schema.isMaxLength(THREAD_NOTES_IMAGE_DATA_URL_MAX_CHARS)),
 });
 export type ThreadNotesSaveImageInput = typeof ThreadNotesSaveImageInput.Type;

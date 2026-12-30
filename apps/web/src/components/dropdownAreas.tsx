@@ -60,6 +60,7 @@ const AREA_GROUPS: ReadonlyArray<{
     areas: [
       { label: "Files", key: "e", view: "files" },
       { label: "Browser", key: "b", view: "browser" },
+      { label: "Notes", key: "n", view: "notes" },
     ],
   },
   {

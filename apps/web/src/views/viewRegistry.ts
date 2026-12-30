@@ -13,6 +13,7 @@ import {
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
 import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
+import { environmentNotesOfferedAtom } from "../state/threadNotes";
 import { throughputSummary } from "../state/throughput";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
@@ -47,6 +48,9 @@ export type ViewHost = "panel" | "tile";
 
 const UsageTool = lazy(async () => ({
   default: (await import("../components/usage/UsagePage")).UsageTool,
+}));
+const EnvironmentNotes = lazy(async () => ({
+  default: (await import("../components/notes/EnvironmentNotes")).EnvironmentNotes,
 }));
 const ToolSettingsView = lazy(async () => ({
   default: (await import("../components/ToolSidebar")).ToolSettingsView,
@@ -312,6 +316,22 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     hosts: ["panel", "tile"],
     minWidthPx: 0,
     render: () => lazyView(createElement(UsageTool)),
+  },
+  notes: {
+    id: "notes",
+    title: VIEW_TITLES.notes,
+    icon: VIEW_ICONS.notes,
+    about: "One page of your own notes for this computer, kept as a Markdown file on it.",
+    scope: "global",
+    hosts: ["tile"],
+    minWidthPx: 280,
+    permission: environmentNotesOfferedAtom,
+    render: () =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.notes, flush: true },
+        lazyView(createElement(EnvironmentNotes)),
+      ),
   },
   "tool-settings": {
     id: "tool-settings",
