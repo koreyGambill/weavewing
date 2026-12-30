@@ -449,13 +449,12 @@ describe("side area", () => {
     expect(run(maximized, { type: "dismiss" })).toMatchObject({ open: false, maximized: false });
   });
 
-  it("restores stored state with a bounded width and without maximize", () => {
+  it("restores stored state with its width and without maximize", () => {
     const stored = { open: true, view: "links", width: 900, pinned: true, locked: threadA };
     expect(restoreSideArea({ ...stored, maximized: true })).toEqual({
       ...stored,
       stripVisible: true,
       stripExpanded: false,
-      width: 640,
       takesRoom: false,
       maximized: false,
       floating: false,
@@ -477,7 +476,7 @@ describe("side area", () => {
     // The removed Status view reopens on the inbox instead of resetting the panel.
     expect(restoreSideArea({ ...stored, view: "status" })).toMatchObject({
       view: "inbox",
-      width: 640,
+      width: 900,
       pinned: true,
     });
     expect(restoreSideArea({ ...stored, view: "context" }).view).toBe("details");
