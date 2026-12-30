@@ -640,6 +640,7 @@ function launcherFixture(committed: Record<string, string> = {}) {
       }
       console.log('vp run: 0/1 successful');
     }
+    if (args[0] === 'lint' && process.env.WRITES) fs.appendFileSync(process.env.WRITES, '// written');
     if (args[0] === process.env.HANG_STEP) setInterval(() => {}, 1000);
     else process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
@@ -750,19 +751,22 @@ it("takes a browser test over that passed with the same change, unless it is red
     NodeChildProcess.execFileSync("git", args, { cwd: project.root, env });
   const test = "apps/web/src/page.browser.test.tsx";
   project.write(test, "");
-  const run = (failStep: string, red: ReadonlyArray<string> = []) =>
+  const run = (failStep: string, red: ReadonlyArray<string> = [], writes = "") =>
     project.run(failStep, {
       CHECK_CHANGED_CACHE: "off",
       CHECK_CHANGED_GREEN_TESTS: NodePath.join(project.root, "node_modules/store"),
       CHECK_CHANGED_GREEN_TESTS_ENV: "fixture",
       CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(red),
+      WRITES: writes,
     });
   const takenOver =
     /passed with exactly this change:\n(?: {2}.*\n)*? {2}apps\/web\/src\/page\.browser\.test\.tsx \(passed in \S+, 0 minutes ago, main has moved by 0 commits\)/;
   // Only a run in which everything passed leaves a pass behind.
   expect(run("lint").stdout).not.toMatch(takenOver);
   expect(run("test").stdout).not.toMatch(takenOver);
-  expect(run("").stdout).not.toMatch(takenOver);
+  expect(run("", [], test).stdout).not.toMatch(takenOver);
+  // Neither does one during which the change was edited, but a regenerated ignored file is no edit.
+  expect(run("", [], "records/generated.d.ts").stdout).not.toMatch(takenOver);
   expect(run("").stdout).toMatch(takenOver);
   expect(run("", [test]).stdout).not.toMatch(takenOver);
   project.write(test, "// edited");

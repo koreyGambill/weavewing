@@ -76,9 +76,10 @@ const isOnMain = (root: string, commit: string) =>
 
 const folder = (store: string) => NodePath.join(store, "browser");
 
-const fileFor = ({ store, environment, root, base, files }: Change) => {
+/** The content of a change and of what sets up its browser tests, whatever commits hold it. */
+export const changeContent = ({ environment, root, base, files }: Omit<Change, "now">) => {
   const content = contentReader(root);
-  const change = digest([
+  return digest([
     environment,
     process.version,
     files.toSorted().map((file) => [file, content(file, "file")]),
@@ -87,7 +88,11 @@ const fileFor = ({ store, environment, root, base, files }: Change) => {
       content(file, "file"),
     ),
   ]);
-  return (test: string) => NodePath.join(folder(store), `${digest([change, test])}.json`);
+};
+
+const fileFor = (change: Change) => {
+  const content = changeContent(change);
+  return (test: string) => NodePath.join(folder(change.store), `${digest([content, test])}.json`);
 };
 
 /** Records the browser tests that ran and passed with this change. */

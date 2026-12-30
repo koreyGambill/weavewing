@@ -42,7 +42,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { importingTests } from "./lib/importing-tests.ts";
-import { browserPasses, RED_ON_MAIN, recordBrowserPasses } from "./lib/browser-passes.ts";
+import {
+  browserPasses,
+  changeContent,
+  RED_ON_MAIN,
+  recordBrowserPasses,
+} from "./lib/browser-passes.ts";
 import { GREEN_TESTS_DIR, GREEN_TESTS_ENV, greenTests } from "./lib/green-tests.ts";
 import slowTests from "./lib/slow-tests.json" with { type: "json" };
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -601,6 +606,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? greenTests({ store, root, tests: chosenTests, environment, now: time })
       : new Map<string, number>();
   const change = store && environment ? { store, environment, root, base, files } : undefined;
+  const content = change && changeContent(change);
   const red = Option.getOrElse(yield* Config.option(Config.String(RED_ON_MAIN)), () => "[]");
   const redOnMain = yield* decodeRedOnMain(red).pipe(Effect.orDie);
   const passedWithChange = change
@@ -957,11 +963,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
+  // The checks may regenerate ignored files, which is no edit to the change.
+  if (change && changeContent(change) === content)
+    recordBrowserPasses({ ...change, now: yield* Clock.currentTimeMillis }, vitestTests);
   if ((yield* inputKey) !== key) {
     yield* Console.log("  pass not cached: files changed during the run");
     return true;
   }
-  if (change) recordBrowserPasses({ ...change, now: yield* Clock.currentTimeMillis }, vitestTests);
   // Write then rename, so a concurrent run never reads half a file.
   const temp = `${cachePath}.${process.pid}`;
   yield* Effect.gen(function* () {
