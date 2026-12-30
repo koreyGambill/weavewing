@@ -145,7 +145,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
 import { useThreadInitiatives } from "./useThreadInitiatives";
 import { SidebarNeedLine } from "./SidebarArcs";
@@ -154,6 +154,7 @@ import {
   activeThreadBorder,
   draftPenClassName,
   draftSurfaceClassName,
+  ROW_HOVER_DELAY_MS,
   SIDEBAR_ARC_LINE,
   type SidebarFolderDepth,
   sidebarFolderEdge,
@@ -1657,186 +1658,199 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         underArc && SIDEBAR_ARC_LINE,
       )}
     >
-      <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
-        <TooltipTrigger
-          render={
-            <div
-              ref={rowRef}
-              role="button"
-              tabIndex={0}
-              data-sidebar-row={threadKey}
-              data-sidebar-parent={props.navigationParent}
-              aria-label={accessibility.label}
-              aria-description={need?.text ?? newReplyLine ?? scratchFolder ?? undefined}
-              aria-current={accessibility.current}
-              data-testid="sidebar-row-quiet"
-              aria-busy={isRegeneratingTitle || undefined}
-              className={cn(
-                rowSurfaceClassName,
-                "scroll-my-12 pe-2 opacity-100",
-                underArc ? "ps-3" : "ps-2",
-                compact
-                  ? fields.extraSmall
-                    ? "py-px"
-                    : "py-0.5"
-                  : fields.extraSmall
-                    ? "py-1"
-                    : "py-1.5",
-              )}
-              onClick={handleClick}
-              {...intentPrefetch}
-              onDoubleClick={handleDoubleClick}
-              onKeyDown={handleKeyDown}
-              onContextMenu={handleContextMenu}
-            />
-          }
-        >
-          <EnvironmentAccentEdge
-            environmentId={thread.environmentId}
-            selected={rowHasSelectedFill}
-          />
-          <div
-            className={cn(
-              "flex min-w-0 gap-1.5",
-              fields.extraSmall ? "min-h-4.5" : "min-h-5",
-              fields.wrap
-                ? "items-start"
-                : fields.extraSmall
-                  ? "h-4.5 items-center"
-                  : "h-5 items-center",
-            )}
-          >
-            <ThreadGlyph
-              threadId={thread.id}
-              seed={thread.glyphSeed}
-              working={isBusy}
-              className={cn(
-                smallGlyph ? "mx-px size-4" : "size-4.5",
-                quiet && "opacity-75",
-                fields.wrap && "mt-0.5",
-              )}
-            />
-            {compact ? computerMark : null}
-            {props.positionLabel !== null ? (
-              <span
-                aria-hidden
-                data-thread-position
-                className={cn("shrink-0 tabular-nums text-sidebar-muted-foreground", detailText)}
-              >
-                {props.positionLabel}
-              </span>
-            ) : null}
-            {draftIndicator}
-            {isRegeneratingTitle ? (
-              <span role="status" className="sr-only">
-                Regenerating title
-              </span>
-            ) : null}
-            {isRenaming ? (
-              <ThreadRenameInput
-                title={renamingTitle}
-                onTitleChange={onRenameTitleChange}
-                onCommit={() => onCommitRename(threadRef, renamingTitle)}
-                onCancel={onCancelRename}
-              />
-            ) : (
-              <span
-                dir={textDirection(thread.title)}
+      {/* A group of its own, or the card of one row would open the next one's at once. */}
+      <TooltipProvider delay={ROW_HOVER_DELAY_MS} closeDelay={0}>
+        <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
+          <TooltipTrigger
+            render={
+              <div
+                ref={rowRef}
+                role="button"
+                tabIndex={0}
+                data-sidebar-row={threadKey}
+                data-sidebar-parent={props.navigationParent}
+                aria-label={accessibility.label}
+                aria-description={need?.text ?? newReplyLine ?? scratchFolder ?? undefined}
+                aria-current={accessibility.current}
+                data-testid="sidebar-row-quiet"
+                aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
-                  "min-w-0 flex-1",
-                  fields.extraSmall
-                    ? "text-2xs leading-4.5"
-                    : fields.small
-                      ? "text-xs leading-5"
-                      : "text-sm leading-5",
-                  fields.wrap ? "line-clamp-3 wrap-break-word" : "truncate",
-                  quiet && !props.isActive
-                    ? "text-sidebar-muted-foreground group-hover/sidebar-row:text-sidebar-foreground"
-                    : "font-medium text-sidebar-foreground",
-                  isRegeneratingTitle && "opacity-55",
+                  rowSurfaceClassName,
+                  "scroll-my-12 pe-2 opacity-100",
+                  underArc ? "ps-3" : "ps-2",
+                  compact
+                    ? fields.extraSmall
+                      ? "py-px"
+                      : "py-0.5"
+                    : fields.extraSmall
+                      ? "py-1"
+                      : "py-1.5",
+                )}
+                onClick={handleClick}
+                {...intentPrefetch}
+                onDoubleClick={handleDoubleClick}
+                onKeyDown={handleKeyDown}
+                onContextMenu={handleContextMenu}
+              />
+            }
+          >
+            {/* Once one symbol has said its name, the next in this row does so at once. */}
+            <TooltipProvider delay={ROW_HOVER_DELAY_MS} closeDelay={0}>
+              <EnvironmentAccentEdge
+                environmentId={thread.environmentId}
+                selected={rowHasSelectedFill}
+              />
+              <div
+                className={cn(
+                  "flex min-w-0 gap-1.5",
+                  fields.extraSmall ? "min-h-4.5" : "min-h-5",
+                  fields.wrap
+                    ? "items-start"
+                    : fields.extraSmall
+                      ? "h-4.5 items-center"
+                      : "h-5 items-center",
                 )}
               >
-                {thread.title}
-              </span>
-            )}
-            {showsDropVerb || props.sweepAction !== null ? (
-              dragDestination
-            ) : jumpHintLabel ? (
-              <JumpHintBadge label={jumpHintLabel} />
-            ) : null}
-            {pinIndicator}
-            {compact ? inlineDetails : null}
-            {markSign}
-            {hasNewReply ? (
-              <RowSymbol
-                name={WORK_STATUS["new reply"].word}
-                {...(newReplyLine !== null && { detail: newReplyLine })}
-              >
-                <WorkStatusMark status="new reply" decorative />
-              </RowSymbol>
-            ) : null}
-            {compact ? timeSlot : null}
-          </div>
-          <div
-            className={cn(
-              // Everything stands at the start, and the names give way before a symbol does.
-              "flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-sidebar-muted-foreground empty:hidden",
-              detailText,
-              fields.extraSmall ? "-my-1" : "-my-0.5",
-              textIndent,
-            )}
-          >
-            {secondLine}
-          </div>
-          {thirdLine === null ? null : (
-            <div
-              className={cn(
-                "flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs text-sidebar-muted-foreground",
-                thirdLineLabels.length === 0 && "-my-0.5",
-                textIndent,
-              )}
-            >
-              {/* A narrow list has room for one of the two; the details card still names the arc. */}
-              {arcNames ? (
-                <span
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  working={isBusy}
                   className={cn(
-                    "flex min-w-0",
-                    thirdLineLabels.length > 0 &&
-                      "max-w-1/2 shrink-0 @max-[14rem]/thread-list:hidden",
+                    smallGlyph ? "mx-px size-4" : "size-4.5",
+                    quiet && "opacity-75",
+                    fields.wrap && "mt-0.5",
+                  )}
+                />
+                {compact ? computerMark : null}
+                {props.positionLabel !== null ? (
+                  <span
+                    aria-hidden
+                    data-thread-position
+                    className={cn(
+                      "shrink-0 tabular-nums text-sidebar-muted-foreground",
+                      detailText,
+                    )}
+                  >
+                    {props.positionLabel}
+                  </span>
+                ) : null}
+                {draftIndicator}
+                {isRegeneratingTitle ? (
+                  <span role="status" className="sr-only">
+                    Regenerating title
+                  </span>
+                ) : null}
+                {isRenaming ? (
+                  <ThreadRenameInput
+                    title={renamingTitle}
+                    onTitleChange={onRenameTitleChange}
+                    onCommit={() => onCommitRename(threadRef, renamingTitle)}
+                    onCancel={onCancelRename}
+                  />
+                ) : (
+                  <span
+                    dir={textDirection(thread.title)}
+                    className={cn(
+                      "min-w-0 flex-1",
+                      fields.extraSmall
+                        ? "text-2xs leading-4.5"
+                        : fields.small
+                          ? "text-xs leading-5"
+                          : "text-sm leading-5",
+                      fields.wrap ? "line-clamp-3 wrap-break-word" : "truncate",
+                      quiet && !props.isActive
+                        ? "text-sidebar-muted-foreground group-hover/sidebar-row:text-sidebar-foreground"
+                        : "font-medium text-sidebar-foreground",
+                      isRegeneratingTitle && "opacity-55",
+                    )}
+                  >
+                    {thread.title}
+                  </span>
+                )}
+                {showsDropVerb || props.sweepAction !== null ? (
+                  dragDestination
+                ) : jumpHintLabel ? (
+                  <JumpHintBadge label={jumpHintLabel} />
+                ) : null}
+                {pinIndicator}
+                {compact ? inlineDetails : null}
+                {markSign}
+                {hasNewReply ? (
+                  <RowSymbol
+                    name={WORK_STATUS["new reply"].word}
+                    {...(newReplyLine !== null && { detail: newReplyLine })}
+                  >
+                    <WorkStatusMark status="new reply" decorative />
+                  </RowSymbol>
+                ) : null}
+                {compact ? timeSlot : null}
+              </div>
+              <div
+                className={cn(
+                  // Everything stands at the start, and the names give way before a symbol does.
+                  "flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-sidebar-muted-foreground empty:hidden",
+                  detailText,
+                  fields.extraSmall ? "-my-1" : "-my-0.5",
+                  textIndent,
+                )}
+              >
+                {secondLine}
+              </div>
+              {thirdLine === null ? null : (
+                <div
+                  className={cn(
+                    "flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs text-sidebar-muted-foreground",
+                    thirdLineLabels.length === 0 && "-my-0.5",
+                    textIndent,
                   )}
                 >
-                  {arcNames}
+                  {/* A narrow list has room for one of the two; the details card still names the arc. */}
+                  {arcNames ? (
+                    <span
+                      className={cn(
+                        "flex min-w-0",
+                        thirdLineLabels.length > 0 &&
+                          "max-w-1/2 shrink-0 @max-[14rem]/thread-list:hidden",
+                      )}
+                    >
+                      {arcNames}
+                    </span>
+                  ) : null}
+                  {thirdLineLabels.length > 0 ? <ThreadLabelLine labels={thirdLineLabels} /> : null}
+                </div>
+              )}
+              {need && fields.need ? (
+                // The signs count what waits, so the line does not.
+                <SidebarNeedLine need={{ ...need, more: 0 }} className={textIndent} />
+              ) : null}
+              {replyLine ? (
+                <span
+                  dir={textDirection(replyLine)}
+                  className={cn(
+                    "flex min-w-0 leading-4 text-sidebar-muted-foreground",
+                    detailText,
+                    textIndent,
+                  )}
+                >
+                  <span className="min-w-0 truncate">{replyLine}</span>
                 </span>
               ) : null}
-              {thirdLineLabels.length > 0 ? <ThreadLabelLine labels={thirdLineLabels} /> : null}
-            </div>
-          )}
-          {need && fields.need ? (
-            // The signs count what waits, so the line does not.
-            <SidebarNeedLine need={{ ...need, more: 0 }} className={textIndent} />
-          ) : null}
-          {replyLine ? (
-            <span
-              dir={textDirection(replyLine)}
-              className={cn(
-                "flex min-w-0 leading-4 text-sidebar-muted-foreground",
-                detailText,
-                textIndent,
-              )}
-            >
-              <span className="min-w-0 truncate">{replyLine}</span>
-            </span>
-          ) : null}
-          {haltReason && fields.need ? (
-            <span
-              className={cn("flex leading-4 text-sidebar-muted-foreground", detailText, textIndent)}
-            >
-              <span className="min-w-0 truncate">{haltReason}</span>
-            </span>
-          ) : null}
-        </TooltipTrigger>
-        {detailsTooltip}
-      </Tooltip>
+              {haltReason && fields.need ? (
+                <span
+                  className={cn(
+                    "flex leading-4 text-sidebar-muted-foreground",
+                    detailText,
+                    textIndent,
+                  )}
+                >
+                  <span className="min-w-0 truncate">{haltReason}</span>
+                </span>
+              ) : null}
+            </TooltipProvider>
+          </TooltipTrigger>
+          {detailsTooltip}
+        </Tooltip>
+      </TooltipProvider>
     </li>
   );
 });

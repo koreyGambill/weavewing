@@ -184,7 +184,11 @@ import {
   SidebarAreaHeading,
   SidebarHiddenNeeds,
 } from "./sidebar/SidebarArcs";
-import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
+import {
+  ROW_HOVER_DELAY_MS,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
+} from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
@@ -5500,8 +5504,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads ? (
             <TooltipProvider
-              key="sidebar-thread-tooltips-150"
-              delay={150}
+              key="sidebar-thread-tooltips-500"
+              delay={ROW_HOVER_DELAY_MS}
               closeDelay={0}
               timeout={400}
             >

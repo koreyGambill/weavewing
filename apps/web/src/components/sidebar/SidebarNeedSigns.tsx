@@ -16,6 +16,7 @@ import { childThreadApprovalsAtom, environmentThreadDetails } from "../../state/
 import { threadWorkspaceGet } from "../../state/threadWorkspace";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { SidebarNeedKind } from "./sidebarArcs.logic";
+import { ROW_NEED_DELAY_MS } from "./sidebarRowStyles";
 
 const SIGN: Record<
   SidebarNeedKind["kind"],
@@ -60,6 +61,7 @@ function RowSign({
   return (
     <Tooltip>
       <TooltipTrigger
+        delay={ROW_NEED_DELAY_MS}
         render={
           <span
             role="img"
