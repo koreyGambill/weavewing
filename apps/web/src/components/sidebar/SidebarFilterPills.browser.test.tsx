@@ -30,6 +30,19 @@ it("keeps to one line, and counts the filters that do not fit", async () => {
   await userEvent.tab();
   await expect.element(more).toHaveFocus();
 
+  await screen.rerender(
+    <div style={{ width: 200 }}>
+      <SidebarFilterPills
+        filters={filters.slice(0, 2)}
+        onMore={onMore}
+        focusRef={{ current: null }}
+      />
+    </div>,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "1 more filter on, show all" }))
+    .toBeVisible();
+
   await screen.rerender(pills(600));
   await expect.element(more).not.toBeInTheDocument();
   await userEvent.click(line.getByRole("button", { name: "Clear project filter third project" }));
