@@ -268,9 +268,13 @@ describe("check:changed", () => {
 
   it("runs the guards that scan a source tree when a file in it changes", () => {
     const outbound = "apps/web/src/weavewingOutbound.test.ts";
+    const css = [
+      "apps/web/src/themeCssHooks.test.ts",
+      "apps/web/src/cssHasSelectors.browser.test.ts",
+    ];
     const cases: Record<string, ReadonlyArray<string>> = {
-      "apps/web/src/components/chat/NewImage.tsx": [outbound, "apps/web/src/themeCssHooks.test.ts"],
-      "apps/web/src/index.css": ["apps/web/src/themeCssHooks.test.ts"],
+      "apps/web/src/components/chat/NewImage.tsx": [outbound, ...css],
+      "apps/web/src/index.css": css,
       "packages/shared/src/htmlRender.ts": [outbound],
       "packages/client-runtime/src/environment.ts": [outbound],
       "apps/server/src/ws.ts": ["apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
