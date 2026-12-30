@@ -8,6 +8,10 @@ import type {
 import { createContext } from "react";
 
 import { threadContextRecord } from "@weave/shared/composerContextReferences";
+import {
+  besideTimelinePositionKey,
+  openTimelineAtEnd,
+} from "../components/chat/timelineScrollAnchoring";
 import { getClientSettings } from "../hooks/useSettings";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
@@ -241,6 +245,7 @@ function openThreadTile(
   destination: ThreadTilePlacement,
 ) {
   if (revealWorkspaceThread(workspace, target)) return;
+  openTimelineAtEnd(besideTimelinePositionKey(workspace, scopedThreadKey(target)));
   const panels = useRightPanelStore.getState();
   const lineage = shell?.lineage;
   if (

@@ -296,6 +296,7 @@ test("only a change to documents alone asks for one core", () => {
 test("remembered passes are shared between agents but not between environments that change a result", () => {
   const key = (env: Record<string, string>) => greenTestsEnv(env).CHECK_CHANGED_GREEN_TESTS_ENV;
   assert.equal(key({ TZ: "UTC", WEAVE_THREAD_ID: "a", VITEST_MAX_WORKERS: "4" }), key({ TZ: "UTC", WEAVE_THREAD_ID: "b" }));
+  assert.equal(key({ TZ: "UTC", CHECK_CHANGED_TIMEOUT: "1800" }), key({ TZ: "UTC" }), "a landing with a longer time limit");
   assert.notEqual(key({ TZ: "UTC" }), key({ TZ: "Asia/Tokyo" }));
   assert.notEqual(key({}), key({ VITE_HTTP_URL: "http://localhost" }));
 });

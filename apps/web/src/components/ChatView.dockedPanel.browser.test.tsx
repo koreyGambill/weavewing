@@ -16,6 +16,7 @@ import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import {
   ENVIRONMENT_ID,
@@ -205,6 +206,69 @@ it("narrows the chat beside a side panel that takes real room, without doubling 
       messageText.element().getBoundingClientRect().right,
     ),
   );
+});
+
+it("leaves the message box its width under a side panel that covers nearly all of a second chat", async () => {
+  const thread = threadWithHistory("covered-composer", 1);
+  const second = threadWithHistory("covered-second", 1);
+  using _environment = installFakeEnvironment([thread, second]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState({
+    open: false,
+    pinned: false,
+    locked: null,
+    maximized: false,
+    takesRoom: false,
+    width: 420,
+  });
+  await page.viewport(1280, 800);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .openRelatedThread(
+        scopeThreadRef(ENVIRONMENT_ID, thread.id),
+        scopeThreadRef(ENVIRONMENT_ID, second.id),
+        "thread",
+        second.title,
+        "tile-2",
+      ),
+  );
+  await expect.element(page.getByText(`Answer 0 for ${second.id}.`)).toBeVisible();
+  const chat = document
+    .querySelector("[data-related-thread-pane]")!
+    .querySelector("[data-chat-composer-overlay]")!;
+  const stack = chat.querySelector("[data-chat-composer-stack]")!;
+
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "calendar" });
+    dispatch({ type: "pin" });
+  });
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
+  };
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await vi.waitFor(() => {
+    const { left, width } = chat.getBoundingClientRect();
+    const uncovered = panel.element().getBoundingClientRect().left - left;
+    // Too little is left for a line of text.
+    expect(uncovered).toBeGreaterThan(0);
+    expect(uncovered).toBeLessThan(240);
+    expect(stack.getBoundingClientRect().width).toBeGreaterThan(width - 60);
+  });
 });
 
 it("moves the composer only as far as an overlaying side panel actually covers it", async () => {

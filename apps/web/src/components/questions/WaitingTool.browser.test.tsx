@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { GoalFlagThread } from "@weave/client-runtime/state/thread-flags";
 import {
   THREAD_FLAG_ROWS_LIMIT,
@@ -47,7 +48,12 @@ import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { WaitingTool } from "./WaitingTool";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { turnAgeKey } from "../../state/userTurnAges.logic";
-import { focusOpenQuestionCard, focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
+import {
+  focusOpenQuestionCard,
+  focusWaitingThread,
+  isSendingWaitingAnswer,
+  useWaitingToolStore,
+} from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
 const rowRender = vi.hoisted(() => vi.fn());
@@ -938,6 +944,30 @@ it("counts the answers not sent in every listed thread and steps through them, s
   await next.click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
   expect(commands).not.toHaveBeenCalled();
+});
+
+it("knows an answer on its way out from any message box, also with no question open", async () => {
+  setup();
+  await using screen = await render(
+    <>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+      <div data-chat-composer-stack="true" data-chat-composer-thread={scopedThreadKey(elsewhere)}>
+        <button type="button">Send</button>
+      </div>
+    </>,
+    { router: "/env-1/thread-a" },
+  );
+  const send = screen.getByRole("button", { name: "Send" });
+  await expect.element(send).toBeVisible();
+  expect(openRow()).toBeNull();
+  expect(isSendingWaitingAnswer(send.element())).toBe(false);
+  addQuestionAnswersToComposer(elsewhere, [
+    threadQuestionAnswerRecord(elsewhere.threadId, {
+      ...question("Q3", "Back off exponentially?"),
+      answer: { chosenOptionIds: ["yes"], notes: "", submittedAt: null },
+    })!,
+  ]);
+  expect(isSendingWaitingAnswer(send.element())).toBe(true);
 });
 
 it("counts one answer not sent, and says nothing of answers while none is drafted", async () => {

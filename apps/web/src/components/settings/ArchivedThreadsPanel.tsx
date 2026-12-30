@@ -187,6 +187,14 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      {archiveError !== null && archivedGroups.length > 0 ? (
+        <div role="alert" className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+          <span className="min-w-0 flex-1">Some archived threads could not be loaded.</span>
+          <Button size="xs" variant="outline" onClick={refreshArchivedThreads}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
       {archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}

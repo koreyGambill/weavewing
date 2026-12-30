@@ -1,5 +1,6 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { NextEvent } from "./calendar/NextEvent";
 import { barLabelPlace, besideLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
@@ -187,6 +188,8 @@ import { WorkspaceContentVisible, WorkspaceTitlebarHost } from "./WorkspaceTitle
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
 const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
+/** With less than this left of it, a message box stays as wide as it is, under the panel. */
+const COMPOSER_MIN_WIDTH = 240;
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
@@ -320,7 +323,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   // Where the title bar is a strip of its own, the panel starts below it and covers nothing there.
   const [belowTitlebar, setBelowTitlebar] = useState(false);
   // The drop-down reaches up to the panel, so then the label joins the controls above it.
-  const labelBeside = useDropdownTerminalStore((state) => !state.open) && beside && !belowTitlebar;
+  const dropdownOpen = useDropdownTerminalStore((state) => state.open);
+  const labelBeside = !dropdownOpen && beside && !belowTitlebar;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -475,7 +479,12 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           data-incident-label-beside
           className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
           style={{ right: `var(--side-area-cover-right, ${stripWidth + panelWidth}px)` }}
-        />
+        >
+          {/* The label of an open incident joins it here, and wins. */}
+          <div className="contents not-only:hidden">
+            <NextEvent />
+          </div>
+        </div>
       ) : null}
       <div
         data-workspace-global-controls=""
@@ -486,7 +495,18 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
         )}
       >
         {labelBeside ? null : (
-          <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
+          <>
+            <div
+              ref={coversContent ? overPanelLabelPlace : barLabelPlace}
+              className="contents peer/incident"
+            />
+            {coversContent || dropdownOpen ? null : (
+              // The label of an open incident wins.
+              <div className="contents peer-not-empty/incident:hidden">
+                <NextEvent />
+              </div>
+            )}
+          </>
         )}
         <Tooltip>
           <TooltipTrigger
@@ -699,10 +719,12 @@ function SideArea({
       // Half a pixel, because a zoomed window gives fractions.
       const top = (parent?.top ?? 0) + panel.offsetTop + 0.5;
       onBelowTitlebar(controls !== null && controls.getBoundingClientRect().bottom <= top);
-      const measurements = targets.map((target) => ({
-        target,
-        clearance: `${Math.max(0, target.getBoundingClientRect().right - edge)}px`,
-      }));
+      const measurements = targets.map((target) => {
+        const { left, right } = target.getBoundingClientRect();
+        const isTooNarrow =
+          target.dataset.chatComposerOverlay === "true" && edge - left < COMPOSER_MIN_WIDTH;
+        return { target, clearance: `${isTooNarrow ? 0 : Math.max(0, right - edge)}px` };
+      });
       for (const { target, clearance } of measurements) {
         if (target.style.getPropertyValue(DOCKED_TOOL_CLEARANCE) !== clearance) {
           target.style.setProperty(DOCKED_TOOL_CLEARANCE, clearance);

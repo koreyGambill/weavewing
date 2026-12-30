@@ -204,7 +204,6 @@ export function DropdownAreasButton({
         onDragStart={(event) => {
           event.dataTransfer.setData(VIEW_DRAG_TYPE, area.view);
           event.dataTransfer.effectAllowed = "move";
-          setDragging(true);
           useViewDragStore.setState({
             drag: {
               viewId: area.view,
@@ -214,6 +213,8 @@ export function DropdownAreasButton({
             },
           });
         }}
+        // Not in dragstart: Electron ends a drag whose source is no longer under the pointer by then.
+        onDrag={() => setDragging(true)}
         onDragEnd={(event) => {
           // A tile that took the drop takes the focus too.
           opened.current = event.dataTransfer.dropEffect !== "none";

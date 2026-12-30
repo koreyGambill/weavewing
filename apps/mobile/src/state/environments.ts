@@ -7,6 +7,7 @@ import type { ComposerEnvironmentCandidate } from "@weave/client-runtime/compose
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
+import { environmentLabelsAtom } from "./environment-labels";
 import { environmentPresentations } from "./presentation";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -18,11 +19,12 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
 export function projectEnvironmentPresentation(
   environmentId: EnvironmentId,
   presentation: BaseEnvironmentPresentation,
+  labels: ReadonlyMap<EnvironmentId, string>,
 ): EnvironmentPresentation {
   return {
     ...presentation,
     environmentId,
-    label: presentation.entry.target.label,
+    label: labels.get(environmentId) ?? presentation.entry.target.label,
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
   };
 }
@@ -31,9 +33,10 @@ export function useEnvironments() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const labels = useAtomValue(environmentLabelsAtom);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
-    projectEnvironmentPresentation(environmentId, presentation),
+    projectEnvironmentPresentation(environmentId, presentation, labels),
   );
 
   return {
@@ -49,7 +52,7 @@ export function useMentionableEnvironments(): ReadonlyArray<ComposerEnvironmentC
   const { environments } = useEnvironments();
   return environments.map((environment) => ({
     environmentId: environment.environmentId,
-    label: environment.label,
+    label: environment.entry.target.label,
     machine: resolveEnvironmentMachineKind(environment.serverConfig),
   }));
 }

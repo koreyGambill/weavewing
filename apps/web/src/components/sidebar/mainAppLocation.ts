@@ -1,6 +1,8 @@
-import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useNavigate, useRouter, type AnyRouter, type RouterHistory } from "@tanstack/react-router";
 
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
+import { openTimelineAtEnd } from "../chat/timelineScrollAnchoring";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 
 /** Settings and Usage open as modals over the last main-app view. */
@@ -40,7 +42,39 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
-  return router.subscribe("onResolved", record);
+  let stopOpening: (() => void) | undefined;
+  const stopRecording = router.subscribe("onResolved", () => {
+    record();
+    // Not before a page has shown: until then the router loads by itself only without listeners.
+    stopOpening ??= openThreadsAtEnd(router);
+  });
+  return () => {
+    stopRecording();
+    stopOpening?.();
+  };
+}
+
+/**
+ * Makes a thread open at its end. Back, Forward and a reload return to where the reader left it,
+ * and so does closing Settings to the thread that still stands behind it.
+ */
+function openThreadsAtEnd(router: AnyRouter): () => void {
+  const history: RouterHistory = router.history;
+  let pathname = history.location.pathname;
+  return history.subscribe(({ location, action }) => {
+    // A jump within the thread, or the app tidying its address.
+    const samePage = location.pathname === pathname;
+    pathname = location.pathname;
+    if (samePage || (action.type !== "PUSH" && action.type !== "REPLACE")) return;
+    const target = resolveThreadRouteTarget(
+      router.matchRoutes(location.pathname, {}).at(-1)?.params ?? {},
+    );
+    if (target?.kind !== "server") return;
+    const threadKey = scopedThreadKey(target.threadRef);
+    const shown = appModalReturnThreadTarget;
+    if (shown?.kind === "server" && scopedThreadKey(shown.threadRef) === threadKey) return;
+    openTimelineAtEnd(threadKey);
+  });
 }
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
