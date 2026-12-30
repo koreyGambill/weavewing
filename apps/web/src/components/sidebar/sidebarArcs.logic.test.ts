@@ -24,6 +24,7 @@ import {
   sidebarFolderStatus,
   type SidebarArcThread,
   nextNeedingKey,
+  sidebarNeedKinds,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 
@@ -731,6 +732,26 @@ describe("what a row says it needs", () => {
     expect(asks({ kind: "user_input", userOnly: true, action: "Paste the key" })).toMatchObject({
       text: "Waiting for your answer",
     });
+  });
+
+  it("tells apart what waits, an approval first, and counts the questions", () => {
+    const kinds = (extra: object, status: Parameters<typeof sidebarNeedKinds>[1] = "ready") =>
+      sidebarNeedKinds(extra as Parameters<typeof sidebarNeedKinds>[0], status, true).map(
+        ({ kind, count }) => `${count} ${kind}`,
+      );
+    const waitingCounts = { question: 3, qa: 0, task: 0 };
+    expect(kinds({ pendingSubagentRequest: "approval", waitingCounts }, "approval")).toEqual([
+      "1 approval",
+      "3 question",
+    ]);
+    const source = {
+      pendingRuntimeRequest: { kind: "user_input", action: "A?", moreQuestions: 2 },
+    };
+    expect(kinds({ hasPendingUserInput: true, source, waitingCounts }, "input")).toEqual([
+      "6 question",
+    ]);
+    expect(kinds({ waitingCounts }, "failed")).toEqual(["3 question", "1 error"]);
+    expect(kinds({})).toEqual([]);
   });
 
   it("steps to the next thread in need, starting over, and to the open one last", () => {

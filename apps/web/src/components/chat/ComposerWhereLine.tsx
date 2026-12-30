@@ -8,9 +8,7 @@ import { projectPickerPathLabel } from "@weave/client-runtime/project-picker";
 import { useAtomValue } from "@effect/atom-react";
 import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 import {
-  ArrowDownLeftIcon,
   ArrowRightIcon,
-  ArrowUpRightIcon,
   Boxes,
   FolderGit2Icon,
   FolderIcon,
@@ -42,6 +40,7 @@ import {
 } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ComposerContextLabel } from "../ComposerContextLabel";
+import { ComputerMark, computerLocalityClass } from "../ComputerMark";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -316,21 +315,7 @@ function ComposerLocationMenu({
             }
           >
             {machine ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5">
-                <EnvironmentMachineIcon
-                  kind={machine.machine}
-                  data-locality={machine.onThisComputer ? "this-computer" : "another-machine"}
-                  className={cn(
-                    "shrink-0",
-                    machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
-                  )}
-                />
-                {machine.onThisComputer ? (
-                  <ArrowDownLeftIcon aria-hidden className="size-3 text-success-foreground" />
-                ) : (
-                  <ArrowUpRightIcon aria-hidden className="size-3 text-warning-foreground" />
-                )}
-              </span>
+              <ComputerMark machine={machine.machine} onThisComputer={machine.onThisComputer} />
             ) : props.projectTitle === null ? null : (
               <MapPinIcon className="shrink-0" />
             )}
@@ -404,10 +389,7 @@ export function ComposerLocationMenuContent(props: {
               <EnvironmentMachineIcon
                 kind={machine.machine}
                 aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0",
-                  machine.onThisComputer ? "text-success-foreground" : "text-warning-foreground",
-                )}
+                className={cn("size-3.5 shrink-0", computerLocalityClass(machine.onThisComputer))}
               />
               <span className="min-w-0 truncate">{machine.label}</span>
               <span className="shrink-0 font-normal text-muted-foreground">
