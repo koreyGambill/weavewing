@@ -105,7 +105,11 @@ import {
 } from "@weave/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
 import { isProviderNativeSubagentThread } from "@weave/contracts";
-import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  getQueuedRunEdit,
+  quoteReplyInComposer,
+  type QueuedRunEdit,
+} from "../../state/queued-run-edit";
 import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@weave/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
@@ -180,7 +184,7 @@ import { threadDevicePreviews } from "../devices/threadDevicePreviews";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { draftWithReplyQuote, type SelectedPassage } from "../../lib/replyCitation";
+import type { SelectedPassage } from "../../lib/replyCitation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
@@ -1869,8 +1873,7 @@ function ThreadDetailBody(
     }
   };
 
-  const showDraftInComposer = (draft: string) => {
-    props.onChangeDraftMessage(draft);
+  const focusDraftEnd = (draft: string) => {
     requestAnimationFrame(() => {
       composerEditorRef.current?.focus();
       composerEditorRef.current?.setSelection({ start: draft.length, end: draft.length });
@@ -1881,13 +1884,12 @@ function ThreadDetailBody(
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
-    showDraftInComposer(nextDraft);
+    if (nextDraft !== draftMessage) props.onChangeDraftMessage(nextDraft);
+    focusDraftEnd(nextDraft);
   };
 
   const handleCiteReply = (messageId: MessageId, passage: SelectedPassage) => {
-    if (props.composerDraftKey === null) return;
-    const quoted = draftWithReplyQuote(
-      getComposerDraftSnapshot(props.composerDraftKey).text,
+    const quoted = quoteReplyInComposer(
       { environmentId: props.environmentId, threadId: props.selectedThread.id, messageId },
       passage,
     );
@@ -1895,7 +1897,7 @@ function ThreadDetailBody(
       Dialog.alert("Not quoted", quoted.refusal);
       return;
     }
-    showDraftInComposer(quoted.draft);
+    focusDraftEnd(quoted.draft);
   };
 
   const handleScrollToEnd = () => {

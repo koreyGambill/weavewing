@@ -4,6 +4,7 @@ import type {
   MessageId,
   OrchestrationMessageContext,
   RunId,
+  ScopedThreadRef,
   UploadChatAttachment,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,6 +21,8 @@ import {
 } from "@weave/client-runtime/queued-run-edit";
 
 import { uploadedComposerContext } from "../lib/composerContext";
+import { draftWithReplyQuote, type SelectedPassage } from "../lib/replyCitation";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
@@ -36,6 +39,7 @@ import {
   moveInterruptedEdit,
   noteRemovedMessageAttachment,
   readQueuedEditTypedAt,
+  setComposerDraftText,
   setAsideEditsAtom,
   startQueuedEditDraft,
   takeBackSetAsideEdit,
@@ -340,6 +344,24 @@ export function endQueuedRunEdit(
  * edit's fate. Null when there is no edit or a save is already in flight.
  */
 export const startQueuedRunEditSave = queuedRunEdits.startSave;
+
+/**
+ * Quotes a passage in the draft the message box shows now, or says why it cannot. A save clears
+ * the edit's draft when it succeeds, so nothing may be added to it meanwhile.
+ */
+export function quoteReplyInComposer(
+  source: ScopedThreadRef & { readonly messageId: MessageId },
+  passage: SelectedPassage,
+): ReturnType<typeof draftWithReplyQuote> {
+  const threadKey = scopedThreadKey(source.environmentId, source.threadId);
+  if (threadKey in appAtomRegistry.get(queuedRunEdits.savingAtom))
+    return { refusal: "Your edit is being saved. Try again in a moment." };
+  const edit = getQueuedRunEdit(threadKey);
+  const draftKey = edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  const quoted = draftWithReplyQuote(getComposerDraftSnapshot(draftKey).text, source, passage);
+  if ("draft" in quoted) setComposerDraftText(draftKey, quoted.draft);
+  return quoted;
+}
 
 /** Attachments replace wholesale; resend kept server attachments with uploads in composer order. */
 export function resolveQueuedEditPayload(input: {

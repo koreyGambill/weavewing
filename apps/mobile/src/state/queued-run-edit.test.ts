@@ -7,9 +7,11 @@ import {
 import {
   ChatAttachmentId,
   ComposerContextId,
+  EnvironmentId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
+  ThreadId,
   type ChatAttachment,
   type OrchestrationMessageContext,
 } from "@weave/contracts";
@@ -25,16 +27,21 @@ import {
   takeBackEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
+  quoteReplyInComposer,
   removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
+  startQueuedRunEditSave,
   undoDeleteSetAsideEdit,
   type QueuedRunEdit,
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
+import { collectAssistantCitations } from "@weave/shared/assistantCitations";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { beginForegroundHandoff } from "../lib/foreground-handoff";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   appendComposerDraftAttachments,
+  clearComposerDraft,
   composerDraftsAtom,
   decodePersistedComposerState,
   flushComposerDrafts,
@@ -671,5 +678,50 @@ describe("activeComposerDraftKey", () => {
 
   it("falls back to the thread's draft once the edit has ended", () => {
     expect(activeComposerDraftKey(threadKey, editKey, null)).toBe(threadKey);
+  });
+});
+
+describe("quoteReplyInComposer", () => {
+  const source = {
+    environmentId: EnvironmentId.make("env-quote"),
+    threadId: ThreadId.make("thread-quote"),
+    messageId: MessageId.make("reply-1"),
+  };
+  const threadKey = scopedThreadKey(source.environmentId, source.threadId);
+  const editKey = queuedEditDraftKey(threadKey, RunId.make("run-1"));
+  const cite = (text: string) => quoteReplyInComposer(source, { text, start: 0 });
+  const quotes = (key: string) =>
+    collectAssistantCitations(getComposerDraftSnapshot(key).text).map(
+      ({ citation }) => citation.text,
+    );
+
+  beforeEach(() => {
+    clearComposerDraft(threadKey);
+    const runs = Atom.make<ReadonlyArray<{ id: RunId; status: string }>>([
+      { id: RunId.make("run-1"), status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, edit([]), runs as Parameters<typeof beginQueuedRunEdit>[2]);
+    onTestFinished(() => endQueuedRunEdit(threadKey));
+  });
+
+  it("adds nothing to an edit that is being saved, which would clear it", () => {
+    const finish = startQueuedRunEditSave(threadKey)!;
+    expect(cite("lost words")).toEqual({
+      refusal: "Your edit is being saved. Try again in a moment.",
+    });
+    expect(getComposerDraftSnapshot(editKey).text).toBe("original");
+    finish(false);
+    cite("kept words");
+    expect(quotes(editKey)).toEqual(["kept words"]);
+  });
+
+  it("quotes in the draft the message box shows, and leaves the other one alone", () => {
+    setComposerDraftText(threadKey, "For later");
+    cite("for the edit");
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("For later");
+    startQueuedRunEditSave(threadKey)!(true);
+    cite("for the thread");
+    expect(getComposerDraftSnapshot(threadKey).text).toMatch(/^For later \[/);
+    expect(quotes(threadKey)).toEqual(["for the thread"]);
   });
 });
