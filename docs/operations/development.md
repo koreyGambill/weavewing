@@ -248,6 +248,14 @@ upstream still compares against upstream, or with a ref you pass. It gates a lan
 test suites run every night, and with the jobs the summary lists in full CI, which gates only stable
 releases, so a local pass does not promise a green full CI run.
 
+A test file that already passed with exactly the content it would read now does not run again; the
+gate names each one it takes over. Every test run the pipelines start remembers its passes in one folder
+on the machine, for a week, so a helper's run in one checkout counts for the landing in another. A pass is
+recorded with the content of every module and file the test read, the configs, the installed packages and
+the environment. A test that runs in a browser, starts a program or writes in the checkout is never
+remembered. Only the gate takes passes over; the full suites always run everything. Pass `--no-memo` to
+`sparkwing run gate` to run them all. See [green-tests.ts](../../scripts/lib/green-tests.ts).
+
 `xwing env land` runs the same checks as `land-check`. When the landing changes the database or
 permissions, which [server-run.ts](../../.sparkwing/lib/server-run.ts) lists, it first looks for a
 receipt that the server suite passed on exactly the tree that lands, alone or in a complete run. Without one it refuses, naming the

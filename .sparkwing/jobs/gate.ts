@@ -13,6 +13,7 @@ import {
   checkoutArgs,
   comparisonBase,
   definitionDigest,
+  greenTestsEnv,
   landingArg,
   logged,
   onlyDocuments,
@@ -132,6 +133,7 @@ definePipeline({
       const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
         ...checkChangedEnv,
         ...testWorkersEnv(ctx.args),
+        ...(ctx.run.noMemo ? {} : greenTestsEnv()),
       });
       const after = checkChangedInputs(co.root, base, checksEnv(co));
       if (after.sources !== before.sources)

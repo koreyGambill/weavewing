@@ -42,6 +42,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { importingTests } from "./lib/importing-tests.ts";
+import { GREEN_TESTS_DIR, GREEN_TESTS_ENV, greenTests } from "./lib/green-tests.ts";
 import slowTests from "./lib/slow-tests.json" with { type: "json" };
 import { vitePlusCommand } from "./check-changed-command.ts";
 
@@ -593,7 +594,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of unscannedTests(files, affected)) tests.add(test);
   // A moved file can be one that .sparkwing/lib/server-run.ts names.
   if (present.length < files.length) tests.add(".sparkwing/lib/server-run.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests);
+  const { vitestTests: chosenTests, nodeTests } = splitTests(tests);
+  const store = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_DIR)));
+  const environment = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_ENV)));
+  const time = yield* Clock.currentTimeMillis;
+  const green =
+    store && environment
+      ? greenTests({ store, root, tests: chosenTests, environment, now: time })
+      : new Map<string, number>();
+  const vitestTests = chosenTests.filter((test) => !green.has(test));
+  if (green.size > 0)
+    yield* Console.log(
+      `Taken over, ${green.size} test files that already passed with exactly this content:\n  ${[
+        ...green,
+      ]
+        .map(
+          ([test, passedAt]) => `${test} (${Math.round((time - passedAt) / 60_000)} minutes ago)`,
+        )
+        .toSorted()
+        .join("\n  ")}`,
+    );
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -836,6 +856,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                   // Naming a reporter drops Vitest's own, which this prints like.
                   "--reporter=agent",
                   "--reporter=./scripts/lib/test-progress-reporter.ts",
+                  "--reporter=./scripts/lib/green-tests-reporter.ts",
                   ...vitestTests,
                 ],
                 root,
@@ -907,6 +928,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+  if (green.size > 0) summary.push(`  ${green.size} test files taken over from earlier passes`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
   for (const { module, specifier, tests: count, throughImporters } of importers.skipped) {
