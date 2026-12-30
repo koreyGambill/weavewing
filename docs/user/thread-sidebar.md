@@ -171,6 +171,9 @@ its own.
 - `mod`-click one to hide its threads instead. What you hide stays hidden, whatever else is on. Arcs
   cannot be hidden. Click it the same way again to take it off.
 - In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
+- The symbols in a thread's row filter too: its computer, the arrow, project, provider, labels and arc.
+  Click one to show only the threads that share it, and again to show all. `mod`-click hides them. A
+  symbol whose filter is on is highlighted, and the row you clicked stays where it is.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
   and open its settings.
