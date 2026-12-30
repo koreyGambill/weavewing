@@ -750,3 +750,11 @@ it("offers Undo after a mark is done or snoozed, and brings it back", async () =
   });
   expect(marks.button("Mark follow-up done")).not.toBeNull();
 });
+
+it("calls an empty Marks list what its title does, snoozed and done ones shown or not", async () => {
+  harness.data = [];
+  await using marks = await renderMarks(ThreadId.make("no-marks-thread"));
+  expect(marks.text()).toContain("No open marks in this chat.");
+  await marks.press("Show snoozed and done");
+  expect(marks.text()).toContain("No marks in this chat.");
+});

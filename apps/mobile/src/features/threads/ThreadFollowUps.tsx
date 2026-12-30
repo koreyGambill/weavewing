@@ -208,7 +208,7 @@ export function ThreadFollowUpsSheet(
   const marks = props.marks === true && !bookmarks;
   const activeOnly = marks && !showAll;
   const canEditNotes = bookmarks && notes && canWrite;
-  const noun = bookmarks ? "bookmarks" : activeOnly ? "open marks" : "follow-ups";
+  const noun = bookmarks ? "bookmarks" : activeOnly ? "open marks" : marks ? "marks" : "follow-ups";
   const now = useFollowUpClock(query.data);
   const items = activeOnly
     ? activeFollowUps(query.data, now)
