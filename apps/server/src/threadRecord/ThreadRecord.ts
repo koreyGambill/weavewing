@@ -457,9 +457,11 @@ const make = Effect.gen(function* () {
       const issuer = entry.overrideChange.actorThreadId ?? entry.threadId;
       const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
       yield* sql`INSERT INTO notifications
-        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key)
+        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key,
+          author_profile_id)
         VALUES (${id}, ${entry.writtenAt}, ${entry.writtenAt}, 'warning',
-          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id})`.pipe(
+          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id},
+          ${(yield* threadHome(sql, issuer).pipe(Effect.mapError(storage))) ?? null})`.pipe(
         Effect.mapError(storage),
       );
     }
@@ -625,8 +627,10 @@ const make = Effect.gen(function* () {
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads AS source
           WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL
-            -- What the user set for everywhere reaches every profile, an agent's change only its own.
-            AND (json_extract(thread_record_revisions.payload_json, '$.overrideChange') IS NULL
+            -- What the user set for everywhere reaches every profile. What they set for a project, and
+            -- an agent's change, stays in its own.
+            AND ((json_extract(thread_record_revisions.payload_json, '$.overrideChange') IS NULL
+                AND json_extract(thread_record_revisions.payload_json, '$.scope.kind') <> 'project')
               OR json_extract(source.payload_json, '$.homeProfileId') IS ${home ?? null}))
       ORDER BY sequence
     `.pipe(Effect.mapError(storage));
@@ -1223,7 +1227,7 @@ const make = Effect.gen(function* () {
                 : sql`1 = 1`
           }
           AND ${
-            overrideChange === undefined
+            overrideChange === undefined && scope.kind !== "project"
               ? sql`1 = 1`
               : sql`json_extract(thread.payload_json, '$.homeProfileId') IS (
                   SELECT json_extract(payload_json, '$.homeProfileId')

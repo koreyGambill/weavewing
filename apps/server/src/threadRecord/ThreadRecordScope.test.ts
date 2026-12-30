@@ -1914,5 +1914,28 @@ it.effect("keeps an agent's override in its own profile and brings the user's to
       SET payload_json = json_remove(payload_json, '$.overrideChange')`;
     expect(yield* inForce(elsewhere)).toEqual([override.id]);
     expect(yield* reached(byUser)).toEqual([beside, elsewhere, holder]);
+
+    // What they set for a project holds in the profile they set it in, as a decision does.
+    const scope = { kind: "project" as const, projectId: ProjectId.make("project-a"), label: "P" };
+    yield* sql`UPDATE thread_record_revisions
+      SET payload_json = json_set(payload_json, '$.scope', json(${JSON.stringify(scope)}))`;
+    expect(yield* inForce(beside)).toEqual([override.id]);
+    expect(yield* inForce(elsewhere)).toEqual([]);
+    expect(yield* reached({ ...byUser, scope })).toEqual([beside, holder]);
+
+    // The alert about an agent's change belongs to that agent's profile.
+    yield* record.applyOverride(
+      {
+        threadId: elsewhere,
+        override: { label: "Loud", appliesTo: "Tests", text: "Run all tests.", until },
+        scope: "thread",
+        reason: "A priority run",
+      } as never,
+      elsewhere,
+      Effect.void,
+    );
+    const alerts = yield* sql`SELECT author_profile_id AS home FROM notifications
+      WHERE thread_id = ${elsewhere}`;
+    expect(alerts).toEqual([{ home: "personal" }]);
   }).pipe(Effect.provide(layer)),
 );
