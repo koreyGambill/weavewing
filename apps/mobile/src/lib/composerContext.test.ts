@@ -20,6 +20,7 @@ import {
   composerContextEditorTokens,
   composerSkillLabels,
   composerContextSendBlockReason,
+  composerDraftSendBlock,
   composerMentionPath,
   createComposerContextHistory,
   referencedComposerContext,
@@ -160,6 +161,34 @@ describe("mobile composer context", () => {
     expect(restore("deleted")?.records ?? []).toEqual([]);
     expect(createComposerContextHistory()(source)?.records).toEqual([]);
   });
+  it("names a draft's length or its context as the reason it cannot be sent", () => {
+    expect(composerDraftSendBlock({ text: "a".repeat(120_000) })).toBeNull();
+    // Nine characters each once a quote's link encodes them.
+    const link = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("message-1"),
+      text: "字".repeat(8_000),
+      start: 0,
+      end: 8_000,
+      prefix: "",
+      suffix: "",
+    });
+    expect(composerDraftSendBlock({ text: link })).toBeNull();
+    expect(composerDraftSendBlock({ text: `${link} ${link}` })).toMatchObject({
+      title: "Message too long",
+      detail: expect.stringContaining("over the 120,000-character limit"),
+    });
+    const records = Array.from({ length: 201 }, (_, index) => ({
+      ...terminal,
+      contextId: ComposerContextId.make(`terminal-${index}`),
+    }));
+    expect(composerDraftSendBlock({ text: "Look", context: { version: 1, records } })?.title).toBe(
+      "Too much context",
+    );
+  });
+
   it("chips a quote whole, whatever its text looks like", () => {
     const quote = serializeAssistantCitation({
       version: 1,
