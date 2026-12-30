@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@weave/contracts";
-import { ChevronLeftIcon, GripVerticalIcon, LayoutGridIcon } from "lucide-react";
+import { ChevronLeftIcon, GripVerticalIcon, LayoutGridIcon, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { randomUUID } from "../lib/utils";
@@ -11,6 +11,7 @@ import { useUnavailableViews } from "../views/viewRegistry";
 import { viewSurface } from "../views/viewTiles.logic";
 import type { TileWorkspaceArea } from "./chat/ThreadTileWorkspace";
 import { focusActiveTile, focusTileContent } from "./chat/viewTileActions";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { ThreadPicker } from "./ThreadPicker";
 import type { ViewId, ViewTab } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
@@ -22,6 +23,7 @@ interface DropdownArea {
   readonly key: string;
   readonly view: ViewId;
   readonly tab?: ViewTab;
+  readonly icon?: LucideIcon;
   /** It shows one thread, so it asks which one. */
   readonly ofThread?: string;
 }
@@ -32,6 +34,13 @@ const AREAS: ReadonlyArray<DropdownArea> = [
   { label: "Channels", key: "f", view: "inbox" },
   { label: "Collaboration", key: "q", view: "questions" },
   { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
+  {
+    label: "Pull requests",
+    key: "r",
+    view: "work-map",
+    tab: "work-map:pull-requests",
+    icon: PullRequestGlyph.pullRequest,
+  },
   { label: "Automations", key: "a", view: "automations" },
   { label: "Scripts", key: "s", view: "scripts" },
   { label: "Usage", key: "u", view: "usage" },
@@ -142,7 +151,7 @@ export function useDropdownAreas(owner: ScopedThreadRef): {
     areas: AREAS.map((area) => ({
       label: area.ofThread ? `${area.label}…` : area.label,
       key: area.key,
-      icon: VIEW_ICONS[area.view],
+      icon: area.icon ?? VIEW_ICONS[area.view],
       unavailable: unavailable.includes(area.view) ? UNAVAILABLE : null,
       surfaceId: area.ofThread ? null : tabOf(owner, area, null),
       open: (tabId) => {
@@ -291,6 +300,6 @@ export function DropdownAreasButton({
 }
 
 function AreaIcon({ area }: { readonly area: DropdownArea }) {
-  const Icon = VIEW_ICONS[area.view];
+  const Icon = area.icon ?? VIEW_ICONS[area.view];
   return <Icon aria-hidden />;
 }

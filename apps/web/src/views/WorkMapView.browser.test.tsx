@@ -29,7 +29,9 @@ import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { getRouter } from "~/router";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { ChosenViewEnvironment } from "~/views/globalViewEnvironment";
+import { PullRequestsTool } from "~/components/pullRequest/PullRequestsTool";
 import { environmentSession } from "~/state/session";
 import { openInitiative } from "~/components/initiative/openInitiative";
 
@@ -327,6 +329,54 @@ it("opens Work tabs from the palette in the side panel and offers no page", asyn
   await page.getByRole("combobox").fill("page");
   await expect.element(page.getByRole("option", { name: /as a page/ })).not.toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+});
+
+it("lists only the chosen computer's pull requests, and keeps its filters out of the shared list", async () => {
+  const thread = threadWithHistory("beside-list", 1);
+  await page.viewport(1280, 900);
+  using _environment = installFakeEnvironment([thread]);
+  using reads = watchPullRequestReads();
+  using preferences = new DisposableStack();
+  const key = "weave.pullRequests.preferences";
+  const shared = JSON.stringify({
+    involvement: "all",
+    state: "open",
+    environmentId: OTHER_MACHINE,
+  });
+  localStorage.setItem(key, shared);
+  preferences.defer(() => localStorage.removeItem(key));
+  const list = (environmentId: string) => (
+    <AppAtomRegistryProvider>
+      <ChosenViewEnvironment value={EnvironmentId.make(environmentId)}>
+        <PullRequestsTool shared={false} />
+      </ChosenViewEnvironment>
+    </AppAtomRegistryProvider>
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // The app connects the computer; the list beside it reads the same connection.
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await using screen = await render(list(ENVIRONMENT_ID));
+  await vi.waitFor(() => expect(reads.lists).toHaveBeenCalled());
+  await page.getByRole("button", { name: /^Sort pull requests/ }).click();
+  await page.getByRole("menuitemradio", { name: "Newest shown" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Sort pull requests: Newest shown" }))
+    .toBeVisible();
+  expect(localStorage.getItem(key)).toBe(shared);
+
+  // A computer that is not connected leaves its list empty instead of showing another's.
+  reads.lists.mockClear();
+  await screen.rerender(list(OTHER_MACHINE));
+  await expect.element(page.getByText("Loading pull requests…")).toBeVisible();
+  expect(reads.lists).not.toHaveBeenCalled();
 });
 
 it("keeps a thread's Environments and Activity open without orchestration reads, reading no map or pull requests, and claiming no Xwing state", async () => {
