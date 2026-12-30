@@ -127,11 +127,11 @@ export function ComposerWorkQuickLook({
     <ComposerLocalArea
       threadRef={threadRef}
       id={id}
-      label="Work"
-      regionLabel="Work on this thread"
+      label="PRs"
+      regionLabel="Pull requests and environments"
       icon={<BriefcaseIcon />}
       tabs={{
-        label: "Work type",
+        label: "Pull requests or environments",
         value: current,
         items: [
           {
