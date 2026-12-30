@@ -5,15 +5,21 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { savedUnreadDot } from "@weave/shared/channelMute";
+import {
+  isNotifyChoiceLocked,
+  notifyChoice,
+  popUpsLeaveOutOrdinary,
+  savedNotifySettings,
+  withNotifyChoice,
+  type NotifyChoice,
+} from "@weave/shared/channelNotify";
 import { useNowMinuteMs } from "../../lib/clock";
 import { feedMutedText } from "./feedMute";
 import { updateFeed } from "./updateFeed";
 
-const dotOptions = [
-  { value: "bell-and-list", label: "Bell and list" },
-  { value: "list-only", label: "List only" },
-  { value: "muted", label: "Muted" },
+const aboutOptions = [
+  { value: "all", label: "All posts" },
+  { value: "me", label: "Only for me" },
 ] as const;
 const notifyOptions = [
   { value: "never", label: "Never" },
@@ -41,6 +47,17 @@ export function FeedSettings({
   const [rate, setRate] = useState(String(channel?.settings.postsPerHour ?? ""));
   const [guidance, setGuidance] = useState(channel?.settings.guidance ?? "");
   const [saving, setSaving] = useState(false);
+  const choose = (part: Partial<NotifyChoice>) =>
+    setSettings(
+      (current) =>
+        current &&
+        channel &&
+        withNotifyChoice(
+          // The mute may have changed since the form opened.
+          { ...current, unreadDot: channel.settings.unreadDot },
+          { ...notifyChoice(current), ...part },
+        ),
+    );
   const valid =
     name.trim().length > 0 &&
     (!settings ||
@@ -50,18 +67,14 @@ export function FeedSettings({
   const save = async () => {
     setSaving(true);
     if (channel && settings && opened) {
-      const { guidance: _guidance, postsPerHour: _rate, ...remaining } = settings;
+      const saved = savedNotifySettings(opened, settings, channel.settings);
+      const { guidance: _guidance, postsPerHour: _rate, ...remaining } = saved.settings;
       const ok = await updateFeed(environmentId, {
         type: "channel.set-settings",
         channelId: channel.id,
-        keepUnreadDot: settings.unreadDot === opened.unreadDot,
+        ...saved,
         settings: {
           ...remaining,
-          unreadDot: savedUnreadDot(
-            opened.unreadDot,
-            settings.unreadDot,
-            channel.settings.unreadDot,
-          ),
           historyDays: Number(history),
           ...(rate.trim() ? { postsPerHour: Number(rate) } : {}),
           ...(guidance.trim() ? { guidance: guidance.trim() } : {}),
@@ -103,27 +116,61 @@ export function FeedSettings({
             label={settings.mustAcknowledge ? "Must acknowledge · On" : "Must acknowledge · Off"}
             onPress={() => setSettings({ ...settings, mustAcknowledge: !settings.mustAcknowledge })}
           />
-          <Button
-            label={settings.raiseBell ? "Raise the bell · On" : "Raise the bell · Off"}
-            onPress={() => setSettings({ ...settings, raiseBell: !settings.raiseBell })}
-          />
-          <Text>Unread dot</Text>
-          <SegmentedControl
-            role="tab"
-            selected={settings.unreadDot}
-            options={dotOptions}
-            onSelect={(unreadDot) => setSettings({ ...settings, unreadDot })}
-          />
-          {settings.unreadDot === "muted" && mutedText ? (
+          {settings.mustAcknowledge && channel?.kind === "feed" ? (
+            <Text className="text-sm text-foreground-secondary">
+              Posts that wait for you always count at the Channels button.
+            </Text>
+          ) : null}
+          {mutedText ? (
             <Text className="text-sm text-foreground-secondary">{mutedText}</Text>
           ) : null}
-          <Text>Notify</Text>
-          <SegmentedControl
-            role="tab"
-            selected={settings.notify}
-            options={notifyOptions}
-            onSelect={(notify) => setSettings({ ...settings, notify })}
-          />
+          {channel?.kind === "alerts" ? (
+            <>
+              <Button
+                label={settings.raiseBell ? "Raise the bell · On" : "Raise the bell · Off"}
+                onPress={() => setSettings({ ...settings, raiseBell: !settings.raiseBell })}
+              />
+              <Text>Desktop notifications</Text>
+              <SegmentedControl
+                role="tab"
+                selected={settings.notify}
+                options={notifyOptions}
+                onSelect={(notify) => setSettings({ ...settings, notify })}
+              />
+            </>
+          ) : channel && isNotifyChoiceLocked(channel) ? (
+            <>
+              <Text>What counts as new</Text>
+              <Text className="text-sm text-foreground-secondary">
+                This computer needs an update to change this while the channel is muted.
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text>What counts as new</Text>
+              <SegmentedControl
+                role="tab"
+                selected={notifyChoice(settings).about}
+                options={aboutOptions}
+                onSelect={(about) => choose({ about })}
+              />
+              <Text className="text-sm text-foreground-secondary">
+                {notifyChoice(settings).about === "all"
+                  ? "Every new post counts at the Channels button."
+                  : "Answers to you, failures and warnings count. Other posts show in the list."}
+              </Text>
+              <Button
+                label={`Desktop notifications · ${notifyChoice(settings).popUps ? "On" : "Off"}`}
+                onPress={() => choose({ popUps: !notifyChoice(settings).popUps })}
+              />
+              {popUpsLeaveOutOrdinary(settings) ? (
+                <Text className="text-sm text-foreground-secondary">
+                  For answers to you, failures and warnings, as set before. Turn it off and on for
+                  all posts.
+                </Text>
+              ) : null}
+            </>
+          )}
           <Field label="History (1–3650 days)" value={history} onChangeText={setHistory} numeric />
           <Field label="Posts per hour (1–600)" value={rate} onChangeText={setRate} numeric />
           <Field

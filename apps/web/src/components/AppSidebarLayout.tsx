@@ -1,3 +1,4 @@
+import { ProfileSwitching } from "../profiles/ProfileSwitching";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import {
@@ -547,6 +548,7 @@ export function AppSidebarLayout({
             <SidebarControl showSidebar={showSidebar} />
           </SelectedToolSignalsHost>
           <BackgroundThreadAnnouncer />
+          <ProfileSwitching />
           {isElectron && (
             <div
               aria-hidden="true"

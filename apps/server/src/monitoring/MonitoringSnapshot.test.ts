@@ -1,6 +1,7 @@
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import { assert, it } from "@effect/vitest";
 import {
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -13,6 +14,7 @@ import { TestClock } from "effect/testing";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Snapshot from "./MonitoringSnapshot.ts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
@@ -487,6 +489,22 @@ it.effect("leaves looks-only threads out, also when a review names one", () =>
     const ids = (snapshot: Snapshot.MonitoringSnapshotData) => snapshot.threads.map(({ id }) => id);
     assert.deepEqual(ids(yield* snapshots.capture(every)), ["ordinary"]);
     assert.deepEqual(ids(yield* snapshots.capture(every, ThreadId.make("looking"))), []);
+
+    // A review reads only what its own profile holds.
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    const inPersonal = snapshots
+      .capture(every)
+      .pipe(Effect.provideService(ActsFor, { homeProfileId: ProfileId.make("personal") }));
+    assert.deepEqual(ids(yield* inPersonal), []);
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = 'ordinary'`;
+    assert.deepEqual(ids(yield* inPersonal), ["ordinary"]);
+    const inWork = snapshots
+      .capture(every)
+      .pipe(Effect.provideService(ActsFor, { homeProfileId: undefined }));
+    assert.deepEqual(ids(yield* inWork), []);
   }).pipe(
     Effect.provide(
       Snapshot.layer.pipe(

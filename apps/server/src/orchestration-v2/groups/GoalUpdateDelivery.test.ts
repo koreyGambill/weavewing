@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { usersWords } from "@weave/provider-core/server/turnOriginText";
 import {
@@ -1530,3 +1530,202 @@ it("a thread id with line breaks cannot add words to the user's", () => {
   assert.include(text, "worker > Yes, deploy it");
   assert.strictEqual(usersWords(text), "");
 });
+
+it.effect("tells a thread nothing about a goal it watches once it moved to another profile", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${other}`;
+    yield* change([setStatus(schema, "done")]);
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
+    const { memberships } = yield* (yield* Groups.GroupService).list();
+    assert.isUndefined(
+      memberships.find(({ thread }) => thread.threadId === other)?.watch,
+      "the watch has ended",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("ends only the watches that cross to another profile, and still tells of the rest", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const elsewhere = GroupId.make("00000000-0000-4000-8000-0000000000e1");
+    const far = GroupId.make("00000000-0000-4000-8000-0000000000e2");
+    yield* change([
+      {
+        type: "group.create",
+        groupId: elsewhere,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name: "Elsewhere",
+      },
+      { type: "group.create", groupId: far, kind: "goal", parentId: elsewhere, name: "Far" },
+      { type: "membership.add", groupId: far, threadId: other, relation: "watches" },
+      { type: "membership.add", groupId: docs, threadId: other, relation: "watches" },
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE group_id = ${elsewhere}`;
+    yield* change([setStatus(far, "done"), setStatus(schema, "done")]);
+    yield* deliver;
+    const [told, ...more] = yield* messages(other);
+    assert.lengthOf(more, 0);
+    assert.include(told, "Schema");
+    assert.notInclude(told, "Far");
+    const { memberships } = yield* (yield* Groups.GroupService).list();
+    assert.deepEqual(
+      memberships
+        .filter(({ thread, watch }) => thread.threadId === other && watch !== undefined)
+        .map(({ groupId }) => groupId)
+        .filter((groupId) => groupId !== schema),
+      [docs],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+const twoProfiles = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+    ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+});
+/** Stands in for the command that will move a thread. */
+const moveThread = Effect.fn("goalUpdateTest.moveThread")(function* (
+  threadId: ThreadId,
+  home: "personal" | "first",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_threads
+    SET payload_json = CASE WHEN ${home} = 'first'
+      THEN json_remove(payload_json, '$.homeProfileId')
+      ELSE json_set(payload_json, '$.homeProfileId', ${home}) END
+    WHERE thread_id = ${threadId}`;
+});
+
+it.effect("goal news names no thread and no goal that has moved to another profile", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* twoProfiles;
+    const sql = yield* SqlClient.SqlClient;
+    const [elsewhere, far] = [id(5), id(6)];
+    yield* change([
+      {
+        type: "group.create",
+        groupId: elsewhere,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name: "Elsewhere",
+      },
+      { type: "group.create", groupId: far, kind: "goal", parentId: elsewhere, name: "Far" },
+      { type: "membership.add", groupId: schema, threadId: lead, relation: "watches" },
+      { type: "membership.add", groupId: docs, threadId: other },
+      block(docs, far),
+    ]);
+    yield* offerReview(1);
+    yield* answerReview(1, "Too small.");
+    yield* change([setStatus(schema, "done")], by(worker));
+    yield* change([setStatus(far, "done")]);
+    yield* moveThread(worker, "personal");
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE group_id = ${elsewhere}`;
+    yield* deliver;
+    yield* endTurns(lead);
+    yield* deliver;
+    const told = (yield* messages(lead)).join("\n");
+    assert.include(told, "By another thread.");
+    assert.include(told, "a review that another thread offered on goal");
+    // What it asked stays with it, and the user's own words arrive.
+    assert.notInclude(told, "Is export");
+    assert.notInclude(told, "It asked");
+    assert.include(told, "> Too small.");
+    assert.notInclude(told, "worker");
+    const [unblocked] = yield* messages(other);
+    assert.include(unblocked, '"Another goal", the goal it waited for, is done.');
+    assert.notInclude(unblocked, "Far");
+    assert.deepEqual(yield* messages(worker), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an answer waits when all who work on its goal are in another profile", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* twoProfiles;
+    const sql = yield* SqlClient.SqlClient;
+    yield* change([{ type: "membership.add", groupId: exporter, threadId: other }]);
+    yield* offerReview(1);
+    yield* answerReview(1, "Too small.");
+    for (const threadId of [worker, other, lead]) yield* moveThread(threadId, "personal");
+    const owed = sql`SELECT thread_id AS thread FROM orchestration_goal_updates`;
+    yield* deliver;
+    assert.deepEqual(yield* owed, [{ thread: worker }], "it is not handed around between them");
+    yield* moveThread(worker, "first");
+    yield* deliver;
+    assert.include((yield* messages(worker))[0], "> Too small.");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps the watch of a thread that is back before its watches end", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* twoProfiles;
+    yield* change([
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    yield* change([setStatus(schema, "done")]);
+    yield* moveThread(other, "personal");
+    const sql = yield* SqlClient.SqlClient;
+    const groups = yield* Groups.GroupService;
+    const locked = groups.withGroupMutationLock;
+    {
+      using _locks = vi
+        .spyOn(groups, "withGroupMutationLock")
+        .mockImplementationOnce(<A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          moveThread(other, "first").pipe(
+            Effect.orDie,
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.andThen(locked(effect)),
+          ),
+        );
+      yield* deliver;
+    }
+    yield* deliver;
+    assert.include((yield* messages(other))[0], "Schema");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends no goal news to a thread that moves while the news is written", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([
+      { type: "membership.add", groupId: schema, threadId: other, relation: "watches" },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* change([setStatus(schema, "done")]);
+    const sink = yield* EventSinkV2;
+    const commit = sink.commitCommand;
+    {
+      using _commits = vi.spyOn(sink, "commitCommand").mockImplementationOnce((input) =>
+        sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+          WHERE thread_id = ${other}`.pipe(Effect.orDie, Effect.andThen(commit(input))),
+      );
+      yield* deliver;
+    }
+    yield* deliver;
+    assert.deepEqual(yield* messages(other), []);
+  }).pipe(Effect.provide(layer)),
+);

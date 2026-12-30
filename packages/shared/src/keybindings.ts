@@ -168,6 +168,11 @@ export const CLASSIC_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+[", command: "workspace.tile.previousTab", when: "isMac" },
   { key: "mod+shift+]", command: "workspace.tile.nextTab", when: "isMac" },
   { key: "f8", command: "waiting.next", when: "!terminalFocus" },
+  { key: "ctrl+alt+n", command: "profile.next" },
+  ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({
+    key: `ctrl+alt+${n}`,
+    command: `profile.open.${n}` as const,
+  })),
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },

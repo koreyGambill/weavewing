@@ -158,6 +158,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import type { CorrectionPrompt, CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
+  HANDOFF_OUT_OF_REACH,
   handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
@@ -205,6 +206,10 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { ActsFor, actingFor, isKeptToProfile, theServer } from "../profiles/callerHome.ts";
+import type { DispatchedCommand } from "../profiles/wordsOf.ts";
+import { BegunAt, CurrentReading, ThreadsMovedError } from "../profiles/moves.ts";
+import { makeProfileWall } from "../profiles/ProfileWall.ts";
 import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -235,13 +240,17 @@ import {
   type ProjectionStoreV2Error,
   type ThreadWaitingEntry,
   WORKSPACE_PREPARATION_INPUT,
+  ProjectionStoreThreadNotFoundError,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { providerSessionHasBackgroundWork } from "./providerBackgroundWork.ts";
+import {
+  providerSessionHasBackgroundWork,
+  providerSessionHasWorkBeyondStop,
+} from "./providerBackgroundWork.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   followsCurrentConversation,
@@ -681,7 +690,7 @@ export interface OrchestratorV2Shape {
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
-    command: OrchestrationV2ServerCommand,
+    command: DispatchedCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   /**
    * Sends a provider switch the user approved. `verify` runs under the thread lock with the
@@ -1060,6 +1069,48 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
       return command.targetThreadId;
   }
 }
+
+/** Every thread the command reads from or writes to. */
+const commandThreadIds = (command: OrchestrationV2ServerCommand): ReadonlyArray<ThreadId> => [
+  commandThreadId(command),
+  ...(command.type === "thread.fork" || command.type === "thread.merge_back"
+    ? [command.sourceThreadId]
+    : command.type === "thread.created.record"
+      ? [command.targetThreadId]
+      : command.type === "delegated_task.request" && command.contextSource !== undefined
+        ? [command.contextSource.threadId]
+        : []),
+];
+
+/**
+ * The server's own copies of facts kept elsewhere, such as a pull request's state. An agent's
+ * change can bring them to threads of any profile, and they carry nothing the agent wrote.
+ */
+const MIRROR_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new Set([
+  "thread.waiting.sync",
+  "thread.record-drafts.sync",
+  "thread.pending-decisions.sync",
+  "thread.pull-request-link.sync",
+  "thread.pull-request-watch.sync",
+  "thread.pull-request-watch.checks-reopen",
+  "thread.pull-request.sync",
+]);
+
+const MOVED_MEANWHILE = "moved-meanwhile" as const;
+
+/** All a parent learns of a helper that the user moved to another profile. */
+const HELPER_IS_ELSEWHERE =
+  "This helper was moved to another profile; its reports no longer arrive here.";
+
+/** A message the server words itself, for an agent to read. */
+const isServerMessage = (command: OrchestrationV2ServerCommand) =>
+  (command.type === "message.dispatch" ||
+    (command.type === "thread.create" && command.initialMessage !== undefined)) &&
+  command.creationSource === "server";
+
+/** The threads whose profile decides whether the command may run, the one it writes to first. */
+const reachedThreadIds = (command: OrchestrationV2ServerCommand) =>
+  MIRROR_COMMANDS.has(command.type) ? [] : commandThreadIds(command);
 
 // Validate before resolving the request: adapters may otherwise coerce unusable answers.
 const decodeUserInputAnswers = Schema.decodeUnknownEffect(
@@ -2414,8 +2465,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    onlyIfKeepsAccessLevel = false,
   ) {
-    return yield* providerSessionHasBackgroundWork(providerSessions, detaching, providerThreads);
+    return yield* providerSessionHasBackgroundWork(
+      providerSessions,
+      detaching,
+      providerThreads,
+      onlyIfKeepsAccessLevel,
+    );
   });
 
   const checkpointRollbackPending = Effect.fn("Orchestrator.checkpointRollbackPending")(function* (
@@ -3122,6 +3179,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             new OrchestratorProjectionError({ threadId: input.transfer.sourceThreadId, cause }),
         ),
       );
+    // Either thread can move while this waits in the queue.
+    if (source.thread.homeProfileId !== input.target.thread.homeProfileId)
+      return yield* fail(HANDOFF_OUT_OF_REACH);
     const sourceRun = source.runs.find((run) => run.id === input.transfer.sourcePoint.runId);
     if (sourceRun === undefined) {
       return yield* fail(`Merge-back transfer ${input.transfer.id} has no resolvable source run.`);
@@ -3234,6 +3294,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : cause;
     const failure = makeProviderFailure({
       cause: failureCause,
+      message: failureCause === HANDOFF_OUT_OF_REACH ? HANDOFF_OUT_OF_REACH : undefined,
       code: handoffUnsupported ? "context_handoff_unsupported" : "queued_start_failed",
       class: handoffUnsupported ? "validation_error" : "unknown",
     });
@@ -5179,6 +5240,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeProviderThreadId: null,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       pullRequests: [],
+      ...(command.homeProfileId === undefined ? {} : { homeProfileId: command.homeProfileId }),
       ...(command.looksOnly === undefined ? {} : { looksOnly: command.looksOnly }),
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
@@ -6053,9 +6115,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((session) => session.id)
             : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
+    const becomesStricter =
+      (command.type === "thread.runtime-mode.set" &&
+        isRuntimeModeAbove(thread.runtimeMode, command.runtimeMode)) ||
+      (changesPlanMode && command.interactionMode === "plan");
     const liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
-        detachSessionIds.has(session.id) &&
+        (detachSessionIds.has(session.id) || becomesStricter) &&
         session.status !== "stopped" &&
         session.status !== "error",
     );
@@ -6072,13 +6138,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(
+            session,
+            providerThreads,
+            !detachSessionIds.has(session.id),
+          )
+        ) {
+          const wayOut = (yield* providerSessionHasWorkBeyondStop(
+            providerSessions,
+            session,
+            providerThreads,
+          ))
+            ? "Wait for them to finish, or restart Weavewing, then try again."
+            : "Wait for them to finish, or press Stop, then try again.";
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: changesPlanMode
-              ? "Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. Wait for them to finish, or press Stop, then try again."
-              : "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+              ? `Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. ${wayOut}`
+              : `The current session is still running background agents or commands, and this change would end them. ${wayOut}`,
           });
         }
       }
@@ -11641,7 +11720,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(sideChatWithoutSource && sourceProjection.thread.contextRewind === undefined
               ? yield* readInheritedItems(sourceProjection.thread)
               : []),
-            ...(sideChatParentRunIds.length === 0
+            // The fork point's history is the side chat's own, but not what its parent did later.
+            ...(sideChatParentRunIds.length === 0 ||
+            sourceProjection.thread.homeProfileId !== projection.thread.homeProfileId
               ? []
               : visibleConversationItems(
                   sourceProjection,
@@ -18255,415 +18336,449 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : delegatedTaskResultRun(delegatedTaskRuns(child, taskId));
   };
 
+  /** Whether the user moved the helper or its lead, so that nothing more of it crosses over. */
+  const isElsewhere = Effect.fnUntraced(function* (childId: ThreadId, parentId: ThreadId) {
+    const child = yield* projectionStore.getThreadHome(childId);
+    const parent = yield* projectionStore.getThreadHome(parentId);
+    return child?.homeProfileId !== parent?.homeProfileId;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
    */
-  const finalizeAppOwnedSubagentTask = Effect.fn("Orchestrator.finalizeAppOwnedSubagentTask")(
-    function* (
-      childControls: ProjectionRecords<
-        "runs" | "messages" | "subagents" | "providerThreads" | "providerTurns" | "attempts"
-      >,
-      options: {
-        readonly settledContinuationOf?: RunId;
-        readonly syncRunId?: RunId;
-        readonly wakeOffered?: boolean;
-        readonly task: OrchestrationV2Subagent;
-        readonly resultRun?: OrchestrationV2Run;
-        readonly childrenPending?: boolean;
-        /** Every run of the child, also those of its other tasks. */
-        readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
-        readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
-      },
-    ) {
-      const childThreadId = childControls.thread.id;
-      const forkedFrom = childControls.thread.forkedFrom;
-      if (
-        childControls.thread.lineage.relationshipToParent !== "subagent" ||
-        childControls.thread.lineage.parentThreadId === null ||
-        forkedFrom?.type !== "node"
-      ) {
-        return;
-      }
-      const taskRuns = delegatedTaskRuns(childControls, options.task.id);
-      const childRun =
-        taskRuns.length === 0
-          ? options.task.id === forkedFrom.nodeId
-            ? options.resultRun
-            : undefined
-          : delegatedTaskResultRun(taskRuns);
-      if (childRun === undefined) return;
-      if (childRun.checkpointPending === true) return;
-      let outcome = runOutcome(childRun);
-      let terminalStatus = delegatedTaskTerminalStatus(outcome);
-      if (terminalStatus === null) {
-        if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
-        const task = options.task;
-        const status: OrchestrationV2Subagent["status"] =
-          childRun.status === "queued"
-            ? childRun.queueHeld === true
-              ? "idle"
-              : "pending"
-            : childRun.status === "waiting"
-              ? "waiting"
-              : "running";
-        if (task.result !== null || task.status === status) return;
-        const parent = yield* projectionStore.getThreadRecords(
-          childControls.thread.lineage.parentThreadId,
-          ["nodes", "turnItems"],
-          { nodeIds: [task.id], turnItemNodeIds: [task.id], turnItemTypes: ["subagent"] },
-        );
-        const now = yield* DateTime.now;
-        const scope = {
-          threadId: parent.thread.id,
-          ...(task.runId === null ? {} : { runId: task.runId }),
-          nodeId: task.id,
-          providerInstanceId: task.providerInstanceId,
-          occurredAt: now,
-        };
-        const node = parent.nodes.find((row) => row.id === task.id);
-        const item = parent.turnItems.find(
-          (row) => row.type === "subagent" && row.subagentId === task.id,
-        );
-        yield* writeSystemEvents([
-          {
-            ...scope,
-            type: "subagent.updated",
-            payload: { ...task, status, completedAt: null, updatedAt: now },
-          },
-          ...(node === undefined
-            ? []
-            : [
-                {
-                  ...scope,
-                  type: "node.updated" as const,
-                  payload: { ...node, status, completedAt: null },
-                },
-              ]),
-          ...(item === undefined
-            ? []
-            : [
-                {
-                  ...scope,
-                  type: "turn-item.updated" as const,
-                  payload: { ...item, status, completedAt: null, updatedAt: now },
-                },
-              ]),
-        ]);
-        return;
-      }
-      // Failures and stops surface at once; a success waits for the work it left running and the
-      // work its follow-up runs await. A cancelled task does not wait for the background work its
-      // cancel is stopping.
-      if (
-        terminalStatus === "completed" &&
-        (options.childrenPending === true ||
-          delegatedTaskAwaitsWork(
-            taskRuns,
-            options.task.cancelledRunId === undefined
-              ? childControls
-              : { subagents: childControls.subagents, providerThreads: [] },
-          ))
-      )
-        return;
-      if (
-        options.task.cancelledRunId === undefined &&
-        ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
-          (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
-      )
-        return;
-      if (
-        yield* childAwaitsRestartContinuation(
-          taskRuns.length === 0 ? childControls.runs : taskRuns,
-          childRun,
-          options?.settledContinuationOf,
-        )
-      ) {
-        return;
-      }
-
-      const parentThreadId = childControls.thread.lineage.parentThreadId;
-      const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
-        transfer.type === "subagent_result" &&
-        transfer.sourceThreadId === childThreadId &&
-        transfer.targetThreadId === parentThreadId &&
-        (transfer.sourcePoint.runId === childRun.id ||
-          (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined));
-      // A run that absorbed other tasks' queued runs reports once, so only a task without a result settles from it.
-      if (options.resultTransfers.some(reportsRun) && options.task.result !== null) return;
-
-      const childResult = yield* projectionStore.getThreadRecords(
-        childThreadId,
-        ["messages", "turnItems"],
-        {
-          messageRoles: ["assistant"],
-          messageRunIds: [childRun.id],
-          turnItemRunId: childRun.id,
-          turnItemTypes: ["assistant_message", "error"],
-        },
-      );
-      const childProjection = {
-        ...childControls,
-        messages: childResult.messages,
-        turnItems: childResult.turnItems,
-      };
-      // The task's node and turn item share its id.
-      const parentTask = yield* projectionStore.getThreadRecords(
-        parentThreadId,
-        ["subagents", "nodes", "turnItems"],
-        {
-          subagentIds: [options.task.id],
-          nodeIds: [options.task.id],
-          turnItemNodeIds: [options.task.id],
-          turnItemTypes: ["subagent"],
-        },
-      );
-      const task = parentTask.subagents.find(
-        (candidate) =>
-          candidate.id === options.task.id &&
-          candidate.origin === "app_owned" &&
-          candidate.childThreadId === childThreadId,
-      );
-      if (task === undefined) {
-        return;
-      }
-      // A cancelled task's completed run ends it interrupted.
-      const cancelled = task.cancelledRunId === childRun.id;
-      // Every result the child sent is among its own transfers, far fewer than the parent's.
-      const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
-        "contextTransfers",
-      ]);
-      const runReported = childTransfers.contextTransfers.some(reportsRun);
-      if (runReported && task.result !== null) return;
-      if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
-      const now = yield* DateTime.now;
-      const result = yield* withEarlierTaskReport(
-        childControls,
-        childProjection,
-        taskRuns.length === 0 ? childControls.runs : taskRuns,
-        { ...childRun, status: outcome },
-      );
-      const writtenAt = result.reportRun.completedAt;
-      const toolItems =
-        result.text === SUBAGENT_NO_RESULT
-          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-              turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
-                (run) => run.id,
-              ),
-              turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
-            })).turnItems
-          : [];
-      const delivered = deliveredResultText(
-        toolItems.flatMap((item) =>
-          item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
-        ),
-        { threadId: childThreadId },
-      );
-      const neverStarted =
-        childRun.ordinal === 1 &&
-        toolItems.length === 0 &&
-        result.text === SUBAGENT_NO_RESULT &&
-        childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
-      const resultText =
-        result.text !== SUBAGENT_NO_RESULT &&
-        writtenAt !== null &&
-        reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
-          ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : neverStarted
-            ? SUBAGENT_NEVER_STARTED
-            : (delivered ?? taskResultText(task, result.text));
-      const restartNotices =
-        childRun.status === "cancelled" && !cancelled
-          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-              turnItemRunIds: [childRun.id],
-              turnItemTypes: ["system_notice"],
-            })).turnItems
-          : [];
-      const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
-        runId: childRun.id,
-        signal: "server-recovery",
-      });
-      const failures = yield* unmentionedFailures(
-        childControls,
-        taskRuns.length === 0 ? childControls.runs : taskRuns,
-      );
-      const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
-      const settledText = cancelled
-        ? resultText
-        : serverStoppedTaskResult(
-            childRun,
-            restartNotices.some((item) => item.id === recoveryNoticeId),
-            failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
-          );
-      // A turn that only noticed the end of a background job has nothing to report.
-      const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
-      const emptyWake =
-        openedBy !== undefined &&
-        subagentEndedWithoutResult(terminalStatus, settledText) &&
-        inputMessages(childControls, openedBy).every(
-          (message) =>
-            message.notification !== undefined || message.delegatedCompletion !== undefined,
-        );
-      const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
-      const parentTurnItem = parentTask.turnItems.find(
-        (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
-          candidate.type === "subagent" && candidate.subagentId === task.id,
-      );
-      const settledTask: OrchestrationV2Subagent = {
-        ...task,
-        providerThreadId: childRun.providerThreadId,
-        status: terminalStatus,
-        result:
-          terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
-            : settledText,
-        completedAt: now,
-        updatedAt: now,
-        // The cancelling parent gets no wake, and the task records the run it settled from.
-        ...(cancelled
-          ? {
-              cancelledRunId: childRun.id,
-              completionDelivery: { state: "disposed" as const, observedByRunId: null },
-            }
-          : emptyWake
-            ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
-            : {}),
-      };
-      const shared = runReported
-        ? yield* unsentWakeOfSameReport(childControls, childRun, settledTask)
-        : undefined;
-      const updatedTask: OrchestrationV2Subagent =
-        shared !== undefined
-          ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
-          : settledTask;
-      const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
-        parentThreadId,
-        updatedTask,
-      );
-      const completionPlan = yield* planDelegatedCompletionDelivery({
-        parentProjection,
-        parentRun,
-        task,
-        updatedTask,
-        now,
-      });
-      const resultTransferId = yield* idAllocator.allocate.contextTransfer({
-        sourceThreadId: childThreadId,
-        targetThreadId: parentThreadId,
-        type: "subagent_result",
-      });
-      const resultTransfer: OrchestrationV2ContextTransfer = {
-        id: resultTransferId,
-        type: "subagent_result",
-        sourceThreadId: childThreadId,
-        targetThreadId: parentThreadId,
-        sourcePoint: {
-          ...contextSourcePointForRun(childProjection, childRun),
-          ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
-        },
-        reportedRunIds: result.reportedRunIds,
-        basePoint: null,
-        sourceProviderInstanceId: childRun.providerInstanceId,
-        targetProviderInstanceId:
-          parentRun?.providerInstanceId ?? parentProjection.thread.providerInstanceId,
-        targetRunId: parentRun?.id ?? null,
-        status: "consumed",
-        resolution: null,
-        createdBy: "system",
-        error: null,
-        createdAt: now,
-        updatedAt: now,
-        consumedAt: now,
-      };
-
-      const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
-        {
-          type: "subagent.updated",
-          threadId: parentThreadId,
-          ...(updatedTask.runId === null ? {} : { runId: updatedTask.runId }),
-          nodeId: task.id,
-          driver: task.driver,
-          occurredAt: now,
-          payload: completionPlan.task,
-        },
-        ...delegatedCompletionPlanEvents(
-          parentThreadId,
-          completionPlan,
-          parentProjection.thread.providerInstanceId,
-          now,
-        ),
-        ...(parentNode === undefined
-          ? []
-          : [
-              {
-                type: "node.updated" as const,
-                threadId: parentThreadId,
-                ...(parentNode.runId === null ? {} : { runId: parentNode.runId }),
-                nodeId: parentNode.id,
-                driver: task.driver,
-                occurredAt: now,
-                payload: {
-                  ...parentNode,
-                  status: terminalStatus,
-                  providerThreadId: childRun.providerThreadId,
-                  completedAt: now,
-                },
-              },
-            ]),
-        ...(parentTurnItem === undefined
-          ? []
-          : [
-              {
-                type: "turn-item.updated" as const,
-                threadId: parentThreadId,
-                ...(parentTurnItem.runId === null ? {} : { runId: parentTurnItem.runId }),
-                ...(parentTurnItem.nodeId === null ? {} : { nodeId: parentTurnItem.nodeId }),
-                driver: task.driver,
-                occurredAt: now,
-                payload: {
-                  ...parentTurnItem,
-                  status: terminalStatus,
-                  result: settledText,
-                  completedAt: now,
-                  updatedAt: now,
-                },
-              },
-            ]),
-        ...(runReported
-          ? []
-          : [
-              {
-                type: "context-transfer.created" as const,
-                threadId: parentThreadId,
-                ...(parentRun === undefined ? {} : { runId: parentRun.id }),
-                providerInstanceId: childRun.providerInstanceId,
-                occurredAt: now,
-                payload: resultTransfer,
-              },
-            ]),
-      ];
-      // A run of this task that came since its runs were read reports the task when it ends.
-      const stillReports = projectionStore
-        .getThreadRecords(childThreadId, ["runs", "messages", "subagents", "providerThreads"], {
-          messageRoles: ["user"],
-        })
-        .pipe(
-          Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
-          Effect.orDie,
-        );
-      const written = yield* writeSystemEvents(completionEvents, [], {
-        updateDelegatedCompletionOnly: true,
-        onlyIf: stillReports,
-      });
-      if (written.length === 0) return;
-      yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
-
-      return {
-        resultTransfer: runReported ? undefined : resultTransfer,
-        offerRunId: completionPlan.offer ? completionPlan.parentRun?.id : undefined,
-      };
+  const settleHelperTask = Effect.fn("Orchestrator.finalizeAppOwnedSubagentTask")(function* (
+    childControls: ProjectionRecords<
+      "runs" | "messages" | "subagents" | "providerThreads" | "providerTurns" | "attempts"
+    >,
+    options: {
+      readonly settledContinuationOf?: RunId;
+      readonly syncRunId?: RunId;
+      readonly wakeOffered?: boolean;
+      readonly task: OrchestrationV2Subagent;
+      readonly resultRun?: OrchestrationV2Run;
+      readonly childrenPending?: boolean;
+      /** Every run of the child, also those of its other tasks. */
+      readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
+      readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
     },
-  );
+  ) {
+    const childThreadId = childControls.thread.id;
+    const forkedFrom = childControls.thread.forkedFrom;
+    if (
+      childControls.thread.lineage.relationshipToParent !== "subagent" ||
+      childControls.thread.lineage.parentThreadId === null ||
+      forkedFrom?.type !== "node"
+    ) {
+      return;
+    }
+    const parentThreadId = childControls.thread.lineage.parentThreadId;
+    // Its task then ends at once, whatever the helper still does where it is now.
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
+    const taskRuns = delegatedTaskRuns(childControls, options.task.id);
+    const childRun =
+      (taskRuns.length === 0
+        ? options.task.id === forkedFrom.nodeId
+          ? options.resultRun
+          : undefined
+        : delegatedTaskResultRun(taskRuns)) ?? (elsewhere ? childControls.runs.at(-1) : undefined);
+    if (childRun === undefined) return;
+    if (!elsewhere && childRun.checkpointPending === true) return;
+    let outcome = elsewhere ? ("completed" as const) : runOutcome(childRun);
+    let terminalStatus = delegatedTaskTerminalStatus(outcome);
+    if (terminalStatus === null) {
+      if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
+      const task = options.task;
+      const status: OrchestrationV2Subagent["status"] =
+        childRun.status === "queued"
+          ? childRun.queueHeld === true
+            ? "idle"
+            : "pending"
+          : childRun.status === "waiting"
+            ? "waiting"
+            : "running";
+      if (task.result !== null || task.status === status) return;
+      const parent = yield* projectionStore.getThreadRecords(
+        childControls.thread.lineage.parentThreadId,
+        ["nodes", "turnItems"],
+        { nodeIds: [task.id], turnItemNodeIds: [task.id], turnItemTypes: ["subagent"] },
+      );
+      const now = yield* DateTime.now;
+      const scope = {
+        threadId: parent.thread.id,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        providerInstanceId: task.providerInstanceId,
+        occurredAt: now,
+      };
+      const node = parent.nodes.find((row) => row.id === task.id);
+      const item = parent.turnItems.find(
+        (row) => row.type === "subagent" && row.subagentId === task.id,
+      );
+      yield* writeSystemEvents([
+        {
+          ...scope,
+          type: "subagent.updated",
+          payload: { ...task, status, completedAt: null, updatedAt: now },
+        },
+        ...(node === undefined
+          ? []
+          : [
+              {
+                ...scope,
+                type: "node.updated" as const,
+                payload: { ...node, status, completedAt: null },
+              },
+            ]),
+        ...(item === undefined
+          ? []
+          : [
+              {
+                ...scope,
+                type: "turn-item.updated" as const,
+                payload: { ...item, status, completedAt: null, updatedAt: now },
+              },
+            ]),
+      ]);
+      return;
+    }
+    // Failures and stops surface at once; a success waits for the work it left running and the
+    // work its follow-up runs await. A cancelled task does not wait for the background work its
+    // cancel is stopping.
+    if (
+      !elsewhere &&
+      terminalStatus === "completed" &&
+      (options.childrenPending === true ||
+        delegatedTaskAwaitsWork(
+          taskRuns,
+          options.task.cancelledRunId === undefined
+            ? childControls
+            : { subagents: childControls.subagents, providerThreads: [] },
+        ))
+    )
+      return;
+    if (
+      !elsewhere &&
+      options.task.cancelledRunId === undefined &&
+      ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
+        (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
+    )
+      return;
+    if (
+      !elsewhere &&
+      (yield* childAwaitsRestartContinuation(
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+        childRun,
+        options?.settledContinuationOf,
+      ))
+    ) {
+      return;
+    }
+
+    const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
+      transfer.type === "subagent_result" &&
+      transfer.sourceThreadId === childThreadId &&
+      transfer.targetThreadId === parentThreadId &&
+      (transfer.sourcePoint.runId === childRun.id ||
+        (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined));
+    // A run that absorbed other tasks' queued runs reports once, so only a task without a result settles from it.
+    if (options.resultTransfers.some(reportsRun) && options.task.result !== null) return;
+
+    const childResult = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["messages", "turnItems"],
+      {
+        messageRoles: ["assistant"],
+        messageRunIds: [childRun.id],
+        turnItemRunId: childRun.id,
+        turnItemTypes: ["assistant_message", "error"],
+      },
+    );
+    const childProjection = {
+      ...childControls,
+      messages: childResult.messages,
+      turnItems: childResult.turnItems,
+    };
+    // The task's node and turn item share its id.
+    const parentTask = yield* projectionStore.getThreadRecords(
+      parentThreadId,
+      ["subagents", "nodes", "turnItems"],
+      {
+        subagentIds: [options.task.id],
+        nodeIds: [options.task.id],
+        turnItemNodeIds: [options.task.id],
+        turnItemTypes: ["subagent"],
+      },
+    );
+    const task = parentTask.subagents.find(
+      (candidate) =>
+        candidate.id === options.task.id &&
+        candidate.origin === "app_owned" &&
+        candidate.childThreadId === childThreadId,
+    );
+    if (task === undefined) {
+      return;
+    }
+    // A cancelled task's completed run ends it interrupted.
+    const cancelled = task.cancelledRunId === childRun.id;
+    // Every result the child sent is among its own transfers, far fewer than the parent's.
+    const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
+      "contextTransfers",
+    ]);
+    const runReported = childTransfers.contextTransfers.some(reportsRun);
+    if (runReported && task.result !== null) return;
+    if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
+    const now = yield* DateTime.now;
+    const result = yield* withEarlierTaskReport(
+      childControls,
+      childProjection,
+      taskRuns.length === 0 ? childControls.runs : taskRuns,
+      { ...childRun, status: outcome },
+    );
+    const writtenAt = result.reportRun.completedAt;
+    const toolItems =
+      result.text === SUBAGENT_NO_RESULT
+        ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+            turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+              (run) => run.id,
+            ),
+            turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
+          })).turnItems
+        : [];
+    const delivered = deliveredResultText(
+      toolItems.flatMap((item) =>
+        item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
+      ),
+      { threadId: childThreadId },
+    );
+    const neverStarted =
+      childRun.ordinal === 1 &&
+      toolItems.length === 0 &&
+      result.text === SUBAGENT_NO_RESULT &&
+      childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
+    const resultText =
+      result.text !== SUBAGENT_NO_RESULT &&
+      writtenAt !== null &&
+      reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
+        ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
+        : neverStarted
+          ? SUBAGENT_NEVER_STARTED
+          : (delivered ?? taskResultText(task, result.text));
+    const restartNotices =
+      childRun.status === "cancelled" && !cancelled
+        ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+            turnItemRunIds: [childRun.id],
+            turnItemTypes: ["system_notice"],
+          })).turnItems
+        : [];
+    const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
+      runId: childRun.id,
+      signal: "server-recovery",
+    });
+    const failures = yield* unmentionedFailures(
+      childControls,
+      taskRuns.length === 0 ? childControls.runs : taskRuns,
+    );
+    const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
+    const reportedText = cancelled
+      ? resultText
+      : serverStoppedTaskResult(
+          childRun,
+          restartNotices.some((item) => item.id === recoveryNoticeId),
+          failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
+        );
+    // A turn that only noticed the end of a background job has nothing to report.
+    const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
+    const emptyWake =
+      !elsewhere &&
+      openedBy !== undefined &&
+      subagentEndedWithoutResult(terminalStatus, reportedText) &&
+      inputMessages(childControls, openedBy).every(
+        (message) =>
+          message.notification !== undefined || message.delegatedCompletion !== undefined,
+      );
+    const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
+    const parentTurnItem = parentTask.turnItems.find(
+      (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
+        candidate.type === "subagent" && candidate.subagentId === task.id,
+    );
+    const settledText = elsewhere ? HELPER_IS_ELSEWHERE : reportedText;
+    const settledTask: OrchestrationV2Subagent = {
+      ...task,
+      ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
+      status: terminalStatus,
+      result: elsewhere
+        ? settledText
+        : terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
+          ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
+          : settledText,
+      completedAt: now,
+      updatedAt: now,
+      // The cancelling parent gets no wake, and the task records the run it settled from.
+      ...(cancelled
+        ? {
+            cancelledRunId: childRun.id,
+            completionDelivery: { state: "disposed" as const, observedByRunId: null },
+          }
+        : emptyWake
+          ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
+          : {}),
+    };
+    const shared = runReported
+      ? yield* unsentWakeOfSameReport(childControls, childRun, settledTask)
+      : undefined;
+    const updatedTask: OrchestrationV2Subagent =
+      shared !== undefined
+        ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
+        : settledTask;
+    const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
+      parentThreadId,
+      updatedTask,
+    );
+    const completionPlan = yield* planDelegatedCompletionDelivery({
+      parentProjection,
+      parentRun,
+      task,
+      updatedTask,
+      now,
+    });
+    const resultTransferId = yield* idAllocator.allocate.contextTransfer({
+      sourceThreadId: childThreadId,
+      targetThreadId: parentThreadId,
+      type: "subagent_result",
+    });
+    const resultTransfer: OrchestrationV2ContextTransfer = {
+      id: resultTransferId,
+      type: "subagent_result",
+      sourceThreadId: childThreadId,
+      targetThreadId: parentThreadId,
+      sourcePoint: {
+        ...contextSourcePointForRun(childProjection, childRun),
+        ...(elsewhere || result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
+      },
+      reportedRunIds: elsewhere ? [childRun.id] : result.reportedRunIds,
+      basePoint: null,
+      sourceProviderInstanceId: childRun.providerInstanceId,
+      targetProviderInstanceId:
+        parentRun?.providerInstanceId ?? parentProjection.thread.providerInstanceId,
+      targetRunId: parentRun?.id ?? null,
+      status: "consumed",
+      resolution: null,
+      createdBy: "system",
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      consumedAt: now,
+    };
+
+    const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
+      {
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        ...(updatedTask.runId === null ? {} : { runId: updatedTask.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        occurredAt: now,
+        payload: completionPlan.task,
+      },
+      ...delegatedCompletionPlanEvents(
+        parentThreadId,
+        completionPlan,
+        parentProjection.thread.providerInstanceId,
+        now,
+      ),
+      ...(parentNode === undefined
+        ? []
+        : [
+            {
+              type: "node.updated" as const,
+              threadId: parentThreadId,
+              ...(parentNode.runId === null ? {} : { runId: parentNode.runId }),
+              nodeId: parentNode.id,
+              driver: task.driver,
+              occurredAt: now,
+              payload: {
+                ...parentNode,
+                status: terminalStatus,
+                ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
+                completedAt: now,
+              },
+            },
+          ]),
+      ...(parentTurnItem === undefined
+        ? []
+        : [
+            {
+              type: "turn-item.updated" as const,
+              threadId: parentThreadId,
+              ...(parentTurnItem.runId === null ? {} : { runId: parentTurnItem.runId }),
+              ...(parentTurnItem.nodeId === null ? {} : { nodeId: parentTurnItem.nodeId }),
+              driver: task.driver,
+              occurredAt: now,
+              payload: {
+                ...parentTurnItem,
+                status: terminalStatus,
+                result: settledText,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ]),
+      ...(runReported
+        ? []
+        : [
+            {
+              type: "context-transfer.created" as const,
+              threadId: parentThreadId,
+              ...(parentRun === undefined ? {} : { runId: parentRun.id }),
+              providerInstanceId: childRun.providerInstanceId,
+              occurredAt: now,
+              payload: resultTransfer,
+            },
+          ]),
+    ];
+    // A run of this task that came since its runs were read reports the task when it ends.
+    const stillReports = projectionStore
+      .getThreadRecords(childThreadId, ["runs", "messages", "subagents", "providerThreads"], {
+        messageRoles: ["user"],
+      })
+      .pipe(
+        Effect.map((current) => elsewhere || reportingRun(current, task.id)?.id === childRun.id),
+        // Read in the transaction that writes, so no move comes between.
+        Effect.flatMap((reports) =>
+          reports
+            ? Effect.map(isElsewhere(childThreadId, parentThreadId), (now) => now === elsewhere)
+            : Effect.succeed(false),
+        ),
+        Effect.orDie,
+      );
+    const written = yield* writeSystemEvents(completionEvents, [], {
+      updateDelegatedCompletionOnly: true,
+      onlyIf: stillReports,
+    });
+    if (written.length === 0) {
+      // Moved in between: what it says is decided again.
+      return (yield* isElsewhere(childThreadId, parentThreadId)) === elsewhere
+        ? undefined
+        : MOVED_MEANWHILE;
+    }
+    if (!elsewhere) yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
+
+    return {
+      resultTransfer: runReported ? undefined : resultTransfer,
+      offerRunId: completionPlan.offer ? completionPlan.parentRun?.id : undefined,
+    };
+  });
+
+  /** Settles a helper's task in its parent, again if the user moved one of them at that moment. */
+  const finalizeAppOwnedSubagentTask = Effect.fn("Orchestrator.settleHelperTask")(function* (
+    ...task: Parameters<typeof settleHelperTask>
+  ) {
+    for (;;) {
+      const settled = yield* settleHelperTask(...task);
+      if (settled !== MOVED_MEANWHILE) return settled;
+    }
+  });
 
   // Cancellation can target the work a finished provider turn left before its checkpoint attaches.
   const progressAfterTurn = (child: Parameters<typeof delegatedTaskProgress>[0]) =>
@@ -18727,6 +18842,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runs: originalTaskRuns(childControls, originalTaskId),
     };
     const originalResultRun = delegatedTaskProgress(originalControls).resultRun;
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
     // Offered once every task is settled, so tasks with one report share the message that brings it.
     const offerRunIds = new Set<RunId>();
     const settleTask = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
@@ -18736,6 +18852,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
+          !elsewhere &&
           (cancelled
             ? progress.state === "working"
             : progress.state !== "result_available" && !wakeFailed)) ||
@@ -19141,6 +19258,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
   });
 
+  const profileWall = makeProfileWall(
+    (threadId) =>
+      projectionStore
+        .getThreadHome(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    projectionStore.hasProfiles.pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    ),
+  );
+  const outOfReach = (threadId: ThreadId) =>
+    new OrchestratorProjectionError({
+      threadId,
+      cause: new ProjectionStoreThreadNotFoundError({ threadId }),
+    });
+  /** Fails for a thread in another profile than the calling agent's, as for one that is unknown. */
+  const refuseBehindWall = Effect.fn("Orchestrator.refuseBehindWall")(function* (
+    threadId: ThreadId,
+  ) {
+    if (!(yield* profileWall.admits(threadId))) return yield* outOfReach(threadId);
+  });
+
   /** Marks a thread that work from outside starts, or that comes from a marked one. */
   const markStartedOutside = Effect.fn("Orchestrator.markStartedOutside")(function* (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -19264,13 +19404,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const childShells =
       childIds.length === 0
         ? []
-        : (yield* projectionStore
-            .getShellSnapshot({ threadIds: childIds })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-              ),
-            )).threads;
+        : (yield* projectionStore.getShellSnapshot({ threadIds: childIds }).pipe(
+            actingFor(theServer("sees whether a thread's own helpers still work")),
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          )).threads;
     const children = new Map(childShells.map((child) => [child.id, child]));
     const working = new Set<string>();
     const key = (
@@ -20000,10 +20139,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /**
+   * The count of moves a command counts from. A message made of several threads' words brings the
+   * one it was begun with, and so does a tool that reads. An agent's other commands begin here. The
+   * user's own need none.
+   */
+  const begunAt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    const brought =
+      command.type === "message.dispatch" || command.type === "thread.create"
+        ? yield* BegunAt
+        : undefined;
+    if (brought !== undefined) return { at: brought, brought: true };
+    const reading = yield* CurrentReading;
+    if (reading?.over === false) return { at: reading.begunAt, brought: true };
+    if (yield* isKeptToProfile)
+      return { at: yield* mapDispatchError(command)(projectionStore.getMoveCount), brought: false };
+    return { at: undefined, brought: false };
+  });
+  const threadsMoved = (command: OrchestrationV2ServerCommand) =>
+    new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: new ThreadsMovedError(),
+    });
+
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
   ) {
+    const { at } = yield* begunAt(command);
+    // A receipt tells what became of the thread, and two kinds of command start work again.
+    for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
+    const storedEvents =
+      receipt.status === "rejected"
+        ? []
+        : yield* eventSink.readByCommandId({ commandId: command.commandId }).pipe(
+            Stream.runCollect,
+            Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
+            mapDispatchError(command),
+          );
+    // Nothing was written, so the sender can simply repeat it.
+    if (at !== undefined && (yield* mapDispatchError(command)(projectionStore.getMoveCount)) !== at)
+      return yield* threadsMoved(command);
     if (receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -20021,18 +20198,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: dispatchThreadId,
       });
     }
-    const storedEvents = yield* eventSink.readByCommandId({ commandId: command.commandId }).pipe(
-      Stream.runCollect,
-      Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause,
-          }),
-      ),
-    );
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
@@ -20086,6 +20251,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
       });
+
+    const begun = yield* begunAt(command);
+    if (begun.at === undefined && isServerMessage(command)) {
+      // The type asks for `wordsOf`, so only a cast gets here. The message is lost, which must show.
+      if (yield* mapDispatchError(command)(projectionStore.hasProfiles)) {
+        yield* Effect.logError("Refused a message of the server's own that names nobody's words", {
+          commandId: command.commandId,
+          threadId: commandThreadId(command),
+          origin: command.type === "message.dispatch" ? command.origin : undefined,
+          from: new Error("dispatched here").stack,
+        });
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The server wrote this message without saying whose words it holds.",
+        });
+      }
+    }
+    for (const threadId of reachedThreadIds(command)) yield* refuseBehindWall(threadId);
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
@@ -20443,6 +20627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        begunAt: begun.at,
         ...(command.type === "thread.create" && command.groupSource !== undefined
           ? {
               groupSource: {
@@ -20516,6 +20701,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.catchTags({
           EventSinkRunNotRunningError: (cause) =>
             replans < 2 ? Effect.succeed(null) : Effect.fail(cause),
+          // Whoever brought the count has to write the text again, which cannot be done here.
+          ThreadsMovedError: (cause) =>
+            replans < 2 && !begun.brought ? Effect.succeed(null) : Effect.fail(cause),
         }),
         Effect.mapError((cause) =>
           cause._tag === "EventSinkThreadIdConflictError"
@@ -20829,6 +21017,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
+  const settlesRuns = theServer(
+    "a helper's report is written only where helper and lead share a profile",
+  );
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.
@@ -20855,6 +21046,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -20921,6 +21113,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -20973,6 +21166,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }).pipe(Effect.asVoid);
         }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
   yield* Stream.merge(
@@ -21002,6 +21196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     ),
+    actingFor(settlesRuns),
     Effect.forkScoped,
   );
 
@@ -21312,7 +21507,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fnUntraced(
+      function* (sent) {
+        if (!("wordsOf" in sent)) return yield* dispatchWithReceipt(sent);
+        const { wordsOf, ...command } = sent;
+        const dispatched = dispatchWithReceipt(command as OrchestrationV2ServerCommand);
+        if (wordsOf === undefined) return yield* dispatched;
+        const counted = Effect.provideService(dispatched, BegunAt, wordsOf.begunAt);
+        return yield* "threadId" in wordsOf || "homeProfileId" in wordsOf
+          ? Effect.provideService(counted, ActsFor, wordsOf)
+          : counted;
+      },
+      Effect.tap(() =>
+        Effect.map(CurrentReading, (reading) => {
+          if (reading !== undefined) reading.wrote = true;
+        }),
+      ),
+    ),
     dispatchApprovedProviderSwitch: Effect.fn("OrchestratorV2.dispatchApprovedProviderSwitch")(
       function* (command, approved) {
         return yield* threadDispatch.withLock(
@@ -21593,7 +21804,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
-    listThreadLabels: projectionStore.listThreadLabels.pipe(Effect.mapError(shellProjectionError)),
+    listThreadLabels: Effect.suspend(projectionStore.listThreadLabels).pipe(
+      Effect.map((labels) =>
+        labels
+          .toSorted((a, b) => b.threadIds.length - a.threadIds.length)
+          .map(({ label }) => label),
+      ),
+      Effect.mapError(shellProjectionError),
+    ),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })

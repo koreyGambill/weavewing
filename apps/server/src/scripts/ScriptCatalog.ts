@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import { expandHomePath } from "../os-jank.ts";
 import {
   DEFAULT_TIME_LIMIT_MINUTES,
@@ -332,7 +333,11 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: (cause) => Effect.fail(storageError(cause)) }),
   );
 
-  return ScriptCatalog.of({ subscribe, update, find, runsChanged });
+  const store = ScriptCatalog.of({ subscribe, update, find, runsChanged });
+  return makeStoreReads(sql, storageError).declareStore(store, {
+    forServer: ["subscribe", "update", "find"],
+    ofNobody: ["runsChanged"],
+  });
 });
 
 export const layer = Layer.effect(ScriptCatalog, make);

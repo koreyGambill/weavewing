@@ -6,6 +6,7 @@ import {
   MessageId,
   ThreadId,
   type ThreadQuestion,
+  channelPostMark,
   threadQuestionCitationSource,
 } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -17,6 +18,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { ThreadQuestionCard } from "../questions/ThreadQuestionCard";
+import { useChannelSelection } from "../channels/channelNavigation";
 import { FollowUpSection, SavedSection } from "./FollowUps";
 
 // The server's bookmarks, changed as it would change them.
@@ -55,6 +57,7 @@ vi.mock(import("../../state/session"), async (original) => ({
 vi.mock(import("../../state/entities"), async (original) => {
   const capabilities = {
     messageBookmarks: true,
+    messageBookmarkReminders: true,
     messageBookmarkNotes: true,
     questionBookmarks: true,
   };
@@ -231,4 +234,72 @@ it("shows a kept question that is gone without a way to it, and still removes it
   await userEvent.click(screen.getByRole("button", { name: /^Remove bookmark: Q3/ }));
   await expect.element(screen.getByRole("region", { name: "Saved" })).not.toBeInTheDocument();
   expect(marks()).toEqual([]);
+});
+
+it("lists a channel's to-do under the channel and opens the message there", async () => {
+  setMarks([
+    mark("saved-post", "Backup finished", {
+      ...channelPostMark("backups", 7),
+      threadTitle: "# Backups",
+      todo: true,
+    }),
+  ]);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <FollowUpSection environmentId={threadRef.environmentId} showDone={false} />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Jump to bookmark: Backup finished" }).click();
+  expect(useChannelSelection.getState()).toMatchObject({ key: "env-1:backups", postId: 7 });
+  await screen.getByRole("button", { name: "# Backups" }).click();
+  expect(useChannelSelection.getState()).toMatchObject({ key: "env-1:backups", postId: null });
+});
+
+it("only removes a finished to-do whose message in a channel was deleted", async () => {
+  setMarks([
+    mark("left", "Backup finished", {
+      ...channelPostMark("backups", 7),
+      threadTitle: "# Backups",
+      todo: true,
+      doneAt: "2026-01-02T00:00:00.000Z",
+      sourceGone: true,
+    }),
+  ]);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <FollowUpSection environmentId={threadRef.environmentId} showDone />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Backup finished" }));
+  await expect.element(page.getByRole("menuitem", { name: "Remove bookmark" })).toBeVisible();
+  expect(page.getByRole("menuitem").elements()).toHaveLength(1);
+});
+
+it("finishes or removes an open to-do whose message was deleted, but does not snooze it", async () => {
+  const open = mark("open", "Backup finished", {
+    ...channelPostMark("backups", 7),
+    threadTitle: "# Backups",
+    todo: true,
+  });
+  setMarks([open]);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <FollowUpSection environmentId={threadRef.environmentId} showDone />
+    </AppAtomRegistryProvider>,
+  );
+  const items = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Backup finished" }));
+    await expect.element(page.getByRole("menuitem", { name: "Remove bookmark" })).toBeVisible();
+    return page
+      .getByRole("menuitem")
+      .elements()
+      .map((item) => item.textContent);
+  };
+  expect(await items()).toContain("Custom…");
+  await userEvent.keyboard("{Escape}");
+  setMarks([{ ...open, sourceGone: true }]);
+  await expect.element(screen.getByText("No longer available")).toBeVisible();
+  expect(await items()).toEqual(["Mark done", "Remove bookmark"]);
+  await expect.element(screen.getByRole("checkbox")).not.toHaveAttribute("aria-disabled", "true");
 });

@@ -455,7 +455,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
         });
       const tasks = yield* ScheduledTasks.ScheduledTaskService;
-      if (yield* tasks.hasFeedListener(input.projectId).pipe(Effect.mapError(unavailable)))
+      const kept = yield* tasks.keepsProject(input.projectId).pipe(Effect.mapError(unavailable));
+      if (kept === "used-elsewhere")
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: Project.PROJECT_USED_ELSEWHERE,
+        });
+      if (kept === "listens")
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message:

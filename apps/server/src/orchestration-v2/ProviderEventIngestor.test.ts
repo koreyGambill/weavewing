@@ -39,6 +39,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import { toolOutputImages } from "@weave/shared/toolOutput";
+import { actingFor } from "../profiles/callerHome.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -2551,6 +2552,16 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.equal(saved.modelSelection.model, "claude-opus-4-6");
         assert.deepEqual(yield* ingest(recovered, true), []);
         assert.deepEqual(yield* projectionStore.getThread(childThreadId), saved);
+
+        // Moved to another profile, it still exists, and is not created over itself.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal') WHERE thread_id = ${childThreadId}`;
+        const asLead = actingFor({ threadId: rootEvent.threadId });
+        assert.deepEqual(yield* ingest(recovered, true).pipe(asLead), []);
+        yield* sql`DELETE FROM profiles`;
       }),
   );
 

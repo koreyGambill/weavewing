@@ -2,6 +2,7 @@ import {
   ChannelError,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
+  channelPostMark,
   WS_METHODS,
   type Channel,
   type ChannelPost,
@@ -9,6 +10,7 @@ import {
   type ChannelList,
   type ChannelPostInput,
   type ChannelDispatchInput,
+  type MessageFollowUp,
 } from "@weave/contracts";
 import type * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +27,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act } from "../../test/render";
+import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { mountApp, alertChannel, alertPost } from "./ToolSidebar.testkit";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -118,8 +121,8 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await expect.element(panel.getByRole("textbox", { name: "Message # New feed" })).toBeVisible();
   const dialogForFeed = await settings();
   await expect
-    .element(dialogForFeed.getByRole("combobox", { name: "Unread messages show" }))
-    .toHaveTextContent("List only");
+    .element(dialogForFeed.getByRole("radio", { name: /^Only what is for me/ }))
+    .toBeChecked();
   await expect
     .element(dialogForFeed.getByRole("spinbutton", { name: "Messages per hour" }))
     .toHaveValue(100);
@@ -259,6 +262,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
     channelId: channel.id,
     settings: { ...channel.settings, guidance },
     keepUnreadDot: true,
+    keepNotify: true,
   });
 });
 
@@ -297,6 +301,7 @@ it("validates the Alerts posting limit and keeps acknowledgment required", async
     channelId: alertChannel.id,
     settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: true },
     keepUnreadDot: true,
+    keepNotify: true,
   });
 });
 
@@ -691,4 +696,41 @@ it("retries an older channel page, keeps 250 posts contiguous, and marks read af
   );
   expect(screen.getByRole("button", { name: /^Jump to newest/ }).query()).toBeNull();
   expect(reads).not.toHaveBeenCalledWith(marked(312));
+});
+
+it("follows a mark on a message in an open list of marks, also from another device", async () => {
+  const channel: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000033" as Channel["id"],
+    name: "Backups",
+    kind: "feed",
+    seenPosts: [],
+    unreadPosts: [],
+    marksRevision: 1,
+  };
+  const saved: MessageFollowUp = {
+    ...channelPostMark(channel.id, 7),
+    id: "saved",
+    threadTitle: "# Backups",
+    role: "assistant",
+    flaggedAt: "2026-01-01T00:00:00.000Z",
+    doneAt: null,
+    todo: false,
+    excerpt: "Backup finished",
+  };
+  let marks = [saved];
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  using _marks = answerRpc(WS_METHODS.messageFollowUpsList, () => Effect.sync(() => marks));
+  const { stack, screen } = await mountApp([threadWithHistory("marks", 1)], 1280);
+  await using _app = stack;
+  await list.emit([channel]);
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const view = screen.getByRole("region", { name: "Marks", exact: true });
+  await userEvent.click(
+    view.getByRole("tablist", { name: "Marks scope" }).getByRole("tab", { name: "All" }),
+  );
+  await expect.element(view.getByText("Backup finished")).toBeVisible();
+  marks = [];
+  await list.emit([{ ...channel, marksRevision: 2 }]);
+  await expect.element(view.getByText("Backup finished")).not.toBeInTheDocument();
 });

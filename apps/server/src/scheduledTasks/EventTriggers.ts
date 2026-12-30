@@ -1,4 +1,5 @@
 import {
+  ProfileId,
   scheduledTaskEventMatchesProject,
   eventCooldownSeconds,
   isListedThreadLineage,
@@ -10,11 +11,14 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { belongsTo } from "../profiles/channels.ts";
+import { threadHome } from "../profiles/homes.ts";
 import {
   cameFromOutside,
+  cameFromProfile,
   countListenerMessage,
   type FeedListener,
-  readFeedListener,
+  readFeedListeners,
   wakeRefusal,
 } from "./FeedListeners.ts";
 import { addressesFeedName } from "@weave/shared/feedAddress";
@@ -67,6 +71,7 @@ const ListedPost = Schema.Struct({
     Schema.Struct({
       origin: Schema.optional(FeedMessageOrigin),
       postOutside: Schema.optional(Schema.Literal(true)),
+      writtenIn: Schema.optional(Schema.NullOr(ProfileId)),
     }),
   ),
   /** Set on a repeat: how many times the sender has posted this report so far. */
@@ -86,6 +91,8 @@ export interface EventFact {
   readonly runOrdinal?: number;
   /** Set on a channel post fact: the channel it went to and the post as the prompt lists it. */
   readonly channelId?: string;
+  /** The profile the message was written in; absent for the first. */
+  readonly authorHome?: ProfileId | undefined;
   readonly post?: ListedPost;
   /** Set on a channel post fact: what decides whether the channel's listening thread hears it. */
   readonly message?: Omit<FeedMessageAddress, "answersListener"> & {
@@ -93,6 +100,8 @@ export interface EventFact {
     readonly byPerson: boolean;
     /** The thread that wrote the post, also when this is an answer under it. */
     readonly postThreadId: string | null;
+    /** The profile that post was written in; absent for the first. */
+    readonly postHome?: ProfileId | undefined;
   };
   /** A channel post fact for a repeat folded into an earlier post; only opted-in tasks see it. */
   readonly repeat?: true;
@@ -201,6 +210,7 @@ export function factFromChannelPost(
     key,
     threadId: author.kind === "agent" ? (author.id as ThreadId) : null,
     channelId: post.channelId,
+    authorHome: (answer ?? post).authorProfileId,
     message: {
       postId: post.id,
       answer: answer !== undefined,
@@ -208,6 +218,7 @@ export function factFromChannelPost(
       followsUp: !sameSender ? null : postAddressed ? "addressed" : "any",
       byPerson: author.kind === "user",
       postThreadId: post.author.kind === "agent" ? post.author.id : null,
+      postHome: post.authorProfileId,
     },
     post: {
       key,
@@ -223,7 +234,11 @@ export function factFromChannelPost(
       outcome: post.outcome,
       link: post.link ?? null,
       sender: senderLabel(author, postedThrough, outside),
-      source: { origin, postOutside },
+      source: {
+        origin,
+        postOutside,
+        ...(author.kind === "user" ? {} : { writtenIn: (answer ?? post).authorProfileId ?? null }),
+      },
       postedAt,
       body: truncated ? body.slice(0, MAX_POST_BODY_CHARS).toWellFormed() : body,
       ...(truncated ? { bodyTruncated: true } : {}),
@@ -255,7 +270,7 @@ function matchesEventSchedule(
   schedule: ScheduledTaskEventSchedule,
   fact: EventFact,
   thread: { readonly projectId: string | null; readonly lineage: ReadonlyArray<string> } | null,
-  listener: FeedListener | null,
+  listener: FeedListener | undefined,
 ): boolean {
   if (schedule.event !== fact.kind) return false;
   if (fact.kind === "channel_post") {
@@ -263,7 +278,7 @@ function matchesEventSchedule(
     if (fact.repeat === true && schedule.wakeOnRepeats !== true) return false;
     if (schedule.listen === undefined) return fact.message?.answer !== true;
     return (
-      listener !== null &&
+      listener !== undefined &&
       isForListener(schedule.listen, fact, listener) &&
       // A listening thread never hears itself, whoever started the turn it wrote in.
       fact.threadId !== listener.threadId &&
@@ -283,6 +298,9 @@ function matchesEventSchedule(
 const FEED_GRANT_SENDER_PREFIX = "feed-grant:";
 /** Marks any other message from outside: another sign-in, or work a linked machine started. */
 const OUTSIDE_SENDER_PREFIX = "outside:";
+
+/** Marks an agent of another of the user's profiles, named as its thread and profile. */
+const OTHER_PROFILE_SENDER_PREFIX = "other-profile:";
 
 /** Who wrote a message. A name from outside never reads as one of this machine's own. */
 const senderLabel = (
@@ -528,7 +546,61 @@ export interface CandidateTask {
   readonly disabledThreadIds: ReadonlyArray<ThreadId>;
   /** A review sends findings to the thread; the turn that answers one must not start another review. */
   readonly reviewsThreads?: boolean;
+  /** The profile the task belongs to; null for the first. It hears of no thread in another. */
+  readonly homeProfileId?: ProfileId | null;
 }
+
+/** The profiles among those of the tasks whose agents read the channel. */
+const homesReading = Effect.fnUntraced(function* (
+  channelId: string | undefined,
+  candidates: ReadonlyArray<CandidateTask>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const homes = new Set(candidates.map(({ homeProfileId }) => homeProfileId ?? undefined));
+  const reading = new Set<ProfileId | undefined>();
+  for (const home of homes) {
+    if (channelId === undefined) continue;
+    const rows = yield* sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId}`, home)}`;
+    if (rows.length > 0) reading.add(home);
+  }
+  return reading;
+});
+
+/**
+ * Names the agents of a post, and of the post it answers, as tasks of each profile may know them:
+ * those of another profile by thread title and profile, without their ids or the post's link.
+ */
+const wordedFor = Effect.fnUntraced(function* (fact: EventFact) {
+  const sql = yield* SqlClient.SqlClient;
+  const profiles = yield* sql<{ id: ProfileId; name: string; is_first: number }>`
+    SELECT profile_id AS id, name, is_first FROM profiles`;
+  const { post, message } = fact;
+  if (profiles.length === 0 || post === undefined || message === undefined) return () => post;
+  const nameOf = Effect.fnUntraced(function* (
+    threadId: string | null,
+    home: ProfileId | undefined,
+  ) {
+    if (threadId === null) return undefined;
+    const [thread] = yield* sql<{ title: string }>`
+      SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+    const profile = profiles.find(({ id, is_first }) =>
+      home === undefined ? is_first === 1 : id === home,
+    );
+    const name = `${thread?.title ?? "A thread"} · ${profile?.name ?? "another profile"}`;
+    return `${OTHER_PROFILE_SENDER_PREFIX}${[...name].slice(0, 200).join("")}`;
+  });
+  const sender = yield* nameOf(fact.threadId, fact.authorHome);
+  const postSender = yield* nameOf(message.postThreadId, message.postHome);
+  return (home: ProfileId | undefined): ListedPost => ({
+    ...post,
+    ...(cameFromProfile(post.source ?? {}, home)
+      ? { link: null, ...(sender === undefined ? {} : { sender }) }
+      : {}),
+    ...(post.answerTo !== undefined && postSender !== undefined && message.postHome !== home
+      ? { answerTo: { ...post.answerTo, sender: postSender } }
+      : {}),
+  });
+});
 
 /**
  * Queue a fire for each enabled event task the fact matches. The run waits for the coalescing window
@@ -539,18 +611,31 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
   fact: EventFact,
   candidates: ReadonlyArray<CandidateTask>,
   now: DateTime.DateTime,
-  /** The channel's listening thread, for a channel post. */
-  listener: FeedListener | null = null,
+  /** The channel's listening threads, for a channel post. */
+  listeners: ReadonlyArray<FeedListener> = [],
 ) {
   const sql = yield* SqlClient.SqlClient;
   if (candidates.length === 0) return [];
   const nowIso = iso(now);
   if (fact.occurredAt < isoAfter(nowIso, -EVENT_FACT_MAX_AGE_MS)) return [];
   const thread = fact.threadId === null ? null : yield* loadThreadContext(fact);
+  const home = fact.threadId === null ? undefined : yield* threadHome(sql, fact.threadId);
+  const reading =
+    fact.kind === "channel_post"
+      ? yield* homesReading(fact.channelId, candidates)
+      : new Set<ProfileId | undefined>([home]);
+  const listenerOf = (task: CandidateTask) => listeners.find(({ taskId }) => taskId === task.id);
+  /** Of agents in other profiles only a listening thread hears; `wakeRefusal` knows its switch. */
+  const isHeardBy = (task: CandidateTask) =>
+    fact.kind !== "channel_post" ||
+    task.schedule.listen !== undefined ||
+    !cameFromProfile(fact.post?.source ?? {}, task.homeProfileId);
   const matching = candidates.filter(
     (task) =>
       (fact.threadId === null || !task.disabledThreadIds.includes(fact.threadId)) &&
-      matchesEventSchedule(task.schedule, fact, thread, listener),
+      reading.has(task.homeProfileId ?? undefined) &&
+      isHeardBy(task) &&
+      matchesEventSchedule(task.schedule, fact, thread, listenerOf(task)),
   );
   if (matching.length === 0) return [];
   // A late update for a run a newer, already ended run superseded is not a turn ending now. A
@@ -583,6 +668,7 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
     matching.some((task) => task.schedule.contextPercent !== undefined)
       ? yield* loadContextUsage(fact.threadId, fact.runOrdinal)
       : null;
+  const worded = yield* wordedFor(fact);
   const moved: ScheduledTaskId[] = [];
   for (const task of matching) {
     // A task's own turns and the threads it started never retrigger it.
@@ -590,7 +676,7 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
       continue;
     const listens = task.schedule.listen !== undefined;
     // A paused listener's messages wait apart from what a run may already be taking.
-    const holds = listens && listener?.paused === true;
+    const holds = listens && listenerOf(task)?.paused === true;
     const subject = holds ? heldSubject(fact.subject) : fact.subject;
     let detail = fact.detail;
     const threshold = task.schedule.contextPercent;
@@ -669,11 +755,12 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
           fact.post === undefined || row?.event_json == null
             ? undefined
             : decodeStoredEvent(row.event_json);
+        const post = worded(task.homeProfileId ?? undefined);
         const listed =
-          fact.post === undefined || !listens || fact.message === undefined
-            ? fact.post
+          post === undefined || !listens || fact.message === undefined
+            ? post
             : {
-                ...fact.post,
+                ...post,
                 channelId: fact.channelId,
                 postId: fact.message.postId,
               };
@@ -791,10 +878,20 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       if (listensTo !== undefined) yield* dropRefusedMessages(listensTo);
-      if (listensTo !== undefined && (yield* readFeedListener(listensTo)) === null) {
-        // Its feed was deleted, so nothing can be sent for it any more.
+      if (
+        listensTo !== undefined &&
+        !(yield* readFeedListeners(listensTo)).some((listener) => listener.taskId === taskId)
+      ) {
+        // Its feed was deleted or taken from its profile, so nothing can be sent for it any more.
         yield* clearPendingEvents(taskId);
       }
+      // Posts that wait for any other automation go once their channel leaves its profile.
+      const [owner] = yield* sql<{ home: ProfileId | null }>`
+        SELECT home_profile_id AS home FROM scheduled_tasks WHERE task_id = ${taskId}`;
+      yield* sql`UPDATE scheduled_task_event_subjects
+        SET due_at = NULL, event_key = NULL, event_json = NULL, event_count = 0
+        WHERE task_id = ${taskId} AND due_at IS NOT NULL AND subject LIKE 'channel:%'
+          AND NOT ${belongsTo(sql, sql`substr(subject, 9)`, owner?.home ?? undefined)}`;
       // An event queued just before its thread was switched off must not run there.
       if (disabledThreadIds.length > 0) {
         yield* sql`UPDATE scheduled_task_event_subjects
@@ -874,30 +971,29 @@ export const releaseEventReservation = Effect.fn(
 });
 
 /**
- * Forgets waiting messages that may no longer wake the feed's listening thread, because the owner
- * stopped messages from outside or the thread may do more now. The messages stay in the feed.
+ * Forgets waiting messages that may no longer wake a listening thread of the feed, because the owner
+ * stopped messages from outside or other profiles, or the thread may do more now. The messages stay in the feed.
  */
 export const dropRefusedMessages = Effect.fn("ScheduledTaskEventTriggers.dropRefusedMessages")(
   function* (channelId: string) {
     const sql = yield* SqlClient.SqlClient;
-    const listener = yield* readFeedListener(channelId);
-    if (listener === null) return;
     const subject = `channel:${channelId}`;
-    for (const waiting of [subject, heldSubject(subject)]) {
-      const [row] = yield* sql<{ event_json: string | null }>`
-        SELECT event_json FROM scheduled_task_event_subjects
-        WHERE task_id = ${listener.taskId} AND subject = ${waiting}`;
-      const event = row?.event_json == null ? undefined : decodeStoredEvent(row.event_json);
-      if (event?._tag !== "Some") continue;
-      const kept: Array<ListedPost> = [];
-      for (const post of event.value.posts ?? []) {
-        const refusal = wakeRefusal(post.source ?? {}, listener);
-        if (refusal === null) kept.push(post);
-        else if (refusal === "permissions") yield* noteRefusal(post.key, listener);
+    for (const listener of yield* readFeedListeners(channelId))
+      for (const waiting of [subject, heldSubject(subject)]) {
+        const [row] = yield* sql<{ event_json: string | null }>`
+          SELECT event_json FROM scheduled_task_event_subjects
+          WHERE task_id = ${listener.taskId} AND subject = ${waiting}`;
+        const event = row?.event_json == null ? undefined : decodeStoredEvent(row.event_json);
+        if (event?._tag !== "Some") continue;
+        const kept: Array<ListedPost> = [];
+        for (const post of event.value.posts ?? []) {
+          const refusal = wakeRefusal(post.source ?? {}, listener);
+          if (refusal === null) kept.push(post);
+          else if (refusal === "permissions") yield* noteRefusal(post.key, listener);
+        }
+        if (kept.length === event.value.posts?.length) continue;
+        yield* keepMessages(listener.taskId, waiting, event.value, kept);
       }
-      if (kept.length === event.value.posts?.length) continue;
-      yield* keepMessages(listener.taskId, waiting, event.value, kept);
-    }
   },
 );
 
@@ -1012,17 +1108,19 @@ export const pendingEventRunAt = Effect.fn("ScheduledTaskEventTriggers.pendingEv
 );
 
 /**
- * Puts the messages a paused listener kept behind what already waits for its next run, due now.
- * Returns whether there were any.
+ * Puts the messages that paused listeners of a feed kept behind what already waits for their next
+ * run, due now: of all of them, or of this one thread. Returns whether there were any.
  */
 export const releaseKeptMessages = Effect.fn("ScheduledTaskEventTriggers.releaseKeptMessages")(
-  function* (channelId: string, now: DateTime.DateTime) {
+  function* (channelId: string, now: DateTime.DateTime, threadId?: string) {
     const sql = yield* SqlClient.SqlClient;
     const nowIso = iso(now);
     const subject = `channel:${channelId}`;
     const held = yield* sql<{ task_id: string; event_key: string; event_json: string }>`
       DELETE FROM scheduled_task_event_subjects
       WHERE subject = ${heldSubject(subject)} AND event_json IS NOT NULL
+        AND (${threadId ?? null} IS NULL OR task_id IN (
+          SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId ?? null}))
       RETURNING task_id, event_key, event_json`;
     for (const kept of held) {
       const event = decodeStoredEvent(kept.event_json);
@@ -1073,26 +1171,31 @@ export const recordChannelWake = Effect.fn("ScheduledTaskEventTriggers.recordCha
         yield* dropChannelWake(id);
         if (wake === null) return { moved: false, feedChanged: false };
         const { channelId } = wake.post;
-        const listener = yield* readFeedListener(channelId);
+        const listeners = yield* readFeedListeners(channelId);
         const fact = factFromChannelPost(wake, feedName);
-        const moved = yield* recordEventFact(fact, candidates, now, listener);
-        if (listener === null) return { moved: moved.length > 0, feedChanged: false };
-        if (moved.includes(listener.taskId)) {
-          if (listener.paused || fact.message?.byPerson === true) {
-            return { moved: true, feedChanged: false };
+        const moved = yield* recordEventFact(fact, candidates, now, listeners);
+        let feedChanged = false;
+        // Each listening thread counts for itself what it heard without a person.
+        for (const listener of listeners) {
+          if (moved.includes(listener.taskId)) {
+            if (listener.paused || fact.message?.byPerson === true) continue;
+            yield* countListenerMessage(channelId, listener.threadId);
+            const after = yield* readFeedListeners(channelId);
+            if (after.some(({ taskId, paused }) => taskId === listener.taskId && paused))
+              feedChanged = true;
+            continue;
           }
-          yield* countListenerMessage(channelId);
-          const after = yield* readFeedListener(channelId);
-          return { moved: true, feedChanged: after?.paused === true };
+          const listens = candidates.find(({ id }) => id === listener.taskId)?.schedule.listen;
+          const refused =
+            listens !== undefined &&
+            isForListener(listens, fact, listener) &&
+            wakeRefusal(fact.post?.source ?? {}, listener) === "permissions" &&
+            fact.threadId !== listener.threadId;
+          if (!refused) continue;
+          yield* noteRefusal(fact.key, listener);
+          feedChanged = true;
         }
-        const listens = candidates.find(({ id }) => id === listener.taskId)?.schedule.listen;
-        const refused =
-          listens !== undefined &&
-          isForListener(listens, fact, listener) &&
-          wakeRefusal(fact.post?.source ?? {}, listener) === "permissions" &&
-          fact.threadId !== listener.threadId;
-        if (refused) yield* noteRefusal(fact.key, listener);
-        return { moved: moved.length > 0, feedChanged: refused };
+        return { moved: moved.length > 0, feedChanged };
       }),
     );
   },
@@ -1105,8 +1208,8 @@ export const mayStillSend = Effect.fn("ScheduledTaskEventTriggers.mayStillSend")
   fire: EventFire,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const listener = yield* readFeedListener(channelId);
-  if (listener === null || listener.threadId !== threadId) return false;
+  const listener = (yield* readFeedListeners(channelId)).find((each) => each.threadId === threadId);
+  if (listener === undefined) return false;
   const [row] = yield* sql<{ event_json: string | null }>`
     SELECT event_json FROM scheduled_task_event_subjects
     WHERE task_id = ${listener.taskId} AND subject = ${fire.subject}`;

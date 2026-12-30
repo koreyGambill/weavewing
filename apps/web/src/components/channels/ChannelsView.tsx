@@ -25,14 +25,26 @@ import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/fee
 import {
   alertReadThrough,
   answersReadThrough,
+  channelReadState,
   isChannelPostSnoozed,
   newAnswers,
+  readUpTo,
+  unreadPostCount,
+  type ChannelReadState,
 } from "@weave/shared/feedPostState";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Stream from "effect/Stream";
-import { ArrowDownIcon, ChevronDownIcon, EllipsisIcon, SettingsIcon, XIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
+  EllipsisIcon,
+  LayersIcon,
+  SettingsIcon,
+  XIcon,
+} from "lucide-react";
 import {
   useDeferredValue,
   useEffect,
@@ -46,6 +58,7 @@ import { flushSync } from "react-dom";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -89,7 +102,8 @@ import { ChannelWriteDialog } from "./ChannelDialogs";
 import { useChannelPreferences } from "./channelPreferences";
 import { ChannelSettings } from "./ChannelSettings";
 import { mergeChannelPosts } from "./channelScrollback";
-import { useChannelScrollback } from "./useChannelScrollback";
+import { useChannelScrollback, visiblePostKeys } from "./useChannelScrollback";
+import { useChannelVisit, useSeenPosts } from "./channelVisit";
 import { WithHint } from "./WithHint";
 import { useSearchHighlight } from "./useSearchHighlight";
 import { useSeenOnScreen } from "./useSeenOnScreen";
@@ -162,10 +176,11 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
   );
 }
 
-type Tab = "all" | "unread" | "waiting" | "snoozed" | "saved";
+type Tab = "all" | "unread" | "waiting" | "snoozed" | "todo" | "saved";
 const TABS = [
   { value: "all", label: "Everything" },
   { value: "unread", label: "Unread" },
+  { value: "todo", label: "To do" },
   { value: "saved", label: "Saved" },
 ] as const;
 const ALERT_TABS = [
@@ -178,16 +193,14 @@ const ALERT_TABS = [
 const WHOLE_LISTS: Partial<Record<Tab, Partial<ChannelPostsInput>>> = {
   waiting: { unacknowledged: true, limit: LARGEST_PAGE },
   snoozed: { limit: LARGEST_PAGE },
+  todo: { todo: true, limit: LARGEST_PAGE },
   saved: { flagged: true, limit: LARGEST_PAGE },
 };
-
-/** Up to where the user has read. A server that cannot say it counts what is unread at least. */
-const readPosition = ({ readThroughPostId, unreadCount }: Entry["channel"]) =>
-  readThroughPostId === undefined && unreadCount === 0 ? Infinity : (readThroughPostId ?? 0);
 
 /** Hosts all channels, or the selected one, in the side tool. */
 export function ChannelsView({ threadRef = null }: { threadRef?: ScopedThreadRef | null }) {
   const entries = useAtomValue(channelsAtom);
+  useChannelVisit(entries);
   const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
   const alertEntries = entries.filter((item) => item.channel.kind === "alerts");
   const requested = alertEnvironment
@@ -283,10 +296,16 @@ function ChannelsPage({
   const besideTitle = useThreadShell(sideThread)?.title ?? "This thread";
   if (thisThread && sideThread === null) setThisThread(false);
   const threadFilter = thisThread ? sideThread : null;
-  const tabs = row?.alerts ? ALERT_TABS : TABS;
+  const tabs = (row?.alerts ? ALERT_TABS : TABS).filter(
+    ({ value }) =>
+      value !== "todo" ||
+      (row?.entries ?? entries).some(({ channel }) => channelReadState(channel).single),
+  );
   const [chosenTab, setTab] = useState<Tab>("all");
   const tab = tabs.some(({ value }) => value === chosenTab) ? chosenTab : "all";
   const conversation = useRef<ConversationActions>(null);
+  // Opening a conversation once more leads to what is new in it, wherever the reader went since.
+  const [opening, setOpening] = useState(0);
 
   const submitChannel = async (name: string, environmentId: Entry["environmentId"]) => {
     const result = await dispatch({ environmentId, input: { type: "channel.create", name } });
@@ -423,13 +442,17 @@ function ChannelsPage({
                 ref={catchUpButton}
                 size="xs"
                 variant="outline"
+                aria-label="Catch up"
+                title="Catch up"
                 onFocus={() => setOnCatchUp(true)}
                 onBlur={() => setOnCatchUp(false)}
                 onClick={() => {
                   if (news) setCatchingUp(true);
                 }}
               >
-                Catch up
+                {/* In a narrow panel the word would need a line of its own. */}
+                <LayersIcon aria-hidden className="@min-[360px]/side-tool:hidden" />
+                <span className="hidden @min-[360px]/side-tool:inline">Catch up</span>
               </Button>
             </div>
           ) : null}
@@ -449,7 +472,8 @@ function ChannelsPage({
             <TargetMessage target={target} access={access} mutate={mutate} utc={utc} />
           ) : (
             <Conversation
-              key={`${selectedKey ?? "all"}:${WHOLE_LISTS[tab] ? tab : ""}`}
+              key={`${selectedKey ?? "all"}:${WHOLE_LISTS[tab] ? tab : ""}:${opening}`}
+              openAtNew={() => setOpening((current) => current + 1)}
               actions={conversation}
               covered={catchingUp}
               together={row === null}
@@ -581,11 +605,12 @@ function ChannelNotices({
   );
 }
 
-type ReadPositions = ReadonlyMap<string, number>;
+type ReadStates = ReadonlyMap<string, ChannelReadState>;
 type ConversationActions = { markAllRead: () => void };
 
 function Conversation({
   actions,
+  openAtNew,
   covered,
   together,
   row,
@@ -601,6 +626,7 @@ function Conversation({
   post,
 }: {
   actions: Ref<ConversationActions>;
+  openAtNew: () => void;
   /** Something lies over the messages, so nobody sees them. */
   covered: boolean;
   together: boolean;
@@ -622,13 +648,12 @@ function Conversation({
   const now = minuteTickMs(useNowMinute());
   const readsBySeeing = useChannelPreferences((state) => state.readsBy === "seeing");
   // Where reading stood when the page opened, so the "New" line stays while the dots fade.
-  const [openedAt, setOpenedAt] = useState<ReadPositions>(() => new Map());
-  if (readable.some(({ key }) => !openedAt.has(key))) {
-    const next = new Map(openedAt);
-    for (const { key, channel } of readable)
-      if (!next.has(key)) next.set(key, readPosition(channel));
-    setOpenedAt(next);
-  }
+  const [openedAt, setOpenedAt] = useState<ReadStates>(() => new Map());
+  const states = new Map(
+    readable.map(({ key, channel }) => [key, channelReadState(channel)] as const),
+  );
+  if (readable.some(({ key }) => !openedAt.has(key)))
+    setOpenedAt(new Map([...states, ...openedAt]));
   const [answering, setAnswering] = useState<{ key: string; post: ChannelPost } | null>(null);
   const seen = useRef(new Set<string>());
   const marked = useRef(new Map<string, { id: number; revision: number | undefined }>());
@@ -647,7 +672,7 @@ function Conversation({
     },
     revision: item.channel.postsRevision ?? item.channel.latestPostAt,
     opensThere: !whole,
-    reachTo: whole ? 0 : (openedAt.get(item.key) ?? readPosition(item.channel)),
+    reachTo: whole ? 0 : readUpTo(openedAt.get(item.key) ?? states.get(item.key)!),
     alerts: item.channel.kind === "alerts",
   }));
   const heads = useAtomValue(channelHeads(JSON.stringify(targets.map(({ target }) => target))));
@@ -689,7 +714,7 @@ function Conversation({
     // The server may stop at a snoozed alert, so a change in the channel asks again.
     const last = marked.current.get(key);
     const asked = last && last.revision === channel.postsRevision ? last.id : 0;
-    const before = Math.max(asked, readPosition(channel));
+    const before = Math.max(asked, states.get(key)!.position);
     if (!access.get(environmentId)?.write || id === undefined || id <= before) return;
     marked.current.set(key, { id, revision: channel.postsRevision });
     void mutate(environmentId, {
@@ -727,13 +752,14 @@ function Conversation({
     if (!readsBySeeing || covered || threadId || whole || !opened) return;
     for (const { key, page } of getPages()) {
       const entry = byKey.get(key);
-      if (!entry) continue;
+      const state = states.get(key);
+      if (!entry || !state || state.single) continue;
       // Only as far as every message was seen, so none is lost between two that were.
       markRead(
         entry,
         alertReadThrough(
           page,
-          readPosition(entry.channel),
+          state.position,
           now,
           (post) => isOwnMessage(post) || seen.current.has(`${key}:${post.id}`),
         ),
@@ -773,16 +799,17 @@ function Conversation({
   });
 
   const flow = channelFlow(posts);
+  const { awaited, tell } = useSeenPosts(flow, byKey, access, mutate, now);
   // Only what the server knows as read loses its dot, so another device shows the same.
   const isUnread = (message: FlowMessage) => {
-    const entry = byKey.get(message.sourceKey);
-    return entry !== undefined && isUnreadMessage(message, readPosition(entry.channel));
+    const state = states.get(message.sourceKey);
+    return state !== undefined && isUnreadMessage(message, state);
   };
   const unread = flow.filter(isUnread).map(({ key }) => key);
   // While some are not loaded, only the server knows how many there are.
   const unreadCount = !isComplete
     ? readable.reduce(
-        (sum, { channel }) => sum + channel.unreadCount + (channel.unreadAnswers?.count ?? 0),
+        (sum, { channel }) => sum + unreadPostCount(channel) + (channel.unreadAnswers?.count ?? 0),
         0,
       )
     : unread.length;
@@ -799,17 +826,23 @@ function Conversation({
         tab === "unread" ? new Set([...(kept.tab === tab ? kept.keys : []), ...unread]) : new Set(),
     });
 
-  useSeenOnScreen(viewport, readsBySeeing && !covered && opened ? unread : [], (keys) => {
-    for (const key of keys) seen.current.add(key);
-    advanceAnswers();
-    advance(getReadPages);
-  });
+  useSeenOnScreen(
+    viewport,
+    readsBySeeing && !covered && opened ? awaited.map(({ key }) => key) : [],
+    (keys) => {
+      for (const key of keys) seen.current.add(key);
+      tell(seen.current);
+      advanceAnswers();
+      advance(getReadPages);
+    },
+  );
 
   const shown = flow.filter((message) => {
     const { post, reply } = message;
     if (tab === "unread" && !kept.keys.has(message.key)) return false;
     if (whole && reply !== null) return false;
     if (tab === "saved" && !post.flagged) return false;
+    if (tab === "todo" && post.mark !== "todo") return false;
     if (tab === "snoozed" && !isChannelPostSnoozed(post, now)) return false;
     const entry = byKey.get(message.sourceKey);
     return matchesSearch(
@@ -851,7 +884,8 @@ function Conversation({
         : isUnread(message)
       : // Without the posts before it, the first new one that is loaded is not the first one.
         reachedKeys.has(message.sourceKey) &&
-        isUnreadMessage(message, openedAt.get(message.sourceKey) ?? 0);
+        openedAt.has(message.sourceKey) &&
+        isUnreadMessage(message, openedAt.get(message.sourceKey)!);
   const newKey = filtering ? undefined : flow.find(isNew)?.key;
   const drawFrom = (from: number, count: number) => {
     const last = Math.min(from + count - 1, beforeHole);
@@ -924,17 +958,28 @@ function Conversation({
     jump();
     return true;
   };
+  const canWrite = ({ environmentId }: Entry) => access.get(environmentId)?.write === true;
   const markAllRead = () => {
     const pages = getReadPages();
     for (const { key, latest } of sources) {
       const entry = byKey.get(key);
       if (!entry) continue;
-      if (entry.channel.kind === "feed") markRead(entry, latest?.posts[0]?.id);
+      const newest = latest?.posts[0]?.id;
+      if (states.get(key)?.single) {
+        // The server leaves only what is snoozed, however much of the rest is loaded here.
+        if (newest !== undefined && canWrite(entry))
+          void mutate(entry.environmentId, {
+            type: "channel.mark-read",
+            channelId: entry.channel.id,
+            postId: newest,
+            everything: true,
+          });
+      } else if (entry.channel.kind === "feed") markRead(entry, newest);
       else
         for (const { page } of pages.filter((item) => item.key === key))
-          markRead(entry, alertReadThrough(page, readPosition(entry.channel), now));
+          markRead(entry, alertReadThrough(page, states.get(key)!.position, now));
       const answers = entry.channel.unreadAnswers;
-      if (answers && access.get(entry.environmentId)?.write)
+      if (answers && canWrite(entry))
         void mutate(entry.environmentId, {
           type: "channel.mark-answers-read",
           channelId: entry.channel.id,
@@ -943,6 +988,32 @@ function Conversation({
     }
   };
   useImperativeHandle(actions, () => ({ markAllRead }));
+  const canMarkAll = !threadId && readable.some(canWrite);
+  // At the end, what the reader jumped over is out of sight, so a line says that it is there.
+  const atNewest = opened && !filtering && !threadId && atEnd && !moreBelow;
+  const waits = flow
+    .filter(
+      (message) =>
+        isUnread(message) && (message.reply !== null || !isChannelPostSnoozed(message.post, now)),
+    )
+    .map(({ key }) => key);
+  const waitCount = isComplete ? waits.length : unreadCount;
+  const [unreadAbove, setUnreadAbove] = useState(0);
+  const waitKeys = waits.join();
+  const lastDrawn = drawn.at(-1)?.key;
+  const countAbove = useStableCallback(() => {
+    if (!atNewest || !viewport.current) return setUnreadAbove(0);
+    const visible = visiblePostKeys(viewport.current);
+    setUnreadAbove(waitCount - waits.filter((key) => visible.has(key)).length);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- which rows show at the end is known only once they are laid out
+  useLayoutEffect(countAbove, [countAbove, atNewest, waitCount, waitKeys, lastDrawn]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- another size of the window or of a message shows other rows
+  useLayoutEffect(() => {
+    if (!viewport.current || !content.current) return;
+    // After the scrollback, which follows the size first and keeps the newest message in sight.
+    return observeResize([viewport.current, content.current], countAbove);
+  }, [viewport, content, countAbove]);
   const loaded = opened && sources.some(({ latest }) => latest !== null);
   const incomplete = sources.some(({ latest }) => latest === null);
   return (
@@ -981,13 +1052,7 @@ function Conversation({
             <MessageList
               messages={drawn}
               newKey={newKey}
-              markAllRead={
-                unread.length > 0 &&
-                !threadId &&
-                readable.some(({ environmentId }) => access.get(environmentId)?.write)
-                  ? markAllRead
-                  : undefined
-              }
+              markAllRead={unread.length > 0 && canMarkAll ? markAllRead : undefined}
               missing={filtering ? undefined : missing}
               loadMissing={loadMissing}
               gapKey={filtering ? drawn[gapAt]?.key : undefined}
@@ -1041,6 +1106,24 @@ function Conversation({
           </div>
         </div>
       ) : null}
+      {atNewest && unreadAbove > 0 ? (
+        // Takes room of its own, because a message with something over it never counts as seen.
+        <div
+          role="group"
+          aria-label="Unread messages above"
+          className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 border-t px-3 py-1"
+        >
+          <Button size="xs" variant="ghost" onClick={openAtNew}>
+            <ArrowUpIcon aria-hidden />
+            {unreadAbove} unread above
+          </Button>
+          {canMarkAll ? (
+            <Button size="xs" variant="ghost" onClick={markAllRead}>
+              Mark all as read
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {(row?.alerts && !answering) || (writeTo && !canPost && !answering) ? null : (
         <ChannelComposer
           channelName={writeTo ? writeTo.channel.name : null}
@@ -1065,6 +1148,7 @@ const EMPTY_TABS = {
   unread: "You have read everything.",
   waiting: "Nothing waits for you.",
   snoozed: "Nothing is snoozed.",
+  todo: "Nothing to do.",
   saved: "Nothing saved yet.",
 } as const;
 
@@ -1096,16 +1180,30 @@ function TargetMessage({
   const viewport = useRef<HTMLDivElement>(null);
   const { environmentId, channel } = entry;
   const messages = post ? channelFlow(mergeChannelPosts([{ key: entry.key, posts: [post] }])) : [];
-  const readThrough = readPosition(channel);
+  const state = channelReadState(channel);
+  const now = minuteTickMs(useNowMinute());
+  const { awaited, tell } = useSeenPosts(
+    messages,
+    new Map([[entry.key, entry]]),
+    access,
+    mutate,
+    now,
+  );
   const readsBySeeing = useChannelPreferences((state) => state.readsBy === "seeing");
   const seen = useRef(new Set<string>());
-  const unread = messages.filter((message) => isUnreadMessage(message, readThrough));
-  useSeenOnScreen(viewport, readsBySeeing ? unread.map(({ key }) => key) : [], (keys) => {
+  const unread = messages.filter((message) => isUnreadMessage(message, state));
+  useSeenOnScreen(viewport, readsBySeeing ? awaited.map(({ key }) => key) : [], (keys) => {
     for (const key of keys) seen.current.add(key);
     if (!post || !access.get(environmentId)?.write) return;
+    tell(seen.current);
     // The read position may not jump over messages that nobody has seen.
     const postKey = messages.find(({ reply }) => reply === null)?.key;
-    if (channel.kind === "feed" && keys.includes(postKey!) && post.id === readThrough + 1)
+    if (
+      !state.single &&
+      channel.kind === "feed" &&
+      keys.includes(postKey!) &&
+      post.id === state.position + 1
+    )
       void mutate(environmentId, {
         type: "channel.mark-read",
         channelId: channel.id,

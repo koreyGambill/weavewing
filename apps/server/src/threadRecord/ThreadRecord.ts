@@ -53,12 +53,14 @@ import {
   currentUserMessage,
   deliveredUserMessage,
 } from "../orchestration-v2/currentUserMessage.ts";
+import { makeStoreReads, threadHome } from "../profiles/homes.ts";
 import {
   chooseScope,
   readScopeThread,
   sameScope,
   scopeOptionsQuery,
 } from "../decisions/scopeOptions.ts";
+import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
 import {
   estimateRecordEntryTokens,
   fingerprintKeys,
@@ -163,10 +165,11 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordActivityPage, ThreadRecordError>;
     /**
      * The live, unarchived threads with a running turn that an entry's committed scope reaches:
-     * its own thread, its project's threads or every thread.
+     * its own thread, its project's threads or every thread. An agent's change stays in the
+     * profile of the thread that holds it.
      */
     readonly runningThreadsReached: (
-      entry: Pick<ThreadRecordEntry, "threadId" | "scope">,
+      entry: Pick<ThreadRecordEntry, "threadId" | "scope" | "overrideChange">,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>,
       ThreadRecordError
@@ -392,12 +395,19 @@ const make = Effect.gen(function* () {
     `;
   }, Effect.mapError(storage));
 
+  /** An agent is told the same of a thread in another profile as of one that does not exist. */
   const requireThread = Effect.fn("ThreadRecord.requireThread")(function* (threadId: ThreadId) {
     const [thread] = yield* sql`
       SELECT thread_id FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND deleted_at IS NULL
     `.pipe(Effect.mapError(storage));
-    if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+    const caller = yield* agentHome(sql).pipe(Effect.mapError(storage));
+    const hidden =
+      caller !== undefined &&
+      (yield* threadsElsewhere(sql, caller.homeProfileId, [threadId]).pipe(
+        Effect.mapError(storage),
+      )).size > 0;
+    if (thread === undefined || hidden) return yield* new ThreadRecordError({ code: "not_found" });
   });
 
   const open = Effect.fn("ThreadRecord.open")(function* (threadId: ThreadId, nowMs: number) {
@@ -447,9 +457,11 @@ const make = Effect.gen(function* () {
       const issuer = entry.overrideChange.actorThreadId ?? entry.threadId;
       const id = overrideNotificationId(entry.threadId, entry.id, entry.revision);
       yield* sql`INSERT INTO notifications
-        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key)
+        (id, created_at, updated_at, severity, title, source_json, thread_id, dedupe_key,
+          author_profile_id)
         VALUES (${id}, ${entry.writtenAt}, ${entry.writtenAt}, 'warning',
-          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id})`.pipe(
+          'Agent changed an override', json_object('kind', 'agent', 'threadId', ${issuer}), ${issuer}, ${id},
+          ${(yield* threadHome(sql, issuer).pipe(Effect.mapError(storage))) ?? null})`.pipe(
         Effect.mapError(storage),
       );
     }
@@ -600,6 +612,7 @@ const make = Effect.gen(function* () {
     const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
     const own = yield* ownInForce(threadId, nowMs);
+    const home = yield* threadHome(sql, threadId).pipe(Effect.mapError(storage));
     const others = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND thread_id <> ${threadId}
@@ -613,7 +626,12 @@ const make = Effect.gen(function* () {
         -- Every turn start reads this: look up each source instead of listing all threads.
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads AS source
-          WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL)
+          WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL
+            -- What the user set for everywhere reaches every profile. What they set for a project, and
+            -- an agent's change, stays in its own.
+            AND ((json_extract(thread_record_revisions.payload_json, '$.overrideChange') IS NULL
+                AND json_extract(thread_record_revisions.payload_json, '$.scope.kind') <> 'project')
+              OR json_extract(source.payload_json, '$.homeProfileId') IS ${home ?? null}))
       ORDER BY sequence
     `.pipe(Effect.mapError(storage));
     const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(
@@ -768,7 +786,7 @@ const make = Effect.gen(function* () {
     `;
   }, Effect.mapError(storage));
 
-  return ThreadRecord.of({
+  const store = ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
     draftThreads: sql<{ thread_id: ThreadId }>`
@@ -1089,6 +1107,7 @@ const make = Effect.gen(function* () {
         actor: ThreadId,
         beyondThread: Effect.Effect<void, E>,
       ) {
+        yield* requireThread(threadId);
         const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
         if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
         const draft = overrideFields(override, { kind: "decision" });
@@ -1191,6 +1210,7 @@ const make = Effect.gen(function* () {
     runningThreadsReached: Effect.fn("ThreadRecord.runningThreadsReached")(function* ({
       threadId,
       scope = { kind: "thread" },
+      overrideChange,
     }) {
       const running = yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
         SELECT thread.thread_id AS "threadId", thread.project_id AS "projectId"
@@ -1205,6 +1225,13 @@ const make = Effect.gen(function* () {
               : scope.kind === "project"
                 ? sql`thread.project_id = ${scope.projectId}`
                 : sql`1 = 1`
+          }
+          AND ${
+            overrideChange === undefined && scope.kind !== "project"
+              ? sql`1 = 1`
+              : sql`json_extract(thread.payload_json, '$.homeProfileId') IS (
+                  SELECT json_extract(payload_json, '$.homeProfileId')
+                  FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId})`
           }
         ORDER BY thread.thread_id
       `.pipe(Effect.mapError(storage));
@@ -1329,6 +1356,18 @@ const make = Effect.gen(function* () {
       },
       (effect) => sql.withTransaction(effect).pipe(Effect.mapError(storage)),
     ),
+  });
+  const notFound = () => new ThreadRecordError({ code: "not_found" });
+  return makeStoreReads(sql, storage, notFound).declareStore(store, {
+    forServer: ["draftThreads"],
+    ofNobody: [
+      "changes",
+      "snapshotFork",
+      "noteRestoreDelivery",
+      "notePromptDelivery",
+      "noteGuidanceDelivery",
+      "resetPromptDelivery",
+    ],
   });
 });
 

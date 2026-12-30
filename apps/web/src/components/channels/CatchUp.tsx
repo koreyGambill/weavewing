@@ -2,7 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import type { ChannelPostsPage } from "@weave/contracts";
 import { channelFlow, isUnreadMessage } from "@weave/shared/channelFlow";
-import { alertReadThrough } from "@weave/shared/feedPostState";
+import {
+  alertReadThrough,
+  channelReadState,
+  isChannelPostSnoozed,
+} from "@weave/shared/feedPostState";
 import { AsyncResult } from "effect/reactivity";
 import { CheckIcon, ChevronLeftIcon, Undo2Icon } from "lucide-react";
 import { useRef, useState, type PointerEvent, type ReactNode, type Ref } from "react";
@@ -24,6 +28,8 @@ const FLIES_FOR_MS = 200;
 
 type Decision = {
   read: boolean;
+  /** When, by `performance.now()`. */
+  at: number;
   /** What the card knew, so news that came later stays unread. */
   pages: readonly { entry: ChannelEntry; page: ChannelPostsPage }[];
 };
@@ -70,25 +76,30 @@ export function CatchUp({
   });
   const loading = pages.length < entries.length;
   const failed = heads.some((result) => AsyncResult.isFailure(result));
-  const readThrough = new Map(
-    entries.map(({ key, channel }) => [key, channel.readThroughPostId ?? 0]),
-  );
+  const states = new Map(entries.map(({ key, channel }) => [key, channelReadState(channel)]));
   const unread = channelFlow(
     mergeChannelPosts(pages.map(({ entry, page }) => ({ key: entry.key, posts: page.posts }))),
-  ).filter((message) => isUnreadMessage(message, readThrough.get(message.sourceKey) ?? 0));
+  ).filter((message) => isUnreadMessage(message, states.get(message.sourceKey)!));
   const shown = unread.slice(-SHOWN);
   // More than a card loads, and what came since it opened, both belong to it.
   const count = Math.max(row?.unread ?? 0, unread.length);
   const earlier = count - shown.length;
   const readTo = ({ channel }: ChannelEntry, page: ChannelPostsPage) =>
-    channel.kind === "alerts"
+    channel.kind === "alerts" && !channelReadState(channel).single
       ? alertReadThrough(page, channel.readThroughPostId ?? 0, now)
       : page.posts[0]?.id;
-  const canMark = pages.some(
-    ({ entry, page }) =>
-      access.get(entry.environmentId)?.write &&
-      (readTo(entry, page) !== undefined || entry.channel.unreadAnswers),
+  const writable = pages.filter(({ entry }) => access.get(entry.environmentId)?.write);
+  const canMark = writable.some(
+    ({ entry, page }) => readTo(entry, page) !== undefined || entry.channel.unreadAnswers,
   );
+  const whyNot =
+    loading || failed || canMark || !row
+      ? null
+      : writable.length === 0
+        ? "You can only read here, not mark anything as read."
+        : writable.some(({ page }) => page.posts.some((post) => isChannelPostSnoozed(post, now)))
+          ? "Alerts are read in order here, and the oldest new one is snoozed."
+          : "Alerts are read in order here, and more are new than fit on this card.";
 
   const dialog = useRef<HTMLDivElement>(null);
   const settle = (next: (current: readonly Decision[]) => readonly Decision[]) => {
@@ -116,19 +127,26 @@ export function CatchUp({
       ).finished;
     }
     flying.current = false;
-    settle((current) => [...current, { read, pages }]);
+    settle((current) => [...current, { read, at: performance.now(), pages }]);
   };
   const undo = () => {
     if (!flying.current) settle((current) => current.slice(0, -1));
   };
   const finish = () => {
-    for (const { entry, page } of decisions.flatMap(({ read, pages }) => (read ? pages : []))) {
+    for (const { entry, page, at } of decisions.flatMap(({ read, at, pages }) =>
+      read ? pages.map((item) => ({ ...item, at })) : [],
+    )) {
       const { environmentId, channel } = entry;
       if (!access.get(environmentId)?.write) continue;
-      const from = channel.readThroughPostId ?? 0;
+      const { single, position } = channelReadState(channel);
       const postId = readTo(entry, page);
-      if (postId !== undefined && postId > from)
-        void mutate(environmentId, { type: "channel.mark-read", channelId: channel.id, postId });
+      if (postId !== undefined && (single || postId > position))
+        void mutate(environmentId, {
+          type: "channel.mark-read",
+          channelId: channel.id,
+          postId,
+          ...(single ? { everything: true, decidedMsAgo: Math.round(performance.now() - at) } : {}),
+        });
       if (channel.unreadAnswers)
         void mutate(environmentId, {
           type: "channel.mark-answers-read",
@@ -259,6 +277,7 @@ export function CatchUp({
             </Button>
           )}
         </div>
+        {whyNot ? <p className="text-center text-xs text-muted-foreground">{whyNot}</p> : null}
       </div>
     </div>
   );

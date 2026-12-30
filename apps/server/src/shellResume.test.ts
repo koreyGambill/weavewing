@@ -43,6 +43,7 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { unattributed } from "./profiles/wordsOf.testkit.ts";
 import { subscribeOrchestrationV2Shell } from "./ws.ts";
 
 const layerTest = Layer.merge(
@@ -220,13 +221,15 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     step += 1;
     const { needed } = threadCommands.find((entry) => entry.name === name)!;
     yield* orchestrator
-      .dispatch({
-        type: name,
-        commandId: CommandId.make(`command-${step}`),
-        threadId,
-        ...Object.fromEntries(needed.map((field) => [field, commandFields[field]!(pick)])),
-        ...fields,
-      } as OrchestrationV2Command)
+      .dispatch(
+        unattributed({
+          type: name,
+          commandId: CommandId.make(`command-${step}`),
+          threadId,
+          ...Object.fromEntries(needed.map((field) => [field, commandFields[field]!(pick)])),
+          ...fields,
+        } as OrchestrationV2Command),
+      )
       .pipe(Effect.ignore);
   });
   const helpers: Array<ThreadId> = [];

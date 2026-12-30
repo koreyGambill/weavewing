@@ -68,9 +68,10 @@ Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.
 
 **Always allow this command** allows the same command again in the same folder, only
-for the agent that asked. There is no wider choice, because OpenCode does not say
-which requests your own settings ask about. Denying an action does not stop the
-whole turn.
+for the agent that asked. **Allow all commands** allows every command of that agent,
+also those your own settings ask about, because OpenCode does not say when one of
+them applies. File changes and other tools have no such choice. Denying an action
+does not stop the whole turn.
 
 ## Refresh models, commands, and skills
 

@@ -41,6 +41,7 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import {
   ThreadWorktreeRestore,
   WorktreeRecreateError,
@@ -265,18 +266,20 @@ it.effect(
     return Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const error = yield* Effect.flip(
-        threads.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId,
-          threadId,
-          messageId: MessageId.make("message:thread-management:chokepoint-disabled"),
-          text: "Background task completed.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-        }),
+        threads.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId,
+            threadId,
+            messageId: MessageId.make("message:thread-management:chokepoint-disabled"),
+            text: "Background task completed.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+        ),
       );
 
       expect(error).toBeInstanceOf(
@@ -385,18 +388,20 @@ it.effect(
       });
 
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      yield* threads.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId,
-        threadId,
-        messageId: MessageId.make("message:thread-management:chokepoint-replay"),
-        text: "Background task completed.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
+      yield* threads.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId,
+          threadId,
+          messageId: MessageId.make("message:thread-management:chokepoint-replay"),
+          text: "Background task completed.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      );
 
       expect(dispatched).toEqual(["message.dispatch"]);
     }).pipe(Effect.provide(layerTest));

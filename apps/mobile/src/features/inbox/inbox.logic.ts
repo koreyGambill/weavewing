@@ -279,8 +279,12 @@ export function inboxSourceLabel(
 ): string {
   const { source } = notification;
   if (source.kind === "agent") return `Agent · ${names.threadTitle ?? "thread"}`;
-  if (source.kind === "bookmark")
-    return `Saved ${markSource(source.messageId).kind} · ${names.threadTitle ?? "thread"}`;
+  if (source.kind === "bookmark") {
+    const { kind } = markSource(source.messageId);
+    return kind === "channel-post"
+      ? "Saved message · Channels"
+      : `Saved ${kind} · ${names.threadTitle ?? "thread"}`;
+  }
   return names.taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }
 

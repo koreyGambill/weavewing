@@ -1,3 +1,4 @@
+import { useOnlyProfileOn } from "../../profiles/otherComputers";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -49,10 +50,13 @@ export function useAutomationInventory(
   return { entries, timeZones, loading, errors };
 }
 
-/** The environments among `environmentIds` where this connection may create automations. */
+/** The environments among `environmentIds` where this connection and profile may create automations. */
 export function useCreatableEnvironments(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlySet<EnvironmentId> {
   const allowed = useAtomValue(upsertPermissionsAtom(environmentIdsKey(environmentIds)));
-  return new Set(environmentIds.filter((_id, index) => allowed[index] === true));
+  const onlyProfileOn = useOnlyProfileOn();
+  return new Set(
+    environmentIds.filter((id, index) => allowed[index] === true && onlyProfileOn(id) === null),
+  );
 }

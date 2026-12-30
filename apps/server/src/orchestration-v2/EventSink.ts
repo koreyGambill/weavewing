@@ -4,6 +4,7 @@ import {
   EventId,
   type GroupCommandResult,
   GroupError,
+  type GroupId,
   MessageId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -38,6 +39,8 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
+import { settleThreadHomes } from "../profiles/homes.ts";
+import { moveCount, requireUnmoved, ThreadsMovedError } from "../profiles/moves.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -135,6 +138,7 @@ export class EventSinkThreadIdConflictError extends Schema.TaggedError<EventSink
 }
 
 const isGroupError = Schema.is(GroupError);
+const isThreadsMovedError = Schema.is(ThreadsMovedError);
 const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
@@ -230,6 +234,8 @@ export interface EventSinkV2Shape {
     readonly expectedStatus: OrchestrationV2Run["status"];
     /** Also refuse, reporting it, when the thread's runtime mode is no longer this one. */
     readonly expectedThreadRuntimeMode?: RuntimeMode;
+    /** Also refuse, reporting it, when a thread changed its profile since this count of moves. */
+    readonly begunAt?: number;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -241,6 +247,7 @@ export interface EventSinkV2Shape {
     {
       readonly committed: boolean;
       readonly runtimeModeChanged?: true;
+      readonly threadsMoved?: true;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
     EventSinkV2Error
@@ -304,6 +311,8 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
+    /** The count of moves the command was planned with. Another one now writes nothing. */
+    readonly begunAt?: number | undefined;
     /** Compare and write guides in the same transaction as absorption and the digest. */
     readonly commentGuideRevisions?: ReadonlyArray<Parameters<typeof replaceCurrentReviewGuide>[0]>;
     readonly pendingProviderSwitchPlanId?: string;
@@ -334,6 +343,7 @@ export interface EventSinkV2Shape {
     | EventSinkThreadChangedError
     | EventSinkGoalLookOverError
     | EventSinkProviderSwitchStaleError
+    | ThreadsMovedError
     | GroupError
   >;
   readonly commitRejectedCommand: (input: {
@@ -567,7 +577,10 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+    const normalizeEvents = (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      startedIn?: GroupId,
+    ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -575,7 +588,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      const positioned = Effect.forEach(
         events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
@@ -587,6 +600,9 @@ const layerBase: Layer.Layer<
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
         { concurrency: 1 },
+      );
+      return positioned.pipe(
+        Effect.flatMap((settled) => settleThreadHomes(sql, settled, startedIn)),
       );
     };
 
@@ -856,6 +872,12 @@ const layerBase: Layer.Layer<
                 };
               }
             }
+            if (input.begunAt !== undefined && (yield* moveCount(sql)) !== input.begunAt)
+              return {
+                committed: false as const,
+                threadsMoved: true as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             // The last moment at which the end of a check still keeps its agent from starting.
             if (
               isGoalLookThread(input.threadId) &&
@@ -1083,6 +1105,8 @@ const layerBase: Layer.Layer<
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
+          // Before the receipt, because a repeated command is told what became of the thread.
+          yield* requireUnmoved(sql, input.begunAt);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1188,6 +1212,13 @@ const layerBase: Layer.Layer<
             runId === undefined
               ? planned
               : yield* updateDelegatedCompletionOnly(planned, (id) => id === runId),
+            input.groupSource === undefined
+              ? undefined
+              : "groupId" in input.groupSource
+                ? input.groupSource.groupId
+                : "goalId" in input.groupSource
+                  ? input.groupSource.goalId
+                  : undefined,
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -1617,6 +1648,7 @@ const layerBase: Layer.Layer<
             isEventSinkRunNotRunningError(cause) ||
             isEventSinkThreadChangedError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
+            isThreadsMovedError(cause) ||
             isGroupError(cause)
               ? cause
               : new EventSinkWriteError({

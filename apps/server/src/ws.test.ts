@@ -106,6 +106,7 @@ import * as Context from "effect/Context";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import { actingFor, theUser } from "./profiles/callerHome.ts";
 import * as Ws from "./ws.ts";
 import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -178,6 +179,7 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
+import * as Profiles from "./profiles/Profiles.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1069,6 +1071,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(CalendarService.CalendarService)({}),
+  Layer.mock(Profiles.Profiles)({}),
   Layer.mock(McpServerSignIn.McpServerSignIn)({}),
   Layer.mock(McpServerTest.McpServerTest)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
@@ -3229,6 +3232,8 @@ it.effect.each(
             () => Effect.void,
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
         ),
+        // As the server does for each connection of the user's app.
+        actingFor(theUser),
       );
       const [threadId, collector] = [ThreadId.make("thread:asked"), ThreadId.make("thread:lead")];
       yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
@@ -3514,6 +3519,8 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           ),
         ),
       ),
+      // As the server does for each connection of the user's app.
+      actingFor(theUser),
     );
 
     const listed = yield* client[WS_METHODS.serverListAcpRegistrySessions]({
@@ -3644,6 +3651,8 @@ describe("provider switch consent over RPC", () => {
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
           ),
         ),
+        // As the server does for each connection of the user's app.
+        actingFor(theUser),
       );
     });
   const rpcLayers = Layer.mergeAll(

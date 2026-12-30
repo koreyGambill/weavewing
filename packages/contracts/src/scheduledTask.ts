@@ -8,6 +8,7 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  ProfileId,
   ProjectId,
   RetiredKey,
   ScheduledTaskId,
@@ -671,6 +672,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   schedule: ScheduledTaskUpsertSchedule,
   projectId: ProjectId,
   threadId: Schema.optional(Schema.NullOr(ThreadId)),
+  /** The profile open in the client, for a new task without a thread. Later edits keep the first. */
+  homeProfileId: Schema.optionalKey(ProfileId),
   /** Clears the stored destination when the edit supplies no replacement thread. */
   detachFromThread: Schema.optional(Schema.Boolean),
   /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
