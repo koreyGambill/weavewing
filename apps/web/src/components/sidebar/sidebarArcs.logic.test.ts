@@ -24,6 +24,8 @@ import {
   sidebarFolderStatus,
   type SidebarArcThread,
   nextNeedingKey,
+  replyFollowsQuestions,
+  sidebarNeedKinds,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 
@@ -731,6 +733,42 @@ describe("what a row says it needs", () => {
     expect(asks({ kind: "user_input", userOnly: true, action: "Paste the key" })).toMatchObject({
       text: "Waiting for your answer",
     });
+  });
+
+  it("tells apart what waits, an approval first, and counts the questions", () => {
+    const kinds = (extra: object, status: Parameters<typeof sidebarNeedKinds>[1] = "ready") =>
+      sidebarNeedKinds(extra as Parameters<typeof sidebarNeedKinds>[0], status, true).map(
+        ({ kind, count }) => `${count} ${kind}`,
+      );
+    const waitingCounts = { question: 3, qa: 0, task: 0 };
+    expect(kinds({ pendingSubagentRequest: "approval", waitingCounts }, "approval")).toEqual([
+      "1 approval",
+      "3 question",
+    ]);
+    const source = {
+      pendingRuntimeRequest: { kind: "user_input", action: "A?", moreQuestions: 2 },
+    };
+    expect(kinds({ hasPendingUserInput: true, source, waitingCounts }, "input")).toEqual([
+      "6 question",
+    ]);
+    expect(kinds({ waitingCounts }, "failed")).toEqual(["3 question", "1 error"]);
+    expect(kinds({})).toEqual([]);
+  });
+
+  it("takes a reply for news once its run began after the last question", () => {
+    const follows = (...asked: (string | undefined)[]) =>
+      replyFollowsQuestions({
+        latestRun: {
+          startedAt: "2026-01-01T10:00:00.000Z",
+          completedAt: "2026-01-01T11:00:00.000Z",
+        },
+        waiting: asked.map((since) => ({ ...question("Pick a color"), since })),
+      } as never);
+    expect(follows("2026-01-01T09:00:00.000Z")).toBe(true);
+    // Asked during the run that then replied.
+    expect(follows("2026-01-01T09:00:00.000Z", "2026-01-01T10:30:00.000Z")).toBe(false);
+    expect(follows(undefined)).toBe(false);
+    expect(follows()).toBe(false);
   });
 
   it("steps to the next thread in need, starting over, and to the open one last", () => {

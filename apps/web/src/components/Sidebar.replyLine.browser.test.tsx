@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { AuthStandardClientScopes, RuntimeRequestId } from "@weave/contracts";
+import { AuthStandardClientScopes, IsoDateTime, RuntimeRequestId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -205,4 +205,33 @@ it("keeps a row's labels on one line and counts those that do not fit", async ()
   wrapper.style.setProperty("--sidebar-width", "170px");
   await vi.waitFor(() => expect(read().shown).toBeLessThan(wide.shown));
   expect(read()).toMatchObject({ total: tags.length, oneLine: true, fits: true });
+});
+
+it("marks a new reply beside an old question, and shows its line until it is read", async () => {
+  await using stack = new AsyncDisposableStack();
+  const asked = finished("asked", "All five texts are done.", {
+    waiting: [
+      {
+        kind: "question",
+        ref: "Q1",
+        key: "Q1",
+        title: "Which price?",
+        state: "open",
+        since: IsoDateTime.make("2026-01-01T08:00:00.000Z"),
+      },
+    ],
+    waitingCounts: { question: 2, task: 0 },
+  });
+  await mountList(stack, [asked]);
+  await expect.element(row("asked").getByText("All five texts are done.")).toBeVisible();
+  const sign = row("asked").getByRole("img", { name: "Needs you: 2 questions for you" });
+  const dot = row("asked").getByRole("img", { name: "New reply" });
+  await expect.element(sign).toBeVisible();
+  expect(sign.element().getBoundingClientRect().right).toBeLessThan(
+    dot.element().getBoundingClientRect().left,
+  );
+
+  await act(() => emitThreadShell(opened(asked)));
+  await expect.element(row("asked").getByText("Which price?")).toBeVisible();
+  await expect.element(dot).not.toBeInTheDocument();
 });

@@ -70,15 +70,17 @@ button and the eye button close them either way.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 
-In Detailed, the line under the title starts with the computer, then names the project and the branch. An
-arc's name stands with the labels on the line below.
+In Detailed, the line under the title starts with the computer, then names the project and the branch. Its
+symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
+on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
 In the desktop app, a list with threads from this computer and from others marks each with an arrow: a green
 one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
 under **Fields**. **Machine** shows the computer's symbol before it.
 
 A thread with a new reply shows the start of that reply on a second line until you open the thread.
-A thread that needs you shows what it asks there instead, and one that failed says so. While you
+A thread that needs you shows what it asks there instead, and one that failed says so. A reply that came
+long after the question takes the line until you have read it. While you
 point at the list or scroll it, the lines stay as they are, so no row moves under the pointer. To
 hide the line, turn off **Unread reply** under **Fields**.
 
@@ -125,6 +127,10 @@ the arc page, Workmap and the phone app:
 | Green check                     | The goal is done.                                                  |
 | Small green dot                 | New reply: the thread finished a turn you have not opened.         |
 | Gray ring with a slash          | The goal was dropped.                                              |
+
+In the thread list, a thread that needs you says so with thin signs instead of the amber disc: a shield for
+an approval, a question mark for questions and a red cross for an error, with a number when several
+questions wait. The green dot shows beside them, at the end of the row.
 
 Point at a mark to read it in words. A thread counts as running while it or any helper under it runs.
 While its computer is offline, the app cannot say, and the thread's mark reads **State unknown**. A
