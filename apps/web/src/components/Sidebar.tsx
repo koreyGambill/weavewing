@@ -164,7 +164,17 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
+import {
+  claimSidebarSort,
+  forgetSidebarSort,
+  saveSidebarOrders,
+  updateSidebarSetting,
+  useSidebarList,
+} from "../hooks/useSidebarList";
+import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { AsyncResult } from "effect/reactivity";
+import { registerSidebarSort } from "./sidebar/sidebarSort";
+import { type SidebarSortScope, sortSidebarByRecency } from "./sidebar/sortSidebar.logic";
 import {
   layoutSidebarArcs,
   planSidebarFiling,
@@ -282,6 +292,7 @@ import {
   sidebarMarkerId,
   sidebarThreadKeyAtY,
   sortPinnedThreadsForSidebar,
+  sortSidebarV2ProjectGroups,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
   resolveSidebarRowStatus,
@@ -505,6 +516,8 @@ interface ValueFilter {
   readonly only: readonly string[];
   readonly hide: readonly string[];
 }
+
+const NO_VALUE_FILTER: ValueFilter = { only: [], hide: [] };
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -1147,6 +1160,38 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     layout,
+    /** The hand orders after sorting once by recency, along with what a filter hides. */
+    sortedByRecency: (
+      scope: SidebarSortScope,
+      showsFolders: boolean,
+      handOrder: readonly string[],
+    ) => {
+      const unfiltered = partitionSidebarThreads({
+        ...input,
+        clockKey: "",
+        optimisticDrop: null,
+        scopedProjectKeys: null,
+        automationFilter: "show",
+        remoteSubagentFilter: remoteSubagentFilter === "only" ? "show" : remoteSubagentFilter,
+        labelFilter: NO_VALUE_FILTER,
+        providerFilter: NO_VALUE_FILTER,
+        hiddenEnvironmentIds: new Set(),
+        initiativeThreadKeys: null,
+        environmentScope: null,
+      });
+      return sortSidebarByRecency({
+        layout: {
+          ...input.layout,
+          folders: showsFolders ? "all" : "hidden",
+          order: "fixed",
+          threads: unfiltered.activeThreads,
+          listedElsewhere: [...unfiltered.pinnedThreads, ...unfiltered.snoozedThreads],
+        },
+        sectionOf,
+        threadOrder: handOrder,
+        scope,
+      });
+    },
     /** Where rows are after a change, with one dragged from a shelf back among the active. */
     placesAfter: (change: SidebarGroupChange | null, draggedKey: string) => {
       const isDragged = (thread: EnvironmentThreadShell) => threadShellKey(thread) === draggedKey;
@@ -2434,6 +2479,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    sortedByRecency,
     filteredOutThreads,
     placesAfter,
     looseBody,
@@ -2883,6 +2929,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Freezes the order on screen, so switching to Fixed never reshuffles the folders.
   const freezeProjectOrder = () =>
     setProjectOrder(projectGroupMemberKeys(projectGroups.map((group) => group.projectKey)));
+  const sortSidebar = useStableCallback((scope: SidebarSortScope) => {
+    const before = {
+      sidebarThreadOrder: threadHandOrder,
+      sidebarArcOrder: arcManualOrder,
+    };
+    const projectOrder = useUiStateStore.getState().projectOrder;
+    const { threadOrder, entryOrder } = sortedByRecency(scope, list.folders, threadHandOrder);
+    setHeldArcOrder(null);
+    saveSidebarOrders({ sidebarThreadOrder: threadOrder, sidebarArcOrder: entryOrder });
+    if (scope === "everything" && byProject) {
+      const recent = sortSidebarV2ProjectGroups(
+        projectGroups,
+        threads,
+        settingProjectSortOrder,
+        delegatedUnderParent,
+      );
+      setProjectOrder(projectGroupMemberKeys(recent.map((group) => group.projectKey)));
+    }
+    showThreadUndoNotice({
+      action: "Sorted",
+      claim: claimSidebarSort(),
+      failureTitle: "Failed to restore the order",
+      undo: () => {
+        setHeldArcOrder(null);
+        saveSidebarOrders(before);
+        setProjectOrder(projectOrder);
+        return Promise.resolve(AsyncResult.success(undefined));
+      },
+    });
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this list's sort to the command palette while Fixed is on
+  useEffect(
+    () => (threadOrder === "fixed" ? registerSidebarSort(sortSidebar) : undefined),
+    [sortSidebar, threadOrder],
+  );
   const selectProjectFolder = useStableCallback(
     (group: SidebarProjectSnapshot, mode: "toggle" | "range" | "clear") => {
       const key = group.projectKey;
@@ -2939,6 +3020,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         side === "after",
       );
       if (next === null) return;
+      forgetSidebarSort();
       setProjectOrder(projectGroupMemberKeys(next));
       setSelectedFolderKeys(new Set());
     },
@@ -5452,6 +5534,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   open={openPanel === "options"}
                   onOpenChange={setPanelOpen("options")}
                   onKeepOrder={keepShownOrder}
+                  onSort={sortSidebar}
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
                   }}

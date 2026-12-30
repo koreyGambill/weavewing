@@ -1,3 +1,4 @@
+import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
 import type { ClientSettings, SidebarList, SidebarViewContent } from "@weave/contracts/settings";
 
 import {
@@ -24,11 +25,22 @@ type SidebarSettingKey =
   | "sidebarArcHomes"
   | "threadLabelColors";
 
+const SORT_CLAIM = ["sort", "sidebar"] as const;
+export const claimSidebarSort = () => ThreadUndo.begin(...SORT_CLAIM);
+export const forgetSidebarSort = () => ThreadUndo.invalidate(...SORT_CLAIM);
+
+/** Saves both hand orders at once, so the list never shows one without the other. */
+export const saveSidebarOrders = (
+  orders: Required<Pick<ClientSettings, "sidebarThreadOrder" | "sidebarArcOrder">>,
+) => void updateClientSettings(orders);
+
 /** Saves what `change` makes of the stored value, once it is loaded, so a default never replaces it. */
 export function updateSidebarSetting<Key extends SidebarSettingKey>(
   key: Key,
   change: (current: ClientSettings[Key]) => NonNullable<ClientSettings[Key]>,
 ): void {
+  // Undoing a sort now would also take back what the user moved since.
+  if (key === "sidebarThreadOrder" || key === "sidebarArcOrder") forgetSidebarSort();
   const save = () => updateClientSettings({ [key]: change(getClientSettings()[key]) });
   if (isClientSettingsHydrated()) void save();
   // Settings that cannot be read are reported where they load.

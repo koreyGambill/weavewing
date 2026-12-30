@@ -140,6 +140,17 @@ interface Sortable {
   readonly movedAt: number;
 }
 
+const sortable = (
+  id: string,
+  createdAt: string,
+  threads: readonly SidebarArcThread[],
+  runStartsMove: boolean,
+): Sortable => ({
+  id,
+  createdAt: time(createdAt),
+  movedAt: Math.max(0, ...threads.map((thread) => sidebarThreadMovedAt(thread, runStartsMove))),
+});
+
 interface SidebarOrdering {
   readonly order: "recency" | "fixed";
   readonly newThreads: "top" | "bottom";
@@ -162,6 +173,30 @@ function orderSidebarEntries<E extends Sortable>(
     (a, b) => placeOf(a) - placeOf(b) || (top ? oldestFirst(b, a) : oldestFirst(a, b)),
   );
 }
+
+const orderSidebarThreads = <T extends SidebarArcThread>(
+  threads: readonly T[],
+  ordering: SidebarOrdering & { readonly runStartsMove: boolean },
+) =>
+  orderSidebarEntries(
+    threads.map((thread) => ({
+      ...sortable(threadKeyOf(thread), thread.createdAt, [thread], ordering.runStartsMove),
+      thread,
+    })),
+    ordering,
+  );
+
+/** Threads as Recency orders them, wherever the list shows them, by thread key. */
+export const sidebarThreadKeysByRecency = (
+  threads: readonly SidebarArcThread[],
+  runStartsMove: boolean,
+) =>
+  orderSidebarThreads(threads, {
+    order: "recency",
+    newThreads: "top",
+    manualOrder: [],
+    runStartsMove,
+  }).map(({ id }) => id);
 
 /**
  * Gives the groups of a copied computer ids of their own, as a copy keeps the ids of the original and
@@ -317,14 +352,6 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   };
   for (const key of here) place(key, new Set([key]));
 
-  const sortable = (id: string, createdAt: string, threads: readonly T[]) => ({
-    id,
-    createdAt: time(createdAt),
-    movedAt: Math.max(
-      0,
-      ...threads.map((thread) => sidebarThreadMovedAt(thread, input.runStartsMove)),
-    ),
-  });
   const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
   const threadsOf = (entry: SidebarEntry<T>): readonly T[] =>
     entry.kind === "thread"
@@ -340,6 +367,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
             entry.id,
             entry.kind === "thread" ? entry.thread.createdAt : entry.group.createdAt,
             threadsOf(entry),
+            input.runStartsMove,
           ),
           entry,
         })),
@@ -366,15 +394,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     return { placed, below };
   };
   const sortedThreads = (threads: readonly T[]) =>
-    settle(
-      orderSidebarEntries(
-        threads.map((thread) => ({
-          ...sortable(threadKeyOf(thread), thread.createdAt, [thread]),
-          thread,
-        })),
-        input,
-      ),
-    ).map(({ thread }) => thread);
+    settle(orderSidebarThreads(threads, input)).map(({ thread }) => thread);
 
   const manualRank = new Map(manualOrder.map((id, index) => [id, index]));
   const placeOf = (key: string) =>

@@ -30,6 +30,7 @@ import {
   usePanelPin,
 } from "./SidebarPanelParts";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+import type { SidebarSortScope } from "./sortSidebar.logic";
 
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
   (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
@@ -43,6 +44,8 @@ export function SidebarCustomize(props: {
   onChooseFixed: () => void;
   /** Keeps every thread where it is as the rule for new threads is chosen. */
   onKeepOrder: () => void;
+  /** Sorts the list once, which Fixed then keeps. */
+  onSort: (scope: SidebarSortScope) => void;
   /** Absent where the user may not create one. */
   onNewFolder: (() => void) | undefined;
   /** Every label a thread has. */
@@ -199,6 +202,29 @@ export function SidebarCustomize(props: {
                   choose({ newThreads });
                 }}
               />
+            ) : null}
+            {list.order === "fixed" ? (
+              <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
+                Sort by recency
+                <span className="flex items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    aria-label="Sort threads by recency"
+                    onClick={() => props.onSort("threads")}
+                  >
+                    Threads
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    aria-label="Sort everything by recency"
+                    onClick={() => props.onSort("everything")}
+                  >
+                    Everything
+                  </Button>
+                </span>
+              </div>
             ) : null}
           </div>
           <PanelControls
