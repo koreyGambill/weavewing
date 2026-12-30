@@ -28,6 +28,7 @@ const event = (
   end: at(end),
   status: "confirmed",
   recurring: false,
+  private: false,
   ...overrides,
 });
 const upcoming = (events: ReadonlyArray<CalendarEvent>, subscription = office) =>
@@ -65,6 +66,12 @@ describe("announcedEvents", () => {
   });
 });
 
+it("leaves out an event that ended since the list was made", () => {
+  const list = upcoming([event("Budget", 1, 3), event("Standup", 1, 16)]);
+  expect(announcedEvents(list, NOW + 2 * 60_000)?.title).toBe("Budget +1");
+  expect(announcedEvents(list, NOW + 4 * 60_000)?.title).toBe("Standup");
+});
+
 describe("upcomingEvents", () => {
   it("says nothing about a private event but its time, calendar and meeting link", () => {
     const [shown] = upcoming([
@@ -81,6 +88,7 @@ describe("upcomingEvents", () => {
       start: NOW + 30 * 60_000,
       end: NOW + 60 * 60_000,
       tentative: false,
+      private: true,
       calendar: "Office",
       color: "#3b82f6",
       meetingUrl: "https://zoom.us/j/1",
@@ -101,6 +109,20 @@ describe("upcomingEvents", () => {
     expect(upcoming(events, failing(at(-24 * 60)))).toEqual([]);
     expect(upcoming(events, failing(null))).toEqual([]);
   });
+
+  it("announces nothing from a server too old to say what is private", () => {
+    const { private: _, ...unknown } = event("Doctor", 30, 60);
+    expect(upcoming([unknown])).toEqual([]);
+  });
+
+  it.each(["https://", "https://zoom.us.example.com/j/1", "javascript:alert(1)"])(
+    "drops %s, which leads to no known meeting service",
+    (meetingUrl) => {
+      expect(upcoming([event("Standup", 30, 60, { meetingUrl })])[0]).not.toHaveProperty(
+        "meetingUrl",
+      );
+    },
+  );
 
   it("marks a tentative event", () => {
     const [shown] = upcoming([event("Standup", 30, 60, { status: "tentative" })]);

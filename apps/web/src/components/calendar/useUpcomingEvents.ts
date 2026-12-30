@@ -16,9 +16,9 @@ const NO_CONFIG = Atom.make(null);
 
 /**
  * The timed events of today and tomorrow that are not over, from the computer the Calendar view
- * reads. Null until it has answered, and while `enabled` is off, which asks it nothing.
+ * reads. Null until it has answered. Use it only while something is announced, because it follows the clock.
  */
-export function useUpcomingEvents(enabled: boolean): ReadonlyArray<UpcomingEvent> | null {
+export function useUpcomingEvents(): ReadonlyArray<UpcomingEvent> | null {
   const environmentId = usePrimaryEnvironmentId();
   const supported = useAtomValue(
     environmentId === null ? NO_CONFIG : serverEnvironment.configValueAtom(environmentId),
@@ -31,7 +31,7 @@ export function useUpcomingEvents(enabled: boolean): ReadonlyArray<UpcomingEvent
     new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2),
   );
   const { data } = useEnvironmentQuery(
-    enabled && supported && environmentId !== null
+    supported && environmentId !== null
       ? calendarAgenda({ environmentId, input: { startDate, endDate, timeZone } })
       : null,
   );

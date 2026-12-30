@@ -1,5 +1,7 @@
 import type { CalendarAgenda, UpcomingEvent } from "@weave/contracts";
 
+import { isMeetingUrl } from "./meetingUrl.ts";
+
 const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -11,7 +13,8 @@ const RUNNING_MS = 10 * MINUTE_MS;
 
 /**
  * The agenda's timed events that are not over, as they may be shown to anyone who sees the screen.
- * A calendar that has not answered for a day is left out, because its times may no longer hold.
+ * A calendar that has not answered for a day is left out, because its times may no longer hold, and
+ * so is an event whose server is too old to say whether it is private.
  */
 export function upcomingEvents(
   { events, subscriptions }: Pick<CalendarAgenda, "events" | "subscriptions">,
@@ -26,7 +29,7 @@ export function upcomingEvents(
     const calendar = calendars.get(event.subscriptionId);
     const start = Date.parse(event.start);
     const end = Date.parse(event.end);
-    if (event.allDay || !calendar || !(end > now)) return [];
+    if (event.allDay || event.private === undefined || !calendar || !(end > now)) return [];
     const { lastRefreshedAt, error } = calendar.status;
     return [
       {
@@ -35,10 +38,13 @@ export function upcomingEvents(
         start,
         end,
         tentative: event.status === "tentative",
+        private: event.private,
         calendar: calendar.name,
         color: calendar.color,
         ...(event.location && !event.private ? { place: event.location } : {}),
-        ...(event.meetingUrl ? { meetingUrl: event.meetingUrl } : {}),
+        ...(event.meetingUrl && isMeetingUrl(event.meetingUrl)
+          ? { meetingUrl: event.meetingUrl }
+          : {}),
         ...(error && lastRefreshedAt ? { staleSince: lastRefreshedAt } : {}),
       },
     ];
@@ -81,7 +87,7 @@ export function announcedEvents(
     .filter(({ start }) => start > now && start - now <= ANNOUNCE_MS)
     .map(({ start }) => start);
   const start = running.length > 0 ? Math.max(...running) : Math.min(...coming);
-  const announced = events.filter((event) => event.start === start);
+  const announced = events.filter((event) => event.start === start && event.end > now);
   const first = announced[0];
   if (!first) return null;
   const more = announced.length > 1 ? ` +${announced.length - 1}` : "";
@@ -104,7 +110,7 @@ export function eventTimeAndCalendar({ start, end, calendar, tentative }: Upcomi
   ].join(" · ");
 }
 
-/** The host a join button names, so nobody opens an address unseen. */
-export function meetingHost(url: string): string {
-  return new URL(url).hostname;
+/** Names the address a join button opens, except for a private event. */
+export function joinLabel(event: Pick<UpcomingEvent, "private">, meetingUrl: string): string {
+  return event.private ? "Join" : `Join on ${new URL(meetingUrl).hostname}`;
 }

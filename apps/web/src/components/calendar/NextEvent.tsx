@@ -1,6 +1,6 @@
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import type { UpcomingEvent } from "@weave/contracts";
-import { announcedEvents, eventTimeAndCalendar, meetingHost } from "@weave/shared/nextEvent";
+import { announcedEvents, eventTimeAndCalendar, joinLabel } from "@weave/shared/nextEvent";
 import { CalendarIcon, MapPinIcon, VideoIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -59,10 +59,24 @@ function observeRoom(place: HTMLElement, onRoom: (room: number) => void) {
   };
 }
 
+/** Takes the focus over from a text or a card that goes away for lack of room. */
+const sidePanelButton = () => document.querySelector<HTMLElement>("[data-side-area-toggle]");
+
+const passFocusOn = (label: HTMLElement | null) => {
+  if (!label) return;
+  return () => {
+    if (label === document.activeElement) sidePanelButton()?.focus({ preventScroll: true });
+  };
+};
+
 /** The next event as one quiet text at the end of the title row, which it never crowds. */
 export function NextEvent() {
-  const enabled = useClientSettings((settings) => settings.showNextEvent) && !announcesInMenuBar();
-  const events = useUpcomingEvents(enabled);
+  const enabled = useClientSettings((settings) => settings.showNextEvent);
+  return enabled && !announcesInMenuBar() ? <AnnouncedNextEvent /> : null;
+}
+
+function AnnouncedNextEvent() {
+  const events = useUpcomingEvents();
   const now = minuteTickMs(useNowMinute());
   const announced = events && announcedEvents(events, now);
   return announced ? (
@@ -94,6 +108,8 @@ function NextEventLabel({
       }),
     );
   });
+  const fits = room >= needed.time;
+  if (open && !fits) setOpen(false);
   const shape = "flex h-6 items-center gap-1 rounded-md px-1.5 text-xs whitespace-nowrap";
   const full = (
     <>
@@ -113,12 +129,12 @@ function NextEventLabel({
         <span className={shape}>{full}</span>
         <span className={shape}>{short}</span>
       </div>
-      {/* An open card keeps its place while the row changes under it. */}
-      {room >= needed.time || open ? (
+      {fits ? (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
             render={
               <button
+                ref={passFocusOn}
                 type="button"
                 aria-label={`${title} ${when}`}
                 className={cn(
@@ -131,7 +147,13 @@ function NextEventLabel({
           >
             {room >= needed.full ? full : short}
           </PopoverTrigger>
-          <PopoverPopup align="end" aria-label="Next event">
+          <PopoverPopup
+            align="end"
+            aria-label="Next event"
+            finalFocus={() =>
+              document.querySelector("[data-next-event] button") !== null || sidePanelButton()
+            }
+          >
             <ul className="flex w-72 max-w-full flex-col gap-4">
               {events.map((event) => (
                 <EventDetails key={event.id} event={event} now={now} />
@@ -186,7 +208,7 @@ function EventDetails({ event, now }: { readonly event: UpcomingEvent; readonly 
               render={<a href={event.meetingUrl} target="_blank" rel="noreferrer" />}
             >
               <VideoIcon />
-              <span className="truncate">Join on {meetingHost(event.meetingUrl)}</span>
+              <span className="truncate">{joinLabel(event, event.meetingUrl)}</span>
             </Button>
           </div>
         ) : null}

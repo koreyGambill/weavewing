@@ -220,6 +220,36 @@ describe("parseIcs and expandIcs", () => {
     expect(long?.meetingUrl).toBe("https://meet.google.com/abc-defg-hij");
   });
 
+  it("keeps a moved occurrence of a private series private, unless it says otherwise", () => {
+    const moved = (...lines: ReadonlyArray<string>) =>
+      expandIcs(
+        parseIcs(
+          ics(
+            "BEGIN:VCALENDAR",
+            // The exception may come before its series.
+            "BEGIN:VEVENT",
+            "UID:doctor@acme",
+            "RECURRENCE-ID:20261104T120000Z",
+            "DTSTART:20261104T150000Z",
+            "SUMMARY:Doctor",
+            ...lines,
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:doctor@acme",
+            "DTSTART:20261104T120000Z",
+            "RRULE:FREQ=WEEKLY;COUNT=2",
+            "CLASS:PRIVATE",
+            "SUMMARY:Doctor",
+            "END:VEVENT",
+            "END:VCALENDAR",
+          ),
+        ),
+        { startDate: "2026-11-04", endDate: "2026-11-05", timeZone: "UTC" },
+      ).map((event) => event.private);
+    expect(moved()).toEqual([true]);
+    expect(moved("CLASS:PUBLIC")).toEqual([false]);
+  });
+
   it("counts events and skips the unreadable ones", () => {
     const parsed = parseIcs(
       ics(

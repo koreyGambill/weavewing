@@ -19,6 +19,7 @@ vi.mock("./useUpcomingEvents", () => ({
         start,
         end: start + 15 * 60_000,
         tentative: false,
+        private: false,
         calendar: "Office",
         color: "#3b82f6",
         meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -39,6 +40,9 @@ const TitleRow = ({ title, indent = 0 }: { readonly title: number; readonly inde
     </div>
     <div style={{ position: "absolute", right: 0 }}>
       <NextEvent />
+      <button type="button" data-side-area-toggle>
+        Side panel
+      </button>
     </div>
   </div>
 );
@@ -63,4 +67,15 @@ it("opens a card that names where its button leads", async () => {
   await expect
     .element(page.getByRole("link", { name: "Join on meet.google.com" }))
     .toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
+});
+
+it("closes an open card that has lost its room, and passes the focus on", async () => {
+  await using screen = await render(<TitleRow title={100} />);
+  await userEvent.click(page.getByRole("button", { name: "Platform standup in 30m" }));
+  const join = page.getByRole("link", { name: "Join on meet.google.com" });
+  await expect.element(join).toHaveFocus();
+
+  await screen.rerender(<TitleRow title={560} />);
+  await expect.element(join).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Side panel" })).toHaveFocus();
 });

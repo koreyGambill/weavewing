@@ -11,8 +11,6 @@ const openCalendar = () =>
 /** Keeps the desktop app's own announcements supplied, and carries out what is chosen there. */
 export function NextEventHost() {
   const inMenuBar = useClientSettings((settings) => settings.showNextEvent) && announcesInMenuBar();
-  const events = useUpcomingEvents(inMenuBar);
-
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the desktop app while the window is open
   useEffect(
     () =>
@@ -22,14 +20,24 @@ export function NextEventHost() {
       }),
     [],
   );
+  return inMenuBar ? <MenuBarSupply /> : null;
+}
+
+function MenuBarSupply() {
+  const events = useUpcomingEvents();
   // The list is new every minute, which also tells the desktop app that a window still brings it.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keeps the desktop app's copy of the list, in another process, in step
   useEffect(() => {
-    if (inMenuBar && events === null) return;
+    if (events === null) return;
     void window.desktopBridge
-      ?.setNextEvents?.(inMenuBar && events ? { events } : null)
+      ?.setNextEvents?.({ events })
       .then((asked) => asked && openCalendar())
       .catch(() => undefined);
-  }, [inMenuBar, events]);
+  }, [events]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the entry out of the menu bar when the switch goes off
+  useEffect(
+    () => () => void window.desktopBridge?.setNextEvents?.(null).catch(() => undefined),
+    [],
+  );
   return null;
 }

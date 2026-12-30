@@ -1,5 +1,6 @@
 import type { UpcomingEvent } from "@weave/contracts";
-import { announcedEvents, eventTimeAndCalendar, meetingHost } from "@weave/shared/nextEvent";
+import { isMeetingUrl } from "@weave/shared/meetingUrl";
+import { announcedEvents, eventTimeAndCalendar, joinLabel } from "@weave/shared/nextEvent";
 
 import { APP_BASE_NAME } from "../app/DesktopBranding.ts";
 
@@ -31,8 +32,8 @@ export function menuBarEntry(
         ...(event.staleSince
           ? [{ type: "text", label: "Its calendar can’t be reached right now" } as const]
           : []),
-        ...(event.meetingUrl
-          ? [{ type: "join", label: `Join on ${meetingHost(event.meetingUrl)}`, event } as const]
+        ...(event.meetingUrl && isMeetingUrl(event.meetingUrl)
+          ? [{ type: "join", label: joinLabel(event, event.meetingUrl), event } as const]
           : []),
         { type: "separator" },
       ]),

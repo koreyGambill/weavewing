@@ -49,7 +49,8 @@ the whole app. It stays while every window is closed, for up to an hour, because
 brings new events. macOS hides menu bar entries that don't fit.
 
 - All-day events are never announced.
-- An event its calendar marks as private shows as "Private event", without its place.
+- An event its calendar marks as private shows as "Private event", without its place or the address its
+  **Join** opens. A server too old to know the mark announces nothing.
 - A calendar feed doesn't say which guest you are, so events you declined are announced too.
 - With several computers connected, only the main one's calendars count, as in the Calendar view.
 

@@ -14,7 +14,10 @@ const MEETING_SERVICES: ReadonlyArray<{ readonly host: string; readonly path: Re
 ];
 const MAX_LENGTH = 2000;
 
-function isMeetingUrl(url: URL): boolean {
+/** Whether a link joins a meeting at a known service, and so may be offered to open. */
+export function isMeetingUrl(raw: string): boolean {
+  if (raw.length > MAX_LENGTH || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
   return (
     (url.protocol === "https:" || url.protocol === "http:") &&
     url.username === "" &&
@@ -33,9 +36,7 @@ export function findMeetingUrl(texts: ReadonlyArray<string>): string | undefined
     // Some feeds write descriptions as HTML.
     for (const [found] of text.matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
       const raw = found.replaceAll("&amp;", "&").replace(/[).,;:!\]}>*]+$/, "");
-      if (raw.length > MAX_LENGTH || !URL.canParse(raw)) continue;
-      const url = new URL(raw);
-      if (isMeetingUrl(url)) return url.href;
+      if (isMeetingUrl(raw)) return new URL(raw).href;
     }
   }
   return undefined;

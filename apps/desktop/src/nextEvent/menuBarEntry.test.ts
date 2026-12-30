@@ -10,6 +10,7 @@ const event = (title: string, overrides: Partial<UpcomingEvent> = {}): UpcomingE
   start: NOW + 53 * 60_000,
   end: NOW + 68 * 60_000,
   tentative: false,
+  private: false,
   calendar: "Office",
   color: "#3b82f6",
   ...overrides,
@@ -28,6 +29,17 @@ describe("menuBarEntry", () => {
     assert.deepEqual(
       entry?.rows.filter((row) => row.type === "join"),
       [{ type: "join", label: "Join on meet.google.com", event: meeting }],
+    );
+  });
+
+  it("tells nothing of a private event's meeting but that there is one", () => {
+    const entry = menuBarEntry(
+      [event("Private event", { private: true, meetingUrl: "https://zoom.us/j/1" })],
+      NOW,
+    );
+    assert.deepEqual(
+      entry?.rows.flatMap((row) => (row.type === "join" ? [row.label] : [])),
+      ["Join"],
     );
   });
 

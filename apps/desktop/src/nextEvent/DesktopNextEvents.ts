@@ -31,6 +31,7 @@ function menuBarIcon(): Electron.NativeImage {
 /** The entry in the menu bar of a Mac. It exists only while there is an event to announce. */
 class MenuBar {
   private tray: Electron.Tray | null = null;
+  private title = "";
   private rows = "";
   private readonly onRow: (row: MenuBarRow) => void;
 
@@ -42,11 +43,15 @@ class MenuBar {
     if (entry === null) {
       this.tray?.destroy();
       this.tray = null;
+      this.title = "";
       this.rows = "";
       return;
     }
     this.tray ??= new Electron.Tray(menuBarIcon());
-    this.tray.setTitle(entry.title, { fontType: "monospacedDigit" });
+    if (entry.title !== this.title) {
+      this.title = entry.title;
+      this.tray.setTitle(entry.title, { fontType: "monospacedDigit" });
+    }
     // A new menu closes the one being read, so an unchanged one stays.
     const rows = JSON.stringify(entry.rows);
     if (rows === this.rows) return;

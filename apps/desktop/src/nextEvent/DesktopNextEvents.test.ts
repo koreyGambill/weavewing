@@ -89,6 +89,7 @@ it.effect("announces in a Mac's menu bar with every window closed, for an hour",
         start: start * MINUTE_MS,
         end: (start + 15) * MINUTE_MS,
         tentative: false,
+        private: false,
         calendar: "Office",
         color: "#3b82f6",
         meetingUrl: "https://meet.google.com/abc-defg-hij",
@@ -121,12 +122,11 @@ it.effect("announces in a Mac's menu bar with every window closed, for an hour",
       expect(native.trays).toEqual([]);
       const settings = yield* DesktopClientSettings.DesktopClientSettings;
       expect(Option.getOrThrow(yield* settings.get).showNextEvent).toBe(false);
-      const badLink = { ...event("Review", 90), meetingUrl: "vscode://file/etc" };
-      yield* Effect.promise(() =>
-        expect(
-          handlers.get("desktop:set-next-events")!({ sender: { id: 1 } }, { events: [badLink] }),
-        ).rejects.toBeDefined(),
-      );
+      for (const meetingUrl of ["https://", "https://zoom.us.example.com/j/1", "vscode://file"]) {
+        yield* send({ events: [{ ...event("Review", 90), meetingUrl }] });
+        expect(native.trays).toMatchObject([{ title: "Review in 28m" }]);
+        expect(native.trays[0]!.menu.some((item) => item.label?.startsWith("Join"))).toBe(false);
+      }
     }).pipe(Effect.scoped, Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "darwin")),
 );

@@ -511,7 +511,7 @@ const make = Effect.gen(function* () {
           ...(occurrence.location === undefined ? {} : { location: occurrence.location }),
           ...(occurrence.description === undefined ? {} : { description: occurrence.description }),
           ...(occurrence.url === undefined ? {} : { url: occurrence.url }),
-          ...(occurrence.private ? { private: true } : {}),
+          private: occurrence.private,
           ...(occurrence.meetingUrl === undefined ? {} : { meetingUrl: occurrence.meetingUrl }),
           sortKey: occurrence.sortKey,
         });
