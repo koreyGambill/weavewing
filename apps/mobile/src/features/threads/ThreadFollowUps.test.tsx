@@ -642,10 +642,11 @@ it("bookmarks a question by its number, and offers nothing on a server that cann
   const container = document.createElement("div");
   const root = createRoot(container);
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-  const show = () =>
+  const show = (key?: string) =>
     act(async () =>
       root.render(
         <QuestionFollowUpButton
+          key={key}
           environmentId={environmentId}
           threadId={threadId}
           questionId="Q3"
@@ -663,6 +664,16 @@ it("bookmarks a question by its number, and offers nothing on a server that cann
     input: { threadId, messageId: "thread-question:Q3", action: "flag", todo: false },
   });
   expect(container.querySelector('[aria-label="Flag Q3 for follow-up"]')).not.toBeNull();
+  const saved = { ...bookmarkIn(threadId), messageId: MessageId.make("thread-question:Q3") };
+  using _data = { [Symbol.dispose]: () => void (harness.data = []) };
+  for (const [todo, name] of [
+    [false, "Remove bookmark from Q3"],
+    [true, "Remove follow-up flag from Q3"],
+  ] as const) {
+    harness.data = [{ ...saved, todo }];
+    await show(name);
+    expect(container.querySelector(`[aria-label="${name}"]`)).not.toBeNull();
+  }
   harness.questions = false;
   using _supported = { [Symbol.dispose]: () => void (harness.questions = true) };
   await show();

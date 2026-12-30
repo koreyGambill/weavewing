@@ -118,6 +118,7 @@ export function MessageFollowUpButton(
     }
     setBusy(false);
   };
+  const from = noun === "message" ? "" : ` from ${noun}`;
   return markKinds.map((kind) => {
     const selected = kind === activeKind;
     const bookmark = kind === "bookmark";
@@ -129,10 +130,10 @@ export function MessageFollowUpButton(
         accessibilityLabel={
           bookmark
             ? selected
-              ? "Remove bookmark"
+              ? `Remove bookmark${from}`
               : `Bookmark ${noun}`
             : selected
-              ? "Remove follow-up flag"
+              ? `Remove follow-up flag${from}`
               : noun === "message"
                 ? "Flag for follow-up"
                 : `Flag ${noun} for follow-up`
