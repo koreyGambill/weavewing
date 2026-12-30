@@ -112,6 +112,8 @@ function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<Thread
   );
 }
 
+const WORK_NAME = "Pull requests and environments";
+
 interface AutomationListHandle {
   readonly open: () => void;
 }
@@ -128,15 +130,21 @@ function ComposerRowWorkChip({
   const expanded = open?.kind === "work";
   return (
     <>
-      <ComposerControl
-        size="xs"
-        aria-expanded={expanded}
-        aria-controls={expanded ? areaId : undefined}
-        onClick={(event) => toggle("work", event.currentTarget)}
-      >
-        <BriefcaseIcon aria-hidden />
-        Work
-      </ComposerControl>
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex min-w-0" />}>
+          <ComposerControl
+            size="xs"
+            aria-label={WORK_NAME}
+            aria-expanded={expanded}
+            aria-controls={expanded ? areaId : undefined}
+            onClick={(event) => toggle("work", event.currentTarget)}
+          >
+            <BriefcaseIcon aria-hidden />
+            PRs
+          </ComposerControl>
+        </TooltipTrigger>
+        <TooltipPopup>{WORK_NAME}</TooltipPopup>
+      </Tooltip>
       <ComposerQuickLookPortal threadRef={threadRef} kind="work">
         {(tab) => (
           <ComposerWorkQuickLook
@@ -160,9 +168,9 @@ function WorkMenuRow({
 }) {
   const { toggle } = useComposerLocalArea(threadRef);
   return (
-    <MenuItem onClick={() => toggle("work", menu.openQuickLook())}>
+    <MenuItem aria-label={WORK_NAME} onClick={() => toggle("work", menu.openQuickLook())}>
       <BriefcaseIcon />
-      Work
+      PRs
     </MenuItem>
   );
 }
@@ -310,7 +318,7 @@ export function ComposerRowWakeChip({
 }
 
 /**
- * The Work, pull request, automation and wake chips. The Work browser reads its rows only when
+ * The PRs, pull request, automation and wake chips. The PRs browser reads its rows only when
  * its quick look mounts.
  */
 export function useComposerRowChipItems(input: {

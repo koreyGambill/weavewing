@@ -1395,11 +1395,11 @@ On Windows and Linux, `Ctrl+Shift+B` also opens **Context** in the side panel. O
 `Cmd+Shift+B` toggles the right sidebar.
 
 Above the draft, use the arrows to move to the previous or next prompt, or the
-double arrow to jump to the end. Choose **Work** below the draft to search pull
+double arrow to jump to the end. Choose **PRs** below the draft to search pull
 requests and Xwing environments associated with the conversation. If only part
 of the history is available, the list can be incomplete.
 
-**Work**, **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
+**PRs**, **Agents**, **Collaboration**, **Goals**, **Tools** and **Automations** open quick looks
 in the same place, one at a time. **Tools** opens Context on its Tools tab. You can search
 built-in tools, MCP servers and skills separately. **Open in panel** opens them in Context's
 **Tools** tab beside the chat, keeping the open kind, the search and any unapplied switches. Switches take effect when you select

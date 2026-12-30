@@ -940,21 +940,22 @@ it("counts the answers not sent in every listed thread and steps through them, s
   expect(commands).not.toHaveBeenCalled();
 });
 
-it.each([
-  [1, "1 answer not sent. Show the next one", "1 not sent"],
-  [0, "All answers sent", "All sent"],
-])("names %i answers not sent", async (count, name, text) => {
-  const row = (ref: string) => ({ key: ref, itemKey: ref, threadKey: "t", drafted: true });
-  await using screen = await render(
+it("counts one answer not sent, and says nothing of answers while none is drafted", async () => {
+  const footer = (drafted: boolean) => (
     <UnsentAnswersFooter
-      rows={Array.from({ length: count }, (_, index) => row(`Q${index}`) as never)}
+      rows={[{ key: "Q1", itemKey: "Q1", threadKey: "t", drafted } as never]}
       openKey={null}
       onScreenKey={null}
       onShow={() => {}}
       onOpenThread={() => {}}
-    />,
+    />
   );
-  await expect.element(screen.getByRole("button", { name })).toHaveTextContent(text);
+  await using screen = await render(footer(true));
+  const next = screen.getByRole("button", { name: "1 answer not sent. Show the next one" });
+  await expect.element(next).toHaveTextContent("1 not sent");
+  await screen.rerender(footer(false));
+  await expect.element(next).not.toBeInTheDocument();
+  expect(screen.container.textContent).toBe("");
 });
 
 it("gives the keyboard to the answer's own message box, never to the thread left behind", async () => {

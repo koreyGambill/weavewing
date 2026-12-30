@@ -132,8 +132,9 @@ export function ThingIcon({
   const watch = useStableCallback((frame: HTMLSpanElement | null) => {
     if (!frame || entry?.kind !== "picture") return;
     const observer = new IntersectionObserver(
-      ([seen]) => {
-        if (!seen?.isIntersecting) return;
+      // A busy browser reports several places at once, the latest last.
+      (places) => {
+        if (!places.at(-1)?.isIntersecting) return;
         observer.disconnect();
         setNear(true);
       },

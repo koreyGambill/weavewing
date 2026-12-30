@@ -25,6 +25,7 @@ export function UnsentAnswersFooter({
 }) {
   const unsent = rows.filter((row) => row.drafted);
   const count = unsent.length;
+  if (count === 0) return null;
   const showNext = () => {
     const next = rowsAfter(rows, openKey).find((row) => row.drafted);
     if (next === undefined) return;
@@ -39,29 +40,16 @@ export function UnsentAnswersFooter({
         <TooltipTrigger render={<span className="ms-auto inline-flex" />}>
           <Button
             size="sm"
-            variant={count > 0 ? "default" : "contrast-outline"}
-            disabled={count === 0}
-            aria-label={
-              count === 0
-                ? "All answers sent"
-                : `${count} ${count === 1 ? "answer" : "answers"} not sent. Show the next one`
-            }
+            aria-label={`${count} ${count === 1 ? "answer" : "answers"} not sent. Show the next one`}
             onClick={showNext}
           >
-            {count === 0 ? (
-              "All sent"
-            ) : (
-              <>
-                {count} not sent
-                <ArrowDownIcon aria-hidden />
-              </>
-            )}
+            {count} not sent
+            <ArrowDownIcon aria-hidden />
           </Button>
         </TooltipTrigger>
         <TooltipPopup side="top" className="max-w-72">
-          {count === 0
-            ? "Every answer you picked or wrote in these threads has gone out."
-            : `${count === 1 ? "One answer is" : `${count} answers are`} drafted but not sent. Shows the next one; nothing is sent until you send it.`}
+          {count === 1 ? "One answer is" : `${count} answers are`} drafted but not sent. Shows the
+          next one; nothing is sent until you send it.
         </TooltipPopup>
       </Tooltip>
     </footer>
