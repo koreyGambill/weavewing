@@ -2768,12 +2768,17 @@ code {
       --thread-header-controls-inset: calc(var(--spacing) * 32);
     }
   }
-  /* A long thread title is cut before the label of an open incident. */
+  /* A long thread title is cut before the label of an open incident, which the window's own buttons
+     push further in. */
   [data-tool-sidebar-layout]:has(> [data-workspace-global-controls] [data-incident-label])
     .thread-header-controls-clearance {
-    --thread-header-controls-inset: calc(var(--spacing) * 21);
+    --thread-header-controls-inset: calc(
+      var(--spacing) * 21 + var(--workspace-native-controls-inset)
+    );
     @variant md {
-      --thread-header-controls-inset: calc(var(--spacing) * 72);
+      --thread-header-controls-inset: calc(
+        var(--spacing) * 72 + var(--workspace-native-controls-inset)
+      );
     }
   }
   [data-tool-sidebar-layout]:has(> [data-incident-label-beside] [data-incident-label])

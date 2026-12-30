@@ -375,7 +375,8 @@ export function IncidentLabel({
             // Before the label's tooltip, which would take Escape for itself.
             onKeyDownCapture={leaveAlert}
             className={cn(
-              "pointer-events-auto me-2 flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0",
+              // Lower on the Mac, whose title bar is too: it would reach into the row below.
+              "pointer-events-auto me-2 flex h-6 [.electron-macos_&]:h-5 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0",
               MARK[toneOf(incident)],
             )}
           />

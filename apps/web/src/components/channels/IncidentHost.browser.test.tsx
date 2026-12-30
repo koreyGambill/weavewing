@@ -663,3 +663,68 @@ it.each([
   await expect.element(label()).toBeVisible();
   await vi.waitFor(() => expect(covered()).toEqual([]));
 });
+
+it.each([
+  // Windows and Linux draw the title bar as a strip of its own, with the side panel below it.
+  { titlebar: "wco", moves: false },
+  { titlebar: "electron-macos", moves: true },
+])(
+  "moves its label off the side panel only under a $titlebar title bar that shares its row: $moves",
+  async ({ titlebar, moves }) => {
+    const { innerWidth, innerHeight } = window;
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1440, 900);
+    const { classList } = document.documentElement;
+    classList.add(titlebar);
+    stack.defer(() => classList.remove(titlebar));
+    if (titlebar === "wco") {
+      // The window's own buttons, which only a real window reports.
+      const { style } = document.documentElement;
+      style.setProperty("--workspace-native-controls-inset", "146px");
+      style.setProperty("--workspace-tools-controls-wide-right", "142px");
+      stack.defer(() => {
+        style.removeProperty("--workspace-native-controls-inset");
+        style.removeProperty("--workspace-tools-controls-wide-right");
+      });
+    }
+    await mountApp(stack);
+    await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+    await banner().getByRole("button", { name: "Hide banner" }).click();
+    await expect.element(label()).toBeVisible();
+    const left = () => label().element().getBoundingClientRect().left;
+    const side = (
+      action: Parameters<ReturnType<typeof useToolSidebarStore.getState>["dispatch"]>[0],
+    ) => act(() => useToolSidebarStore.getState().dispatch(action));
+    const panelLeft = () =>
+      document.querySelector("[data-side-area]")!.getBoundingClientRect().left;
+    const closed = left();
+    // A button at the header's end, such as Bring back, keeps clear of the label.
+    const header = document.querySelector(".thread-header-controls-clearance")!;
+    const headerEnd = () =>
+      header.getBoundingClientRect().right -
+      Number.parseFloat(getComputedStyle(header).paddingRight);
+    expect(headerEnd()).toBeLessThanOrEqual(closed);
+
+    await side({ type: "show", view: "links" });
+    await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
+    const settled = async (inPlace: boolean) => {
+      await vi.waitFor(() => {
+        if (inPlace) expect(Math.abs(left() - closed)).toBeLessThan(1);
+        else
+          expect(label().element().getBoundingClientRect().right).toBeLessThanOrEqual(panelLeft());
+        expect(covered()).toEqual([]);
+        if (document.querySelector("[data-workspace-content]:not([inert])"))
+          expect(headerEnd()).toBeLessThanOrEqual(left());
+      });
+    };
+    await settled(!moves);
+    // The panel takes room from the tiles, which end beside it then.
+    await act(() => useToolSidebarStore.setState({ takesRoom: true }));
+    await settled(!moves);
+    await side({ type: "maximize" });
+    await settled(true);
+    await side({ type: "close" });
+    await settled(true);
+  },
+);
