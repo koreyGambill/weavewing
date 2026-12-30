@@ -65,7 +65,7 @@ import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { attribution, type Attributed } from "../profiles/wordsOf.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import { actingFor, theServer } from "../profiles/callerHome.ts";
+import { actingFor, isKeptToProfile, theServer } from "../profiles/callerHome.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -631,6 +631,19 @@ const make = Effect.gen(function* () {
         },
       );
 
+      /** An agent leaves the branch alone in a folder that a thread of another profile works in. */
+      const mayRenameIn = Effect.fn("ThreadLaunchService.mayRenameIn")(
+        function* (worktreePath: string, threadId: ThreadId) {
+          if (!(yield* isKeptToProfile)) return true;
+          const snapshot = yield* threads
+            .getShellSnapshot({ worktreePath })
+            .pipe(actingFor(theServer("sees whether another profile works in the folder")));
+          const sharing = [...snapshot.threads, ...snapshot.archivedThreads];
+          const own = sharing.find(({ id }) => id === threadId);
+          return sharing.every(({ homeProfileId }) => homeProfileId === own?.homeProfileId);
+        },
+        Effect.orElseSucceed(() => false),
+      );
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
         input.workspaceStrategy.type === "worktree" && requestedBranch === undefined;
@@ -869,7 +882,8 @@ const make = Effect.gen(function* () {
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        (generatedTemporaryBranch ||
+          (isTemporaryWorktreeBranch(branch) && (yield* mayRenameIn(worktreePath, threadId))))
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
