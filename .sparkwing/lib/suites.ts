@@ -89,7 +89,12 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", `--maxWorkers=${WEB_WORKERS}`]);
+      const web = await logged(ctx, co, "test-web", [
+        "vp", "run", "--filter", "@weave/web", "test", `--maxWorkers=${WEB_WORKERS}`,
+      ]).then(() => undefined, (error: unknown) => ({ error }));
+      // The web test script leaves out the render scenarios, which need this script's report directory.
+      await logged(ctx, co, "test-renders", ["node", "scripts/render-metrics.ts", "run", "--runs", "1"]);
+      if (web) throw web.error;
     },
   },
   // One vitest run; test:cached runs a vp task per file, and vp run stops the rest after a failure.
@@ -115,11 +120,15 @@ export type SuiteResult = "passed" | "failed" | "not-run";
 const TEST_FILES_SUMMARY = /^\s*Test Files\s.*\((\d+)\)\s*$/m;
 
 /**
- * Whether vitest ran at least one test file in each of a suite's logs in dir: the web or server
- * log, or the log of every named package. dir must hold only this run's logs.
+ * Whether vitest ran at least one test file in each of a suite's logs in dir: the web and render
+ * logs, the server log, or the log of every named package. dir must hold only this run's logs.
  */
 export function suiteRan(dir: string, suite: SuiteName, packages: readonly string[] = []): boolean {
-  const logs = suite === "packages" ? packages.map((name) => `${packageLog("packages", name)}.log`) : [`test-${suite}.log`];
+  const logs = {
+    web: ["test-web.log", "test-renders.log"],
+    server: ["test-server.log"],
+    packages: packages.map((name) => `${packageLog("packages", name)}.log`),
+  }[suite];
   return (
     logs.length > 0 &&
     logs.every((log) => {

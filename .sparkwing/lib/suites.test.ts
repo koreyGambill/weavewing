@@ -46,9 +46,11 @@ test("failing test files are read from every suite log, once each", () => {
       " FAIL  |react| src/a.test.tsx > case one\n FAIL  |react| src/a.test.tsx > case two\n ✓ src/b.test.ts\n",
     );
     FS.writeFileSync(Path.join(dir, "test-server.log"), " FAIL  src/c.test.ts > case\n");
+    FS.writeFileSync(Path.join(dir, "test-renders.log"), " FAIL  |renders (chromium)| test/d.renders.tsx > case\n");
     FS.writeFileSync(Path.join(dir, "notes.txt"), " FAIL  ignored.test.ts\n");
     assert.deepEqual(failingTestFiles(dir), [
       { log: "packages--weave-mobile", file: "src/a.test.tsx" },
+      { log: "test-renders", file: "test/d.renders.tsx" },
       { log: "test-server", file: "src/c.test.ts" },
     ]);
     assert.deepEqual(failingTestFiles(Path.join(dir, "missing")), []);
@@ -113,6 +115,8 @@ test("a suite counts as run only when vitest ran test files in the log of each o
     FS.writeFileSync(Path.join(dir, "test-web.log"), " Test Files  0 passed (0)\n");
     assert.equal(suiteRan(dir, "web"), false, "a summary with no test files");
     FS.writeFileSync(Path.join(dir, "test-web.log"), summary);
+    assert.equal(suiteRan(dir, "web"), false, "the render scenarios have no log");
+    FS.writeFileSync(Path.join(dir, "test-renders.log"), summary);
     assert.equal(suiteRan(dir, "web"), true, "ran with a failure");
     FS.writeFileSync(Path.join(dir, "packages--weave-a.log"), summary);
     FS.writeFileSync(Path.join(dir, "packages--weave-other.log"), summary);
