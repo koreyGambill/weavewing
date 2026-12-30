@@ -3195,25 +3195,23 @@ body:has([data-window-navigation="6"]) {
   transition: opacity 0s;
 
   &[data-animated] {
-    transition:
-      opacity 100ms ease-out,
-      scale 120ms ease-out;
+    transition: opacity 100ms ease-out;
   }
   /* The delay keeps an edge dark while the pointer only crosses it. */
   &[data-state="hover"] {
-    opacity: 0.75;
+    opacity: var(--resize-edge-hover);
     transition-delay: 60ms;
   }
   @media (hover: hover) {
     :hover > &[data-state="auto"] {
-      opacity: 0.75;
+      opacity: var(--resize-edge-hover);
       transition-delay: 60ms;
     }
   }
   &[data-state="active"],
   :active > &[data-state="auto"],
   :focus-visible > & {
-    opacity: 1;
+    opacity: var(--resize-edge-active);
     transition-delay: 0s;
   }
   @media (forced-colors: active) {
@@ -3221,57 +3219,114 @@ body:has([data-window-navigation="6"]) {
     forced-color-adjust: none;
   }
 }
+/* Faint along everything that moves; the light at the grip carries the color. */
 .resize-edge-line {
-  --resize-edge-fade: transparent, var(--resize-edge-color) 25% 75%, transparent;
-  --resize-edge-glow: radial-gradient(
-    closest-side,
-    color-mix(in srgb, var(--resize-edge-color) 34%, transparent),
-    transparent
-  );
+  --resize-edge-hover: 0.28;
+  --resize-edge-active: 0.4;
+
+  &[data-orientation="vertical"] {
+    inset-block: 0;
+    left: var(--resize-edge-center, 50%);
+    width: 2px;
+    translate: -50% 0;
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      var(--resize-edge-color) 25% 75%,
+      transparent
+    );
+  }
+  &[data-orientation="horizontal"] {
+    inset-inline: 0;
+    top: var(--resize-edge-center, 50%);
+    height: 2px;
+    translate: 0 -50%;
+    background: linear-gradient(
+      to right,
+      transparent,
+      var(--resize-edge-color) 25% 75%,
+      transparent
+    );
+  }
+}
+/* The mask ends the light softly with its edge, so it never spills over a neighboring tile. */
+.resize-edge-light {
+  --resize-edge-hover: 0.75;
+  --resize-edge-active: 1;
 
   &[data-orientation="vertical"] {
     inset-block: 0;
     left: var(--resize-edge-center, 50%);
     width: 14px;
     translate: -50% 0;
-    background:
-      linear-gradient(to bottom, var(--resize-edge-fade)) center / 2px 100% no-repeat,
-      var(--resize-edge-glow);
+    mask-image: linear-gradient(to bottom, transparent, black 24px calc(100% - 24px), transparent);
   }
   &[data-orientation="horizontal"] {
     inset-inline: 0;
     top: var(--resize-edge-center, 50%);
     height: 14px;
     translate: 0 -50%;
-    background:
-      linear-gradient(to right, var(--resize-edge-fade)) center / 100% 2px no-repeat,
-      var(--resize-edge-glow);
+    mask-image: linear-gradient(to right, transparent, black 24px calc(100% - 24px), transparent);
   }
 }
 .resize-edge-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   border-radius: 9999px;
   background: var(--resize-edge-color);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--background) 70%, transparent),
-    0 0 10px 1px color-mix(in srgb, var(--resize-edge-color) 45%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--background) 70%, transparent);
 
-  &[data-orientation="vertical"] {
+  &::before {
+    position: absolute;
+    z-index: -1;
     top: 50%;
-    left: var(--resize-edge-center, 50%);
+    left: 50%;
+    translate: -50% -50%;
+    content: "";
+  }
+  [data-orientation="vertical"] > & {
     width: 4px;
     height: 32px;
     translate: -50% calc(-50% + var(--resize-grip-offset, 0px));
+
+    &::before {
+      width: 14px;
+      height: 280px;
+      background:
+        linear-gradient(to bottom, transparent, var(--resize-edge-color) 40% 60%, transparent)
+          center / 2px 100% no-repeat,
+        radial-gradient(
+          closest-side,
+          color-mix(in srgb, var(--resize-edge-color) 50%, transparent),
+          transparent
+        );
+    }
   }
-  &[data-orientation="horizontal"] {
-    top: var(--resize-edge-center, 50%);
-    left: 50%;
+  [data-orientation="horizontal"] > & {
     width: 32px;
     height: 4px;
     translate: calc(-50% + var(--resize-grip-offset, 0px)) -50%;
+
+    &::before {
+      width: 280px;
+      height: 14px;
+      background:
+        linear-gradient(to right, transparent, var(--resize-edge-color) 40% 60%, transparent)
+          center / 100% 2px no-repeat,
+        radial-gradient(
+          closest-side,
+          color-mix(in srgb, var(--resize-edge-color) 50%, transparent),
+          transparent
+        );
+    }
   }
-  &[data-state="active"],
-  :active > &[data-state="auto"],
-  :focus-visible > & {
+  [data-animated] > & {
+    transition: scale 120ms ease-out;
+  }
+  [data-state="active"] > &,
+  :active > [data-state="auto"] > &,
+  :focus-visible > .resize-edge > & {
     scale: 1.25;
   }
 }

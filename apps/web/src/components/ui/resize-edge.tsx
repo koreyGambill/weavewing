@@ -1,48 +1,48 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, useLayoutEffect, useState } from "react";
 
 import { usePanelAnimationSettings } from "~/panelAnimations";
 
 /** Keeps the grip clear of the line's faded ends. */
 const GRIP_END_INSET_PX = 28;
 
-/** Moves the grip with the pointer by writing to the DOM, so following it never renders React. */
-function followPointer(grip: HTMLElement | null) {
-  const handle = grip?.parentElement;
-  if (!grip || !handle) return;
-  const place = (event: PointerEvent) => {
-    const bounds = handle.getBoundingClientRect();
-    const vertical = grip.dataset.orientation === "vertical";
-    const length = vertical ? bounds.height : bounds.width;
-    const position = vertical ? event.clientY - bounds.top : event.clientX - bounds.left;
-    const inset = Math.min(GRIP_END_INSET_PX, length / 2);
-    const offset = Math.max(inset, Math.min(length - inset, position)) - length / 2;
-    grip.style.setProperty("--resize-grip-offset", `${offset}px`);
-  };
-  const release = () => {
-    window.removeEventListener("pointermove", place, true);
-    window.removeEventListener("pointerup", release, true);
-    window.removeEventListener("pointercancel", release, true);
-  };
-  const press = (event: PointerEvent) => {
-    place(event);
-    // The tile canvas captures the pointer during a drag, so the handle stops hearing it.
-    window.addEventListener("pointermove", place, true);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
+let lastPointer: { readonly clientX: number; readonly clientY: number } | null = null;
+
+/** Writes to the DOM, so following the pointer never renders React. */
+function placeGrip(light: HTMLElement) {
+  if (!lastPointer) return;
+  const bounds = light.getBoundingClientRect();
+  const vertical = light.dataset.orientation === "vertical";
+  const length = vertical ? bounds.height : bounds.width;
+  const position = vertical ? lastPointer.clientY - bounds.top : lastPointer.clientX - bounds.left;
+  const inset = Math.min(GRIP_END_INSET_PX, length / 2);
+  const offset = Math.max(inset, Math.min(length - inset, position)) - length / 2;
+  light.style.setProperty("--resize-grip-offset", `${offset}px`);
+}
+
+const isLit = (state: string | undefined) => state === "hover" || state === "active";
+
+function followPointer(light: HTMLElement | null) {
+  const handle = light?.parentElement;
+  if (!light || !handle) return;
+  // On the window, because the tile canvas captures the pointer and one drag can light several edges.
+  const follow = (event: PointerEvent) => {
+    lastPointer = event;
+    if (
+      isLit(light.dataset.state) ||
+      (event.target instanceof Node && handle.contains(event.target))
+    )
+      placeGrip(light);
   };
   const center = () => {
-    if (handle.matches(":focus-visible")) grip.style.removeProperty("--resize-grip-offset");
+    if (handle.matches(":focus-visible")) light.style.removeProperty("--resize-grip-offset");
   };
-  handle.addEventListener("pointerenter", place);
-  handle.addEventListener("pointermove", place);
-  handle.addEventListener("pointerdown", press);
+  window.addEventListener("pointermove", follow, true);
+  window.addEventListener("pointerdown", follow, true);
   handle.addEventListener("focus", center);
   handle.addEventListener("keydown", center);
   return () => {
-    release();
-    handle.removeEventListener("pointerenter", place);
-    handle.removeEventListener("pointermove", place);
-    handle.removeEventListener("pointerdown", press);
+    window.removeEventListener("pointermove", follow, true);
+    window.removeEventListener("pointerdown", follow, true);
     handle.removeEventListener("focus", center);
     handle.removeEventListener("keydown", center);
   };
@@ -63,6 +63,13 @@ export function ResizeEdge({
   readonly lineStyle?: CSSProperties | undefined;
 }) {
   const { active } = usePanelAnimationSettings();
+  const [light, setLight] = useState<HTMLElement | null>(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the pointer, which lives outside React, while the edge is mounted
+  useLayoutEffect(() => followPointer(light), [light]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- an edge that Shift lights without a pointer move has not seen where the pointer is
+  useLayoutEffect(() => {
+    if (light && isLit(state)) placeGrip(light);
+  }, [light, state]);
   const shared = {
     "aria-hidden": true,
     "data-orientation": orientation,
@@ -72,7 +79,9 @@ export function ResizeEdge({
   return (
     <>
       <span {...shared} className="resize-edge resize-edge-line" style={lineStyle} />
-      <span {...shared} ref={followPointer} className="resize-edge resize-edge-grip" />
+      <span {...shared} ref={setLight} className="resize-edge resize-edge-light">
+        <span className="resize-edge-grip" />
+      </span>
     </>
   );
 }
