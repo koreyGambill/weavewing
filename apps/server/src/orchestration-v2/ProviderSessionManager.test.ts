@@ -41,7 +41,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
-import { actingFor } from "../profiles/callerHome.ts";
+import { actingFor, theUser } from "../profiles/callerHome.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -4646,6 +4646,61 @@ it.effect("ends a shared process for a thread of another profile too", () =>
   }),
 );
 
+it.effect("stores what a shared process reports for a thread of another profile", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const [opener, other] = [ThreadId.make("shared-opener"), ThreadId.make("shared-other")];
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: opener,
+      });
+      for (const threadId of [opener, other])
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal') WHERE thread_id = ${other}`;
+      for (const threadId of [opener, other])
+        yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(actingFor({ threadId }));
+      const { providerEvents, nodeId, requestId } = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId: other,
+        providerSessionId,
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: other,
+          providerSessionId,
+          now,
+        }),
+        now,
+      });
+      const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      // The last of them is stored only if none before it ended the process.
+      yield* Queue.offerAll(queue, providerEvents);
+      yield* eventSink
+        .stream({ threadId: other, eventType: "turn-item.updated" })
+        .pipe(Stream.runHead, Effect.timeout("5 seconds"), TestClock.withLive);
+      const records = yield* projectionStore.getThreadRecords(other, ["nodes", "runtimeRequests"]);
+      assert.isTrue(records.nodes.some((node) => node.id === nodeId));
+      assert.isTrue(records.runtimeRequests.some((request) => request.id === requestId));
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(Layer.merge(layerTest({ state, idleTimeoutMs: 1000 }), layerTestDatabase)),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 retries release records that failed to persist", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -6078,9 +6133,13 @@ it.effect(
 );
 
 // regression: #48590 a native subagent kept its MCP servers after its parent's idle unload
-it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
-  "ProviderSessionManagerV2 idle-unloads a parent's unattached native child (child attached: $childAttached)",
-  ({ childAttached }) =>
+it.effect.each([
+  { childAttached: false, otherProfile: false },
+  { childAttached: true, otherProfile: false },
+  { childAttached: false, otherProfile: true },
+] as const)(
+  "ProviderSessionManagerV2 idle-unloads a parent's unattached native child (child attached: $childAttached, process opened by another profile: $otherProfile)",
+  ({ childAttached, otherProfile }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       yield* Effect.gen(function* () {
@@ -6116,6 +6175,13 @@ it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
           modelSelection,
           runtimePolicy,
         });
+        if (otherProfile) {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+            ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        }
         const subscription = yield* runtime.subscribeEvents!;
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
@@ -6139,13 +6205,17 @@ it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
         );
       }).pipe(
         Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1000,
-            // Another thread's work keeps the shared session open past the parent's idle unload.
-            hasPendingBackgroundWork: Effect.succeed(true),
-          }),
+          Layer.merge(
+            layerTestDatabase,
+            layerTest({
+              state,
+              idleTimeoutMs: 1000,
+              // Another thread's work keeps the shared session open past the parent's idle unload.
+              hasPendingBackgroundWork: Effect.succeed(true),
+            }),
+          ),
         ),
+        actingFor(otherProfile ? { homeProfileId: undefined } : theUser),
         Effect.scoped,
       );
     }),

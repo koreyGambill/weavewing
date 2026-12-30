@@ -2277,7 +2277,12 @@ export const layerWithOptions = (
           if (subagentReportOnItsWay(task)) return "awaiting_delivery";
           return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
         },
-        (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
+        // Whichever thread's timer or event asks, each child is read for itself.
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.orElseSucceed(() => undefined),
+            actingFor({ threadId }),
+          ),
       );
 
       // The projection includes native children owned by other app threads;
@@ -2454,7 +2459,9 @@ export const layerWithOptions = (
           if (outcome === "unloaded" && input.archiveOnly !== true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
             const projection = yield* Effect.option(
-              projectionStore.getThreadRecords(input.threadId, ["providerThreads"]),
+              projectionStore
+                .getThreadRecords(input.threadId, ["providerThreads"])
+                .pipe(actingFor({ threadId: input.threadId })),
             );
             if (entry?.supportsMultipleProviderThreads === true && Option.isSome(projection)) {
               yield* unloadUnattachedProviderThreads({
@@ -3108,10 +3115,12 @@ export const layerWithOptions = (
               sessionKey(entry.runtime.providerSessionId),
             );
             if (current?.runtime !== entry.runtime) return;
-            const { providerThread } = yield* projectionStore.getProviderControlContext(
-              item.threadId,
-              { providerThreadId: item.providerThreadId, providerTurnId: item.providerTurnId },
-            );
+            const { providerThread } = yield* projectionStore
+              .getProviderControlContext(item.threadId, {
+                providerThreadId: item.providerThreadId,
+                providerTurnId: item.providerTurnId,
+              })
+              .pipe(actingFor({ threadId: item.threadId }));
             if (providerThread === undefined || runningRetries.get(item.providerTurnId) !== item)
               return;
             stalledRetries.set(item.providerTurnId, item);
@@ -3368,6 +3377,9 @@ export const layerWithOptions = (
                                 cause,
                               }),
                           ),
+                          // The process serves threads of several profiles, not only the one that
+                          // opened it.
+                          actingFor({ threadId }),
                         );
                     }).pipe(entry.requestEventPermit.withPermits(1));
                     yield* releaseLiveOutput;
