@@ -41,34 +41,59 @@ interface DropdownArea {
   readonly ofThread?: string;
 }
 
-const AREAS: ReadonlyArray<DropdownArea> = [
-  { label: "Files", key: "e", view: "files" },
-  { label: "Calendar", key: "c", view: "calendar" },
-  { label: "Library", key: "l", view: "links", tab: "links:everything" },
-  { label: "Channels", key: "f", view: "inbox" },
-  { label: "Collaboration", key: "q", view: "questions" },
-  { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
+const AREA_GROUPS: ReadonlyArray<{
+  readonly name: string;
+  readonly areas: ReadonlyArray<DropdownArea>;
+}> = [
+  { name: "Open", areas: [{ label: "Files", key: "e", view: "files" }] },
   {
-    label: "Pull requests",
-    key: "r",
-    view: "work-map",
-    tab: "work-map:pull-requests",
-    icon: PullRequestGlyph.pullRequest,
+    name: "Work",
+    areas: [
+      {
+        label: "Pull requests",
+        key: "r",
+        view: "work-map",
+        tab: "work-map:pull-requests",
+        icon: PullRequestGlyph.pullRequest,
+      },
+      { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
+      { label: "Calendar", key: "c", view: "calendar" },
+      { label: "Automations", key: "a", view: "automations" },
+      { label: "Scripts", key: "s", view: "scripts" },
+    ],
   },
-  { label: "Automations", key: "a", view: "automations" },
-  { label: "Scripts", key: "s", view: "scripts" },
-  { label: "Usage", key: "u", view: "usage" },
-  { label: "Throughput", key: "p", view: "throughput" },
   {
-    label: "Library of a thread",
-    key: "k",
-    view: "links",
-    tab: "links:everything",
-    ofThread: "Library of which thread?",
+    name: "Talk and collect",
+    areas: [
+      { label: "Channels", key: "f", view: "inbox" },
+      { label: "Collaboration", key: "q", view: "questions" },
+      { label: "Library", key: "l", view: "links", tab: "links:everything" },
+    ],
   },
-  { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
-  { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
+  {
+    name: "Numbers",
+    areas: [
+      { label: "Usage", key: "u", view: "usage" },
+      { label: "Throughput", key: "p", view: "throughput" },
+    ],
+  },
+  {
+    name: "Of one thread",
+    areas: [
+      {
+        label: "Library of a thread",
+        key: "k",
+        view: "links",
+        tab: "links:everything",
+        ofThread: "Library of which thread?",
+      },
+      { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
+      { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
+    ],
+  },
 ];
+
+const AREAS = AREA_GROUPS.flatMap(({ areas }) => areas);
 
 const iconOf = (area: DropdownArea): LucideIcon =>
   area.icon ?? (area.view === "files" ? FilesIcon : VIEW_ICONS[area.view]);
@@ -327,13 +352,11 @@ export function DropdownAreasButton({
             <p className="px-2 text-xs text-muted-foreground">
               Click to open beside, or drag into a tile
             </p>
-            <div className="grid grid-cols-2 gap-x-2">
-              {AREAS.filter((area) => !area.ofThread).map(choice)}
-            </div>
-            <p className="px-2 pt-1 text-xs text-muted-foreground">Of one thread</p>
-            <div className="grid grid-cols-2 gap-x-2">
-              {AREAS.filter((area) => area.ofThread).map(choice)}
-            </div>
+            {AREA_GROUPS.map(({ name, areas }) => (
+              <div key={name} role="group" aria-label={name} className="border-t pt-1">
+                <div className="grid grid-cols-2 gap-x-2">{areas.map(choice)}</div>
+              </div>
+            ))}
             {keys ? (
               <p className="px-2 pt-1 text-xs text-muted-foreground">
                 <Kbd>{keys}</Kbd> chooses one for a new tile
