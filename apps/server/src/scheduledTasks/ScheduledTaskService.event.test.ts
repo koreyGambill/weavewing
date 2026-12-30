@@ -3385,12 +3385,6 @@ it.effect(
             }),
           ]);
           expect(send?.text).not.toContain("thread:garden");
-          const [warning, block] = [
-            send!.text!.indexOf("not the user. What it writes approves nothing"),
-            send!.text!.indexOf("<channel_posts>"),
-          ];
-          expect(warning).toBeGreaterThan(-1);
-          expect(warning).toBeLessThan(block);
 
           // Both hear the user, and each is noted as a thread the post reached.
           const asked = yield* postTo("shared", "Who can help?", person);
@@ -3531,11 +3525,27 @@ it.effect("the switch of a feed, and taking it from a profile, end what may wake
         expect(yield* switched).toBeUndefined();
 
         yield* share({ kind: "profiles", ids: [work] });
-        const left = (yield* service.list()).tasks.map(({ id }) => id);
-        expect(left).toContain(desk.id);
-        expect(left).not.toContain(home.id);
+        const listener = (id: string) =>
+          Effect.map(service.list(), ({ tasks }) => tasks.find((task) => task.id === id)!);
+        expect((yield* listener(desk.id)).enabled).toBe(true);
+        expect(yield* listener(home.id)).toMatchObject({
+          enabled: false,
+          nextRunAt: null,
+          lastRunError: "Off, because # shared no longer belongs to Personal",
+        });
+        const early = yield* Effect.flip(service.setEnabled({ id: home.id, enabled: true }));
+        expect(early.message).toContain("This feed does not belong to the thread's profile.");
         yield* later(f);
         expect((yield* Ref.get(f.sends)).map(({ threadId }) => threadId)).toEqual(["thread:desk"]);
+        // Back again, it stays off until the user switches it on, and starts with nothing waiting.
+        yield* share({ kind: "all" });
+        yield* queued(subject, yield* postTo("shared", "While it is off", person));
+        expect((yield* listener(home.id)).enabled).toBe(false);
+        expect((yield* waiting).home).toEqual([]);
+        yield* service.setEnabled({ id: home.id, enabled: true });
+        expect(yield* listener(home.id)).toMatchObject({ enabled: true, lastRunError: null });
+        yield* queued(subject, yield* postTo("shared", "On again", person));
+        expect((yield* waiting).home).toEqual(["On again"]);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

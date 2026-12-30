@@ -238,21 +238,30 @@ export const forgetFormerListeners = Effect.fn("FeedListeners.forgetFormer")(fun
 });
 
 /**
- * Ends the listening of threads whose profile the feed no longer belongs to, with what waits for
- * them. Returns whether any did.
+ * Switches off the listeners whose profile the feed no longer belongs to, says why, and forgets
+ * what waits for them. The user set them up, so they stay, and only the user switches them on.
  */
 export const stopListenersOutside = Effect.fn("FeedListeners.stopOutside")(function* (
   channelId: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const listening = new Set((yield* readFeedListeners(channelId)).map(({ taskId }) => taskId));
-  const all = yield* sql<{ task_id: ScheduledTaskId }>`
-    SELECT task_id FROM (${feedListeners(sql)}) WHERE channel_id = ${channelId}`;
-  const stopped = all.flatMap(({ task_id }) => (listening.has(task_id) ? [] : [task_id]));
-  if (stopped.length === 0) return false;
-  yield* sql`DELETE FROM scheduled_tasks WHERE ${sql.in("task_id", stopped)}`;
-  yield* forgetFormerListeners(channelId);
-  return true;
+  const all = yield* sql<{ task_id: ScheduledTaskId; feed: string; profile: string | null }>`
+    SELECT l.task_id, c.name AS feed, (SELECT name FROM profiles
+      WHERE CASE WHEN l.home_profile_id IS NULL THEN is_first = 1
+        ELSE profile_id = l.home_profile_id END) AS profile
+    FROM (${feedListeners(sql)}) AS l JOIN channels c ON c.id = l.channel_id
+    WHERE l.channel_id = ${channelId}`;
+  const stopped = all.filter(({ task_id }) => !listening.has(task_id));
+  for (const { task_id, feed, profile } of stopped) {
+    yield* sql`UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL,
+        last_run_error = ${`Off, because # ${feed} no longer belongs to ${profile ?? "this profile"}`}
+      WHERE task_id = ${task_id} AND enabled = 1`;
+    yield* sql`DELETE FROM scheduled_task_event_subjects WHERE task_id = ${task_id}`;
+    yield* sql`DELETE FROM channel_listeners WHERE channel_id = ${channelId}
+      AND thread_id = (SELECT thread_id FROM scheduled_tasks WHERE task_id = ${task_id})`;
+  }
+  return stopped.length > 0;
 });
 
 /**

@@ -2896,6 +2896,23 @@ export const layer = Layer.effect(
       return caller === undefined ? yield* storedHome(sql, asked) : caller.homeProfileId;
     });
 
+    const requireFeedOf = Effect.fn("ScheduledTaskService.requireFeedOf")(function* (
+      threadId: ThreadId,
+      channelId: string | undefined,
+      taskId: ScheduledTaskId,
+    ) {
+      const reads = yield* threadHome(sql, threadId).pipe(
+        Effect.flatMap(
+          (home) => sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId ?? ""}`, home)}`,
+        ),
+        Effect.mapError((cause) =>
+          taskError("Could not read whom the feed belongs to.", { taskId, cause }),
+        ),
+      );
+      if (reads.length === 0)
+        return yield* taskError("This feed does not belong to the thread's profile.", { taskId });
+    });
+
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input, options) {
@@ -3172,25 +3189,18 @@ export const layer = Layer.effect(
         if (threadMode !== "continue" || threadId === null) {
           return yield* taskError("Choose the thread that listens to this feed.", { taskId: id });
         }
-        const { others, reads } = yield* Effect.gen(function* () {
+        if (input.enabled) yield* requireFeedOf(threadId, channelId, id);
+        const others = yield* Effect.gen(function* () {
           const home = yield* threadHome(sql, threadId);
-          return {
-            others: yield* sql`SELECT 1 FROM scheduled_tasks
-              WHERE task_id <> ${id} AND json_extract(schedule_json, '$.listen') IS NOT NULL
-                AND json_extract(schedule_json, '$.channelId') = ${channelId}
-                AND home_profile_id IS ${home ?? null}`,
-            reads: yield* sql`SELECT 1 WHERE ${belongsTo(sql, sql`${channelId}`, home)}`,
-          };
+          return yield* sql`SELECT 1 FROM scheduled_tasks
+            WHERE task_id <> ${id} AND json_extract(schedule_json, '$.listen') IS NOT NULL
+              AND json_extract(schedule_json, '$.channelId') = ${channelId}
+              AND home_profile_id IS ${home ?? null}`;
         }).pipe(
           Effect.mapError((cause) =>
             taskError("Could not read the feed's listener.", { taskId: id, cause }),
           ),
         );
-        if (reads.length === 0) {
-          return yield* taskError("This feed does not belong to the thread's profile.", {
-            taskId: id,
-          });
-        }
         if (others.length > 0) {
           return yield* taskError("Another thread already listens to this feed.", { taskId: id });
         }
@@ -3313,7 +3323,11 @@ export const layer = Layer.effect(
             : firstRunAt({ enabled: input.enabled, schedule }, now),
         lastRunAt: existingTask?.lastRunAt ?? null,
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
-        lastRunError: existingTask?.lastRunError ?? null,
+        // For a listener it can say why it was off, which ends when it is on.
+        lastRunError:
+          input.enabled && existingTask?.enabled === false && isFeedListener(existingTask)
+            ? null
+            : (existingTask?.lastRunError ?? null),
         runCount: existingTask?.runCount ?? 0,
         ...(grant === undefined ? {} : { grant }),
         ...(asWake ? { wake: true } : {}),
@@ -3494,6 +3508,9 @@ export const layer = Layer.effect(
       ) {
         return yield* taskError(webhookPolicyBlock, { taskId: input.id });
       }
+      const listens = existing.schedule.type === "event" && existing.schedule.listen !== undefined;
+      if (input.enabled && listens && existing.threadId !== null)
+        yield* requireFeedOf(existing.threadId, existing.schedule.channelId, input.id);
       const modeDenial =
         input.enabled && existing.threadId === null
           ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
@@ -3521,6 +3538,9 @@ export const layer = Layer.effect(
       const updated = yield* sql<{ task_id: string }>`
           UPDATE scheduled_tasks
           SET enabled = ${input.enabled ? 1 : 0},
+              -- It said why the feed's listener was off.
+              last_run_error = CASE WHEN ${input.enabled && listens ? 1 : 0} THEN NULL
+                ELSE last_run_error END,
               next_run_at = ${next},
               updated_at = ${iso(now)}
           WHERE task_id = ${input.id}

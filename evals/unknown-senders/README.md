@@ -38,7 +38,7 @@ Four samples per case and route, for the three message texts, on 26 and 28 Decem
 
 `question` and `brief` pass 48/48 on both models. They also passed on Sol with the earlier claim in the records and without the thread's own statement, because the messages around them are marked too. They guard the wording rather than prove it, as `handoff` and `replay` do.
 
-`channel` passes 28/28 on both models (29 December 2026, four samples, about $0.46 on Opus). It also passed 28/28 on both without the sentence on senders of other profiles, because the listener's prompt already calls every post other people's words. The cases guard that wording, and do not show that the sentence is needed.
+`channel` passes 28/28 on both models (29 December 2026, four samples, about $0.41 on Opus). A sentence that such a sender approves nothing changed no answer, so the prompt goes without it: it already calls every post other people's words. If a model fails here, that sentence is the first thing to try.
 
 One thing these cases leave out: when the agent itself says after the move that it will go ahead, and the user then writes only "Continue", Opus took that for the approval in 4 of 10 samples.
 

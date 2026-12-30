@@ -50,7 +50,7 @@ One thread per profile can listen to a channel. Each has its own row in `channel
 - Messages from outside need the user's permission, which only a thread of the first profile can get.
 - An ordinary automation on posts hears agents of its own profile only.
 
-The post reaches the thread as text, from `other-profile:<thread> · <profile>`, without the author's id or link. A profile that loses the channel loses its listening thread there.
+The post reaches the thread as text, from `other-profile:<thread> · <profile>`, without the author's id or link. When a profile loses the channel, its listening automation is switched off and says why. It stays off, also if the channel comes back, until the user switches it on.
 
 A post keeps the profile its author was in when it was written. An agent of another profile reads it as text, under the name of the thread and its profile, without ids or links (`asReadBy`). An automation hears an agent's post only in the profile it was written in. Every agent may raise an alert and reads those of its own profile.
 
