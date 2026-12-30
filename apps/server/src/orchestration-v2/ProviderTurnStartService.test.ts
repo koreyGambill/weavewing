@@ -60,6 +60,7 @@ import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
+import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1741,6 +1742,8 @@ function makeLocalCommandHarness(input: {
           getThreadRecords,
           getMoveCount: Effect.sync(() => input.moveCount?.() ?? 0),
           hasProfiles: Effect.sync(() => input.homeOf !== undefined),
+          getTurnItem: ({ itemId }) =>
+            Effect.sync(() => projection.turnItems.find((item) => item.id === itemId) ?? null),
           getThreadHome: (id) =>
             Effect.sync(() => {
               const homeProfileId = input.homeOf?.(id);
@@ -6741,10 +6744,24 @@ effectIt.effect.each([false, true])(
       harness.writeIfRunCurrent.mockImplementation((given) =>
         Effect.tap(write(given), () => Effect.sync(() => void (moves = leaves ? 1 : 0))),
       );
+      let failure: unknown;
+      const run = harness.startRootRun.getMockImplementation()!;
+      harness.startRootRun.mockImplementation((given) =>
+        run(given).pipe(
+          Effect.tapCause((cause) => Effect.sync(() => void (failure = Cause.squash(cause)))),
+        ),
+      );
       yield* Effect.exit(harness.start);
       const sent = harness.startTurn.mock.calls.map(([turn]) => turn.message.text).join();
-      if (leaves) expect(sent).not.toContain("SIDE_CHAT_CONTEXT");
-      else expect(sent).toContain("SIDE_CHAT_CONTEXT");
+      if (leaves) {
+        expect(sent).not.toContain("SIDE_CHAT_CONTEXT");
+        expect(harness.projection().contextHandoffs[0]).toMatchObject({
+          status: "failed",
+          summaryText: "",
+        });
+        // The user is told to send it again, which goes out without these words.
+        expect(makeProviderFailure({ cause: failure }).message).toContain("Send it again.");
+      } else expect(sent).toContain("SIDE_CHAT_CONTEXT");
     }),
 );
 
