@@ -247,6 +247,7 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     archivedAt: nullableDateTime(row.archived_at, updatedAt),
     settledOverride: settledOverrideFor(row.settled_override),
     settledAt: nullableDateTime(row.settled_at, updatedAt),
+    settlementStartedAt: row.settled_at === null ? null : importedAt,
     unsettledAt: nullableDateTime(row.unsettled_at, updatedAt),
     snoozedUntil: nullableDateTime(row.snoozed_until, updatedAt),
     snoozedAt: nullableDateTime(row.snoozed_at, updatedAt),

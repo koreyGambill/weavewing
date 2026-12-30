@@ -15,6 +15,8 @@ import {
   resolveProjectSettings,
   resolveSendEnvMode,
   resolveWorktreeCleanup,
+  worktreeCleanupDays,
+  worktreeCleanupRules,
 } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -419,6 +421,17 @@ describe("resolveWorktreeCleanup", () => {
       },
     });
     expect(resolveWorktreeCleanup(reset, projectId)).toEqual(inherited);
+  });
+  it.each([
+    ["the looser rules one computer had", { worktreeAfterDays: 7, worktreeSettledAfterDays: 1 }, 7],
+    ["merged worktrees at once", { worktreeOnMerge: true }, 7],
+    ["unchanged worktrees at once", { worktreeUnchanged: true }, 7],
+    ["a longer wait after settling", { worktreeSettledAfterDays: 30 }, 30],
+    ["a longer quiet time", { worktreeAfterDays: 90, worktreeSettledAfterDays: 1 }, 90],
+    ["deleted threads only", { worktreeOnDelete: true }, null],
+    ["nothing", {}, null],
+  ] as const)("reads saved rules for %s as the one rule", (_name, saved, days) => {
+    expect(worktreeCleanupDays({ ...worktreeCleanupRules(null), ...saved })).toBe(days);
   });
   it("completes partial machine custom rules and preserves them across edits", () => {
     const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {

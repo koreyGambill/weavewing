@@ -81,6 +81,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -596,6 +597,7 @@ export const layer: Layer.Layer<
   | ThreadCommandExecutor.ThreadCommandExecutor
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadWorkspace
+  | SqlClient.SqlClient
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {

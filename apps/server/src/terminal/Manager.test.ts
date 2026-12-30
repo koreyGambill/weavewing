@@ -40,6 +40,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -537,6 +538,7 @@ it.layer(
                 worktreesDir,
               } as ServerConfig.ServerConfig["Service"]),
               ServerSettings.layerTest(),
+              Layer.succeed(SqlClient.SqlClient, (() => Effect.succeed([])) as never),
               Layer.mock(ProjectService.ProjectService)({
                 getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
               }),
@@ -612,6 +614,7 @@ it.layer(
                 worktreesDir: path.join(baseDir, "worktrees"),
               } as ServerConfig.ServerConfig["Service"]),
               ServerSettings.layerTest({ worktreeProvider: "xwing" }),
+              Layer.succeed(SqlClient.SqlClient, (() => Effect.succeed([])) as never),
               Layer.mock(ProjectService.ProjectService)({
                 getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
               }),

@@ -1943,6 +1943,25 @@ export const StorageCleanupReport = Schema.Struct({
 });
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 
+/** One worktree that cleanup deleted. Its branch and commit stay in the repository. */
+export const StorageCleanupRemoval = Schema.Struct({
+  id: Schema.Number,
+  removedAt: Schema.String,
+  path: Schema.String,
+  projectPath: Schema.String,
+  threadId: ThreadId,
+  threadTitle: Schema.String,
+  branch: Schema.String,
+  commit: Schema.String,
+  bytes: Schema.NullOr(Schema.Number),
+  reason: Schema.String,
+  /** Where the rest is when the deletion didn't finish. Weavewing never deletes it later. */
+  remains: Schema.NullOr(Schema.String),
+  /** Whether the rest passed every check, so that nothing in it is lost by deleting it by hand. */
+  remainsChecked: Schema.Boolean,
+});
+export type StorageCleanupRemoval = typeof StorageCleanupRemoval.Type;
+
 export const StorageCleanupSettings = Schema.Struct({
   worktreeKeepWhen: WorktreeKeepWhen.pipe(
     Schema.withDecodingDefault(Effect.succeed("uncommitted-changes")),

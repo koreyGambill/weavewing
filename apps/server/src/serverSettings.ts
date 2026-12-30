@@ -60,6 +60,12 @@ import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
 } from "@weave/shared/serverSettings";
+import {
+  MINIMUM_SETTLED_WORKTREE_DAYS,
+  resolveWorktreeCleanup,
+  worktreeCleanupDays,
+  worktreeCleanupRules,
+} from "@weave/shared/projectSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -1226,7 +1232,8 @@ const make = Effect.gen(function* () {
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
 
-    if (yield* readConfigExists) {
+    const settingsFileExists = yield* readConfigExists;
+    if (settingsFileExists) {
       const raw = yield* readRawConfig;
       const parsed = decodeSettingsFileJsonExit(raw);
       const decoded = Exit.isFailure(parsed)
@@ -1262,6 +1269,31 @@ const make = Effect.gen(function* () {
       } else {
         settings = decoded.value;
       }
+    }
+    // Worktree cleanup starts on only where nothing was ever used. Without a settings file, saved
+    // projects or threads mean an older installation, whose cleanup was off.
+    if (
+      !settingsFileExists &&
+      worktreeCleanupDays(resolveWorktreeCleanup(settings, null)) === null
+    ) {
+      const [used] = yield* sql<{ readonly used: number }>`
+        SELECT EXISTS (SELECT 1 FROM projection_projects)
+          OR EXISTS (SELECT 1 FROM orchestration_v2_projection_threads) AS used
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({ settingsPath, operation: "read-project-settings", cause }),
+        ),
+      );
+      if (used?.used === 0)
+        settings = {
+          ...settings,
+          storageCleanup: {
+            ...settings.storageCleanup,
+            ...worktreeCleanupRules(MINIMUM_SETTLED_WORKTREE_DAYS),
+          },
+        };
     }
     lastKnownWorktreeProvider = settings.worktreeProvider;
     // Settings saved by a server that kept the mode in `compactIdleThreads` move

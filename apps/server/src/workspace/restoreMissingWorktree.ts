@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as DevelopmentEnvironmentCheckouts from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
@@ -27,11 +28,15 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   {
     worktreePath: Schema.String,
     branch: Schema.String,
+    /** The commit a detached worktree stood on, when the repository no longer has it. */
+    missingCommit: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    return this.missingCommit === undefined
+      ? `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`
+      : `Could not bring back ${this.worktreePath}: it stood on commit ${this.missingCommit}, which the repository no longer has. To continue on its branch, run \`git worktree add ${this.worktreePath} ${this.branch}\` in the project.`;
   }
 }
 
@@ -69,6 +74,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(
     DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts,
   );
@@ -147,9 +153,23 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     readonly cwd: string;
     readonly worktreePath: string;
     readonly branch: string;
+    readonly detachedAt: string | null;
   }) {
-    const { cwd, worktreePath, branch } = input;
+    const { cwd, worktreePath, branch, detachedAt } = input;
     yield* gitWorkflow.pruneWorktrees({ cwd });
+    if (detachedAt !== null) {
+      if (!(yield* gitWorkflow.hasCommit({ cwd, refName: detachedAt })))
+        return yield* new WorktreeRecreateError({
+          worktreePath,
+          branch,
+          missingCommit: detachedAt,
+          cause: new Error("The recorded commit is gone."),
+        });
+      yield* gitWorkflow.createWorktree({ cwd, refName: detachedAt, path: worktreePath });
+      // Used once: later deletions by hand say nothing about the commit.
+      yield* sql`UPDATE storage_cleanup_removals SET detached = 0 WHERE path = ${worktreePath}`;
+      return;
+    }
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree({ cwd, refName: branch, path: worktreePath });
@@ -219,6 +239,17 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    const refused = (cause: unknown) => new WorktreeRecreateError({ worktreePath, branch, cause });
+    const [deleted] = yield* sql<{ commit: string; detached: number }>`
+      SELECT commit_sha AS "commit", detached FROM storage_cleanup_removals
+      WHERE path = ${worktreePath} AND state != 'pending' ORDER BY removal_id DESC LIMIT 1
+    `.pipe(Effect.mapError(refused));
+    // What is at the path of a worktree that cleanup deleted came later, so it isn't replaced.
+    if (exists && deleted !== undefined) {
+      const git = fileSystem.exists(path.join(worktreePath, ".git"));
+      if (!(yield* git.pipe(Effect.mapError(refused))))
+        return yield* refused(new Error("Something else is in this folder now."));
+    }
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
@@ -234,9 +265,16 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     });
     // `git worktree add` refuses a non-empty target.
     yield* (leftover ? fileSystem.remove(worktreePath, { recursive: true }) : Effect.void).pipe(
-      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
+      Effect.andThen(
+        recreateMissingWorktree({
+          cwd: project.workspaceRoot,
+          worktreePath,
+          branch,
+          detachedAt: deleted?.detached === 1 ? deleted.commit : null,
+        }),
+      ),
       Effect.mapError((cause) =>
-        cause._tag === "WorktreeRecreateNoBaseError"
+        cause._tag === "WorktreeRecreateNoBaseError" || cause._tag === "WorktreeRecreateError"
           ? cause
           : new WorktreeRecreateError({ worktreePath, branch, cause }),
       ),

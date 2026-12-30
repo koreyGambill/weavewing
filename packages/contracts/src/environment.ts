@@ -221,6 +221,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   secretSourceCheck: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
   settledWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
+  /** Cleanup only deletes merged worktrees of settled threads, and lists what it deleted. */
+  mergedWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** A thread can listen to a feed, and the owner can set a name for messages to address. */
   feedListeners: Schema.optionalKey(Schema.Boolean),

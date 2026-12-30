@@ -318,6 +318,39 @@ export function resolveWorktreeCleanup(
   };
 }
 
+export const MINIMUM_SETTLED_WORKTREE_DAYS = 7;
+
+/**
+ * Days after its thread settles that a merged worktree may be deleted, or null when cleanup is off.
+ * Saved rules from before may delete sooner or unmerged work, so any of them now means this one rule.
+ * Deleting only with deleted threads never covered a settled thread, so alone it stays off.
+ */
+export function worktreeCleanupDays(rules: WorktreeCleanupRules): number | null {
+  if (
+    rules.worktreeAfterDays === null &&
+    rules.worktreeSettledAfterDays === null &&
+    !rules.worktreeOnMerge &&
+    !rules.worktreeUnchanged
+  )
+    return null;
+  // The longest saved wait stays, now counted from when the thread settled.
+  return Math.max(
+    MINIMUM_SETTLED_WORKTREE_DAYS,
+    rules.worktreeSettledAfterDays ?? 0,
+    rules.worktreeAfterDays ?? 0,
+  );
+}
+
+/** The saved form of the one rule. The other fields stay at their safest for servers that read them. */
+export const worktreeCleanupRules = (days: number | null): WorktreeCleanupRules => ({
+  worktreeKeepWhen: "any-local-files",
+  worktreeAfterDays: null,
+  worktreeSettledAfterDays: days,
+  worktreeOnMerge: false,
+  worktreeOnDelete: false,
+  worktreeUnchanged: false,
+});
+
 /** Apply thread switches after project settings. Only declared MCP servers can be switched. */
 export function resolveThreadAgentTools(
   settings: ServerSettings,

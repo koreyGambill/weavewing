@@ -286,6 +286,7 @@ export const make = Effect.gen(function* () {
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
+      mergedWorktreeCleanup: true,
       worktreesDirectory: true,
       feedListeners: true,
       feedWriting: true,

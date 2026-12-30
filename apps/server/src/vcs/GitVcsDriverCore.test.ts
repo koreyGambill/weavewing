@@ -1100,6 +1100,16 @@ it.effect("invalidates cached metadata after interrupted worktree creation", () 
         refName: "HEAD",
         newRefName: "feature/after",
       });
+      // Automatic cleanup deletes only worktrees that carry this home's marker.
+      const adminDir = (yield* driver.execute({
+        operation: "test.marker",
+        cwd: nextPath,
+        args: ["rev-parse", "--absolute-git-dir"],
+      })).stdout.trim();
+      assert.equal(
+        NodeFS.readFileSync(path.join(adminDir, "weave-created"), "utf8").trim(),
+        (yield* ServerConfig.ServerConfig).worktreesDir,
+      );
       assert.isTrue(
         (yield* driver.listRefs({ cwd })).refs.some((ref) => ref.name === "feature/after"),
       );

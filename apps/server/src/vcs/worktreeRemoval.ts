@@ -10,6 +10,9 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 
+/** In a worktree's private Git directory, names the Weave home that created it. */
+export const WORKTREE_MARKER_FILE = "weave-created";
+
 export interface WorktreeOwnership {
   /** Names who owns a checkout Weave must never remove with Git, or null when Weave may. */
   readonly ownerOf: (worktreePath: string) => Effect.Effect<string | null>;
