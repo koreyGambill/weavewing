@@ -356,6 +356,8 @@ it("sorts once by recency, and gives the order from before back", async () => {
   await userEvent.click(undo);
   await vi.waitFor(() => expect(shownOrder(all)).toEqual(before));
 
+  // The click outside closed the options.
+  await choose("Thread list options");
   await choose("Sort everything by recency");
   const sorted = [latest, middle, oldest, outside.title];
   await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
@@ -377,7 +379,7 @@ it("sorts once by recency, and gives the order from before back", async () => {
 
 it("holds the folders while threads follow recency, and keeps the hand order for Fixed", async () => {
   await using stack = new AsyncDisposableStack();
-  const { threads, outside, groupId, byTitle } = await setup(stack, {
+  const { threads, outside, groupId, byTitle, groupCommands } = await setup(stack, {
     group: "arcs",
     order: "fixed",
     inFolder: true,
@@ -400,13 +402,20 @@ it("holds the folders while threads follow recency, and keeps the hand order for
   // Recency decides the place in a folder, so a drop there changes nothing.
   await dragAbove(byTitle(oldest), byTitle(latest));
   expect(shownOrder(all)).toEqual(followed);
+  expect(groupCommands).not.toHaveBeenCalled();
 
   const folder = page
     .getByTestId("sidebar-area-heading")
     .getByRole("button", { name: "Demo", exact: true });
   await userEvent.click(folder, { button: "right" });
-  await userEvent.click(page.getByText("Move up", { exact: true }));
+  await userEvent.click(page.getByText("Move folder up", { exact: true }));
   await vi.waitFor(() => expect(shownOrder(all)).toEqual([latest, middle, oldest, outside.title]));
+  await dragAbove(outside, byTitle(middle));
+  await vi.waitFor(() =>
+    expect(groupCommands).toHaveBeenCalledWith([
+      expect.objectContaining({ type: "membership.add", groupId, threadId: outside.id }),
+    ]),
+  );
   await choose("Fixed");
   await vi.waitFor(() => expect(shownOrder(all)).toEqual([oldest, middle, latest, outside.title]));
 });
