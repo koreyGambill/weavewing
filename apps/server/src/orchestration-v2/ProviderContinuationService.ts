@@ -17,6 +17,7 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 type DelegatedCompletion = NonNullable<
   ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
@@ -408,6 +409,7 @@ export const layer = Layer.effectDiscard(
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) => continuations.run(request.threadId, handled),
+          actingFor(theServer("goes on with a thread, and settles it with its lead")),
         ),
       ),
       Effect.forever,

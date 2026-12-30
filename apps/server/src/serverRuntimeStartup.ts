@@ -60,6 +60,7 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { formatHeadlessServeOutput, issueHeadlessServeAccessInfo } from "./startupAccess.ts";
+import { actingFor, theServer } from "./profiles/callerHome.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -494,6 +495,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     ),
   );
 
+  const repairs = theServer("a start repairs the runs and helpers of every profile");
+  const mirrors = theServer("counts what waits in each thread, for the user's lists");
   const startup = Effect.gen(function* () {
     yield* Effect.logDebug("startup phase: starting keybindings runtime");
     yield* runStartupPhase(
@@ -564,11 +567,13 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
-      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
+      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover).pipe(
+        actingFor(repairs),
+      ),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
         orchestrator.recoverDelegatedTasks,
-      ),
+      ).pipe(actingFor(repairs)),
       startEffectWorker: runStartupPhase(
         "orchestration-v2.effect-worker.start",
         // Reconciliation edits stored state; provider effects wait for orphan cleanup after activation.
@@ -590,18 +595,29 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     // A sync lost to a crash or failed dispatch leaves a wrong count on a thread nobody may open
     // again, so every thread with a waiting item is rebuilt once per start. Following first means
     // a change made during that pass is rebuilt too.
-    yield* forkParked(waitingItems.follow);
-    yield* runStartupPhase("waiting-items.reconcile", waitingItems.reconcile).pipe(forkParked);
+    yield* forkParked(waitingItems.follow.pipe(actingFor(mirrors)));
+    yield* runStartupPhase("waiting-items.reconcile", waitingItems.reconcile).pipe(
+      actingFor(mirrors),
+      forkParked,
+    );
     // Proposals can also expire without a write, so each start corrects every mirrored count.
-    yield* forkParked(recordDrafts.follow);
-    yield* runStartupPhase("record-drafts.reconcile", recordDrafts.reconcile).pipe(forkParked);
-    yield* forkParked(pendingDecisions.follow);
+    yield* forkParked(recordDrafts.follow.pipe(actingFor(mirrors)));
+    yield* runStartupPhase("record-drafts.reconcile", recordDrafts.reconcile).pipe(
+      actingFor(mirrors),
+      forkParked,
+    );
+    yield* forkParked(pendingDecisions.follow.pipe(actingFor(mirrors)));
     yield* runStartupPhase("pending-decisions.reconcile", pendingDecisions.reconcile).pipe(
+      actingFor(mirrors),
       forkParked,
     );
     // Keeps Xwing's holds on the environments threads use, so its automatic cleanup skips them.
-    yield* forkParked(developmentEnvironmentHolds.follow(orchestrator.streamDomainEvents));
-    yield* forkParked(threadWorkspace.followQuestionDeliveries);
+    yield* forkParked(
+      developmentEnvironmentHolds
+        .follow(orchestrator.streamDomainEvents)
+        .pipe(actingFor(theServer("every thread's environment is kept from cleanup"))),
+    );
+    yield* forkParked(threadWorkspace.followQuestionDeliveries.pipe(actingFor(mirrors)));
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     yield* runStartupPhase(

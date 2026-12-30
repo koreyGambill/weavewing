@@ -39,6 +39,7 @@ import { GroupService } from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
 import { whileUnmoved } from "../../profiles/moves.ts";
 import { checkingClock, plainLine, planLook, type CheckingNews } from "./keepChecking.ts";
+import { actingFor, theServer } from "../../profiles/callerHome.ts";
 
 const CODEX = ProviderDriverKind.make("codex");
 /** How often a watched goal is asked whether a look is due. Nothing runs while none is watched. */
@@ -450,6 +451,7 @@ const make = Effect.gen(function* () {
       Effect.logWarning("Could not check finished goals", { cause }).pipe(Effect.as(TICK_MS)),
     ),
     Effect.withSpan("GoalLookRunner.sweep"),
+    actingFor(theServer("starts the looks at the finished goals of every profile")),
   );
 
   const start: GoalLookRunner["Service"]["start"] = Effect.fn("GoalLookRunner.start")(function* () {

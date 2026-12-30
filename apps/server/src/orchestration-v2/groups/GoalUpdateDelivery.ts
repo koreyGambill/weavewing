@@ -38,6 +38,7 @@ import {
   renderGoalUpdates,
   withoutNamesElsewhere,
 } from "./GoalUpdates.ts";
+import { actingFor, theServer } from "../../profiles/callerHome.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -479,6 +480,7 @@ const make = Effect.gen(function* () {
     ),
     sweeps.withPermit,
     Effect.withSpan("GoalUpdateDelivery.sweep"),
+    actingFor(theServer("each update is worded for the profile of the thread that gets it")),
   );
 
   const start: GoalUpdateDelivery["Service"]["start"] = Effect.fn("GoalUpdateDelivery.start")(

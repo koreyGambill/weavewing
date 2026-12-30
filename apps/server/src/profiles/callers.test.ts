@@ -1,0 +1,114 @@
+// @effect-diagnostics nodeBuiltinImport:off -- it reads the source of the server.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { assert, it } from "@effect/vitest";
+import { ProfileId, ThreadId } from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+
+import { actingFor, backgroundCaller, callerHome, theServer, theUser } from "./callerHome.ts";
+import { unstatedCallers } from "./unstatedCallers.ts";
+
+const personal = ProfileId.make("personal");
+const readAs = (profiles: boolean) =>
+  callerHome(() => Effect.succeed({ homeProfileId: personal }), Effect.succeed(profiles));
+/** As the installed server treats it, which does not always fail. */
+const installed = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => (unstatedCallers.alwaysFail = false)),
+    () => work,
+    () => Effect.sync(() => (unstatedCallers.alwaysFail = true)),
+  );
+
+it.effect("keeps work to whom it states, and the user's and the server's to nobody", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread");
+    const read = readAs(true).pipe(backgroundCaller);
+    assert.deepEqual(yield* read.pipe(actingFor({ threadId })), {
+      threadId,
+      homeProfileId: personal,
+    });
+    assert.isUndefined(yield* read.pipe(actingFor(theUser)));
+    assert.isUndefined(yield* read.pipe(actingFor(theServer("a reason"))));
+  }),
+);
+
+it.effect(
+  "logs a background read without a caller once per place, and fails it once there are two profiles",
+  () => {
+    const logged: Array<unknown> = [];
+    const read = (profiles: boolean) =>
+      readAs(profiles).pipe(Effect.withSpan("Forgotten.sweep"), backgroundCaller, Effect.exit);
+    return Effect.gen(function* () {
+      yield* installed(
+        Effect.gen(function* () {
+          assert.equal((yield* read(false))._tag, "Success");
+          assert.equal((yield* read(false))._tag, "Success");
+          assert.lengthOf(logged, 1);
+          assert.include(String(logged[0]), "Forgotten.sweep");
+          assert.equal((yield* read(true))._tag, "Failure");
+        }),
+      );
+      assert.equal((yield* read(false))._tag, "Failure", "a test never lets it pass");
+    }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => logged.push(message))])));
+  },
+);
+
+/** Where the server reads for itself, with its reason. No profile limits these, so keep them few. */
+const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "comments/CommentService.ts": ["checks and rebuilds the user's comments on every thread"],
+  "orchestration-v2/DelegatedTaskQuestionReactor.ts": [
+    "a helper's question goes to its lead, and names whose words it holds",
+  ],
+  "orchestration-v2/DelegatedTaskStallReactor.ts": [
+    "a helper's news goes to its lead, and names whose words it holds",
+  ],
+  "orchestration-v2/Orchestrator.ts": ["a run that ends settles its thread, and its lead's task"],
+  "orchestration-v2/ProviderContinuationService.ts": [
+    "goes on with a thread, and settles it with its lead",
+  ],
+  "orchestration-v2/PullRequestSyncReactor.ts": ["refreshes the pull requests of every thread"],
+  "orchestration-v2/PullRequestWatchReactor.ts": [
+    "reads pull requests that threads of every profile watch",
+  ],
+  "orchestration-v2/ThreadPullRequestService.ts": ["finds the pull requests of every thread"],
+  "orchestration-v2/ThreadSettlementService.ts": ["settles the finished threads of every profile"],
+  "orchestration-v2/UsageLimitRecoveryWorker.ts": [
+    "resumes threads of every profile after a usage limit",
+  ],
+  "orchestration-v2/WorktreeBranchSync.ts": ["a branch changes for every thread in the checkout"],
+  "orchestration-v2/groups/GoalLookRunner.ts": [
+    "starts the looks at the finished goals of every profile",
+  ],
+  "orchestration-v2/groups/GoalUpdateDelivery.ts": [
+    "each update is worded for the profile of the thread that gets it",
+  ],
+  "scheduledTasks/AutomationLimits.ts": ["holds the automations of every profile to their limits"],
+  "scheduledTasks/ScheduledTaskService.ts": ["starts the automations of every profile"],
+  "serverRuntimeStartup.ts": [
+    "a start repairs the runs and helpers of every profile",
+    "counts what waits in each thread, for the user's lists",
+    "every thread's environment is kept from cleanup",
+  ],
+  "storageCleanup.ts": ["a folder is removed only when no thread uses it"],
+  "telemetry/DelegatedTaskAnalytics.ts": ["counts helpers, without their words"],
+  "threadWorkspace/QuestionSnoozeWaker.ts": ["reads when each thread's snoozed questions are due"],
+};
+
+it("names every place where the server reads for itself", () => {
+  const root = NodePath.resolve(import.meta.dirname, "..");
+  const found: Record<string, Array<string>> = {};
+  for (const file of NodeFS.readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || /\.test(kit)?\.ts$/.test(file) || file.endsWith("callerHome.ts"))
+      continue;
+    const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+    for (const [, reason] of source.matchAll(/\btheServer\(\s*"([^"]+)"/g))
+      (found[file.replaceAll("\\", "/")] ??= []).push(reason!);
+    assert.equal(
+      source.match(/\btheServer\(/g)?.length ?? 0,
+      found[file.replaceAll("\\", "/")]?.length ?? 0,
+      `${file} gives its reason in words`,
+    );
+  }
+  assert.deepEqual(found, FOR_THE_SERVER);
+});

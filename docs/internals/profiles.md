@@ -34,7 +34,13 @@ Only the user can move anything, so an agent cannot make others start again. Whi
 
 ## Whose work it is
 
-`callerHome` reads the calling agent from the invocation every tool runs in. Work that goes on after its call has lost that invocation and would pass for the user's own, which nothing limits. Set `ActsFor` around it, with the thread it is for or the profile stored with it. Where none was stored, set the first profile.
+Every piece of work says whom it is for. A tool call carries its thread. A request of the user's app counts as the user's, for every route at once (`server.ts`). Work that goes on after them, or starts by itself, states it with `actingFor`:
+
+- `{ threadId }` or `{ homeProfileId }`, when it is for one thread or profile. Where no profile was stored, set the first one.
+- `theUser`, when the user asked for it.
+- `theServer("reason")`, when the server must see every profile and nothing it reads reaches an agent as it is. `callers.test.ts` lists every such place, so a new one has to be added there.
+
+`callerHome` answers from that. `forkParked` marks background work that stated nobody. While there is one profile, a read by such work is logged once per place and goes on. With a second one it fails, and in tests it always does.
 
 Threads, arcs and automations without a home belong to the first profile, so nothing had to be rewritten when profiles arrived.
 

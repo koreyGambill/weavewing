@@ -95,7 +95,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
-import { ActsFor, callerHome } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, theServer } from "../profiles/callerHome.ts";
 import { agentHome, storedHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
@@ -835,6 +835,8 @@ export const layer = Layer.effect(
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
+    /** Each run then acts for the profile its automation belongs to. */
+    const startsAutomations = theServer("starts the automations of every profile");
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
     const notifyChanged = dueTasks.invalidate.pipe(
@@ -985,6 +987,7 @@ export const layer = Layer.effect(
         ),
         Stream.retry(REACTOR_RETRY),
         Stream.runDrain,
+        actingFor(startsAutomations),
       ),
     );
     /** Queues the runs of every stored channel message, oldest first. */
@@ -1036,6 +1039,7 @@ export const layer = Layer.effect(
             Effect.andThen(tasksChanged ? notifyChanged : Effect.void),
           ),
         ),
+        actingFor(startsAutomations),
       ),
     );
 
@@ -2753,7 +2757,7 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    yield* scheduler.register("scheduled-tasks", runDueTasks().pipe(actingFor(startsAutomations)));
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -2891,7 +2895,7 @@ export const layer = Layer.effect(
       asked: ProfileId | undefined,
     ) {
       if (threadId !== null) return yield* threadHome(sql, threadId);
-      const caller = yield* callerHome(threadManagement.getThreadShell);
+      const caller = yield* agentHome(sql);
       return caller === undefined ? yield* storedHome(sql, asked) : caller.homeProfileId;
     });
 
@@ -4536,7 +4540,10 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
-    yield* scheduler.register("webhook-coalescing", dispatchPending());
+    yield* scheduler.register(
+      "webhook-coalescing",
+      dispatchPending().pipe(actingFor(startsAutomations)),
+    );
 
     return ScheduledTaskService.of({
       list,

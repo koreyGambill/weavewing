@@ -23,6 +23,7 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** The task a helper's run works on; without that run, the task of its latest one. */
 export function delegatedTaskIdForRun(
@@ -285,6 +286,9 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("delegated task question event stream failed", { cause }),
+        ),
+        actingFor(
+          theServer("a helper's question goes to its lead, and names whose words it holds"),
         ),
       ),
     );

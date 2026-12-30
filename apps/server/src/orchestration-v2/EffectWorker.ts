@@ -25,7 +25,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, theUser } from "../profiles/callerHome.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -229,7 +229,7 @@ export const layerExecutor: Layer.Layer<
       { threadId, request }: EffectOutbox.OrchestrationEffectV2,
     ) =>
       request.type === "delegated-tasks.settle" && request.access === undefined
-        ? run
+        ? Effect.provideService(run, ActsFor, theUser)
         : Effect.provideService(run, ActsFor, { threadId });
     return OrchestrationEffectExecutorV2.of({
       settled: Effect.fnUntraced(function* (effect) {
@@ -241,6 +241,7 @@ export const layerExecutor: Layer.Layer<
           Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
           Effect.provideService(EventSink.EventSinkV2, eventSink),
           Effect.provideService(IdAllocator.IdAllocatorV2, ids),
+          actingFor({ threadId: effect.threadId }),
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not tell open lists that a turn stays cut off", {
               threadId: effect.threadId,

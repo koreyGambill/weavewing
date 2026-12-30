@@ -11,6 +11,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export const makeReconcile = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -82,6 +83,7 @@ export const layer = Layer.effectDiscard(
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to reconcile worktree branch", { cwd: input.cwd, cause }),
             ),
+            actingFor(theServer("a branch changes for every thread in the checkout")),
           ),
         ),
       ),

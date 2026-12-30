@@ -44,6 +44,7 @@ import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** Long enough for a user who is looking at the approval to answer it first. */
 const APPROVAL_WAIT_MS = 30_000;
@@ -435,11 +436,15 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const watchesHelpers = theServer(
+    "a helper's news goes to its lead, and names whose words it holds",
+  );
   const start: DelegatedTaskStallReactor["Service"]["start"] = Effect.fn(
     "DelegatedTaskStallReactor.start",
   )(function* () {
     yield* forkParked(
       watchHeldReports.pipe(
+        actingFor(watchesHelpers),
         Effect.catchCause((cause) =>
           Effect.logWarning("finding reports held before a restart failed", { cause }),
         ),
@@ -452,7 +457,7 @@ const make = Effect.gen(function* () {
         yield* engine.streamDomainEventsFrom({ afterSequence: cursor }).pipe(
           Stream.runForEach((stored) =>
             Effect.andThen(
-              observe(stored),
+              observe(stored).pipe(actingFor(watchesHelpers)),
               Effect.sync(() => (cursor = stored.sequence)),
             ),
           ),
@@ -471,7 +476,9 @@ const make = Effect.gen(function* () {
         const nudge = Queue.take(changed);
         yield* wait === Infinity ? nudge : Effect.timeoutOption(nudge, wait);
         // Forked, so a lead whose dispatch lock is busy delays only its own message.
-        yield* Effect.forkChild(tellDue, { startImmediately: true });
+        yield* Effect.forkChild(tellDue.pipe(actingFor(watchesHelpers)), {
+          startImmediately: true,
+        });
       }).pipe(Effect.forever),
     );
   });

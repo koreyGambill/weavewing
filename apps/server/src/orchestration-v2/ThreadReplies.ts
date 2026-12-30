@@ -46,7 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor } from "../profiles/callerHome.ts";
 import { threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -756,7 +756,7 @@ const make = Effect.gen(function* () {
           const collection = row.turn_item_id.slice(ASK_NOTICE_PREFIX.length);
           return showAsked(collection, ThreadId.make(row.thread_id), {
             send: { text: "", targets: [], over: true },
-          });
+          }).pipe(actingFor({ threadId: ThreadId.make(row.thread_id) }));
         },
         { discard: true },
       ),

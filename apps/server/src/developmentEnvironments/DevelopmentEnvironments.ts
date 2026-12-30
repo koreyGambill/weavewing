@@ -589,7 +589,7 @@ const make = Effect.gen(function* () {
     projections.listDevelopmentEnvironmentUsage(filter).pipe(
       Effect.flatMap((usage) =>
         Effect.filter(usage, ({ threadId }) =>
-          makeProfileWall(projections.getThreadHome).admits(threadId),
+          makeProfileWall(projections.getThreadHome, projections.hasProfiles).admits(threadId),
         ),
       ),
       Effect.tapError((cause) =>

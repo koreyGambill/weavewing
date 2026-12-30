@@ -204,7 +204,7 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { ActsFor, isKeptToProfile } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, isKeptToProfile, theServer } from "../profiles/callerHome.ts";
 import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import { BegunAt, CurrentReading, ThreadsMovedError } from "../profiles/moves.ts";
 import { makeProfileWall } from "../profiles/ProfileWall.ts";
@@ -19129,10 +19129,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
   });
 
-  const profileWall = makeProfileWall((threadId) =>
-    projectionStore
-      .getThreadHome(threadId)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  const profileWall = makeProfileWall(
+    (threadId) =>
+      projectionStore
+        .getThreadHome(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    projectionStore.hasProfiles.pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    ),
   );
   const outOfReach = (threadId: ThreadId) =>
     new OrchestratorProjectionError({
@@ -20883,6 +20889,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
+  const settlesRuns = theServer("a run that ends settles its thread, and its lead's task");
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.
@@ -20909,6 +20916,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -20975,6 +20983,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
 
@@ -21027,6 +21036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }).pipe(Effect.asVoid);
         }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
+      actingFor(settlesRuns),
       Effect.forkScoped,
     );
   yield* Stream.merge(
@@ -21056,6 +21066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     ),
+    actingFor(settlesRuns),
     Effect.forkScoped,
   );
 

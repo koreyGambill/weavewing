@@ -87,6 +87,7 @@ import {
   type RebuildGuide,
 } from "./commentPrompts.ts";
 import { makeCommentAnswerPool, makeWarmGate, type PoolSlot } from "./commentAnswerPool.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** Checks one thread runs at once; the rest wait in comment order. */
 const CHECKS_PER_THREAD = 2;
@@ -1689,6 +1690,7 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const checksComments = theServer("checks and rebuilds the user's comments on every thread");
   const start: CommentService["Service"]["start"] = Effect.fn("CommentService.start")(function* () {
     yield* forkInService(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
@@ -1700,6 +1702,7 @@ const make = Effect.gen(function* () {
               : null;
         if (reaction === null) return Effect.void;
         return reaction.pipe(
+          actingFor(checksComments),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -1715,9 +1718,10 @@ const make = Effect.gen(function* () {
       ),
     );
     yield* recoverRebuilds().pipe(
+      actingFor(checksComments),
       Effect.catch((cause) => Effect.logWarning("comment rebuild recovery failed", { cause })),
     );
-    yield* forkInService(recover);
+    yield* forkInService(recover.pipe(actingFor(checksComments)));
   });
 
   return CommentService.of({
