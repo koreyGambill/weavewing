@@ -17,6 +17,7 @@ import {
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
+  type ProfileList,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -238,6 +239,8 @@ export interface FakeThread {
       | "unreadReplyLine"
       | "pullRequests"
       | "automationTaskId"
+      | "homeProfileId"
+      | "shownInProfileIds"
       | "branch"
       | "recordDraftCount"
       | "pendingDecisionCount"
@@ -540,8 +543,16 @@ export function publishGroups(snapshot: GroupProjection) {
   return { sequence: snapshot.sequence };
 }
 
+let fakeProfiles: ProfileList = [];
+const profileSubscribers = new Set<Queue.Queue<ProfileList>>();
+
 const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.channelsSubscribe]: () => subscribe([[]]),
+  [WS_METHODS.profilesSubscribe]: () =>
+    subscribe<ProfileList>([fakeProfiles], (queue) => {
+      profileSubscribers.add(queue);
+      return () => profileSubscribers.delete(queue);
+    }),
   [WS_METHODS.groupsSubscribe]: () =>
     subscribe<GroupProjection>(
       [fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] }],
@@ -744,6 +755,8 @@ export function installFakeEnvironment(
     readonly acceptCommands?: boolean;
     readonly httpShell?: boolean;
     readonly groups?: FakeGroups;
+    /** The user's profiles. Without them the server is one from before profiles. */
+    readonly profiles?: ProfileList;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
     readonly notifications?: boolean;
@@ -795,6 +808,9 @@ export function installFakeEnvironment(
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
   };
+  fakeProfiles = options?.profiles ?? [];
+  // The subscription outlives a test, and would keep the last test's profiles.
+  for (const queue of profileSubscribers) Effect.runSync(Queue.offer(queue, fakeProfiles));
   if (
     options?.threadStop ||
     options?.sideChats ||
@@ -812,6 +828,7 @@ export function installFakeEnvironment(
     options?.linksIndex ||
     options?.librarySearch ||
     options?.approvalHistory ||
+    options?.profiles ||
     options?.goalKeepChecking ||
     options?.channelMute ||
     options?.scheduledMessages ||
@@ -826,6 +843,7 @@ export function installFakeEnvironment(
         capabilities: {
           ...baseServerConfig.environment.capabilities,
           ...(options.notifications ? { notifications: true } : {}),
+          ...(options.profiles ? { profiles: true as const } : {}),
           ...(options.feedListeners ? { feedListeners: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),

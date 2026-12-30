@@ -1,0 +1,228 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  AuthStandardClientScopes,
+  type GroupProjection,
+  type Profile,
+  ProfileId,
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { openCommandPalette } from "~/commandPaletteBus";
+import { AppRoot } from "~/AppRoot";
+// The thread route loads ChatView lazily; its first transform would eat the test's timeout.
+import "~/components/ChatView";
+import "~/index.css";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  type FakeDriver,
+  type FakeThread,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+import { homeForNew, openProfile } from "./profiles";
+
+// The socket is the only fake layer; see test/appScenarios.renders.tsx.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+const personal = ProfileId.make("personal");
+const PROFILES: ReadonlyArray<Profile> = [
+  { id: ProfileId.make("work"), name: "Work", symbol: "briefcase", color: "indigo", first: true },
+  { id: personal, name: "Personal", symbol: "home", color: "emerald", first: false },
+];
+
+const thread = (id: string, title: string, shell: FakeThread["shell"] = {}): FakeThread => ({
+  ...threadWithHistory(id, 1),
+  title,
+  shell,
+});
+
+const NO_GROUPS: GroupProjection = { sequence: 1, groups: [], memberships: [] };
+
+async function mount(
+  stack: AsyncDisposableStack,
+  options: { readonly profiles?: ReadonlyArray<Profile>; readonly at?: string } = {},
+) {
+  await page.viewport(1440, 900);
+  const created = vi.fn();
+  openProfile(PROFILES[0]!, null);
+  stack.defer(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  stack.use(
+    installFakeEnvironment(
+      [
+        thread("checkout", "Shorten the checkout"),
+        thread("delivery", "Show delivery dates"),
+        thread("trip", "Plan the train trip", { homeProfileId: personal }),
+        thread("recipes", "Scale recipes", { homeProfileId: personal }),
+        thread("frame", "Photo frame repeats", {
+          homeProfileId: personal,
+          shownInProfileIds: [ProfileId.make("work")],
+        }),
+      ],
+      {
+        acceptCommands: true,
+        scopes: [...AuthStandardClientScopes],
+        profiles: options.profiles ?? PROFILES,
+        groups: {
+          snapshot: NO_GROUPS,
+          importGroups: () => NO_GROUPS,
+          dispatch: ({ commands }) => {
+            created(commands);
+            return NO_GROUPS;
+          },
+        },
+      },
+    ),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${options.at ?? "checkout"}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const listed = () =>
+    [...document.querySelectorAll("li[data-thread-item]")]
+      .map((row) =>
+        ["Shorten", "Show delivery", "Plan the train", "Scale", "Photo frame"].find((title) =>
+          row.textContent?.includes(title),
+        ),
+      )
+      .toSorted();
+  const go = (id: string) =>
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: id },
+    });
+  const at = () => router.state.location.pathname.split("/").at(-1);
+  await expect.poll(() => listed().length, { timeout: 10_000 }).toBeGreaterThan(0);
+  return { router, listed, go, at, created, row: page.getByRole("group", { name: "Profiles" }) };
+}
+
+const IN_WORK = ["Photo frame", "Shorten", "Show delivery"];
+const IN_PERSONAL = ["Photo frame", "Plan the train", "Scale"];
+
+it("shows each profile its own threads and its visitors, and comes back to the last one", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, go, at, row } = await mount(stack);
+  await expect.poll(listed).toEqual(IN_WORK);
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  go("recipes");
+  await expect.poll(at).toBe("recipes");
+  await userEvent.keyboard("{Control>}{Alt>}1{/Alt}{/Control}");
+  await expect.poll(at).toBe("checkout");
+  await expect.poll(listed).toEqual(IN_WORK);
+  await userEvent.keyboard("{Control>}{Alt>}n{/Alt}{/Control}");
+  await expect.poll(at).toBe("recipes");
+  // Nothing asked: the user chose the profile.
+  expect(page.getByRole("alertdialog").query()).toBeNull();
+});
+
+it("asks before a thread of another profile opens, and offers the way back", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, go, at, router } = await mount(stack);
+  await expect.poll(listed).toEqual(IN_WORK);
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  go("trip");
+  await expect.element(dialog.getByText("Plan the train trip")).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Switch to Personal" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => dialog.query()).toBeNull();
+  expect(at()).toBe("checkout");
+  expect(listed()).toEqual(IN_WORK);
+
+  go("trip");
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe("trip");
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await page.getByRole("button", { name: "Back to Work" }).click();
+  await expect.poll(at).toBe("checkout");
+  await expect.poll(listed).toEqual(IN_WORK);
+  // The user's own steps back and forth need no question.
+  router.history.back();
+  await expect.poll(at).toBe("trip");
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  expect(dialog.query()).toBeNull();
+  // A visiting thread is at hand in both.
+  go("frame");
+  await expect.poll(at).toBe("frame");
+  expect(listed()).toEqual(IN_PERSONAL);
+});
+
+it("puts what the user starts into the open profile, and switches from the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, created, row } = await mount(stack);
+  const choose = async (option: string) => {
+    await act(() => openCommandPalette());
+    const palette = page.getByTestId("command-palette");
+    await palette.getByRole("combobox").fill(option);
+    // Its name ends with its shortcut.
+    await palette
+      .getByRole("option", { name: new RegExp(`^${option}`) })
+      .first()
+      .click();
+  };
+  const createArc = async (name: string) => {
+    await choose("New arc");
+    await page.getByRole("textbox", { name: "Arc name" }).fill(name);
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect.element(page.getByRole("textbox", { name: "Arc name" })).not.toBeInTheDocument();
+    return created.mock.lastCall![0][0];
+  };
+  // The first profile is never named, so an older server understands it too.
+  expect(await createArc("Checkout")).not.toHaveProperty("homeProfileId");
+  expect(homeForNew()).toEqual({});
+  await choose("Switch to Personal");
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  expect(await createArc("Cookbook")).toMatchObject({ name: "Cookbook", homeProfileId: personal });
+  expect(homeForNew()).toEqual({ homeProfileId: personal });
+  await choose("Switch to the next profile");
+  await expect
+    .element(row.getByRole("button", { name: "Work" }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("opens a window for one thread in that thread's profile", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, at } = await mount(stack, { at: "trip" });
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  expect(at()).toBe("trip");
+  expect(page.getByRole("alertdialog").query()).toBeNull();
+});
+
+it("changes nothing while there is one profile", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, go, at, row } = await mount(stack, { profiles: [] });
+  const all = [...IN_WORK, "Plan the train", "Scale"].toSorted();
+  await expect.poll(listed).toEqual(all);
+  expect(row.query()).toBeNull();
+  await expect.element(page.getByRole("heading", { name: "Threads" })).toBeVisible();
+  go("trip");
+  await expect.poll(at).toBe("trip");
+  await userEvent.keyboard("{Control>}{Alt>}1{/Alt}{/Control}");
+  expect(at()).toBe("trip");
+  expect(listed()).toEqual(all);
+});

@@ -1,3 +1,4 @@
+import { homeForNew } from "../../profiles/profiles";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@weave/client-runtime/connection";
@@ -2262,7 +2263,7 @@ function ScheduledTaskEditorForm({
     };
     const target = draft.editingId
       ? { id: draft.editingId as ScheduledTaskId, requireExisting: true }
-      : {};
+      : homeForNew();
     if (draft.script !== null) {
       const agent = scriptAgentFromDraft(draft.script);
       await save({
