@@ -5,7 +5,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, isCommittedCheckout, testWorkersEnv } from "./checkout.ts";
+import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, isCommittedCheckout, onlyDocuments, testWorkersEnv } from "./checkout.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   CP.execFileSync(
@@ -283,4 +283,12 @@ test("four test files run at once unless --workers lowers it, and never more", (
   assert.deepEqual(testWorkersEnv({}), { VITEST_MAX_WORKERS: "4" });
   assert.deepEqual(testWorkersEnv({ workers: "2" }), { VITEST_MAX_WORKERS: "2" });
   for (const workers of ["0", "5", "50%", "two"]) assert.throws(() => testWorkersEnv({ workers }), /--workers must be 1 to 4/);
+});
+
+test("only a change to documents alone asks for one core", () => {
+  assert.equal(onlyDocuments(["docs/user/composer.md", "README.md"]), true);
+  assert.equal(onlyDocuments(["docs/user/composer.md", "apps/web/src/App.tsx"]), false);
+  // A package's Markdown can be its input, such as an agent's instructions.
+  assert.equal(onlyDocuments(["apps/server/README.md"]), false);
+  assert.equal(onlyDocuments([]), false);
 });

@@ -203,6 +203,11 @@ export function changedFiles(root: string, base: string): string[] {
   ].sort();
 }
 
+/** Whether a change touches only docs/ and the Markdown files at the root, where the gate checks little but format. */
+export function onlyDocuments(files: readonly string[]): boolean {
+  return files.length > 0 && files.every((file) => /^(?:docs\/.+|[^/]+\.md)$/.test(file));
+}
+
 export interface CheckChangedInputs {
   /** Sources, selection, environment and install state: anything an edit during a gate can change. */
   readonly sources: string;

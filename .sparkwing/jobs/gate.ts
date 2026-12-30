@@ -15,6 +15,7 @@ import {
   definitionDigest,
   landingArg,
   logged,
+  onlyDocuments,
   testWorkersArg,
   testWorkersEnv,
   toolchainVersions,
@@ -53,6 +54,13 @@ function pipelineDepsMatchLockfile(root: string): boolean {
   });
 }
 const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
+const LANDING_PRIORITY = 10;
+
+/** Documents only get their format checked, so they need not wait until GATE_CORES are free. */
+function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref?: string }): number {
+  if (!worktree || !NodeFS.existsSync(NodePath.join(worktree, ".git"))) return GATE_CORES;
+  return onlyDocuments(changedFiles(worktree, comparisonBase(worktree, ref || undefined))) ? 1 : GATE_CORES;
+}
 
 /** The environment check:changed runs with, which the key covers. */
 // check:changed's own record of a pass knows less than this pipeline's key and would answer --no-memo.
@@ -74,7 +82,10 @@ definePipeline({
     testWorkersArg,
     landingArg,
   ],
-  plan(p) {
+  plan(p, run) {
+    // A landing goes ahead of ordinary checks that wait for cores; it never interrupts a running one.
+    if (run.args.landing === "true") p.priority(LANDING_PRIORITY);
+
     const completeRun = p
       .job("complete-run", (ctx) => {
         const { root } = checkout(ctx);
@@ -130,7 +141,7 @@ definePipeline({
       return { log };
     })
       .inline()
-      .cores(GATE_CORES)
+      .cores(gateCores(run.args))
       .needs(completeRun)
       .memo((ctx) => {
         const co = checkout(ctx);
