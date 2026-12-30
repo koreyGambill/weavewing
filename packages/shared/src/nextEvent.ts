@@ -51,6 +51,19 @@ export function upcomingEvents(
   });
 }
 
+/** Names one event at one time, so one that moves counts as new. */
+export const meetingKey = ({ id, start }: Pick<UpcomingEvent, "id" | "start">) => `${id}@${start}`;
+
+/** A joined meeting gives way to another one, so joining the first of two never hides the second. */
+export function unjoinedFirst(
+  events: ReadonlyArray<UpcomingEvent>,
+  joined: ReadonlySet<string>,
+  now: number,
+): ReadonlyArray<UpcomingEvent> {
+  const others = events.filter((event) => !joined.has(meetingKey(event)));
+  return announcedEvents(others, now) ? others : events;
+}
+
 export interface AnnouncedEvents {
   /** Everything that starts at the same moment, never empty. */
   readonly events: ReadonlyArray<UpcomingEvent>;

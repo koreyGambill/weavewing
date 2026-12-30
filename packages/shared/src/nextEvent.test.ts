@@ -2,7 +2,13 @@ import type { CalendarEvent, CalendarSubscription } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { announcedEvents, eventTimeAndCalendar, upcomingEvents } from "./nextEvent.ts";
+import {
+  announcedEvents,
+  eventTimeAndCalendar,
+  meetingKey,
+  unjoinedFirst,
+  upcomingEvents,
+} from "./nextEvent.ts";
 
 const NOW = Date.parse("2026-12-30T09:00:00.000Z");
 const at = (minutes: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + minutes * 60_000));
@@ -70,6 +76,15 @@ it("leaves out an event that ended since the list was made", () => {
   const list = upcoming([event("Budget", 1, 3), event("Standup", 1, 16)]);
   expect(announcedEvents(list, NOW + 2 * 60_000)?.title).toBe("Budget +1");
   expect(announcedEvents(list, NOW + 4 * 60_000)?.title).toBe("Standup");
+});
+
+it("keeps the other of two meetings in view once the first is joined", () => {
+  const both = upcoming([event("Standup", 0, 15), event("Budget", -2, 60)]);
+  const joined = new Set([meetingKey(both[0]!)]);
+  const announce = (events: typeof both) =>
+    announcedEvents(unjoinedFirst(events, joined, NOW), NOW)?.title;
+  expect(announce(both)).toBe("Budget");
+  expect(announce(both.slice(0, 1))).toBe("Standup");
 });
 
 describe("upcomingEvents", () => {

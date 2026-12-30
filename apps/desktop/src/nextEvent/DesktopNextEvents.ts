@@ -1,20 +1,29 @@
 // @effect-diagnostics globalTimers:off - The menu bar's clock outlives every window's fiber.
-import { DesktopNextEvents, type DesktopNextEventAction } from "@weave/contracts";
+import {
+  DesktopNextEvents,
+  type DesktopNextEventAction,
+  type UpcomingEvent,
+} from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { meetingKey, unjoinedFirst } from "@weave/shared/nextEvent";
 import * as Electron from "electron";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DesktopAssets from "../app/DesktopAssets.ts";
+import { APP_BASE_NAME } from "../app/DesktopBranding.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { NEXT_EVENT_ACTION_CHANNEL, SET_NEXT_EVENTS_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { meetingReminder, seriesOf, SNOOZE_MS, type ReminderCard } from "./meetingReminder.ts";
 import { menuBarEntry, type MenuBarRow } from "./menuBarEntry.ts";
 import { MENU_BAR_ICON } from "./menuBarIcon.ts";
+import { ReminderWindow } from "./reminderWindow.ts";
 
 const MINUTE_MS = 60_000;
 /** How long the last list holds with no window open to bring a newer one. */
@@ -84,6 +93,7 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const platform = yield* HostProcess.Platform;
+  const { png } = yield* (yield* DesktopAssets.DesktopAssets).iconPaths;
   const clock = yield* Clock.Clock;
   const run = Effect.runForkWith(yield* Effect.context<never>());
 
@@ -103,28 +113,98 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
         yield* desktopWindow.activate;
       } else {
         const settings = yield* clientSettings.get;
-        if (Option.isSome(settings))
-          yield* clientSettings.set({ ...settings.value, showNextEvent: false });
+        if (Option.isNone(settings) || action.type === "joined") return;
+        yield* clientSettings.set({
+          ...settings.value,
+          ...(action.type === "turn-off"
+            ? { showNextEvent: false }
+            : { silencedMeetings: [...settings.value.silencedMeetings, action.series] }),
+        });
       }
     },
     Effect.catchCause((cause) => Effect.logWarning("Could not carry out a menu bar choice", cause)),
   );
 
+  const joined = new Set<string>();
+  const dismissed = new Set<string>();
+  const silenced = new Set<string>();
+  const snoozed: Record<string, number> = {};
+  let card: ReminderCard | null = null;
+
+  const join = (event: UpcomingEvent) => {
+    const key = meetingKey(event);
+    joined.add(key);
+    run(shell.openExternal(event.meetingUrl));
+    run(act({ type: "joined", key }));
+    update();
+  };
+
   const menuBar = new MenuBar((row) => {
-    if (row.type === "join") run(shell.openExternal(row.event.meetingUrl));
+    if (row.type === "join") join(row.event);
     if (row.type === "turn-off") {
-      list = null;
+      if (list) list = { ...list, showNext: false };
       update();
     }
     if (row.type === "turn-off" || row.type === "open-calendar") run(act({ type: row.type }));
   });
 
+  const reminderWindow = new ReminderWindow(
+    platform,
+    {
+      appName: APP_BASE_NAME,
+      icon: Option.match(png, {
+        onNone: () => null,
+        onSome: (path) =>
+          Electron.nativeImage.createFromPath(path).resize({ width: 36, height: 36 }).toDataURL(),
+      }),
+    },
+    (action) => {
+      const shown = (list?.events ?? []).filter((event) => card?.keys.includes(meetingKey(event)));
+      const chosen = "index" in action ? shown[action.index] : undefined;
+      if (action.type === "snooze") {
+        const until = clock.currentTimeMillisUnsafe() + SNOOZE_MS;
+        for (const event of shown) snoozed[meetingKey(event)] = until;
+      } else if (action.type === "silence") {
+        if (!chosen) return;
+        silenced.add(seriesOf(chosen));
+        dismissed.add(meetingKey(chosen));
+        run(act({ type: "silence", series: seriesOf(chosen) }));
+      } else {
+        for (const event of shown) dismissed.add(meetingKey(event));
+        if (chosen) return join(chosen);
+      }
+      update();
+    },
+  );
+
   const update = () => {
     clearTimeout(timer);
     const now = clock.currentTimeMillisUnsafe();
     if (list !== null && now - list.receivedAt > LIST_HOLDS_MS) list = null;
-    menuBar.show(list && platform === "darwin" ? menuBarEntry(list.events, now) : null);
-    if (list !== null) timer = setTimeout(update, MINUTE_MS - (now % MINUTE_MS));
+    const allJoined = new Set([...joined, ...(list?.joined ?? [])]);
+    menuBar.show(
+      list?.showNext ? menuBarEntry(unjoinedFirst(list.events, allJoined, now), now) : null,
+    );
+    const look = list?.reminder ?? null;
+    const reminder = meetingReminder(
+      look && list ? list.events : [],
+      {
+        answered: new Set([...allJoined, ...dismissed]),
+        snoozed,
+        silenced: new Set([...silenced, ...(look?.silenced ?? [])]),
+        card,
+      },
+      now,
+    );
+    card = reminder.card;
+    if (look && card) {
+      reminderWindow
+        .show(reminder, now, look)
+        .catch((cause: unknown) => run(Effect.logWarning("Could not show a reminder", cause)));
+    } else reminderWindow.close();
+    if (list === null) return;
+    const nextMinute = now - (now % MINUTE_MS) + MINUTE_MS;
+    timer = setTimeout(update, Math.min(nextMinute, reminder.nextAt ?? Infinity) - now);
   };
 
   yield* ipc.handle(
@@ -134,6 +214,8 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
       result: Schema.Boolean,
       handler: (input) =>
         Effect.sync(() => {
+          // The window's list is the whole truth, so "Remind me of all again" also counts here.
+          silenced.clear();
           list = input && { ...input, receivedAt: clock.currentTimeMillisUnsafe() };
           update();
           const openCalendar = calendarAskedFor;

@@ -54,6 +54,27 @@ brings new events. macOS hides menu bar entries that don't fit.
 - A calendar feed doesn't say which guest you are, so events you declined are announced too.
 - With several computers connected, only the main one's calendars count, as in the Calendar view.
 
+## A loud reminder when a meeting starts
+
+In the desktop app, **Settings > Calendar > Remind me loudly when a meeting starts** shows a large
+card above all windows, also those of other apps, with a sound. It is off by default, set for each
+device, and only for events with a link to a known meeting service. It sounds even when Weavewing's
+notification sounds are off.
+
+- **Join** opens the meeting. If two meetings start together, the other one stays in the title bar
+  or menu bar.
+- **Snooze for a minute** brings the card back a minute later.
+- **Dismiss** closes it for this meeting.
+- **Don't remind me of this event** silences the event and all its repetitions. Settings says how
+  many events are silenced, and **Remind me of all again** brings them all back.
+
+If you do nothing, the card sounds once more after a minute, then stays quietly until the meeting
+ends. It never takes the keyboard while you type. A meeting that started more than five minutes ago,
+such as while the computer slept, no longer reminds.
+
+Weavewing knows that you joined only if you pressed **Join** in Weavewing, and it can't tell which
+events you declined, so it reminds you of those too.
+
 ## Agents
 
 Agents on the same environment can read your agenda with the `calendar_agenda` tool, which

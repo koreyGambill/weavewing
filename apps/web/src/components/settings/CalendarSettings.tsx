@@ -176,6 +176,8 @@ function EnvironmentCalendarSettings({
 function AnnouncementSettings({ environmentId }: { environmentId: EnvironmentId }) {
   const primary = usePrimaryEnvironmentId() === environmentId;
   const showNextEvent = useClientSettings((settings) => settings.showNextEvent);
+  const remind = useClientSettings((settings) => settings.remindMeetingStart);
+  const silenced = useClientSettings((settings) => settings.silencedMeetings.length);
   if (!primary) return null;
   return (
     <SettingsSection title="On this device">
@@ -194,6 +196,35 @@ function AnnouncementSettings({ environmentId }: { environmentId: EnvironmentId 
           />
         }
       />
+      {window.desktopBridge?.setNextEvents && (
+        <SettingsRow
+          {...searchableSetting("remind-meeting-start")}
+          description={`A large card above all windows, with a sound, when an event with a meeting link starts. ${APP_BASE_NAME} can't tell if you declined, or joined without pressing Join here.`}
+          status={
+            silenced > 0 && (
+              <span className="flex items-center gap-1">
+                {silenced} {silenced === 1 ? "event" : "events"} silenced
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => void persistClientSettingsPatch({ silencedMeetings: [] })}
+                >
+                  Remind me of all again
+                </Button>
+              </span>
+            )
+          }
+          control={
+            <Switch
+              checked={remind}
+              onCheckedChange={(checked) =>
+                void persistClientSettingsPatch({ remindMeetingStart: checked })
+              }
+              aria-label="Remind me loudly when a meeting starts"
+            />
+          }
+        />
+      )}
     </SettingsSection>
   );
 }
