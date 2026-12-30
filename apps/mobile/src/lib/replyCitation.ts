@@ -5,6 +5,7 @@ import {
 } from "@weave/contracts";
 import {
   collectAssistantCitations,
+  getComposerPromptLengthValidationMessage,
   serializeAssistantCitation,
 } from "@weave/shared/assistantCitations";
 
@@ -42,5 +43,8 @@ export function draftWithReplyQuote(
   if (collectAssistantCitations(quote).length !== 1)
     return { refusal: "This passage cannot be quoted." };
   const gap = draft === "" || /\s$/.test(draft) ? "" : " ";
-  return { draft: `${draft}${gap}${quote} ` };
+  const next = `${draft}${gap}${quote} `;
+  if (getComposerPromptLengthValidationMessage(next) !== null)
+    return { refusal: "Your message would be too long with this quote. Select a shorter passage." };
+  return { draft: next };
 }

@@ -40,3 +40,12 @@ it("refuses a selection without text or beyond a quote's length", () => {
     refusal: "The selection is too long. Select a shorter passage.",
   });
 });
+
+it("refuses a quote that would make the message too long to send", () => {
+  // Percent encoding takes nine characters for each of these.
+  const first = quoted("", "字".repeat(8_000));
+  if (!("draft" in first)) throw new Error(first.refusal);
+  expect(quoted(first.draft, "字".repeat(8_000))).toEqual({
+    refusal: "Your message would be too long with this quote. Select a shorter passage.",
+  });
+});
