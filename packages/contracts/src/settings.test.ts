@@ -451,6 +451,63 @@ it("keeps the saved sidebar views it can read, without the filters they once had
   expect(read("newer")).toEqual({ views: kept, appliedId: null });
 });
 
+// The list and view as versions before the choice existed read them.
+const literals = <const Values extends readonly string[]>(...values: Values) =>
+  Schema.Literals(values);
+const Changes = Schema.Record(Schema.String, Schema.Boolean);
+const older = {
+  group: literals("arcs", "none", "project", "computer", "provider", "model", "label"),
+  folders: Schema.Boolean,
+  density: literals("compact", "detailed"),
+  order: literals("recency", "fixed"),
+  labelHeadings: Schema.optional(Schema.Array(Schema.String)),
+};
+const decodeOlderList = Schema.decodeUnknownSync(
+  Schema.Struct({
+    ...older,
+    newThreads: literals("top", "bottom"),
+    changes: Schema.Struct({ compact: Changes, detailed: Changes }),
+  }),
+);
+const decodeOlderView = Schema.decodeUnknownSync(Schema.Struct({ ...older, fields: Changes }));
+
+describe("a list whose threads follow recency around fixed folders", () => {
+  const list = {
+    group: "arcs",
+    folders: true,
+    density: "detailed",
+    order: "fixed",
+    newThreads: "top",
+    changes: { compact: { time: false }, detailed: {} },
+  };
+  const { group, folders, density, order, changes } = list;
+  const content = { group, folders, density, order, fields: changes.compact };
+
+  it("reaches an older version as Fixed, with everything else as it was", () => {
+    const encoded = encodeClientSettings(
+      decodeClientSettings({
+        sidebarList: { ...list, threadsByRecency: true },
+        sidebarSavedViews: {
+          views: [{ id: "mine", name: "Mine", content: { ...content, threadsByRecency: true } }],
+          appliedId: "mine",
+        },
+      }),
+    );
+    expect(encoded.sidebarList).toMatchObject({ threadsByRecency: true });
+    expect(decodeOlderList(encoded.sidebarList)).toEqual(list);
+    const { views } = encoded.sidebarSavedViews as {
+      readonly views: ReadonlyArray<{ readonly content: unknown }>;
+    };
+    const [view] = views;
+    expect(view?.content).toMatchObject({ threadsByRecency: true });
+    expect(decodeOlderView(view?.content)).toEqual(content);
+  });
+
+  it("reads what an older version wrote", () => {
+    expect(decodeClientSettings({ sidebarList: list }).sidebarList).toEqual(list);
+  });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],
