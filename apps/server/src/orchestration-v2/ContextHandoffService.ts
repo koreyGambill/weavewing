@@ -32,6 +32,7 @@ import { fittingEnd, quotedText } from "@weave/provider-core/server/quotedText";
 import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -169,6 +170,10 @@ export function restoreArchivedRunsForFork(
   );
 }
 
+/** A fork keeps the history it began with, also when its source moves to another profile later. */
+const ofTheForkItself = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  actingFor(theServer("the history a fork began with is its own"))(read);
+
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 type ForkHistoryStore = Pick<
@@ -272,7 +277,7 @@ export const readInheritedHandoffItems = Effect.fn(
     current = source.thread;
   }
   return segments.flat();
-});
+}, ofTheForkItself);
 
 /** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
 export const readForkHistoryItems = Effect.fn(
@@ -301,7 +306,7 @@ export const readForkHistoryItems = Effect.fn(
       targetThread.createdAt,
     )),
   ];
-});
+}, ofTheForkItself);
 
 /** The items a handoff delivers, in order, grouped by the thread that stores them. */
 function historySources(
@@ -405,6 +410,7 @@ export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.read
       }),
     );
   },
+  ofTheForkItself,
 );
 
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {

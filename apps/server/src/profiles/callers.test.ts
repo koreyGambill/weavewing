@@ -57,13 +57,34 @@ it.effect(
 /** Where the server reads for itself, with its reason. No profile limits these, so keep them few. */
 const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "comments/CommentService.ts": ["checks and rebuilds the user's comments on every thread"],
+  "developmentEnvironments/DevelopmentEnvironmentDiscovery.ts": [
+    "links each environment to whichever helper or lead made it",
+  ],
+  "developmentEnvironments/DevelopmentEnvironmentHolds.ts": [
+    "every thread's environment is kept from cleanup",
+  ],
+  "developmentEnvironments/DevelopmentEnvironmentLifecycle.ts": [
+    "an environment is removed only when no thread uses it",
+  ],
+  "developmentEnvironments/DevelopmentEnvironments.ts": [
+    "a folder is removed only when no thread uses it",
+  ],
+  "git/GitManager.ts": ["a checkout is changed only while no thread works in it"],
+  "mcp/OrchestratorMcpService.ts": ["builds rows for a list that holds only the caller's profile"],
+  "orchestration-v2/CheckpointRestoreSafety.ts": [
+    "files are restored only while no other thread shares them",
+  ],
+  "orchestration-v2/ContextHandoffService.ts": ["the history a fork began with is its own"],
   "orchestration-v2/DelegatedTaskQuestionReactor.ts": [
     "a helper's question goes to its lead, and names whose words it holds",
   ],
   "orchestration-v2/DelegatedTaskStallReactor.ts": [
     "a helper's news goes to its lead, and names whose words it holds",
   ],
-  "orchestration-v2/Orchestrator.ts": ["a run that ends settles its thread, and its lead's task"],
+  "orchestration-v2/Orchestrator.ts": [
+    "sees whether a thread's own helpers still work",
+    "a run that ends settles its thread, and its lead's task",
+  ],
   "orchestration-v2/ProviderContinuationService.ts": [
     "goes on with a thread, and settles it with its lead",
   ],
@@ -71,6 +92,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "orchestration-v2/PullRequestWatchReactor.ts": [
     "reads pull requests that threads of every profile watch",
   ],
+  "orchestration-v2/ThreadLaunchService.ts": ["a branch is renamed for every thread in its folder"],
   "orchestration-v2/ThreadPullRequestService.ts": ["finds the pull requests of every thread"],
   "orchestration-v2/ThreadSettlementService.ts": ["settles the finished threads of every profile"],
   "orchestration-v2/UsageLimitRecoveryWorker.ts": [
@@ -82,6 +104,11 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   "orchestration-v2/groups/GoalUpdateDelivery.ts": [
     "each update is worded for the profile of the thread that gets it",
+  ],
+  "profiles/declaredReads.ts": ["reason"],
+  "project/ProjectService.ts": [
+    "finds the project of a folder, whichever thread uses it",
+    "a deleted project takes the threads of every profile with it",
   ],
   "scheduledTasks/AutomationLimits.ts": ["holds the automations of every profile to their limits"],
   "scheduledTasks/ScheduledTaskService.ts": ["starts the automations of every profile"],

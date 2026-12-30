@@ -40,10 +40,15 @@ export const actingFor = (actor: Actor) => Effect.provideService(ActsFor, actor)
 
 const isKept = (actor: Actor | undefined): actor is KeptActor =>
   actor !== undefined && ("threadId" in actor || "homeProfileId" in actor);
+/** The server states its own work inside an agent's call too, so that counts before the call. */
+const isServer = (actor: Actor | undefined) =>
+  actor !== undefined && "unlimited" in actor && actor.unlimited !== "user";
 
 /** Whether the current work is an agent's, and so kept to a profile. */
 export const isKeptToProfile = Effect.gen(function* () {
-  return Option.isSome(yield* Effect.serviceOption(McpInvocationContext)) || isKept(yield* ActsFor);
+  const actor = yield* ActsFor;
+  if (isServer(actor)) return false;
+  return Option.isSome(yield* Effect.serviceOption(McpInvocationContext)) || isKept(actor);
 });
 
 /** Runs work in the background for whoever starts it, or marks that nobody was named. */
@@ -52,9 +57,12 @@ export const backgroundCaller = <A, E, R>(work: Effect.Effect<A, E, R>) =>
 
 class UnstatedCallerError extends Schema.TaggedError<UnstatedCallerError>()("UnstatedCallerError", {
   place: Schema.String,
+  agents: Schema.optional(Schema.Literal(true)),
 }) {
   override get message(): string {
-    return `Work in ${this.place} reads what belongs to a profile without saying whom it is for. Set ActsFor.`;
+    return this.agents === true
+      ? `An agent's work in ${this.place} reads what belongs to every profile. Say why with theServer.`
+      : `Work in ${this.place} reads what belongs to a profile without saying whom it is for. Set ActsFor.`;
   }
 }
 
@@ -67,34 +75,47 @@ const place = Effect.map(Effect.option(Effect.currentSpan), (span) => {
 });
 const reported = new Set<string>();
 
-/** Nobody said whom this is for. That works as before while there is one profile, and is logged. */
-const refuseUnstated = Effect.fnUntraced(function* <E, R>(
-  actor: Actor | undefined,
+/** Fails with a second profile. With one it works as before, and is logged once per place. */
+const refuse = Effect.fnUntraced(function* <E, R>(
   hasProfiles: Effect.Effect<boolean, E, R>,
+  agents?: true,
 ) {
-  if (unstatedCallers.alwaysFail && actor === undefined) return;
-  const error = new UnstatedCallerError({ place: yield* place });
+  const error = new UnstatedCallerError({ place: yield* place, agents });
   if (unstatedCallers.alwaysFail || (yield* hasProfiles)) return yield* Effect.die(error);
   if (reported.has(error.place)) return;
   reported.add(error.place);
   yield* Effect.logWarning(error.message);
 });
+const isUnstated = (actor: Actor | undefined) =>
+  actor === undefined ? !unstatedCallers.alwaysFail : "unstated" in actor;
+
+/** Refuses what holds every profile to an agent's work, and to work that states nobody. */
+export const refuseCaller = Effect.fnUntraced(function* <E, R>(
+  hasProfiles: Effect.Effect<boolean, E, R>,
+) {
+  if (yield* isKeptToProfile) yield* refuse(hasProfiles, true);
+  else if (isUnstated(yield* ActsFor)) yield* refuse(hasProfiles);
+});
 
 /**
  * The profile the current work is kept to. Undefined for the user's own work and the server's,
- * which no profile limits. An outside program, a linked computer and a command line that names no thread have no
- * profile of their own and count as the first.
+ * which no profile limits. An outside program, a linked computer and a command line that names no
+ * thread have no profile of their own and count as the first.
  */
 export const callerHome = Effect.fnUntraced(function* <E, R>(
   getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<{ readonly homeProfileId?: ProfileId } | null, E, R>,
   hasProfiles: Effect.Effect<boolean, E, R>,
+  /** The thread it is asked about. Its own agent, or a single profile, needs no home read. */
+  about?: ThreadId,
 ) {
+  const stated = yield* ActsFor;
+  if (isServer(stated)) return undefined;
   const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
-  const actor = scope === undefined ? yield* ActsFor : undefined;
+  const actor = scope === undefined ? stated : undefined;
   if (scope === undefined && !isKept(actor)) {
-    if (actor === undefined || "unstated" in actor) yield* refuseUnstated(actor, hasProfiles);
+    if (isUnstated(actor)) yield* refuse(hasProfiles);
     return undefined;
   }
   if (isKept(actor) && "homeProfileId" in actor)
@@ -103,6 +124,8 @@ export const callerHome = Effect.fnUntraced(function* <E, R>(
     (isKept(actor) && "threadId" in actor ? actor.threadId : undefined) ??
     scope?.thread?.threadId ??
     (isLocalCli(scope?.client) ? localCliThread(scope?.client) : undefined);
+  if (about !== undefined && (threadId === about || !(yield* hasProfiles)))
+    return { threadId: about, homeProfileId: undefined };
   const thread = threadId === undefined ? null : yield* getThread(threadId);
   return { threadId, homeProfileId: thread?.homeProfileId };
 });

@@ -19275,13 +19275,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const childShells =
       childIds.length === 0
         ? []
-        : (yield* projectionStore
-            .getShellSnapshot({ threadIds: childIds })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-              ),
-            )).threads;
+        : (yield* projectionStore.getShellSnapshot({ threadIds: childIds }).pipe(
+            actingFor(theServer("sees whether a thread's own helpers still work")),
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          )).threads;
     const children = new Map(childShells.map((child) => [child.id, child]));
     const working = new Set<string>();
     const key = (
@@ -21494,204 +21493,120 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }),
     searchThreadStream: (input) =>
-      Stream.unwrap(
-        refuseBehindWall(input.threadId).pipe(Effect.as(projectionStore.searchThreadStream(input))),
-      ).pipe(
-        Stream.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+      projectionStore
+        .searchThreadStream(input)
+        .pipe(
+          Stream.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
         ),
-      ),
     searchThread: Effect.fn("OrchestratorV2.searchThread")(function (input) {
-      return refuseBehindWall(input.threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .searchThread(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            ),
-        ),
-      );
+      return projectionStore
+        .searchThread(input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
     }),
     getThreadHistoryPage: Effect.fn("OrchestratorV2.getThreadHistoryPage")(
       function (threadId, cursor, throughEntryId, conversationOnly, workMode) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getTimelinePage: Effect.fn("OrchestratorV2.getTimelinePage")(function (threadId, options) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getTimelinePage(threadId, options)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getTimelinePage(threadId, options)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getMessageCount: Effect.fn("OrchestratorV2.getMessageCount")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getMessageCount(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getMessageCount(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getCurrentUserMessageId: Effect.fn("OrchestratorV2.getCurrentUserMessageId")(
       function (threadId, options) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getCurrentUserMessageId(threadId, options)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getCurrentUserMessageId(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getCurrentCorrectionPrompt: Effect.fn("OrchestratorV2.getCurrentCorrectionPrompt")(
       function (threadId) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getCurrentCorrectionPrompt(threadId)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getCurrentCorrectionPrompt(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     countUserPromptsAfter: Effect.fn("OrchestratorV2.countUserPromptsAfter")(
       function (threadId, after) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .countUserPromptsAfter(threadId, after)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .countUserPromptsAfter(threadId, after)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getMessagesById: Effect.fn("OrchestratorV2.getMessagesById")(function (threadId, messageIds) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getMessagesById(threadId, messageIds)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getMessagesById(threadId, messageIds)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getTranscriptByteFloor: Effect.fn("OrchestratorV2.getTranscriptByteFloor")(
       function (threadId, limit) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getTranscriptByteFloor(threadId, limit)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getTranscriptByteFloor(threadId, limit)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getTurnItem: Effect.fn("OrchestratorV2.getTurnItem")(function (input) {
-      return refuseBehindWall(input.threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getTurnItem(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            ),
-        ),
-      );
+      return projectionStore
+        .getTurnItem(input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
     }),
     getRunOutlines: Effect.fn("OrchestratorV2.getRunOutlines")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getRunOutlines(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getRunOutlines(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadRecords(threadId, fields, filter)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadRecords(threadId, fields, filter)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .listAppOwnedChildThreadIds(threadId)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .listAppOwnedChildThreadIds(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getThreadProjection: Effect.fn("OrchestratorV2.getThreadProjection")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getThreadProjection(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getThreadProjection(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getCheckpointContext: Effect.fn("OrchestratorV2.getCheckpointContext")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getCheckpointContext(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getCheckpointContext(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadSnapshot: Effect.fn("OrchestratorV2.getThreadSnapshot")(function (threadId) {
-      return refuseBehindWall(threadId).pipe(
-        Effect.andThen(
-          projectionStore
-            .getThreadSnapshot(threadId)
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        ),
-      );
+      return projectionStore
+        .getThreadSnapshot(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadSnapshotWindow: Effect.fn("OrchestratorV2.getThreadSnapshotWindow")(
       function (threadId, options) {
-        return refuseBehindWall(threadId).pipe(
-          Effect.andThen(
-            projectionStore
-              .getThreadSnapshotWindow(threadId, options)
-              .pipe(
-                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-              ),
-          ),
-        );
+        return projectionStore
+          .getThreadSnapshotWindow(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
     getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot")(function (options) {
@@ -21706,8 +21621,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
-    // The lists below serve the server itself, which must see who else uses a checkout before it
-    // removes one. No agent tool returns them.
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),
@@ -21730,7 +21643,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(function (projectId) {
       return projectionStore
         .listActiveThreads(projectId)
-        .pipe(Effect.flatMap(profileWall.within), Effect.mapError(shellProjectionError));
+        .pipe(Effect.mapError(shellProjectionError));
     }),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
@@ -21746,12 +21659,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
     }),
     getThreadShell: Effect.fn("OrchestratorV2.getThreadShell")(function (threadId) {
-      return profileWall.admits(threadId).pipe(
-        Effect.flatMap((admitted) =>
-          admitted ? projectionStore.getThreadShell(threadId) : Effect.succeed(null),
-        ),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
+      return projectionStore
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     canSettleDelegate,
     getThreadLinkMetadata: Effect.fn("OrchestratorV2.getThreadLinkMetadata")(function (threadIds) {

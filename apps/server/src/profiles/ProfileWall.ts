@@ -19,7 +19,7 @@ export const makeProfileWall = <E>(
 ) => ({
   /** Whether the current work may reach this thread. An unknown one passes, to be missed as usual. */
   admits: Effect.fnUntraced(function* (threadId: ThreadId) {
-    const caller = yield* callerHome(getThread, hasProfiles);
+    const caller = yield* callerHome(getThread, hasProfiles, threadId);
     if (caller === undefined || caller.threadId === threadId) return true;
     const thread = yield* getThread(threadId);
     return thread === null || thread.homeProfileId === caller.homeProfileId;

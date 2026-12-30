@@ -93,6 +93,7 @@ import * as SourceControlProvider from "@weave/source-control-core/server/Source
 import * as SourceControlRateLimit from "@weave/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { ChangeRequest } from "@weave/contracts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
@@ -3687,6 +3688,7 @@ export const make = Effect.gen(function* () {
             cause,
           }),
       ),
+      actingFor(theServer("a checkout is changed only while no thread works in it")),
     );
     if (busy) {
       return yield* new GitManagerError({
