@@ -13,12 +13,17 @@ type ClaudeAsk = Pick<
   "blockedPath" | "decisionReason" | "defaultToNo" | "matchedAskRule" | "suppressAlwaysAllowRule"
 > & {
   /** Claude Code sends it and the SDK passes it on, though its callback type leaves it out. */
-  readonly decisionReasonType?: string;
+  readonly decisionReasonType?: string | undefined;
 };
 
 const SHELLS = new Set(["Bash", "PowerShell"]);
-/** One of the user's ask rules, or a command in parts, whose request never says if a rule matched. */
-const MAYBE_ASK_RULE = new Set(["rule", "subcommandResults"]);
+/**
+ * What Claude Code 2.1.356 sends when none of the user's ask rules is behind a request: "other" for
+ * most commands, and no type for file changes, web requests and commands that write to a file. Any
+ * other type offers nothing: "rule" is such a rule, and "subcommandResults", a command in parts,
+ * hides one.
+ */
+const ORDINARY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, "other"]);
 const FILE_EDITORS = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
 
 /**
@@ -41,7 +46,7 @@ export function claudeStandingApproval(input: {
   // The user's own ask rules, and asks Claude marks as needing care or as wider, allow nothing.
   if (
     ask.matchedAskRule !== undefined ||
-    MAYBE_ASK_RULE.has(ask.decisionReasonType ?? "") ||
+    !ORDINARY_TYPES.has(ask.decisionReasonType) ||
     ask.suppressAlwaysAllowRule ||
     ask.defaultToNo
   )

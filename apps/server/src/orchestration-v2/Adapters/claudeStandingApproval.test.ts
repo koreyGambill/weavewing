@@ -131,6 +131,22 @@ it("allows nothing standing where one of the user's ask rules is, or may be, the
   }
 });
 
+it("offers something standing only for the types Claude sends with ordinary requests", () => {
+  const offers = (decisionReasonType?: string) => [
+    bash("npm test", { decisionReasonType }).action.exact !== undefined,
+    claudeStandingApproval({
+      toolName: "Edit",
+      toolInput: {},
+      ask: { decisionReasonType },
+      threadFolder,
+      folder: undefined,
+    }).action.kind !== undefined,
+  ];
+  expect(offers()).toEqual([true, true]);
+  expect(offers("other")).toEqual([true, true]);
+  expect(offers("inventedLater")).toEqual([false, false]);
+});
+
 it("leaves this command out where the folder is unknown, changes or lies elsewhere", () => {
   expect(bash("npm test", {}, "/tmp").repeat).toBeUndefined();
   expect(
