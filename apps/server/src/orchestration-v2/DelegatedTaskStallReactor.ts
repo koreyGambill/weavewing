@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Subagent,
   ProviderRequestKind,
   type RunId,
@@ -186,6 +187,23 @@ const make = Effect.gen(function* () {
       });
   });
 
+  const findsLead = theServer("finds the lead of a helper, for whom all else is read");
+  const settlesHelper = theServer("a report is written only where helper and lead share a profile");
+  /** Reads and writes for the lead, whose task ends once the user has moved the helper away. */
+  const forLead =
+    (threadId: ThreadId, helperId: ThreadId) =>
+    <A, E extends { readonly _tag: string }, R>(news: Effect.Effect<A, E, R>) =>
+      news.pipe(
+        actingFor({ threadId }),
+        Effect.catchIf(
+          (error) => error._tag === "ProjectionStoreThreadNotFoundError",
+          () =>
+            engine
+              .recoverDelegatedTask(helperId)
+              .pipe(actingFor(settlesHelper), Effect.as(undefined)),
+        ),
+      );
+
   /** What a stalled task's group holds back. A result counts as read once `task_status` has answered. */
   const heldGroupText = Effect.fn("DelegatedTaskStallReactor.heldGroupText")(function* (
     leadThreadId: ThreadId,
@@ -225,10 +243,23 @@ const make = Effect.gen(function* () {
     watch: Watch,
     runId: RunId,
   ) {
-    const { lineage, forkedFrom } = yield* projections.getThread(watch.threadId);
+    const { lineage, forkedFrom } = yield* projections
+      .getThread(watch.threadId)
+      .pipe(actingFor(findsLead));
     const leadThreadId = lineage.parentThreadId;
     if (lineage.relationshipToParent !== "subagent" || leadThreadId === null) return;
-    yield* engine.recoverDelegatedTask(watch.threadId);
+    yield* engine.recoverDelegatedTask(watch.threadId).pipe(actingFor(settlesHelper));
+    return yield* tellInterimTo(leadThreadId, forkedFrom, watch, runId).pipe(
+      forLead(leadThreadId, watch.threadId),
+    );
+  });
+
+  const tellInterimTo = Effect.fn("DelegatedTaskStallReactor.tellInterimTo")(function* (
+    leadThreadId: ThreadId,
+    forkedFrom: OrchestrationV2AppThread["forkedFrom"],
+    watch: Watch,
+    runId: RunId,
+  ) {
     const helper = yield* projections.getThreadRecords(watch.threadId, ["runs", "providerThreads"]);
     const run = helper.runs.find(({ id }) => id === runId);
     const taskId = delegatedTaskIdForRun({ forkedFrom }, helper.runs, runId);
@@ -311,11 +342,26 @@ const make = Effect.gen(function* () {
       else yield* setWatch(key, { ...watch, dueAt: (yield* monotonicMs) + left });
       return;
     }
-    let helper = yield* projections.getThread(watch.threadId);
-    while (isProviderNativeSubagentThread(helper) && helper.lineage.parentThreadId !== null)
-      helper = yield* projections.getThread(helper.lineage.parentThreadId);
+    const helper = yield* Effect.gen(function* () {
+      let found = yield* projections.getThread(watch.threadId);
+      while (isProviderNativeSubagentThread(found) && found.lineage.parentThreadId !== null)
+        found = yield* projections.getThread(found.lineage.parentThreadId);
+      return found;
+    }).pipe(actingFor(findsLead));
     const leadThreadId = helper.lineage.parentThreadId;
     if (helper.lineage.relationshipToParent !== "subagent" || leadThreadId === null) return;
+    yield* tellStall(leadThreadId, helper, key, watch, stall).pipe(
+      forLead(leadThreadId, helper.id),
+    );
+  });
+
+  const tellStall = Effect.fn("DelegatedTaskStallReactor.tellStall")(function* (
+    leadThreadId: ThreadId,
+    helper: OrchestrationV2AppThread,
+    key: string,
+    watch: Watch,
+    stall: DelegatedTaskStall,
+  ) {
     const { runs } = yield* projections.getThreadRecords(helper.id, ["runs"], {
       runStatuses: ["preparing", "starting", "running"],
     });
@@ -436,9 +482,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const watchesHelpers = theServer(
-    "a helper's news goes to its lead, and names whose words it holds",
-  );
+  const watchesHelpers = theServer("notes which helpers have been silent, without their words");
   const start: DelegatedTaskStallReactor["Service"]["start"] = Effect.fn(
     "DelegatedTaskStallReactor.start",
   )(function* () {

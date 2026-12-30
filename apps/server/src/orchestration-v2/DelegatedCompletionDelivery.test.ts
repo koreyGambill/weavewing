@@ -1915,9 +1915,102 @@ it.effect.each(["before it ends", "while its report is written"] as const)(
       const [after, said] = yield* stored;
       const task = after.subagents.find(({ id }) => id === leaves.taskId);
       assert.equal(task?.status, "completed");
-      assert.include(task?.result, "This helper has ended.");
+      assert.equal(
+        task?.result,
+        "This helper was moved to another profile; its reports no longer arrive here.",
+      );
       const count = (text: string) => text.split("Zephyrquartz").length;
       assert.equal(count(said), count(told), "nothing of its report stands with the parent");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["running", "failed"] as const)(
+  "a moved helper whose run is %s ends its task once, frees its group and never reports again",
+  (runStatus) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+        ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+      const threadId = ThreadId.make("thread:group-lead");
+      const projectId = ProjectId.make("project:group-lead");
+      const [runId, rootNodeId] = [RunId.make("run:group-lead"), NodeId.make("node:group-root")];
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("node:group-settled"),
+        deliveryState: "delivered",
+        now,
+      });
+      const helper = (name: string, status: "completed" | "running" | "failed") =>
+        seedRestartCancelledChild({
+          parentThreadId: threadId,
+          projectId,
+          parentRunId: runId,
+          rootNodeId,
+          name,
+          completionWake: "always",
+          completionGroup: "review",
+          continuationPending: false,
+          runStatus: status,
+          now,
+        });
+      const stays = yield* helper("stays", "completed");
+      const leaves = yield* helper("leaves", runStatus);
+      const settle = Effect.forEach([stays, leaves], (child) =>
+        orchestrator.recoverDelegatedTask(child.childThreadId),
+      );
+      const move = (home: string | null) => sql`UPDATE orchestration_v2_projection_threads
+        SET title = 'Zephyrquartz',
+          payload_json = CASE WHEN ${home} IS NULL THEN json_remove(payload_json, '$.homeProfileId')
+            ELSE json_set(payload_json, '$.homeProfileId', ${home}, '$.title', 'Zephyrquartz') END
+        WHERE thread_id = ${leaves.childThreadId}`;
+      const lead = Effect.map(orchestrator.getThreadProjection(threadId), (parent) => ({
+        said: JSON.stringify(parent),
+        task: parent.subagents.find(({ id }) => id === leaves.taskId)!,
+        reported: parent.runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? []),
+      }));
+
+      if (runStatus === "running") {
+        yield* settle;
+        assert.deepEqual((yield* lead).reported, [], "the group waits for the running helper");
+      }
+      yield* move("personal");
+      yield* settle;
+      const ended = yield* lead;
+      assert.equal(ended.task.status, "completed");
+      assert.equal(
+        ended.task.result,
+        "This helper was moved to another profile; its reports no longer arrive here.",
+      );
+      assert.sameMembers([...ended.reported], [stays.taskId, leaves.taskId]);
+      assert.notInclude(ended.said, "Zephyrquartz");
+      const [child] = (yield* orchestrator.getThreadRecords(leaves.childThreadId, ["runs"])).runs;
+      assert.equal(child!.status, runStatus, "it goes on where it is now");
+
+      // Whatever it does since, there or back here, the lead got its one line.
+      for (const home of ["personal", null]) {
+        yield* move(home);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:ends:${home}`),
+              type: "run.updated",
+              threadId: leaves.childThreadId,
+              runId: child!.id,
+              occurredAt: now,
+              payload: { ...child!, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* settle;
+        assert.deepEqual((yield* lead).task, ended.task);
+        assert.notInclude((yield* lead).said, "Zephyrquartz");
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -6844,6 +6937,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       "the helper adds a result",
       "a failed job goes unmentioned",
       "the report was never held",
+      "the user moved the helper away",
     ] as const)("sends a report held for 15 minutes once as an interim one: %s", (mode) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6878,6 +6972,20 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.equal((yield* task).result === null, held);
         yield* TestClock.adjust("14 minutes");
         assert.deepEqual(yield* interims, []);
+        if (mode === "the user moved the helper away") {
+          const sql = yield* SqlClient.SqlClient;
+          yield* Effect.acquireRelease(
+            sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+              ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`,
+            () => Effect.orDie(sql`DELETE FROM profiles`),
+          );
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+            WHERE thread_id = ${childThreadId}`;
+          yield* TestClock.adjust("1 minute");
+          assert.deepEqual(yield* interims, []);
+          return;
+        }
         yield* TestClock.adjust("1 minute");
         const sent = yield* interims;
         assert.lengthOf(sent, held ? 1 : 0);

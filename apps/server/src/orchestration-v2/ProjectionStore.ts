@@ -11857,7 +11857,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
-    const { ofThread, ofThreadStream, ofThreads, forServer, ofNobody } = makeReads({
+    const { ofThread, ofOwner, ofThreadStream, ofThreads, forServer, ofNobody } = makeReads({
       getHome: getThreadHome,
       hasProfiles,
       elsewhere: (home) =>
@@ -11951,7 +11951,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       ),
       getThreadComments: ofThread(readOnReader(getThreadComments)),
-      getCommentByForkThread: ofThread(readOnReader(getCommentByForkThread)),
+      getCommentByForkThread: ofOwner(
+        readOnReader(getCommentByForkThread),
+        ({ threadId }) => threadId,
+      ),
       getRuntimeRequest: ofThread(readOnReader(getRuntimeRequest)),
       getPlan: ofThread(readOnReader(getPlan)),
       getProviderControlContext: ofThread(readOnReader(getProviderControlContext)),

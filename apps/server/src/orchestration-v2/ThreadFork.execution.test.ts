@@ -1469,16 +1469,15 @@ it.effect(
       const since = yield* readAll;
       // What a fork began with is its own. Nothing else of the moved thread reaches it.
       const sources = [{ threadId: sibling, itemIds: [TurnItemId.make("not-stored")] }];
-      const asChild = actingFor({ threadId: child });
-      assert.deepEqual(yield* readHandoffSources(store, null, sources).pipe(asChild), []);
-      for (const direct of [
-        store.getThreadRecords(sibling, ["messages"]),
-        store.getHandoffSourceItems(sibling, sources[0]!.itemIds),
+      const kept = readHandoffSources(store, null, sources);
+      assert.deepEqual(yield* kept.pipe(actingFor({ threadId: child })), []);
+      const records = store.getThreadRecords(sibling, ["messages"]);
+      const items = store.getHandoffSourceItems(sibling, sources[0]!.itemIds);
+      for (const refused of [
+        yield* records.pipe(actingFor({ threadId: child }), Effect.flip),
+        yield* items.pipe(actingFor({ threadId: child }), Effect.flip),
       ])
-        assert.equal(
-          (yield* Effect.flip(direct.pipe(Effect.asVoid, asChild)))._tag,
-          "ProjectionStoreThreadNotFoundError",
-        );
+        assert.equal(refused._tag, "ProjectionStoreThreadNotFoundError");
       assert.notInclude(since, "Later sibling update");
       assert.include(since, "Parent update at submit");
     }).pipe(Effect.provide(forkCases[0]!.layer)),

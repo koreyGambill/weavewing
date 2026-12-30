@@ -52,6 +52,19 @@ export const makeReads = <E>(wall: {
               : Effect.fail(wall.notFound(threadId!)),
         );
       }) as Read as Declared<Read>,
+    /** Of the thread that the result names, whatever the read was asked by. */
+    ofOwner: <Read extends Method>(
+      read: Read,
+      owner: (found: NonNullable<Result<Read>>) => ThreadId,
+    ) =>
+      ((...args) =>
+        Effect.flatMap(read(...args) as Anything, (found) =>
+          found === null
+            ? Effect.succeed(null)
+            : Effect.map(admits(owner(found as NonNullable<Result<Read>>)), (admitted) =>
+                admitted ? found : null,
+              ),
+        )) as Read as Declared<Read>,
     /** `ofThread` for a stream. */
     ofThreadStream: <Read extends Method>(read: Read) =>
       ((...args) =>

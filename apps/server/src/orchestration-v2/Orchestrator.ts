@@ -1093,7 +1093,7 @@ const MOVED_MEANWHILE = "moved-meanwhile" as const;
 
 /** All a parent learns of a helper that the user moved to another profile. */
 const HELPER_IS_ELSEWHERE =
-  "This helper has ended. Its thread was moved to another profile, so its report is not available here.";
+  "This helper was moved to another profile; its reports no longer arrive here.";
 
 /** A message the server words itself, for an agent to read. */
 const isServerMessage = (command: OrchestrationV2ServerCommand) =>
@@ -18217,6 +18217,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : delegatedTaskResultRun(delegatedTaskRuns(child, taskId));
   };
 
+  /** Whether the user moved the helper or its lead, so that nothing more of it crosses over. */
+  const isElsewhere = Effect.fnUntraced(function* (childId: ThreadId, parentId: ThreadId) {
+    const child = yield* projectionStore.getThreadHome(childId);
+    const parent = yield* projectionStore.getThreadHome(parentId);
+    return child?.homeProfileId !== parent?.homeProfileId;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -18246,16 +18253,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
+    const parentThreadId = childControls.thread.lineage.parentThreadId;
+    // Its task then ends at once, whatever the helper still does where it is now.
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
     const taskRuns = delegatedTaskRuns(childControls, options.task.id);
     const childRun =
-      taskRuns.length === 0
+      (taskRuns.length === 0
         ? options.task.id === forkedFrom.nodeId
           ? options.resultRun
           : undefined
-        : delegatedTaskResultRun(taskRuns);
+        : delegatedTaskResultRun(taskRuns)) ?? (elsewhere ? childControls.runs.at(-1) : undefined);
     if (childRun === undefined) return;
-    if (childRun.checkpointPending === true) return;
-    let outcome = runOutcome(childRun);
+    if (!elsewhere && childRun.checkpointPending === true) return;
+    let outcome = elsewhere ? ("completed" as const) : runOutcome(childRun);
     let terminalStatus = delegatedTaskTerminalStatus(outcome);
     if (terminalStatus === null) {
       if (taskRuns.length === 0 || childRun.id !== options.syncRunId) return;
@@ -18317,6 +18327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // work its follow-up runs await. A cancelled task does not wait for the background work its
     // cancel is stopping.
     if (
+      !elsewhere &&
       terminalStatus === "completed" &&
       (options.childrenPending === true ||
         delegatedTaskAwaitsWork(
@@ -18328,22 +18339,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     if (
+      !elsewhere &&
       options.task.cancelledRunId === undefined &&
       ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
         (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
     )
       return;
     if (
-      yield* childAwaitsRestartContinuation(
+      !elsewhere &&
+      (yield* childAwaitsRestartContinuation(
         taskRuns.length === 0 ? childControls.runs : taskRuns,
         childRun,
         options?.settledContinuationOf,
-      )
+      ))
     ) {
       return;
     }
 
-    const parentThreadId = childControls.thread.lineage.parentThreadId;
     const reportsRun = (transfer: OrchestrationV2ContextTransfer) =>
       transfer.type === "subagent_result" &&
       transfer.sourceThreadId === childThreadId &&
@@ -18459,6 +18471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A turn that only noticed the end of a background job has nothing to report.
     const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
     const emptyWake =
+      !elsewhere &&
       openedBy !== undefined &&
       subagentEndedWithoutResult(terminalStatus, reportedText) &&
       inputMessages(childControls, openedBy).every(
@@ -18470,19 +18483,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
         candidate.type === "subagent" && candidate.subagentId === task.id,
     );
-    // The user can have moved the helper to another profile, where its words then stay.
-    const isElsewhere = Effect.gen(function* () {
-      const [child, parent] = [
-        yield* projectionStore.getThreadHome(childThreadId),
-        yield* projectionStore.getThreadHome(parentThreadId),
-      ];
-      return child?.homeProfileId !== parent?.homeProfileId;
-    });
-    const elsewhere = yield* isElsewhere;
     const settledText = elsewhere ? HELPER_IS_ELSEWHERE : reportedText;
     const settledTask: OrchestrationV2Subagent = {
       ...task,
-      providerThreadId: childRun.providerThreadId,
+      ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
       status: terminalStatus,
       result: elsewhere
         ? settledText
@@ -18531,9 +18535,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetThreadId: parentThreadId,
       sourcePoint: {
         ...contextSourcePointForRun(childProjection, childRun),
-        ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
+        ...(elsewhere || result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
       },
-      reportedRunIds: result.reportedRunIds,
+      reportedRunIds: elsewhere ? [childRun.id] : result.reportedRunIds,
       basePoint: null,
       sourceProviderInstanceId: childRun.providerInstanceId,
       targetProviderInstanceId:
@@ -18577,7 +18581,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               payload: {
                 ...parentNode,
                 status: terminalStatus,
-                providerThreadId: childRun.providerThreadId,
+                ...(elsewhere ? {} : { providerThreadId: childRun.providerThreadId }),
                 completedAt: now,
               },
             },
@@ -18620,10 +18624,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageRoles: ["user"],
       })
       .pipe(
-        Effect.map((current) => reportingRun(current, task.id)?.id === childRun.id),
+        Effect.map((current) => elsewhere || reportingRun(current, task.id)?.id === childRun.id),
         // Read in the transaction that writes, so no move comes between.
         Effect.flatMap((reports) =>
-          reports ? Effect.map(isElsewhere, (now) => now === elsewhere) : Effect.succeed(false),
+          reports
+            ? Effect.map(isElsewhere(childThreadId, parentThreadId), (now) => now === elsewhere)
+            : Effect.succeed(false),
         ),
         Effect.orDie,
       );
@@ -18633,9 +18639,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     if (written.length === 0) {
       // Moved in between: what it says is decided again.
-      return (yield* isElsewhere) === elsewhere ? undefined : MOVED_MEANWHILE;
+      return (yield* isElsewhere(childThreadId, parentThreadId)) === elsewhere
+        ? undefined
+        : MOVED_MEANWHILE;
     }
-    yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
+    if (!elsewhere) yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
     return {
       resultTransfer: runReported ? undefined : resultTransfer,
@@ -18715,6 +18723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runs: originalTaskRuns(childControls, originalTaskId),
     };
     const originalResultRun = delegatedTaskProgress(originalControls).resultRun;
+    const elsewhere = yield* isElsewhere(childThreadId, parentThreadId);
     // Offered once every task is settled, so tasks with one report share the message that brings it.
     const offerRunIds = new Set<RunId>();
     const settleTask = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
@@ -18724,6 +18733,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
+          !elsewhere &&
           (cancelled
             ? progress.state === "working"
             : progress.state !== "result_available" && !wakeFailed)) ||
@@ -20888,7 +20898,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
-  const settlesRuns = theServer("a run that ends settles its thread, and its lead's task");
+  const settlesRuns = theServer(
+    "a helper's report is written only where helper and lead share a profile",
+  );
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.

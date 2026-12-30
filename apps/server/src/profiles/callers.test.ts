@@ -56,7 +56,10 @@ it.effect(
 
 /** Where the server reads for itself, with its reason. No profile limits these, so keep them few. */
 const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "comments/CommentService.ts": ["checks and rebuilds the user's comments on every thread"],
+  "comments/CommentService.ts": [
+    "a restart ends the checks it cut off, and hands on no words",
+    "finds the thread of a comment, for which all else is read",
+  ],
   "developmentEnvironments/DevelopmentEnvironmentDiscovery.ts": [
     "links each environment to whichever helper or lead made it",
   ],
@@ -76,17 +79,20 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   "orchestration-v2/ContextHandoffService.ts": ["the history a fork began with is its own"],
   "orchestration-v2/DelegatedTaskQuestionReactor.ts": [
-    "a helper's question goes to its lead, and names whose words it holds",
+    "a report is written only where helper and lead share a profile",
+    "finds the lead of a helper, for whom all else is read",
   ],
   "orchestration-v2/DelegatedTaskStallReactor.ts": [
-    "a helper's news goes to its lead, and names whose words it holds",
+    "finds the lead of a helper, for whom all else is read",
+    "a report is written only where helper and lead share a profile",
+    "notes which helpers have been silent, without their words",
   ],
   "orchestration-v2/Orchestrator.ts": [
     "sees whether a thread's own helpers still work",
-    "a run that ends settles its thread, and its lead's task",
+    "a helper's report is written only where helper and lead share a profile",
   ],
   "orchestration-v2/ProviderContinuationService.ts": [
-    "goes on with a thread, and settles it with its lead",
+    "a report is written only where helper and lead share a profile",
   ],
   "orchestration-v2/PullRequestSyncReactor.ts": ["refreshes the pull requests of every thread"],
   "orchestration-v2/PullRequestWatchReactor.ts": [
@@ -103,7 +109,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "starts the looks at the finished goals of every profile",
   ],
   "orchestration-v2/groups/GoalUpdateDelivery.ts": [
-    "each update is worded for the profile of the thread that gets it",
+    "finds which threads are owed news, for whom all else is read",
   ],
   "profiles/declaredReads.ts": ["reason"],
   "project/ProjectService.ts": [

@@ -393,12 +393,16 @@ export const layer = Layer.effectDiscard(
               }
             }),
           ),
+          actingFor({ threadId: request.threadId }),
           // The task of a helper waits for a wake owed to it, but no longer than for this attempt: a
           // wake that cannot be sent, or is held in the queue, must not keep the lead waiting.
           Effect.andThen(
             request.delegatedCompletion === undefined
               ? Effect.void
               : threads.recoverDelegatedTask(request.threadId, { wakeOffered: true }).pipe(
+                  actingFor(
+                    theServer("a report is written only where helper and lead share a profile"),
+                  ),
                   Effect.catchCause((cause) =>
                     Effect.logWarning("orchestration-v2.provider-continuation.settle-failed", {
                       threadId: request.threadId,
@@ -409,7 +413,6 @@ export const layer = Layer.effectDiscard(
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) => continuations.run(request.threadId, handled),
-          actingFor(theServer("goes on with a thread, and settles it with its lead")),
         ),
       ),
       Effect.forever,

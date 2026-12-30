@@ -449,6 +449,7 @@ const make = Effect.gen(function* () {
     // One recipient's trouble must not keep the others waiting.
     for (const { thread_id: threadId, since } of owed)
       yield* deliverTo(threadId, Date.parse(since)).pipe(
+        actingFor({ threadId }),
         Effect.catch((cause) => {
           isDue(now + MINUTE);
           return Effect.logWarning("Could not deliver goal updates", { threadId, cause });
@@ -480,7 +481,7 @@ const make = Effect.gen(function* () {
     ),
     sweeps.withPermit,
     Effect.withSpan("GoalUpdateDelivery.sweep"),
-    actingFor(theServer("each update is worded for the profile of the thread that gets it")),
+    actingFor(theServer("finds which threads are owed news, for whom all else is read")),
   );
 
   const start: GoalUpdateDelivery["Service"]["start"] = Effect.fn("GoalUpdateDelivery.start")(
