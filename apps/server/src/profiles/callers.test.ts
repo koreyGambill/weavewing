@@ -111,6 +111,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "orchestration-v2/groups/GoalUpdateDelivery.ts": [
     "finds which threads are owed news, for whom all else is read",
   ],
+  "peer/RemoteDelegation.ts": ["finds tasks still open elsewhere, each then read for its lead"],
   "profiles/declaredReads.ts": ["reason"],
   "project/ProjectService.ts": [
     "finds the project of a folder, whichever thread uses it",
@@ -119,6 +120,8 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "scheduledTasks/AutomationLimits.ts": ["holds the automations of every profile to their limits"],
   "scheduledTasks/ScheduledTaskService.ts": ["starts the automations of every profile"],
   "serverRuntimeStartup.ts": [
+    "counts all threads, for telemetry",
+    "a stop ends the runs and sessions of every profile",
     "a start repairs the runs and helpers of every profile",
     "counts what waits in each thread, for the user's lists",
     "every thread's environment is kept from cleanup",

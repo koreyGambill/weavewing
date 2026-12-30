@@ -11886,7 +11886,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getMoveCount: ofNobody(getMoveCount.pipe(NodeSqliteClient.readOnly)),
       hasProfiles: ofNobody(hasProfiles.pipe(NodeSqliteClient.readOnly)),
       getSettlementCandidates: forServer(readOnReader(getSettlementCandidates)),
-      getThreadsWithPullRequests: forServer(readOnReader(getThreadsWithPullRequests)),
+      getThreadsWithPullRequests: ofThreads(readOnReader(getThreadsWithPullRequests), keepKnown),
       getThreadTitles: ofThreads(readOnReader(getThreadTitles), keepKnownKeys),
       getThreadLinkMetadata: ofThreads(readOnReader(getThreadLinkMetadata), keepKnownKeys),
       getThreadWorktreePaths: forServer(readOnReader(getThreadWorktreePaths)),
