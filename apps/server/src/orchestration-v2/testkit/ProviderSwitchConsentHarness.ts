@@ -37,6 +37,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderSwitchConsentService from "../ProviderSwitchConsentService.ts";
+import { actingFor, theUser } from "../../profiles/callerHome.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { unattributed } from "../../profiles/wordsOf.testkit.ts";
@@ -315,6 +316,8 @@ export const withConsent = <A, E, R>(
                 Layer.mock(ThreadWorkspace)({}),
               ),
             ),
+            // The app's requests arrive as the user's, and the service keeps services of its start.
+            actingFor(theUser),
           ),
         upload: () =>
           Effect.gen(function* () {
