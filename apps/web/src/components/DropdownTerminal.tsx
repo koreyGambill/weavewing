@@ -119,6 +119,7 @@ import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import ThreadTerminalTile from "./ThreadTerminalTile";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { ResizeEdge } from "./ui/resize-edge";
 import {
   Menu,
   MenuGroup,
@@ -1508,7 +1509,7 @@ function DropdownTerminalPanel() {
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize drop-down terminal"
-          className="absolute inset-x-0 -bottom-1 z-10 h-2 cursor-row-resize touch-none hover:bg-border"
+          className="absolute inset-x-0 -bottom-1 z-10 h-2 cursor-row-resize touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0 || !panelRef.current) return;
             expansion.current?.cancel();
@@ -1531,7 +1532,9 @@ function DropdownTerminalPanel() {
             if (panelRef.current) panelRef.current.style.height = `${height}px`;
           }}
           onDoubleClick={() => setHeight(DROPDOWN_TERMINAL_DEFAULT_HEIGHT)}
-        />
+        >
+          <ResizeEdge orientation="horizontal" />
+        </div>
       )}
       {isElectron && (
         <div

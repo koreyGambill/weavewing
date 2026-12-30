@@ -234,7 +234,10 @@ imports it, or sit beside such an importer, directly or through a package entry 
 `@weave/contracts`. A changed module or entry adds at most 30 tests. If the tests that import its
 importers would exceed that, the gate takes only five of those, and if the other tests exceed it on their
 own, only five of them: the nearest to the module's folder that nothing else selected. The summary names
-each such module and how many tests were skipped, which only the full suites run. It also
+each such module and how many tests were skipped, which only the full suites run. Browser tests, and
+tests that [slow-tests.json](../../scripts/lib/slow-tests.json) records as slow, run only when they
+changed or sit beside a changed file; the gate names those it leaves to the nightly run. Slow tests
+that guard the user's data also run when the code they guard changes. It also
 runs the checks that read other files: the agent context budget when the server is affected, the
 tests that migrate to the latest migration (`reconcileV2PreviewMigration.test.ts` and
 `migrate-dev-db.test.ts`) when a migration or the migration registry changes, and React Compiler
@@ -242,8 +245,13 @@ coverage for only the changed web and mobile files. It maps
 files to packages with [ci-changes.cjs](../../.github/scripts/ci-changes.cjs), as CI does. It
 compares against the closest merge base with any remote's `main`, so a fork whose `main` lags
 upstream still compares against upstream, or with a ref you pass. It gates a landing; the full
-test suites and the jobs the summary lists run in full CI, which gates only stable releases, so a
-local pass does not promise a green full CI run.
+test suites run every night, and with the jobs the summary lists in full CI, which gates only stable
+releases, so a local pass does not promise a green full CI run.
+
+`xwing env land` runs the same checks as `land-check`. When the landing changes the database or
+permissions, which [complete-run.ts](../../.sparkwing/lib/complete-run.ts) lists, it first looks for a
+receipt that every suite passed on exactly the tree that lands. Without one it refuses, naming the
+files and the command that makes the receipt.
 
 Sparkwing pipelines in `.sparkwing/` run these checks under the machine's admission control, so
 checks started from several checkouts queue instead of overloading the machine.
@@ -282,7 +290,9 @@ cache to delete.
 
 `xwing app run --command suite -- --suite web` runs one full suite as CI
 does (`web`, `server` or `packages`), when someone needs one, and reports every failing file or package.
-`--full` in place of `--suite` runs all three, web and server side by side. To run a suite on a clean tree,
+`--full` in place of `--suite` runs all three, web and server side by side, then up to ten failed files
+once more on their own. A file that passes then no longer fails its suite, and the results and the
+receipt name it. To run a suite on a clean tree,
 `git clone` the repository and install it with `vp i`, not `xwing app install`, which also links
 the main checkout's env files that a clean clone must not contain.
 `sparkwing run gate --help` and `sparkwing run suite --help` list their arguments.
@@ -295,7 +305,10 @@ appends the failing files to the known-failures list. Files that did not fail in
 completed run also go to the `weavewing-nightly` channel of the Feed, in one post with the landings
 since that run, through `weavewing channel post` on the same machine. If the post fails, for example
 because Weavewing is not running, the next run posts them again. A run that stops on an error, such as
-a failed fetch, tries once more an hour later and says main is not confirmed. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
+a failed fetch, tries once more an hour later and says main is not confirmed. Every red night, and one
+that broke off twice, is also sent to a thread, with the new and the lasting failures and the newest
+commit that touched each new one's file. `nightly.json` beside the known-failures list names that
+`thread`, and the `ticket` that collects files which passed only on their own. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
 on `--worktree` reports but confirms nothing, because ignored files there can change a result. Never
 set `install` as a default argument in `.sparkwing/sparkwing.yaml`: it lets `suite` install into its
 own checkout, so only the run that asks for it should pass it. The

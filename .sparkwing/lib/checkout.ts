@@ -84,6 +84,12 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
   };
 }
 
+export const landingArg: ArgSpec = {
+  name: "landing",
+  type: "bool",
+  description: "Refuse a change to the database or permissions until every suite passed on its tree; xwing env land passes this",
+};
+
 const MOST_TEST_FILES_AT_ONCE = 4;
 
 export const testWorkersArg: ArgSpec = {

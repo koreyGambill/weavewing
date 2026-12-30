@@ -154,6 +154,7 @@ import { HeaderToggle } from "./HeaderToggle";
 import { Button } from "./ui/button";
 import { ChannelRailEntries, ChannelRailToggle } from "./channels/ChannelsView";
 import { Input } from "./ui/input";
+import { ResizeEdge } from "./ui/resize-edge";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Empty, EmptyDescription } from "./ui/empty";
@@ -851,7 +852,7 @@ function SideArea({
         <button
           type="button"
           aria-label="Resize side panel"
-          className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none hover:bg-border focus-visible:bg-border"
+          className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none outline-none"
           {...resizeHandlers}
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -860,7 +861,9 @@ function SideArea({
             dispatch({ type: "resize", width: resolveSideAreaWidth(next, fullWidth) });
           }}
           onDoubleClick={() => dispatch({ type: "resize", width: 300 })}
-        />
+        >
+          <ResizeEdge orientation="vertical" />
+        </button>
       ) : null}
       {floating ? (
         <FloatingWindowResizeHandles label={definition.title} resizeHandle={resizeHandle} />

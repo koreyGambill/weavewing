@@ -1,11 +1,10 @@
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { definePipeline, workDir } from "@sparkwing/sdk";
 
 import { evidenceDir, git } from "../lib/checkout.ts";
-import { confirmNight, landingsSince, postToFeed } from "../lib/confirm.ts";
+import { confirmNight, knownFailuresFile, landingsSince, likelyCommit, nightlyContacts, postToFeed, wakeThread } from "../lib/confirm.ts";
 import { receiptFor, receiptsDir } from "../lib/suites.ts";
 
 const BRANCH = "main";
@@ -20,7 +19,7 @@ definePipeline({
     "a `suite --full` receipt records every suite passing on that commit or tree. Otherwise it starts " +
     "`suite --full` as a child run on origin/main, which Sparkwing checks out fresh, and fails unless every suite " +
     "passed. It adds the failing files to --known-failures and posts the ones that did not fail the night before " +
-    "to the weavewing-nightly channel of the Feed. A run that stops on an error tries once more an hour later.",
+    "to the weavewing-nightly channel of the Feed. A run that stops on an error tries once more an hour later. A red night, or one that broke off twice, also goes to the thread that nightly.json beside the failures file names.",
   args: [
     { name: "force", type: "bool", description: "Run even when the head's last full run passed" },
     {
@@ -36,10 +35,7 @@ definePipeline({
     p.job("confirm", async (ctx) => {
       const report =
         ctx.args["known-failures"] ||
-        NodePath.join(
-          NodeOS.homedir(),
-          ".xwing/evidence/projects/weavewing/main-green/known-main-failures.md",
-        );
+        knownFailuresFile();
       if (!NodePath.isAbsolute(report)) throw new Error(`--known-failures must be absolute, got "${report}"`);
       await confirmNight({
         branch: `origin/${BRANCH}`,
@@ -63,6 +59,8 @@ definePipeline({
           }),
         landings: (since) => landingsSince(workDir(), since),
         post: postToFeed,
+        wake: (text) => wakeThread(nightlyContacts(report), text),
+        likely: (since, until, row) => likelyCommit(workDir(), since, until, row),
         pause: () => sleep(SECOND_TRY_AFTER_MS, undefined, { signal: ctx.signal }),
         cancelled: () => ctx.signal.aborted,
         info: (text) => ctx.log.info(text),

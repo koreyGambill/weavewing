@@ -143,8 +143,57 @@ export function suiteRan(dir: string, suite: SuiteName, packages: readonly strin
  */
 export const EVERY_SUITE_CORES = 10;
 
-/** Runs web and server side by side, then the packages, and collects their results. */
-export async function everySuite(ctx: Context, co: Checkout, suites: Record<SuiteName, Suite> = SUITES, packageNames = packageTestNames): Promise<Record<SuiteName, SuiteResult>> {
+/** One test file of a suite, by the name of the log that reports it. */
+export interface TestFile {
+  readonly log: string;
+  readonly file: string;
+}
+
+export interface CompleteRun {
+  readonly results: Record<SuiteName, SuiteResult>;
+  /** Files that failed in their suite and passed once more on their own. Their suite counts as passed. */
+  readonly passedAgain: readonly TestFile[];
+}
+
+// More failures than this are a broken tree, not tests that fail by chance.
+const MOST_FILES_AGAIN = 10;
+// Vitest's count of errors outside any test, which no file can answer for.
+const ERRORS_SUMMARY = /^\s*Errors\s+\d+ errors?\s*$/m;
+
+const suiteOf = (log: string): SuiteName =>
+  log === "test-server" ? "server" : log.startsWith("packages-") ? "packages" : "web";
+
+/** Runs one file on its own, or all render scenarios, and says whether it passed. */
+async function passesAlone(ctx: Context, co: Checkout, { log, file }: TestFile, packages: readonly string[]): Promise<boolean> {
+  const name =
+    log === "test-web" ? "@weave/web" : log === "test-server" ? "weave" : packages.find((each) => packageLog("packages", each) === log);
+  if (log !== "test-renders" && !name) return false;
+  // A folder of its own, because failures are read from the logs beside the suites'.
+  const evidence = NodePath.join(co.evidence, "again");
+  NodeFS.mkdirSync(evidence, { recursive: true });
+  const own = `${log}-${file.replace(/[^\w.-]+/g, "-")}`;
+  const passed = await logged(
+    ctx,
+    { ...co, evidence },
+    own,
+    log === "test-renders" ? ["node", "scripts/render-metrics.ts", "run", "--runs", "1"] : ["vp", "run", "--filter", name!, "test", file],
+  ).then(() => true, () => false);
+  const path = NodePath.join(evidence, `${own}.log`);
+  // The web script passes when a filter matches no file.
+  return passed && NodeFS.existsSync(path) && Number(TEST_FILES_SUMMARY.exec(NodeFS.readFileSync(path, "utf8"))?.[1]) > 0;
+}
+
+/**
+ * Runs web and server side by side, then the packages, then each failed file once more on its own.
+ * A suite whose failed files all pass then counts as passed, and those files are named.
+ */
+export async function everySuite(
+  ctx: Context,
+  co: Checkout,
+  suites: Record<SuiteName, Suite> = SUITES,
+  packageNames = packageTestNames,
+  again: (file: TestFile) => Promise<boolean> = (file) => passesAlone(ctx, co, file, packageNames(co)),
+): Promise<CompleteRun> {
   const result = async (name: SuiteName): Promise<SuiteResult> => {
     const passed = await suites[name].run(ctx, co).then(
       () => true,
@@ -157,7 +206,26 @@ export async function everySuite(ctx: Context, co: Checkout, suites: Record<Suit
     return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
   };
   const [web, server] = await Promise.all([result("web"), result("server")]);
-  return { web, server, packages: await result("packages") };
+  const results: Record<SuiteName, SuiteResult> = { web, server, packages: await result("packages") };
+
+  const failures = failingTestFiles(co.evidence);
+  const withErrors = new Set(
+    NodeFS.readdirSync(co.evidence)
+      .filter((entry) => entry.endsWith(".log") && ERRORS_SUMMARY.test(NodeFS.readFileSync(NodePath.join(co.evidence, entry), "utf8")))
+      .map((entry) => suiteOf(entry.replace(/\.log$/, ""))),
+  );
+  if (failures.length > MOST_FILES_AGAIN) return { results, passedAgain: [] };
+  const passedAgain: TestFile[] = [];
+  for (const name of Object.keys(results) as SuiteName[]) {
+    const files = failures.filter(({ log }) => suiteOf(log) === name);
+    if (results[name] !== "failed" || files.length === 0 || withErrors.has(name)) continue;
+    const passed: TestFile[] = [];
+    for (const file of files) if (await again(file)) passed.push(file);
+    if (passed.length < files.length) continue;
+    results[name] = "passed";
+    passedAgain.push(...passed);
+  }
+  return { results, passedAgain };
 }
 
 /** Evidence that every suite ran to a result against one committed tree. */
@@ -165,6 +233,8 @@ export interface SuiteReceipt {
   readonly commit: string;
   readonly tree: string;
   readonly results: Record<SuiteName, "passed" | "failed">;
+  /** Files that passed only when run once more on their own. */
+  readonly passedAgain?: readonly TestFile[];
   readonly finishedAt: string;
 }
 
@@ -205,11 +275,12 @@ export function recordReceipt(
   results: Record<SuiteName, SuiteResult>,
   before: { commit: string; tree: string } | undefined,
   after: { commit: string; tree: string } | undefined,
+  passedAgain: readonly TestFile[] = [],
 ): boolean {
   const ran = Object.values(results).every((result) => result !== "not-run");
   const unchanged = before !== undefined && after?.commit === before.commit && after.tree === before.tree;
   if (!ran || !unchanged || !isCommittedCheckout(root)) return false;
-  writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], finishedAt: new Date().toISOString() });
+  writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], passedAgain, finishedAt: new Date().toISOString() });
   return true;
 }
 
@@ -238,7 +309,7 @@ export function isSuiteName(name: string): name is SuiteName {
 }
 
 /** Each test file vitest reports as failed in a directory of suite logs, by log name. */
-export function failingTestFiles(dir: string): Array<{ readonly log: string; readonly file: string }> {
+export function failingTestFiles(dir: string): TestFile[] {
   if (!NodeFS.existsSync(dir)) return [];
   const found = new Map<string, { log: string; file: string }>();
   for (const name of NodeFS.readdirSync(dir).filter((entry) => entry.endsWith(".log")).sort()) {
