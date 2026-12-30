@@ -61,7 +61,7 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { formatHeadlessServeOutput, issueHeadlessServeAccessInfo } from "./startupAccess.ts";
-import { actingFor, theServer } from "./profiles/callerHome.ts";
+import { actingFor, theServer, theUser } from "./profiles/callerHome.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -593,7 +593,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
             ),
           )
         : Effect.succeed({})
-      ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
+      ).pipe(
+        Effect.map((targets): AutoBootstrapWelcomeTargets => targets),
+        // The user started Weavewing in this folder.
+        actingFor(theUser),
+      ),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // A sync lost to a crash or failed dispatch leaves a wrong count on a thread nobody may open
