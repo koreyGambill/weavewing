@@ -186,6 +186,7 @@ import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { FONT_FAMILIES } from "../../lib/fontFamilies";
+import type { SelectedPassage } from "../../lib/replyCitation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { sameMap, sameSet, useSteadyCallback, useSteadyValue } from "../../lib/steady";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -403,6 +404,8 @@ export interface ThreadFeedProps {
   readonly onScrollBeginDrag?: () => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  /** Quotes text selected in an agent's reply; absent when the thread has no message box. */
+  readonly onCiteReply?: (messageId: MessageId, passage: SelectedPassage) => void;
   /** Opens the answer queue at a question the chat shows where it was asked. */
   readonly onOpenQuestion?: (questionId: string) => void;
 }
@@ -1288,6 +1291,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
+  readonly onCiteSelection?: ((passage: SelectedPassage) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
@@ -1315,6 +1319,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       markdownStyles={props.markdownStyles}
       linkHandlers={linkHandlers}
       onUseArtifactTemplate={props.onUseArtifactTemplate}
+      onCiteSelection={props.onCiteSelection}
       renderImage={props.renderImage}
       skills={props.skills}
       models={models}
@@ -1382,6 +1387,7 @@ function AssistantMarkdownBlocks(props: {
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
+  readonly onCiteSelection?: ((passage: SelectedPassage) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
@@ -1430,6 +1436,7 @@ function AssistantMarkdownBlocks(props: {
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
           {...props.linkHandlers}
+          {...(props.onCiteSelection ? { onCiteSelection: props.onCiteSelection } : {})}
           renderImage={props.renderImage}
         />
       );
@@ -1934,6 +1941,7 @@ function renderFeedEntry(
     ThreadFeedProps,
     | "environmentId"
     | "onUseArtifactTemplate"
+    | "onCiteReply"
     | "onOpenQuestion"
     | "skills"
     | "dispatchingMessageId"
@@ -1984,7 +1992,7 @@ function renderFeedEntry(
   },
 ) {
   const entry = info.item;
-  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+  const { markdownStyles, iconSubtleColor, userBubbleColor, onCiteReply } = props;
 
   if (entry.type === "run-fold") {
     return (
@@ -2746,6 +2754,9 @@ function renderFeedEntry(
               linkHandlers={props.markdownLinkHandlers}
               reply={message.projectedItem}
               onUseArtifactTemplate={props.onUseArtifactTemplate}
+              onCiteSelection={
+                onCiteReply ? (passage) => onCiteReply(message.id, passage) : undefined
+              }
               renderImage={props.renderMarkdownImage}
               skills={props.skills}
             />
@@ -4330,11 +4341,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const onUseArtifactTemplate = useSteadyCallback((template: CodexArtifactTemplate) =>
     props.onUseArtifactTemplate?.(template),
   );
+  const onCiteReply = useSteadyCallback((messageId: MessageId, passage: SelectedPassage) =>
+    props.onCiteReply?.(messageId, passage),
+  );
   const onOpenQuestion = useSteadyCallback((questionId: string) =>
     props.onOpenQuestion?.(questionId),
   );
   const canEditPendingMessage = props.onEditPendingMessage !== null;
   const canUseArtifactTemplate = props.onUseArtifactTemplate !== undefined;
+  const canCiteReply = props.onCiteReply !== undefined;
   const canOpenQuestion = props.onOpenQuestion !== undefined;
   // LegendList draws a visible row again only when its item or `extraData` changes, so this
   // function is both: it changes whenever anything a row reads from here does.
@@ -4386,6 +4401,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             dispatchingMessageId: props.dispatchingMessageId,
             onEditPendingMessage: canEditPendingMessage ? onEditPendingMessage : null,
             onUseArtifactTemplate: canUseArtifactTemplate ? onUseArtifactTemplate : undefined,
+            onCiteReply: canCiteReply ? onCiteReply : undefined,
             onOpenQuestion: canOpenQuestion ? onOpenQuestion : undefined,
             threadId: props.threadId,
             copiedRowId,

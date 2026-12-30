@@ -34,6 +34,7 @@ const setDraft = (next: Draft) => {
   harness.listeners.forEach((listener) => listener());
 };
 
+vi.mock("../ThreadFollowUps", () => ({ QuestionFollowUpButton: () => null }));
 vi.mock("../chatFormField", () => ({
   useChatFormField: () => ({ field: {}, actions: {} }),
 }));

@@ -15,6 +15,7 @@ import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import type { ButtonProps } from "./Button";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
@@ -47,6 +48,12 @@ export function Button(props: ButtonProps) {
           : tone === "text"
             ? colors["--color-primary-text"]
             : colors["--color-secondary-foreground"];
+  const disabled = props.disabled || props.loading;
+  const edge = disabled
+    ? themeColorWithAlpha(colors["--color-secondary-edge"], 0.6)
+    : tone === "secondary"
+      ? colors["--color-secondary-edge"]
+      : undefined;
   return (
     <View
       accessible
@@ -63,7 +70,13 @@ export function Button(props: ButtonProps) {
       }}
       style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
     >
-      <View importantForAccessibility="no-hide-descendants">
+      <View
+        importantForAccessibility="no-hide-descendants"
+        // Compose draws a border without the button's round shape, so the edge goes around it.
+        style={
+          edge === undefined ? undefined : { borderRadius: 9999, borderWidth: 1, borderColor: edge }
+        }
+      >
         <NativeThemeHost
           matchContents={props.fullWidth ? { vertical: true } : true}
           ignoreSafeAreaKeyboardInsets

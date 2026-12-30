@@ -269,7 +269,6 @@ import {
   useTrackedAnswerDraft,
 } from "../answers/trackedAnswerDraft";
 import {
-  getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
   isComposerSubmissionBlocked,
   submitComposerDraft,
@@ -283,7 +282,10 @@ const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidErro
 import { toastManager } from "../ui/toast";
 import { BuildingIcon, PlayIcon, ReplyIcon, XIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { assistantCitationLabel } from "@weave/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  getComposerPromptLengthValidationMessage,
+} from "@weave/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { useManagedPolicy } from "../../state/managedPolicy";

@@ -20,6 +20,11 @@ import {
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import {
+  assistantCitationLabel,
+  collectAssistantCitations,
+  getComposerPromptLengthValidationMessage,
+} from "@weave/shared/assistantCitations";
+import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -46,6 +51,17 @@ export function composerContextSendBlockReason(
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"
     ? "This draft has too much context to send. Remove some context items and try again."
     : null;
+}
+
+/** Why a draft is too much to send, for a notice while it can still be edited. */
+export function composerDraftSendBlock(draft: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): { readonly title: string; readonly detail: string } | null {
+  const tooLong = getComposerPromptLengthValidationMessage(draft.text);
+  if (tooLong !== null) return { title: "Message too long", detail: tooLong };
+  const tooMuch = composerContextSendBlockReason(draft.context);
+  return tooMuch === null ? null : { title: "Too much context", detail: tooMuch };
 }
 
 export function composerMentionPath(source: string, context?: OrchestrationMessageContext) {
@@ -210,6 +226,14 @@ export function composerContextEditorTokens(
       type: "context" as const,
       value: ref.label,
       ...ref,
+    })),
+    // A quote's link is encoded, so no other token can lie inside it.
+    ...collectAssistantCitations(text).map(({ citation, source, start, end }) => ({
+      type: "citation" as const,
+      value: assistantCitationLabel(citation),
+      source,
+      start,
+      end,
     })),
     ...models.map((mention) => ({
       type: "model" as const,

@@ -8,15 +8,19 @@ import {
   type SentContextBlock,
 } from "@weave/shared/sentContext";
 import { type ComponentProps, type ReactNode, useState } from "react";
-import type {
-  ArtifactAnswerContextRecord,
-  ComposerContextRecord,
-  ElementContextSource,
-  EnvironmentId,
-  ProjectId,
-  ResponseContextRecord,
-  ScopedThreadRef,
-  WaitingItemContextRecord,
+import {
+  citedHtmlPage,
+  citedThreadQuestion,
+  citedTrackedAnswer,
+  type ArtifactAnswerContextRecord,
+  type AssistantCitation,
+  type ComposerContextRecord,
+  type ElementContextSource,
+  type EnvironmentId,
+  type ProjectId,
+  type ResponseContextRecord,
+  type ScopedThreadRef,
+  type WaitingItemContextRecord,
 } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -70,6 +74,8 @@ function OpenedFilePreview(props: ComponentProps<typeof FilePreviewModal>) {
 export function ComposerContextSheet(props: {
   readonly label: string;
   readonly record: ComposerContextRecord | undefined;
+  /** The quote a chip stands for, which has no record: its link carries the text. */
+  readonly quote?: AssistantCitation | undefined;
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onOpenAttachment?: () => void;
@@ -249,7 +255,13 @@ export function ComposerContextSheet(props: {
             Lines {terminal.lineStart}–{terminal.lineEnd}
           </Text>
         ) : null}
-        {!record ? (
+        {props.quote ? (
+          <>
+            <ContextField label="From" value={quoteSource(props.quote)} />
+            <ContextField label="Text" value={props.quote.text} />
+            <ContextField label="Comment" value={props.quote.comment} />
+          </>
+        ) : !record ? (
           <Text className="text-foreground">
             Context unavailable. The reference was copied without its payload. Copy it again from
             the original message or remove it.
@@ -486,6 +498,15 @@ export function ComposerContextSheet(props: {
       </ScrollView>
     </Sheet>
   );
+}
+
+function quoteSource({ messageId }: AssistantCitation): string {
+  const page = citedHtmlPage(messageId);
+  if (page) return `Page “${page.title}”`;
+  const question = citedThreadQuestion(messageId);
+  if (question) return `Question ${question}`;
+  const answer = citedTrackedAnswer(messageId);
+  return answer ? `Answer ${answer.id}` : "An agent’s reply";
 }
 
 /** A question reference in a sent message shows its question; anything else shows `fallback`. */

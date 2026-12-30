@@ -53,6 +53,7 @@ function accessible(props: Accessible) {
   };
 }
 
+vi.mock("../ThreadFollowUps", () => ({ QuestionFollowUpButton: () => null }));
 vi.mock("../../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../chatFormField", () => ({
   useChatFormField: () => ({ field: {}, actions: {} }),

@@ -9,6 +9,7 @@ import {
   citedTrackedAnswer,
   type CitedHtmlPage,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -232,6 +233,20 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     : "";
   const pages = citations.some(({ citation }) => "page" in citation) ? PAGE_QUOTES : "";
   return `${text}\n\n<assistant_citations>\n${description}${questions}${pages}\n${data}\n</assistant_citations>`;
+}
+
+/** Counts both what the server takes, with encoded quotes, and what the agent gets. */
+export function getComposerPromptLengthValidationMessage(prompt: string): string | null {
+  const normalizedPrompt = prompt.trim();
+  const inputLength = Math.max(
+    normalizedPrompt.length,
+    expandAssistantCitationsForProvider(normalizedPrompt).length,
+  );
+  const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+  if (excessCharacters <= 0) return null;
+
+  const characterLabel = excessCharacters === 1 ? "character" : "characters";
+  return `Prompt is ${excessCharacters.toLocaleString("en-US")} ${characterLabel} over the ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")}-character limit. Shorten or split it before sending.`;
 }
 
 function escapeMarkdownText(text: string): string {

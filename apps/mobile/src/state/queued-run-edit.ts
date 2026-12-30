@@ -4,6 +4,7 @@ import type {
   MessageId,
   OrchestrationMessageContext,
   RunId,
+  ScopedThreadRef,
   UploadChatAttachment,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,6 +21,7 @@ import {
 } from "@weave/client-runtime/queued-run-edit";
 
 import { uploadedComposerContext } from "../lib/composerContext";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
@@ -36,6 +38,7 @@ import {
   moveInterruptedEdit,
   noteRemovedMessageAttachment,
   readQueuedEditTypedAt,
+  setComposerDraftText,
   setAsideEditsAtom,
   startQueuedEditDraft,
   takeBackSetAsideEdit,
@@ -340,6 +343,27 @@ export function endQueuedRunEdit(
  * edit's fate. Null when there is no edit or a save is already in flight.
  */
 export const startQueuedRunEditSave = queuedRunEdits.startSave;
+
+type DraftChange = { readonly draft: string } | { readonly refusal: string };
+
+/**
+ * Adds text to the draft the message box shows now, or says why it cannot. A save clears the
+ * edit's draft when it succeeds, so nothing may be added to it meanwhile.
+ */
+export function addToComposer(
+  { environmentId, threadId }: ScopedThreadRef,
+  add: (draft: string) => DraftChange,
+): DraftChange {
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  if (threadKey in appAtomRegistry.get(queuedRunEdits.savingAtom))
+    return { refusal: "Your edit is being saved. Try again in a moment." };
+  const edit = getQueuedRunEdit(threadKey);
+  const draftKey = edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  const current = getComposerDraftSnapshot(draftKey).text;
+  const next = add(current);
+  if ("draft" in next && next.draft !== current) setComposerDraftText(draftKey, next.draft);
+  return next;
+}
 
 /** Attachments replace wholesale; resend kept server attachments with uploads in composer order. */
 export function resolveQueuedEditPayload(input: {

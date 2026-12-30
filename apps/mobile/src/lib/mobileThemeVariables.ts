@@ -7,6 +7,7 @@ import {
   getMobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
+  withSecondaryEdge,
   type MobileThemeAppearance,
   type MobileThemeId,
   type MobileThemeVariables,
@@ -50,8 +51,8 @@ export function getMobileThemeRuntimeVariables(
   platform: string,
   environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileThemeVariables {
-  return withVisibleSelection(
-    platformThemeVariables(themeId, appearance, platform, environmentThemes),
+  return withSecondaryEdge(
+    withVisibleSelection(platformThemeVariables(themeId, appearance, platform, environmentThemes)),
   );
 }
 
@@ -119,7 +120,7 @@ export function tintThreadThemeVariables(
   const raisedCard = surface("--color-card-alt");
   const bubble = surface("--color-user-bubble");
   const textSurfaces = [canvas, composer, card, groupedCard, raisedCard];
-  return {
+  return withSecondaryEdge({
     ...variables,
     "--color-screen": canvas,
     "--color-thread-canvas": canvas,
@@ -154,5 +155,5 @@ export function tintThreadThemeVariables(
     "--color-md-body": themeColorWithContrast(variables["--color-md-body"], canvas),
     "--color-md-strong": themeColorWithContrast(variables["--color-md-strong"], canvas),
     "--color-md-link": themeColorWithContrast(accent, canvas),
-  };
+  });
 }

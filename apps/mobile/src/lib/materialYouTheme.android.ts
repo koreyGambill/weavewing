@@ -1,6 +1,10 @@
 import { Hct, argbFromHex, hexFromArgb } from "@material/material-color-utilities";
 
-import type { MobileThemeAppearance, MobileThemeVariables } from "./mobileTheme";
+import {
+  withSecondaryEdge,
+  type MobileThemeAppearance,
+  type MobileThemeVariables,
+} from "./mobileTheme";
 import type { MaterialYouPalette } from "./materialYouPalette";
 
 function withAlpha(color: string, alpha: number): string {
@@ -30,7 +34,7 @@ export function materialYouPaletteToMobileThemeVariables(
   const userBubble = dark ? materialTone(palette.inversePrimary, 30) : palette.primary;
   const userBubbleForeground = dark ? materialTone(palette.inversePrimary, 90) : palette.onPrimary;
 
-  return {
+  return withSecondaryEdge({
     ...base,
     "--color-screen": palette.surface,
     "--color-sheet": withAlpha(palette.surfaceContainerLow, 0.98),
@@ -116,5 +120,5 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-dot-separator": withAlpha(palette.onSurface, 0.2),
     "--color-wordmark": palette.onSurface,
     "--color-chevron": withAlpha(palette.onSurface, 0.2),
-  };
+  });
 }

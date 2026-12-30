@@ -37,6 +37,9 @@ vi.mock("../../../state/thread-questions", () => ({
     workspace: { revision: 1, questions: harness.questions },
   }),
 }));
+vi.mock("../ThreadFollowUps", () => ({
+  QuestionFollowUpButton: (props: { questionId: string }) => <s>{`Mark ${props.questionId}`}</s>,
+}));
 vi.mock("./questionComposer", () => ({ useQuestionsInComposer: () => new Map() }));
 vi.mock("./ThreadQuestionCard", () => ({
   StatusBadge: ({ status }: { status: string }) => <em>{status}</em>,
@@ -130,6 +133,19 @@ it("offers no Answer once the question closed", async () => {
   await using rows = await renderRows(["Q2"]);
   await rows.press("Q2: Which checks should run for Q2?");
   expect(rows.container.textContent).not.toContain("Answer");
+});
+
+it("can mark a question once its row is opened, answered or not", async () => {
+  harness.cardsOn = true;
+  harness.questions = [question("Q1", "open"), question("Q2", "answered")];
+  await using rows = await renderRows(["Q1", "Q2"]);
+  expect(rows.container.textContent).not.toContain("Mark");
+  await rows.press("Q1: Which checks should run for Q1?");
+  await rows.press("Q2: Which checks should run for Q2?");
+  expect([...rows.container.querySelectorAll("s")].map((mark) => mark.textContent)).toEqual([
+    "Mark Q1",
+    "Mark Q2",
+  ]);
 });
 
 it("keeps the tool row while waiting cards are off or the questions are unknown", async () => {

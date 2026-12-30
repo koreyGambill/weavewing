@@ -1,5 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@weave/contracts";
-import { expandAssistantCitationsForProvider } from "@weave/shared/assistantCitations";
+import { getComposerPromptLengthValidationMessage } from "@weave/shared/assistantCitations";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -8,19 +7,6 @@ type ComposerSubmissionInput = {
   providerInput?: string;
   submissionTarget: "provider-turn" | "pending-user-input";
 };
-
-export function getComposerPromptLengthValidationMessage(prompt: string): string | null {
-  const normalizedPrompt = prompt.trim();
-  const inputLength = Math.max(
-    normalizedPrompt.length,
-    expandAssistantCitationsForProvider(normalizedPrompt).length,
-  );
-  const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
-  if (excessCharacters <= 0) return null;
-
-  const characterLabel = excessCharacters === 1 ? "character" : "characters";
-  return `Prompt is ${excessCharacters.toLocaleString("en-US")} ${characterLabel} over the ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")}-character limit. Shorten or split it before sending.`;
-}
 
 export function getComposerSubmissionValidationMessage(
   options: ComposerSubmissionInput,

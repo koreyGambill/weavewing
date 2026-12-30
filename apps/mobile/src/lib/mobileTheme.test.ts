@@ -12,7 +12,7 @@ import {
   readDefaultMobileThemeVariables,
   readGeneratedMobileThemeVariables,
 } from "./mobileTheme.test-support";
-import { getMobileThemeRuntimeVariables } from "./mobileThemeVariables";
+import { getMobileThemeRuntimeVariables, tintThreadThemeVariables } from "./mobileThemeVariables";
 
 import {
   createMobileThemeSelectionPatch,
@@ -21,6 +21,7 @@ import {
   flattenThemeColor,
   getMobileThemeVariables,
   resolveMobileThemeIds,
+  SECONDARY_BUTTON_MIN_CONTRAST,
   themeColorWithAlpha,
   themeColorToNativeColor,
 } from "./mobileTheme";
@@ -220,6 +221,41 @@ describe("mobile themes", () => {
           contrastRatio(variables["--color-foreground-muted"], variables["--color-secondary"]),
           `${platform} ${appearance}: muted label on secondary surface`,
         ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it.each(MOBILE_THEME_IDS)("shows a %s secondary button on every card", (themeId) => {
+    for (const appearance of ["light", "dark"] as const) {
+      const plain = ["ios", "android"].map((platform) =>
+        getMobileThemeRuntimeVariables(themeId, appearance, platform, []),
+      );
+      const tinted = plain.map((variables) => tintThreadThemeVariables(variables, "#c2410c"));
+      for (const variables of [...plain, ...tinted]) {
+        const button = variables["--color-secondary"];
+        const edge = variables["--color-secondary-edge"];
+        const cards = [
+          variables["--color-card"],
+          variables["--color-grouped-card"],
+          variables["--color-card-alt"],
+        ];
+        const fillShows = cards.every(
+          (card) => contrastRatio(button, card) >= SECONDARY_BUTTON_MIN_CONTRAST,
+        );
+        if (fillShows) {
+          expect(edge, `${appearance}: no edge where the fill shows`).toBe(button);
+          continue;
+        }
+        expect(contrastRatio(edge, button), appearance).toBeGreaterThanOrEqual(1.5);
+        for (const card of cards) {
+          // Pressed fades the button to 70 percent, disabled its edge to 60.
+          const faded = (alpha: number) =>
+            contrastRatio(flattenThemeColor(themeColorWithAlpha(edge, alpha), card), card);
+          expect(contrastRatio(edge, card), `${appearance} on ${card}`).toBeGreaterThanOrEqual(1.5);
+          expect(faded(0.7), `${appearance}: pressed on ${card}`).toBeGreaterThanOrEqual(1.2);
+          expect(faded(0.6), `${appearance}: disabled on ${card}`).toBeGreaterThanOrEqual(1.2);
+          expect(faded(0.6)).toBeLessThan(contrastRatio(edge, card));
+        }
       }
     }
   });
