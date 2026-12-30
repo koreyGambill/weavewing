@@ -35,6 +35,19 @@ describe("provider switch source review", () => {
     });
   });
 
+  it("counts a single message in the singular", () => {
+    const coverage = {
+      carriedMessages: 1,
+      carriedToolItems: 0,
+      omittedMessages: 0,
+      omittedToolItems: 0,
+      unavailableItems: 0,
+    };
+    expect(describeSwitchSample({ sources: [], coverage }).totals).toBe(
+      "Of 1 message, 1 included and 0 left out",
+    );
+  });
+
   it("marks a reply without its body as unavailable", () => {
     const reply = source("reply", "assistant_message", "carried");
     const item = {

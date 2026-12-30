@@ -73,7 +73,10 @@ export function ScriptDetail(props: {
         {run?.endedAt ? (
           <span>took {formatDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt))}</span>
         ) : null}
-        <span>Time limit {script.timeLimitMinutes} minutes</span>
+        <span>
+          Time limit {script.timeLimitMinutes}{" "}
+          {script.timeLimitMinutes === 1 ? "minute" : "minutes"}
+        </span>
       </p>
       {run?.error ? <p className="break-words">{run.error}</p> : null}
       {output.error ? <p className="text-muted-foreground">{output.error}</p> : null}

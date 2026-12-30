@@ -11,12 +11,13 @@ export function describeSwitchSample(
   },
 ) {
   const { coverage, sources } = preview;
+  const total = coverage.carriedMessages + coverage.omittedMessages;
   const sampledIncluded = sources.filter((source) => source.disposition === "carried").length;
   return {
     sampled: sources.length,
     sampledIncluded,
     sampledLeftOut: sources.length - sampledIncluded,
-    totals: `Of ${coverage.carriedMessages + coverage.omittedMessages} messages, ${coverage.carriedMessages} included and ${coverage.omittedMessages} left out`,
+    totals: `Of ${total} ${total === 1 ? "message" : "messages"}, ${coverage.carriedMessages} included and ${coverage.omittedMessages} left out`,
   };
 }
 
