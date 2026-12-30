@@ -363,7 +363,11 @@ it("lists each thread once under the headings the user chooses and orders", asyn
   // The heading says one label; the row keeps the others, and its name says them all.
   const row = page.getByRole("button", { name: /Labels: api, web, slow$/ });
   await expect.element(row).toBeVisible();
-  expect(row.element().querySelector("[aria-label='Also labeled web, slow']")).not.toBeNull();
+  expect(
+    [...row.element().querySelectorAll("[aria-label^='Label: ']")].map((mark) =>
+      mark.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Label: web", "Label: slow"]);
   const colors = getClientSettings().threadLabelColors;
   expect(new Set(["api", "old", "slow", "web"].map((label) => colors[label])).size).toBe(4);
 
