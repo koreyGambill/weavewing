@@ -25,8 +25,8 @@ export function draftWithReplyQuote(
   passage: SelectedPassage,
 ): { readonly draft: string } | { readonly refusal: string } {
   // The native view puts an object character where an image or a chip's icon is.
-  const text = passage.text.replaceAll("\ufffc", "").trim();
-  if (text === "") return { refusal: "The selection has no text to quote." };
+  const text = passage.text.replaceAll("\ufffc", "");
+  if (text.trim() === "") return { refusal: "The selection has no text to quote." };
   if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH)
     return { refusal: "The selection is too long. Select a shorter passage." };
   const quote = serializeAssistantCitation({

@@ -19,16 +19,16 @@ const quoted = (draft: string, text: string) => {
     : result;
 };
 
-it("adds the selected text after the draft, readable again word for word", () => {
-  const result = quoted("Why?", "\ufffc It keeps (a copy)\n  for [each] server 🙂 ");
+it("adds the selected text after the draft, exactly as selected", () => {
+  const result = quoted("Why?", "\ufffc  if (copy) {\n    each[server]() 🙂 ");
   if (!("draft" in result)) throw new Error(result.refusal);
   expect(result.draft).toMatch(/^Why\? \[Assistant quote\]\(.*\) $/);
   expect(result.citations).toMatchObject([
-    { ...source, text: "It keeps (a copy)\n  for [each] server 🙂", start: 4 },
+    { ...source, text: "  if (copy) {\n    each[server]() 🙂 ", start: 4 },
   ]);
   const second = quoted(result.draft, "for each");
   expect("citations" in second && second.citations.map(({ text }) => text)).toEqual([
-    "It keeps (a copy)\n  for [each] server 🙂",
+    "  if (copy) {\n    each[server]() 🙂 ",
     "for each",
   ]);
 });
