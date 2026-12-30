@@ -799,7 +799,8 @@ export function useSettingsRestore(onRestored?: () => void) {
 }
 
 const BRIEF_REFRESH_THRESHOLD_CHOICES = [50, 60, 70, 75, 80, 85, 90];
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+/** The days filled in when the user turns the rule on. */
+const AUTO_SETTLE_DEFAULT_DAYS = 7;
 
 function AutoSettleDaysInput({
   value,
