@@ -1,6 +1,6 @@
 import { definePipeline } from "@sparkwing/sdk";
 
-import { checkout, checkoutArgs, logged, testWorkersArg } from "../lib/checkout.ts";
+import { checkout, checkoutArgs, landingArg, logged, testWorkersArg } from "../lib/checkout.ts";
 
 definePipeline({
   name: "Test",
@@ -15,13 +15,14 @@ definePipeline({
     },
     { name: "ref", type: "string", description: "Compare against the merge base with this ref (gate only)" },
     { ...testWorkersArg, description: `${testWorkersArg.description} (gate only)` },
+    { ...landingArg, description: `${landingArg.description} (gate only)` },
   ],
   plan(p, run) {
     if (run.args.files === undefined) {
       p.job("gate", async (ctx) => {
-        const { worktree, evidence, ref, workers } = ctx.args;
+        const { worktree, evidence, ref, workers, landing } = ctx.args;
         const result = await ctx.runPipeline<{ log: string }>("gate", "check-changed", {
-          args: { worktree: worktree ?? "", ...(evidence ? { evidence } : {}), ...(ref ? { ref } : {}), ...(workers ? { workers } : {}) },
+          args: { worktree: worktree ?? "", ...(evidence ? { evidence } : {}), ...(ref ? { ref } : {}), ...(workers ? { workers } : {}), ...(landing ? { landing } : {}) },
         });
         ctx.log.info("Changed-files gate passed", result);
         return result;

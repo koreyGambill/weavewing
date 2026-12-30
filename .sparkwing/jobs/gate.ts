@@ -13,11 +13,14 @@ import {
   checkoutArgs,
   comparisonBase,
   definitionDigest,
+  landingArg,
   logged,
   testWorkersArg,
   testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
+import { completeRunMissing } from "../lib/complete-run.ts";
+import { receiptsDir, testedTree } from "../lib/suites.ts";
 
 // Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
 // by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured). A smaller
@@ -69,8 +72,20 @@ definePipeline({
     ...checkoutArgs,
     { name: "ref", type: "string", description: "Compare against the merge base with this ref" },
     testWorkersArg,
+    landingArg,
   ],
   plan(p) {
+    const completeRun = p
+      .job("complete-run", (ctx) => {
+        const { root } = checkout(ctx);
+        const files = changedFiles(root, comparisonBase(root, ctx.args.ref || undefined));
+        const missing = completeRunMissing({ files, tested: testedTree(root), receipts: receiptsDir(), root });
+        if (missing) throw new Error(missing);
+      })
+      .inline()
+      .cores(0.25)
+      .skipIf((ctx) => ctx.args.landing !== "true");
+
     p.job("pipelines", async (ctx) => {
       const co = checkout(ctx);
       // Sparkwing installs .sparkwing/ for the checkout it runs from, and other jobs' SDK processes load
@@ -80,10 +95,11 @@ definePipeline({
           "npm", "ci", "--prefix", ".sparkwing", "--ignore-scripts", "--no-audit", "--no-fund",
         ]);
       await logged(ctx, co, "pipelines-typecheck", ["npm", "--prefix", ".sparkwing", "run", "typecheck"]);
-      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts"]);
+      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/complete-run.test.ts"]);
     })
       .inline()
       .cores(0.25)
+      .needs(completeRun)
       .skipIf((ctx) => {
         const co = checkout(ctx);
         const base = comparisonBase(co.root, ctx.args.ref || undefined);
@@ -115,6 +131,7 @@ definePipeline({
     })
       .inline()
       .cores(GATE_CORES)
+      .needs(completeRun)
       .memo((ctx) => {
         const co = checkout(ctx);
         const inputs = checkChangedInputs(co.root, comparisonBase(co.root, ctx.args.ref || undefined), checksEnv(co));

@@ -242,8 +242,13 @@ coverage for only the changed web and mobile files. It maps
 files to packages with [ci-changes.cjs](../../.github/scripts/ci-changes.cjs), as CI does. It
 compares against the closest merge base with any remote's `main`, so a fork whose `main` lags
 upstream still compares against upstream, or with a ref you pass. It gates a landing; the full
-test suites and the jobs the summary lists run in full CI, which gates only stable releases, so a
-local pass does not promise a green full CI run.
+test suites run every night, and with the jobs the summary lists in full CI, which gates only stable
+releases, so a local pass does not promise a green full CI run.
+
+`xwing env land` runs the same checks as `land-check`. When the landing changes the database or
+permissions, which [complete-run.ts](../../.sparkwing/lib/complete-run.ts) lists, it first looks for a
+receipt that every suite passed on exactly the tree that lands. Without one it refuses, naming the
+files and the command that makes the receipt.
 
 Sparkwing pipelines in `.sparkwing/` run these checks under the machine's admission control, so
 checks started from several checkouts queue instead of overloading the machine.
