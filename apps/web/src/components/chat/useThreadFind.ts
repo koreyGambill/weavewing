@@ -17,6 +17,7 @@ import {
   useThreadFindOpen,
   useThreadFindStore,
   type ThreadFindPlace,
+  type ThreadFindStep,
 } from "./threadFindStore";
 
 const EMPTY_SKILLS: readonly InlineSkill[] = [];
@@ -73,8 +74,18 @@ export function useThreadFind({
     skills,
     progressive,
   );
-  const counts =
-    remote.counted && countsFrom(remote.counted, place, threadKey, lastRemote.counted?.data);
+  const counts = remote.counted && countsFrom(remote.counted, place, threadKey, lastRemote.counted);
+  const nearer =
+    place.kind === "view" && remote.counted?.answered === place
+      ? nearerStart(remote.counted.data, place, threadKey)
+      : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- asks the server again from nearer to the view, once its answer lay below it
+  useEffect(() => {
+    if (!nearer || place.kind !== "view") return;
+    useThreadFindStore.setState((previous) =>
+      previous.place === place ? { place: { ...place, nearer } } : previous,
+    );
+  }, [nearer, place]);
   // The last counts stay on the bar while the next are made, so its arrows do not come and go.
   const [shown, setShown] = useState({ query, counts });
   if (shown.query !== query || (counts !== null && !sameCounts(counts, shown.counts)))
@@ -100,15 +111,22 @@ export function useThreadFind({
     useThreadFindStore.setState((previous) => ({
       place: next,
       moved: true,
-      queuedSteps: 0,
       end: null,
       navigationId: previous.navigationId + 1,
     }));
   const jump = (side: "first" | "last") => {
-    if (isOpen && query !== "") goTo({ kind: "seek", index: side === "first" ? 0 : "last" });
+    if (!isOpen || query === "") return;
+    useThreadFindStore.setState({ queuedSteps: [] });
+    goTo({ kind: "seek", index: side === "first" ? 0 : "last" });
   };
-  const step = (steps: number) => {
+  const queue = (steps: readonly ThreadFindStep[], where: "first" | "last") =>
+    useThreadFindStore.setState(({ queuedSteps }) => ({
+      queuedSteps: where === "first" ? [...steps, ...queuedSteps] : [...queuedSteps, ...steps],
+    }));
+  /** Takes steps that all go one way. */
+  const step = (taken: readonly ThreadFindStep[]) => {
     if (!isOpen || threadKey === null || query === "") return;
+    const steps = taken.reduce<number>((sum, one) => sum + one, 0);
     // Reads the screen now: the reader may have scrolled since the counts were made.
     followThreadFindView(threadKey);
     const now = useThreadFindStore.getState().place;
@@ -116,14 +134,13 @@ export function useThreadFind({
     // counts, so it does not wait for them.
     if (now.kind === "view" && now.seen) {
       goTo(steps < 0 ? now.seen.last : now.seen.first);
-      const further = steps < 0 ? steps + 1 : steps - 1;
-      if (further !== 0) useThreadFindStore.setState({ queuedSteps: further });
+      if (taken.length > 1) queue(taken.slice(1), "first");
       return;
     }
     const { data, answered } = remote.counted ?? { data: null, answered: null };
     const here = data && answered && countsFrom({ data, answered }, now, threadKey);
     if (!data || !here) {
-      useThreadFindStore.setState((previous) => ({ queuedSteps: previous.queuedSteps + steps }));
+      queue(taken, "first");
       return;
     }
     const reachable = steps < 0 ? here.above : here.below;
@@ -164,27 +181,36 @@ export function useThreadFind({
       previous.place === place ? { place: { kind: "match", match: named } } : previous,
     );
   }, [named, place]);
+  const press = (one: ThreadFindStep) => {
+    if (useThreadFindStore.getState().queuedSteps.length > 0) queue([one], "last");
+    else step([one]);
+  };
+  const { queuedSteps } = state;
   const takeQueuedSteps = useEffectEvent(() => {
-    const steps = state.queuedSteps;
-    if (steps === 0) return;
-    useThreadFindStore.setState({ queuedSteps: 0 });
-    step(steps);
+    // Steps the same way go in one; a turn waits for the match they lead to.
+    const turn = queuedSteps.findIndex((one) => one !== queuedSteps[0]);
+    const taken = turn === -1 ? queuedSteps : queuedSteps.slice(0, turn);
+    useThreadFindStore.setState({ queuedSteps: queuedSteps.slice(taken.length) });
+    step(taken);
   });
-  const canStep = counts !== null && state.queuedSteps !== 0;
+  const canStep = counts !== null && queuedSteps.length > 0;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a step taken while the server still counted runs once it has
   useEffect(() => {
     if (canStep) takeQueuedSteps();
   }, [
     canStep,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Further steps of one press go on from each new place.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The steps left go on from each new place, and after a step against an end, which keeps the place.
     place,
+    queuedSteps,
   ]);
 
   const refreshLiveResults = useEffectEvent(() => {
     if (threadKey === null || query === "") return;
     // New messages change the counts, never the position.
     followThreadFindView(threadKey);
-    if (useThreadFindStore.getState().place === place) remote.refresh();
+    if (useThreadFindStore.getState().place !== place) return;
+    remote.refresh();
+    if (asksForLast) lastRemote.refresh();
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content changes
   useEffect(() => {
@@ -209,8 +235,8 @@ export function useThreadFind({
       onQueryChange: (next: string) => {
         if (threadKey !== null) setThreadFindQuery(threadKey, next);
       },
-      onUp: () => step(-1),
-      onDown: () => step(1),
+      onUp: () => press(-1),
+      onDown: () => press(1),
       onJump: jump,
       onClose: closeThreadFind,
     },
@@ -272,33 +298,77 @@ function countsFrom(
   { data, answered }: CountedResult,
   place: ThreadFindPlace,
   threadKey: string | null,
-  last?: OrchestrationV2SearchThreadResult,
+  last?: CountedResult | null,
 ): ThreadFindCounts | null {
   const { totalMatches: total, activeIndex, match } = data;
   if (total === 0) return { above: 0, below: 0, here: 0, total };
   if (place.kind === "match") {
-    const index = indexOf(data, place.match);
+    // The screen can still show a match the server no longer has; it then goes on from the next one.
+    const index = indexOf(data, place.match) ?? (answered === place && match ? activeIndex : null);
     return index === null ? null : { above: index, below: total - 1 - index, here: 0, total };
   }
   if (place.kind !== "view" || answered !== place || !match) return null;
   if (place.seen) {
     const lastIndex =
-      indexOf(data, place.seen.last.match) ?? (last ? indexOf(last, place.seen.last.match) : null);
+      indexOf(data, place.seen.last.match) ??
+      (last?.answered === place.seen.last ? last.data.activeIndex : null);
     if (lastIndex === null) return null;
     return {
       above: activeIndex,
-      below: total - 1 - lastIndex,
+      below: Math.max(0, total - 1 - lastIndex),
       here: Math.max(0, lastIndex + 1 - activeIndex),
       total,
     };
   }
-  // Asked for the match before the end of the view, the server starts over at the last one of the
-  // thread when there is none, and that one lies below.
-  const nothingAbove =
-    place.start !== undefined &&
-    threadFindTimelineFor(threadKey)?.isAtOrAfter(match, place.start) === true;
-  const passed = nothingAbove ? 0 : activeIndex + 1;
-  return { above: passed, below: total - passed, here: 0, total };
+  const passed = passedMatches(data, place, threadKey);
+  return typeof passed === "number"
+    ? { above: passed, below: total - passed, here: 0, total }
+    : null;
+}
+
+/**
+ * How many matches stand above the end of the view, from the server's answer for the match before
+ * `place.start`. Work between the end of the view and that message can hold matches too. When all
+ * the entries the server names stand there, this is the first of them, to ask again from.
+ */
+function passedMatches(
+  { activeIndex, match, navigation = [] }: OrchestrationV2SearchThreadResult,
+  place: Extract<ThreadFindPlace, { kind: "view" }>,
+  threadKey: string | null,
+): number | ThreadFindStart {
+  const { end } = place;
+  const from = place.nearer ?? place.start;
+  const timeline = threadFindTimelineFor(threadKey);
+  // With no match before `from`, the server starts over at the last one of the thread.
+  if (match && from && timeline?.isAtOrAfter(match, from)) return 0;
+  if (!match || !end || !timeline?.isAtOrAfter(match, end)) return activeIndex + 1;
+  let index = activeIndex;
+  let first: ThreadFindStart = match;
+  for (;;) {
+    const entry = navigation.find(
+      ({ startIndex, count }) => index >= startIndex && index < startIndex + count,
+    );
+    if (!entry) return { entryId: first.entryId, occurrence: 0 };
+    if (!timeline.isAtOrAfter({ ...entry, occurrence: 0 }, end))
+      // The edge can cut through one message.
+      return entry.entryId === end.entryId
+        ? entry.startIndex + Math.min(end.occurrence, entry.count)
+        : entry.startIndex + entry.count;
+    first = { entryId: entry.entryId, occurrence: 0 };
+    index = entry.startIndex - 1;
+    if (index < 0) return 0;
+  }
+}
+
+function nearerStart(
+  data: OrchestrationV2SearchThreadResult,
+  place: Extract<ThreadFindPlace, { kind: "view" }>,
+  threadKey: string | null,
+): ThreadFindStart | null {
+  if (data.totalMatches === 0 || place.seen) return null;
+  const passed = passedMatches(data, place, threadKey);
+  const asked = place.nearer ?? place.start;
+  return typeof passed === "number" || passed.entryId === asked?.entryId ? null : passed;
 }
 
 interface PlaceRequest {
@@ -321,7 +391,8 @@ function requestFor(place: ThreadFindPlace): PlaceRequest {
           : { index: place.index }),
     };
   if (place.seen) return requestFor(place.seen.first);
-  return { ...(place.start ? { start: place.start } : {}), offset: -1 };
+  const start = place.nearer ?? place.start;
+  return { ...(start ? { start } : {}), offset: -1 };
 }
 
 function useServerResults(

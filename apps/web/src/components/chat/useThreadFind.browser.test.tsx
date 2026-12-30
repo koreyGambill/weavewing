@@ -100,9 +100,12 @@ function showing(first: number, end: number) {
   return attachThreadFindTimeline({
     threadKey,
     navigate: () => {},
-    readViewEnd: () =>
-      end < ENTRIES.length ? { entryId: ENTRIES[end] ?? "", occurrence: 0 } : undefined,
-    readVisible: () => ENTRIES.slice(first, end).map((entryId) => ({ entryId, occurrence: 0 })),
+    readView: () => {
+      const below =
+        end < ENTRIES.length ? { entryId: ENTRIES[end] ?? "", occurrence: 0 } : undefined;
+      const visible = ENTRIES.slice(first, end).map((entryId) => ({ entryId, occurrence: 0 }));
+      return { visible, end: below, start: below };
+    },
     isAtOrAfter: (found, start) => ENTRIES.indexOf(found.entryId) >= ENTRIES.indexOf(start.entryId),
   });
 }
@@ -178,8 +181,11 @@ it("moves by one with each step, also through matches folded away between two on
   const detach = attachThreadFindTimeline({
     threadKey,
     navigate: () => {},
-    readViewEnd: () => place(41),
-    readVisible: () => [place(10), place(11), place(40)],
+    readView: () => ({
+      visible: [place(10), place(11), place(40)],
+      end: place(41),
+      start: place(41),
+    }),
     isAtOrAfter: () => false,
   });
   type("folded");

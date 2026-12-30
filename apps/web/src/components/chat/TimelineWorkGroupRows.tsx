@@ -303,6 +303,15 @@ function ExpandedWorkGroupEntries({
   }, [updateScrollFades]);
 
   const scrollToFound = useEffectEvent(() => {
+    const list = listRef.current?.getScrollableNode()?.getBoundingClientRect();
+    const found = foundAnchor
+      ? listRef.current
+          ?.getScrollableNode()
+          ?.querySelector(`[data-work-entry-id="${CSS.escape(foundAnchor.entryId)}"]`)
+          ?.getBoundingClientRect()
+      : undefined;
+    // A step the list already shows whole becomes the found one where it stands.
+    if (list && found && found.top >= list.top && found.bottom <= list.bottom) return;
     const target = resolveWorkGroupScrollIndex(entries, foundAnchor);
     if (target) void listRef.current?.scrollToIndex({ ...target, animated: false });
   });

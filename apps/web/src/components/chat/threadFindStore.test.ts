@@ -21,22 +21,22 @@ function setup() {
   closeThreadFind();
   const screen = { visible: [{ entryId: "entry-9", occurrence: 1 }] };
   const navigate = vi.fn();
-  const readViewEnd = vi.fn(() => ({ entryId: "entry-10", occurrence: 0 }));
-  const readVisible = () => screen.visible;
-  const timeline = { threadKey, navigate, readViewEnd, readVisible, isAtOrAfter: () => false };
-  return { navigate, readViewEnd, screen, timeline };
+  const below = { entryId: "entry-10", occurrence: 0 };
+  const readView = vi.fn(() => ({ visible: screen.visible, end: below, start: below }));
+  const timeline = { threadKey, navigate, readView, isAtOrAfter: () => false };
+  return { navigate, readView, screen, timeline };
 }
 
 describe("thread find store", () => {
   it("counts a typed query from the end of the view without going to a match", () => {
-    const { navigate, readViewEnd, timeline } = setup();
+    const { navigate, readView, timeline } = setup();
     const detach = attachThreadFindTimeline(timeline);
     openThreadFind(threadKey);
     // Opening find is manual navigation; reopening it is not.
     expect(navigate).toHaveBeenCalledTimes(1);
 
     setThreadFindQuery(threadKey, " needle ");
-    expect(readViewEnd).toHaveBeenLastCalledWith("needle");
+    expect(readView).toHaveBeenLastCalledWith("needle");
     const typed = {
       query: " needle ",
       place: {
@@ -80,7 +80,7 @@ describe("thread find store", () => {
   });
 
   it("reads the main chat's view while a side chat shows beside it", () => {
-    const { readViewEnd, timeline } = setup();
+    const { readView, timeline } = setup();
     const detach = attachThreadFindTimeline(timeline);
     const detachSide = attachThreadFindTimeline({
       ...setup().timeline,
@@ -88,13 +88,13 @@ describe("thread find store", () => {
     });
     openThreadFind(threadKey);
     setThreadFindQuery(threadKey, "needle");
-    expect(readViewEnd).toHaveBeenCalledOnce();
+    expect(readView).toHaveBeenCalledOnce();
     detachSide();
     detach();
   });
 
   it("opens a search result's find for a thread before its timeline shows it", () => {
-    const { navigate, readViewEnd, timeline } = setup();
+    const { navigate, readView, timeline } = setup();
     const detach = attachThreadFindTimeline({ ...timeline, threadKey: "env-1:thread-2" });
     openThreadFindOnQuery(threadKey, { query: "Café", start: { entryId: "m", occurrence: 0 } });
     expect(useThreadFindStore.getState()).toMatchObject({
@@ -105,7 +105,7 @@ describe("thread find store", () => {
     });
     // Another thread's timeline does not answer for this one.
     setThreadFindQuery(threadKey, "Caf");
-    expect(readViewEnd).not.toHaveBeenCalled();
+    expect(readView).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     detach();
   });
