@@ -52,10 +52,22 @@ import { reviewDraftFromAgent, type ReviewDraft } from "./reviewAgentDraft.logic
 
 export const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+const HOUR_MS = 3_600_000;
+
 const ONCE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
+
+/** "Every hour", "Every 2 hours", "Every 90 min". */
+export function intervalLabel(everyMs: number): string {
+  const hours = everyMs / HOUR_MS;
+  if (Number.isInteger(hours)) return hours === 1 ? "Every hour" : `Every ${hours} hours`;
+  const minutes = everyMs / 60_000;
+  return Number.isInteger(minutes)
+    ? `Every ${minutes} min`
+    : `Every ${Math.round(everyMs / 1000)} sec`;
+}
 
 export function scheduleLabel(
   schedule: ScheduledTaskSchedule,
@@ -70,10 +82,7 @@ export function scheduleLabel(
   if (schedule.type === "once") return `Once, ${ONCE_FORMATTER.format(new Date(schedule.runAt))}`;
   if (schedule.type === "interval") {
     if (schedule.idleCheckin) return "Idle work check-in · after 30 min idle";
-    const minutes = schedule.everyMs / 60_000;
-    return Number.isInteger(minutes)
-      ? `Every ${minutes} min`
-      : `Every ${Math.round(schedule.everyMs / 1000)} sec`;
+    return intervalLabel(schedule.everyMs);
   }
   const weekdays = schedule.weekdays ?? [];
   const days =
@@ -546,8 +555,6 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
     ...(selectedEveryDay ? {} : { weekdays: [...draft.weekdays].toSorted() }),
   };
 }
-
-const HOUR_MS = 3_600_000;
 
 /** The units as they read after the count: "1 hour", "2 hours". */
 export const intervalUnitLabels = (count: string): Record<DraftState["intervalUnit"], string> =>
