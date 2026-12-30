@@ -10,6 +10,10 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { useProjects, useThreadShells } from "../state/entities";
+import { filesystemEnvironment } from "../state/filesystem";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { filesRootBrowsePath } from "./files/filesRoot";
+import { getUnsavedProjectFileQueryData } from "./files/projectFilesQueryState";
 import { focusTileContent } from "./chat/viewTileActions";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
 import { Button } from "./ui/button";
@@ -22,7 +26,7 @@ export type FilesSurface = Extract<RightPanelSurface, { kind: "files" | "file" }
 
 const folderName = (folder: string) => folder.split(/[\\/]/).findLast(Boolean) ?? folder;
 
-/** The computer's home folder and its projects, those used last first. */
+/** The computer's home folder and its projects, those used last first, or any folder by its path. */
 function FolderChoice({
   owner,
   home,
@@ -30,12 +34,30 @@ function FolderChoice({
 }: {
   readonly owner: ScopedThreadRef;
   readonly home: string;
-  readonly onChoose: (folder: string) => void;
+  /** Returns why the folder cannot be shown now, or null once it is. */
+  readonly onChoose: (folder: string) => string | null;
 }) {
   const [query, setQuery] = useState("");
   const projects = useProjects();
   const threads = useThreadShells();
   const search = query.trim().toLocaleLowerCase();
+  const typedPath = /^[/~]/.test(search) ? query.trim() : null;
+  const browseFolder = useAtomQueryRunner(filesystemEnvironment.browse, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+  const openTypedPath = async (path: string) => {
+    const result = await browseFolder({
+      environmentId: owner.environmentId,
+      input: { partialPath: filesRootBrowsePath(path, false) ?? path, cwd: home },
+    });
+    setProblem(
+      result._tag === "Success"
+        ? onChoose(result.value.parentPath)
+        : "This folder does not exist or cannot be read.",
+    );
+  };
   const folders = [
     { path: home, title: "Home folder", icon: HouseIcon },
     ...sortScopedProjectsForSidebar(
@@ -47,14 +69,42 @@ function FolderChoice({
     ).map((project) => ({ path: project.workspaceRoot, title: project.title, icon: FolderIcon })),
   ].filter(({ path, title }) => `${title} ${path}`.toLocaleLowerCase().includes(search));
   return (
-    <Command mode="none" value={query} onValueChange={setQuery} aria-label="Choose a folder">
-      <CommandInput autoFocus placeholder="Search projects..." />
+    <Command
+      mode="none"
+      value={query}
+      onValueChange={(value) => {
+        setQuery(value);
+        setProblem(null);
+      }}
+      aria-label="Choose a folder"
+    >
+      <CommandInput autoFocus placeholder="Search projects or type a path..." />
       <CommandList className="max-h-80 overflow-y-auto">
+        {typedPath ? (
+          <CommandItem value={`open:${typedPath}`} onClick={() => void openTypedPath(typedPath)}>
+            <FolderIcon aria-hidden className="size-4 shrink-0" />
+            <span className="min-w-0 truncate">Open {typedPath}</span>
+          </CommandItem>
+        ) : null}
+        {problem ? (
+          <p role="alert" className="px-3 py-2 text-sm text-destructive-foreground">
+            {problem}
+          </p>
+        ) : null}
         {folders.length === 0 ? (
-          <p className="px-3 py-6 text-center text-sm text-muted-foreground">No projects found.</p>
+          typedPath ? null : (
+            <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+              No projects found.
+            </p>
+          )
         ) : (
           folders.map(({ path, title, icon: Icon }) => (
-            <CommandItem key={path} value={path} title={path} onClick={() => onChoose(path)}>
+            <CommandItem
+              key={path}
+              value={path}
+              title={path}
+              onClick={() => setProblem(onChoose(path))}
+            >
               <Icon aria-hidden className="size-4 shrink-0" />
               <span className="shrink-0">{title}</span>
               <span className="min-w-0 truncate text-xs text-muted-foreground">{path}</span>
@@ -85,10 +135,22 @@ export function DropdownFilesTile({
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const store = useRightPanelStore.getState;
   const choose = (next: string) => {
+    const { surfaces } = selectThreadRightPanelState(store().byThreadKey, owner);
+    // Edits save within a second, so one still unsaved may be failing, and closing it could lose it.
+    const unsaved =
+      folder !== undefined &&
+      next !== folder &&
+      surfaces.find(
+        (open) =>
+          open.kind === "file" &&
+          getUnsavedProjectFileQueryData(owner.environmentId, folder, open.relativePath),
+      );
+    if (unsaved && unsaved.kind === "file")
+      return `${unsaved.relativePath} is not saved yet, so this folder stays open.`;
     setChoosing(false);
-    if (next === folder) return;
+    if (next === folder) return null;
     // Open files are named relative to the folder, so this tile returns to its tree and others close.
-    for (const other of selectThreadRightPanelState(store().byThreadKey, owner).surfaces)
+    for (const other of surfaces)
       if (other.id !== surface.id && (other.kind === "file" || other.kind === "files"))
         store().closeSurface(owner, other.id);
     if (surface.kind === "file") store().navigateFolder(owner, surface.id, "", "");
@@ -96,6 +158,7 @@ export function DropdownFilesTile({
     chooseDropdownFolder(owner, next);
     // The choice that had the focus is gone, and the drop-down's keys only work from inside it.
     focusTileContent(owner, surface.kind === "file" ? "files" : surface.id);
+    return null;
   };
   if (folder === undefined)
     return (

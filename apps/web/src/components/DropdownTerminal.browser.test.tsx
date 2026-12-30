@@ -28,6 +28,12 @@ import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-r
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
+// Files loads it on demand, which takes longer than one test may on a cold start.
+import "./files/FilePreviewPanel";
+import {
+  confirmProjectFileQueryData,
+  setProjectFileQueryData,
+} from "./files/projectFilesQueryState";
 import { librarySearchOf, resetLibrarySearchForTests } from "./library/librarySearchStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import "../index.css";
@@ -43,6 +49,8 @@ const fixture = vi.hoisted(() => {
     projects: [] as ReadonlyArray<EnvironmentProject>,
     projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    /** The only folder that a typed path finds. */
+    folder: "/srv/data",
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -78,6 +86,14 @@ vi.mock("../state/session", async (load) => ({
   useEnvironmentScope: (id: EnvironmentId) => fixture.permitted.has(id),
   readEnvironmentScope: (id: EnvironmentId) => fixture.permitted.has(id),
   useEnvironmentsWithScope: () => fixture.permitted,
+}));
+vi.mock("../state/filesystem", async (load) => ({
+  ...(await load<typeof import("../state/filesystem")>()),
+  useFilesystemReadAccess: (id: EnvironmentId) => ({
+    canReadFiles: fixture.permitted.has(id),
+    isPending: false,
+    error: null,
+  }),
 }));
 vi.mock("../state/entities", async (load) => ({
   ...(await load<typeof import("../state/entities")>()),
@@ -131,6 +147,12 @@ vi.mock("../state/terminalSessions", async (load) => {
     ) => sessions(JSON.stringify([input.threadId, input.terminalId, input.cwd, environmentId])),
   };
 });
+vi.mock("../state/use-atom-query-runner", () => ({
+  useAtomQueryRunner: () => async (query: { input: { partialPath?: string } }) =>
+    query.input.partialPath === `${fixture.folder}/`
+      ? { _tag: "Success", value: { parentPath: fixture.folder, entries: [] } }
+      : { _tag: "Failure" },
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async (input: unknown) => {
     fixture.sent.push(input);
@@ -1078,6 +1100,39 @@ it("shows Files in a folder of the session's computer, and starts the next one t
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await chooseArea("e");
   await expect.element(folder).toBeVisible();
+
+  // An opened file takes the tree's tile and leaves the terminal in view.
+  const tiles = () =>
+    getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref)).map(
+      (group) => group.tabs,
+    );
+  const before = tiles();
+  await act(() => useRightPanelStore.getState().openFile(ref, "README.md"));
+  expect(tiles()).toEqual(
+    before.map((tabs) => tabs.map((tab) => (tab === "files" ? "file:README.md" : tab))),
+  );
+
+  await folder.click();
+  const path = page.getByRole("dialog", { name: "Choose a folder" }).getByRole("combobox");
+  await path.fill("~/nowhere");
+  await page.getByRole("option", { name: "Open ~/nowhere" }).click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("This folder does not exist or cannot be read.");
+  // A file whose edit is not saved yet keeps its folder open.
+  await act(() => setProjectFileQueryData(local, "/code/newer", "README.md", "edited"));
+  await path.fill(fixture.folder);
+  const openFolder = page.getByRole("option", { name: `Open ${fixture.folder}` });
+  await openFolder.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("README.md is not saved yet, so this folder stays open.");
+  expect(tiles().flat()).toContain("file:README.md");
+  await act(() => confirmProjectFileQueryData(local, "/code/newer", "README.md", "edited"));
+  await openFolder.click();
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
+    .toBeVisible();
 });
 
 it("asks whose Library to show, and Escape leads back to the areas", async () => {
