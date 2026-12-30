@@ -270,7 +270,7 @@ receipt that the server suite passed on exactly the tree that lands, alone or in
 files and the command that makes the receipt.
 It uses a Sparkwing home of its own, so it never waits for free cores, and one landing is checked at a
 time. It runs four test files at once, or two when the load is twice the number of cores. Its runs are not
-in the usual queue; read them with `SPARKWING_HOME=~/.sparkwing-weavewing-landing sparkwing runs list`.
+in the usual queue; read them with `SPARKWING_HOME=~/.sparkwing-land sparkwing runs list`.
 
 Sparkwing pipelines in `.sparkwing/` run these checks under the machine's admission control, so
 checks started from several checkouts queue instead of overloading the machine.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as FS from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
@@ -50,8 +50,16 @@ test("a landing runs the gate itself, in a Sparkwing home where no other work ca
   const declared = FS.readFileSync(Path.join(import.meta.dirname, "../../.xwing-env.yaml"), "utf8");
   const homes = declared.split("\n").filter((line) => line.includes("SPARKWING_HOME="));
   assert.equal(homes.length, 1);
-  assert.match(homes[0]!, /SPARKWING_HOME="\$HOME\/\.sparkwing-weavewing-landing" exec sparkwing run gate .* --landing /);
+  assert.match(homes[0]!, /SPARKWING_HOME="\$HOME\/\.sparkwing-land" exec sparkwing run gate .* --landing /);
   assert.match(declared, /verify: land-check/);
+});
+
+test("the path of a test browser's socket fits in the landing's Sparkwing home", () => {
+  const declared = FS.readFileSync(Path.join(import.meta.dirname, "../../.xwing-env.yaml"), "utf8");
+  const [, home] = /SPARKWING_HOME="\$HOME\/([^"]+)"/.exec(declared)!;
+  // Sparkwing points TMPDIR into its home. Chromium ends at once when the path is longer than Linux allows.
+  const socket = Path.join(homedir(), home!, "tmp/execution-1234567890/org.chromium.Chromium.abcdef/SingletonSocket");
+  assert.ok(socket.length <= 107, `${socket} has ${socket.length} characters`);
 });
 
 test("a landing runs four test files at once, and two on a computer far too full", () => {
