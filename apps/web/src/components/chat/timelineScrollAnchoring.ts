@@ -1,4 +1,5 @@
-import { RunAttemptId, RunId, type MessageId } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { RunAttemptId, RunId, type MessageId, type ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -232,6 +233,18 @@ if (typeof window !== "undefined") {
 
 export function readTimelinePosition(threadKey: string) {
   return rememberedTimelinePositions.get(threadKey);
+}
+
+/** Where a thread beside another one keeps its place, apart from its own place in the main chat. */
+export function besideTimelinePositionKey(workspace: ScopedThreadRef, threadKey: string) {
+  return JSON.stringify([scopedThreadKey(workspace), threadKey]);
+}
+
+/** Forgets how far up the reader left a thread that opens anew. What they unfolded stays open. */
+export function openTimelineAtEnd(positionKey: string) {
+  const position = rememberedTimelinePositions.get(positionKey);
+  if (position && !position.atEnd)
+    rememberedTimelinePositions.set(positionKey, { ...position, atEnd: true });
 }
 
 export function rememberTimelinePosition(
