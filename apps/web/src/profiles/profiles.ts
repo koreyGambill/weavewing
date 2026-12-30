@@ -81,13 +81,16 @@ const decodeWindow = Schema.decodeUnknownOption(windowJson);
 const encodeWindow = Schema.encodeSync(windowJson);
 
 /** A reload keeps the window's own; a new window starts as the one last used, which opened it. */
-const readWindow = (): WindowProfiles =>
-  Option.getOrElse(
+const readWindow = (): WindowProfiles => {
+  const none: WindowProfiles = { open: null, last: {} };
+  if (typeof window === "undefined") return none;
+  return Option.getOrElse(
     Option.orElse(decodeWindow(sessionStorage.getItem(WINDOW_KEY)), () =>
       decodeWindow(localStorage.getItem(WINDOW_KEY)),
     ),
-    () => ({ open: null, last: {} }),
+    () => none,
   );
+};
 
 const useWindowProfiles = create<WindowProfiles>(readWindow);
 
