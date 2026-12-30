@@ -64,6 +64,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import { actingFor, theUser } from "../profiles/callerHome.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -756,7 +757,7 @@ it.effect.each(
             Effect.succeed(false),
             Effect.succeed(true),
           )
-          .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+          .pipe(actingFor(theUser), Effect.exit, Effect.forkScoped({ startImmediately: true })),
       );
       for (let index = 0; index < threads.length; index++) {
         yield* Queue.offer(inputs[index]!, {

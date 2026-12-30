@@ -6,6 +6,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ProfileId,
   ChannelPost,
   type ExecutionEnvironmentDescriptor,
   OrchestratorMcpFailure,
@@ -34,6 +35,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -1063,6 +1065,15 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
       yield* Queue.take(b.unanswered);
       expect((yield* Fiber.join(first)).url).toBe(elsewhere);
       expect((yield* a.links.resolve(box.environmentId)).url).toBe(elsewhere);
+      // Nothing that belongs to another profile than the first reaches a linked computer.
+      const refused = yield* a.links
+        .resolve(box.environmentId)
+        .pipe(
+          Effect.provideService(ActsFor, { homeProfileId: ProfileId.make("personal") }),
+          Effect.flip,
+        );
+      expect(refused.reason).toBe("incompatible");
+      expect(refused.message).toContain("can't be reached from this profile");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

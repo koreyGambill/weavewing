@@ -67,11 +67,14 @@ it("presents each new answer to the user once, only where every post notifies", 
   expect(observe(channel, [asked])).toEqual([]);
   expect(observe(channel, [others, answered])).toEqual([{ post: answered, answer: reply(7) }]);
   expect(observe(channel, [others, answered])).toEqual([]);
-  for (const settings of [
-    { notify: "never" as const },
-    { notify: "failures-and-warnings" as const },
-    { unreadDot: "muted" as const },
-  ]) {
+  const mine = createChannelAnswerObserver();
+  const forMe = {
+    ...channel,
+    settings: { ...channel.settings, notify: "failures-and-warnings" as const },
+  };
+  mine(forMe, []);
+  expect(mine(forMe, [answered])).not.toEqual([]);
+  for (const settings of [{ notify: "never" as const }, { unreadDot: "muted" as const }]) {
     const quiet = createChannelAnswerObserver();
     const quietChannel = { ...channel, settings: { ...channel.settings, ...settings } };
     quiet(quietChannel, []);

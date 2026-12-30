@@ -370,6 +370,7 @@ const GuideOutcome = Schema.Struct({
 
 export const WritePullRequestGuidesResult = Schema.Struct({
   guides: Schema.Array(GuideOutcome),
+  note: Schema.optionalKey(Schema.String),
 });
 export type WritePullRequestGuidesResult = typeof WritePullRequestGuidesResult.Type;
 

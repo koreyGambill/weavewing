@@ -47,6 +47,7 @@ import {
   NonNegativeInt,
   PlanId,
   PositiveInt,
+  ProfileId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -902,6 +903,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  /** Other profiles whose lists show the thread too. That gives agents there no access to it. */
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   compactionOverrides: Schema.optional(ThreadCompactionOverrides),
@@ -3212,6 +3217,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  /** Other profiles whose lists show the thread too. That gives agents there no access to it. */
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   compactionOverrides: Schema.optional(ThreadCompactionOverrides),
@@ -3279,6 +3288,14 @@ export const OrchestrationV2OlderSettledCount = Schema.Struct({
 });
 export type OrchestrationV2OlderSettledCount = typeof OrchestrationV2OlderSettledCount.Type;
 
+/** The same threads again, split by where they are listed. Without a home it is the first profile. */
+export const OrchestrationV2OlderSettledHomeCount = Schema.Struct({
+  ...OrchestrationV2OlderSettledCount.fields,
+  homeProfileId: Schema.optionalKey(ProfileId),
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
+});
+export type OrchestrationV2OlderSettledHomeCount = typeof OrchestrationV2OlderSettledHomeCount.Type;
+
 /**
  * Snapshots that leave out older settled threads (`omitOlderSettled`) name the cut and count, per
  * project, every thread `isOlderSettledThreadShell` matches, sent or not. `asOfSequence` is the
@@ -3288,6 +3305,8 @@ export const OrchestrationV2OlderSettledThreads = Schema.Struct({
   before: IsoDateTime,
   asOfSequence: NonNegativeInt,
   counts: Schema.Array(OrchestrationV2OlderSettledCount),
+  /** Absent while every counted thread is listed in the first profile alone. */
+  countsByHome: Schema.optionalKey(Schema.Array(OrchestrationV2OlderSettledHomeCount)),
 });
 export type OrchestrationV2OlderSettledThreads = typeof OrchestrationV2OlderSettledThreads.Type;
 
@@ -4208,6 +4227,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    /** Where the thread belongs when nothing it starts from says so. A helper follows its parent. */
+    homeProfileId: Schema.optionalKey(ProfileId),
     groupSource: Schema.optionalKey(GroupThreadSource),
     title: TrimmedNonEmptyString,
     modelSelection: ModelSelection,
@@ -5259,6 +5280,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),
   projectId: ProjectId,
+  /** The profile open in the client. Absent means the first one. */
+  homeProfileId: Schema.optionalKey(ProfileId),
   groupSource: Schema.optionalKey(GroupThreadSource),
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
@@ -5922,6 +5945,9 @@ export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
   projectId: Schema.NullOr(ProjectId),
+  /** As on the shell, for a client that has none of this thread. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   subagentParent: Schema.optionalKey(
     Schema.Struct({
       threadId: ThreadId,
@@ -5973,6 +5999,8 @@ export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  /** Only the threads this profile lists; those of every profile when absent. */
+  profileId: Schema.optionalKey(ProfileId),
   /** 0 reads only the counts. */
   limit: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
 });
@@ -5988,6 +6016,7 @@ export const OrchestrationV2OlderSettledThreadsPage = Schema.Struct({
   snapshotSequence: NonNegativeInt,
   threads: Schema.Array(OrchestrationV2ThreadShell),
   counts: Schema.Array(OrchestrationV2OlderSettledCount),
+  countsByHome: Schema.optionalKey(Schema.Array(OrchestrationV2OlderSettledHomeCount)),
 });
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;

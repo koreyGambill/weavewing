@@ -29,6 +29,7 @@ import {
   EnvironmentId,
   GitCommandError,
   MessageId,
+  ProfileId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -59,6 +60,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { actingFor, theUser } from "../profiles/callerHome.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -238,6 +240,7 @@ function makeHarness(options: HarnessOptions = {}) {
       getByWorkspaceRoot: () => Effect.succeedSome(project),
       workspaceScanDirectory: () => Effect.die("unused"),
       snapshot: Effect.die("unused"),
+      requireOnlyHere: () => Effect.die("unused"),
       getShell: () => Effect.die("unused"),
       listShells: () => Effect.die("unused"),
     }),
@@ -3472,7 +3475,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       dispatchMode: { type: "start_immediately" },
       createdBy: "system",
       creationSource: "server",
-    }).pipe(Effect.flip);
+    } as never).pipe(Effect.flip);
     assert.equal(toLook._tag, "OrchestratorGoalLookClosedError");
     // Only the server may mark a thread as a comment answerer or a fork as a comment's check.
     const answerer = yield* ThreadMessageIntake.dispatchCommand({
@@ -3831,6 +3834,40 @@ it.effect(
       }).pipe(Effect.provide(harness.layer));
     }),
 );
+
+it.effect("an agent's launch renames no branch that another profile works on", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+    const personal = ProfileId.make("personal");
+    const launch = (name: string, homeProfileId?: ProfileId, message?: string) =>
+      launches.launch({
+        ...launchInput({
+          command: `launch:${name}`,
+          thread: `thread:${name}`,
+          ...(message === undefined ? {} : { message }),
+          workspace: {
+            type: "existing_worktree",
+            worktreePath: "/repo-worktrees/shared",
+            branch: "weave/0123abcd",
+          },
+        }),
+        ...(homeProfileId === undefined ? {} : { homeProfileId }),
+      });
+    yield* launch("private", personal);
+    const agent = yield* launch("agent", undefined, "Start").pipe(
+      actingFor({ homeProfileId: undefined }),
+    );
+    yield* preparationSettled(agent.threadId);
+    assert.equal(harness.renameBranch.mock.calls.length, 0);
+    const sibling = yield* launch("sibling", undefined, "Go on").pipe(actingFor(theUser));
+    yield* preparationSettled(sibling.threadId);
+    assert.equal(harness.renameBranch.mock.calls.length, 1, "the user may");
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("stops an in-flight branch rename when tracked setup is cancelled", () =>
   Effect.gen(function* () {

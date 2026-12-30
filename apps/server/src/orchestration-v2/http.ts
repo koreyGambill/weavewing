@@ -190,7 +190,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
             Effect.catch((cause) =>
@@ -202,7 +202,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadSnapshot",
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const snapshot = yield* loadThreadSnapshot(
             args.params.threadId,
@@ -217,7 +217,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadTranscript",
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
@@ -241,7 +241,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadBoundedSnapshot",
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
@@ -268,7 +268,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadHistoryPage",
         Effect.fn("environment.orchestration.threadHistoryPage")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const decoded = Result.try(() => decodeThreadHistoryCursor(args.query.cursor));
           if (Result.isFailure(decoded)) {

@@ -1,3 +1,4 @@
+import { agentHome, makeStoreReads, threadsElsewhere } from "../profiles/homes.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import {
   MonitoringError,
@@ -204,7 +205,7 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new MonitoringError({ operation: "read turns", cause })),
   );
   const contexts = yield* ContextRecords.ContextRecords;
-  return MonitoringSnapshot.of({
+  const store = MonitoringSnapshot.of({
     capture: Effect.fn("MonitoringSnapshot.capture")(function* (profile, threadId, watermark) {
       if (threadId !== undefined)
         profile = {
@@ -235,9 +236,17 @@ const make = Effect.gen(function* () {
         NodeSqliteClient.readOnly,
         Effect.mapError((cause) => new MonitoringError({ operation: "select targets", cause })),
       );
-      const threads = yield* decodeThreads(rows.map((row) => row.payload_json)).pipe(
-        Effect.mapError((cause) => new MonitoringError({ operation: "decode targets", cause })),
+      const hidden = yield* agentHome(sql).pipe(
+        Effect.flatMap((reviewer) =>
+          reviewer === undefined
+            ? Effect.succeed(new Set<ThreadId>())
+            : threadsElsewhere(sql, reviewer.homeProfileId),
+        ),
+        Effect.mapError((cause) => new MonitoringError({ operation: "select targets", cause })),
       );
+      const threads = (yield* decodeThreads(rows.map((row) => row.payload_json)).pipe(
+        Effect.mapError((cause) => new MonitoringError({ operation: "decode targets", cause })),
+      )).filter(({ id }) => !hidden.has(id));
       const selected = threads
         .filter((thread) => monitoringTargetMatches(profile, thread, now))
         .slice(0, 20);
@@ -502,6 +511,10 @@ const make = Effect.gen(function* () {
             : `${COVERAGE} Only messages since this thread's last review; priorContext messages were reviewed before and are included for understanding.`,
       };
     }),
+  });
+  const failed = (cause: unknown) => new MonitoringError({ operation: "select targets", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: { "leaves out hidden threads": ["capture"] },
   });
 });
 export const layer = Layer.effect(MonitoringSnapshot, make);

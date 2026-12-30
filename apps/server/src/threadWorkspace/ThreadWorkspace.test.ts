@@ -48,7 +48,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
-import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
+import { emptyProjection, ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
@@ -201,6 +201,10 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
             return ticket;
           }),
         ),
+    }),
+    Layer.mock(ProjectionStoreV2)({
+      getThreadHome: (id) => Effect.succeed({ id }),
+      hasProfiles: Effect.succeed(false),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       countUserPromptsAfter: (_thread, after) =>

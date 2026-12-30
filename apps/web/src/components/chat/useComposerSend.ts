@@ -1,3 +1,5 @@
+import { refuseComputer } from "../../profiles/otherComputers";
+import { homeOn } from "../../profiles/profiles";
 import { focusThreadComposer } from "../waiting/waitingItemComposer";
 import { readThreadShell } from "../../state/entities";
 import * as Schema from "effect/Schema";
@@ -1114,6 +1116,8 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // The pickers offer no such computer, but a draft can be older than its profile.
+    if (isLocalDraftThread && refuseComputer(activeProject.environmentId)) return;
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
@@ -1777,6 +1781,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadId: threadIdForSend,
         project: activeProject,
         groupSource: draftThread?.groupSource,
+        homeProfileId: draftThread?.homeProfileId,
         branch: activeThreadBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
@@ -1906,6 +1911,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? {
                     createThread: {
                       projectId: activeProject.id,
+                      ...homeOn(activeProject.environmentId, draftThread?.homeProfileId),
                       ...(draftThread?.groupSource ? { groupSource: draftThread.groupSource } : {}),
                       title,
                       modelSelection: threadCreateModelSelection,

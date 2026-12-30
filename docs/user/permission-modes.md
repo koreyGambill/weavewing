@@ -47,9 +47,9 @@ single command itself, so those runs carry no such note.
 
 | Agent                                                   | This command                         | Everything of a kind                             |
 | ------------------------------------------------------- | ------------------------------------ | ------------------------------------------------ |
-| Claude                                                  | Yes                                  | File changes, each other tool                    |
+| Claude                                                  | Yes                                  | Commands, file changes, each other tool          |
 | Codex                                                   | Yes, remembered by Codex itself      | Commands, file changes, network requests         |
-| OpenCode                                                | Yes                                  | No                                               |
+| OpenCode                                                | Yes                                  | Commands                                         |
 | Pi                                                      | The same request, whatever it is for | No                                               |
 | Grok, Kiro, Antigravity, fx, Muse, and other ACP agents | No                                   | Only the agent's own choice, where it offers one |
 | Cursor                                                  | Does not ask                         | Does not ask                                     |
@@ -65,14 +65,15 @@ If your agent's own settings have rules that always ask, what they do here depen
 
 - **Claude:** a request it reports as caused by one of your ask rules offers no standing choice, and
   nothing you allowed earlier answers it. The same goes for a command it reports as made of several
-  parts, because Claude does not say whether a rule covers one of them. Claude has no
-  **Allow all commands**, because it does not notice a rule inside `bash -c`, for example. A Claude
-  Code older than 2.1.150 may not report your rules at all, so it gets no standing choice.
+  parts, because Claude does not say whether a rule covers one of them. **Allow all commands** can still
+  cover a command your rules ask about, because Claude does not notice a rule inside `bash -c`, for
+  example. A Claude Code older than 2.1.150 may not report your rules at all, so it gets no standing
+  choice.
 - **Codex:** a command that one of your `prompt` rules caused offers no standing choice, and nothing
   you allowed earlier in Weavewing answers it. Codex does not notice a rule inside `bash -c` either,
   so **Allow all commands** covers such a command.
-- **OpenCode:** it never says which requests your settings asked for, so only a single command can be
-  allowed.
+- **OpenCode:** it never says which requests your settings asked for, so **Allow all commands** covers
+  those too, and there is no such choice for file changes and other tools.
 
 **Always allow this command** covers exactly the text you approved, even if one of your rules applies
 to it and the agent did not say so. It is missing when the command changes the folder itself or runs
@@ -86,6 +87,23 @@ Sending a message to steer or restart the agent declines the request it is waiti
 asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when
 the turn ends, or **Answer tool call** to go back with your draft kept. A message you queue is sent
 without asking. A subagent with its own thread keeps its request when you message the parent.
+
+## Claude's own subagents
+
+An agent file, such as one in a project's `.claude/agents` folder, can give a Claude subagent a permission
+mode of its own. Where that mode asks less than a thread in **Supervised** or **Auto-accept edits**, the
+thread wins: Weavewing asks before what the subagent's mode would let through. It then asks even for what
+your own Claude settings allow, and each time anew. Only Claude's tools for reading and searching files
+stay silent, as long as they stay in the thread's folder; every command asks, also one that only reads. In
+**Auto** and **Full access**, the agent file's mode applies.
+
+In a thread that never asks, such as some automations run in, the call is refused instead, even where one
+of your allow rules permits it to the thread itself.
+
+A skill can bring commands of its own that run as it loads. Weavewing asks before such a subagent loads a
+skill or starts another agent, but the card does not show those commands. It does not ask about a skill
+that an agent file loads from the start. For an agent the thread starts directly, the commands of such a
+skill are judged in the thread's own mode.
 
 ## Plan mode with Claude
 
@@ -112,6 +130,26 @@ continues an existing thread runs in that thread's mode, not in one of its own.
 When Plan mode ends, the thread's own permission mode applies again. That Claude asks in **Supervised**
 and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check
 (2.1.80, for example) asks in Plan mode with every permission mode.
+
+## Stricter permissions while work continues
+
+A subagent or background command keeps the permissions it started with. While one still runs, Claude and
+Codex threads refuse a stricter permission mode, and Plan mode: wait for the work to finish, or press
+**Stop**, then try again. On Codex you can still choose a wider mode in the meantime; it applies from the
+next turn.
+
+On Codex, Stop does not reach the following work. The message then suggests a restart of Weavewing instead:
+
+- a subagent from before a restart, and what it started
+- a command left over from a failed turn or a failed Stop
+- a subagent's own subagent, once everything above it has finished
+
+Once a stricter permission mode is set, earlier Codex subagents follow it too when they get new work.
+They keep it when you widen the mode again, so an earlier subagent can still ask.
+
+Codex gives Plan mode to the main agent only. Its subagents, earlier and new ones, work with the thread's
+permission mode. If you switch Codex to Plan mode while it is answering, that answer goes on as before, and
+Plan mode applies from the next turn.
 
 ## Provider differences
 

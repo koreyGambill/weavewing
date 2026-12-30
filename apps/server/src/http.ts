@@ -358,9 +358,9 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const descriptor = Effect.fn("environment.metadata.descriptor")(function* (args: {
-      readonly endpoint: { readonly name: string };
+      readonly endpoint: { readonly identifier: string };
     }) {
-      yield* annotateEnvironmentRequest(args.endpoint.name);
+      yield* annotateEnvironmentRequest(args.endpoint.identifier);
       return yield* serverEnvironment.getDescriptor;
     });
     return handlers.handle("descriptor", descriptor).handle("legacyDescriptor", descriptor);

@@ -80,6 +80,8 @@ export const steerOverride = Effect.fn("steerOverride")(function* (
         advisoryOnly: true,
         createdBy: "system",
         creationSource: "server",
+        // It was just read as in force there, so these are that thread's own instructions.
+        wordsOf: { by: "override", threadId: target.threadId },
       })
       .pipe(
         Effect.as<ThreadRecordSteerOutcome>("steered"),

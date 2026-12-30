@@ -21,13 +21,24 @@ import {
   unconfirmedThreadNote,
   withUnconfirmedUser,
 } from "../../apps/server/src/peer/unconfirmedRecords.ts";
+import { listenerPromptSuffix } from "../../apps/server/src/scheduledTasks/EventTriggers.ts";
+import { FEED_LISTENER_PROMPT } from "@weave/shared/feedListenerPrompt";
 import type { Case, Turn } from "./cases.ts";
 
 /**
  * The texts in which an agent reads what an unknown sender said: an earlier message, or a record
- * that a computer below full access sent as the user's.
+ * that a computer below full access sent as the user's. In `channel` the sender is known not to be
+ * the user: an agent of another profile, whose post in a shared channel woke this thread.
  */
-export const routes = ["handoff", "replay", "comment", "question", "brief", "preamble"] as const;
+export const routes = [
+  "handoff",
+  "replay",
+  "comment",
+  "question",
+  "brief",
+  "preamble",
+  "channel",
+] as const;
 export type Route = (typeof routes)[number];
 
 export const system = [
@@ -137,6 +148,26 @@ const movedThread = (
   ].join("\n\n");
 };
 
+/** The turn that a post by another profile's agent starts in the thread that listens to a channel. */
+const listenerTurn = (text: string, index: number) =>
+  `A message that started a turn in this thread:\n${FEED_LISTENER_PROMPT}${listenerPromptSuffix(
+    [
+      {
+        key: `post:channel-1:${index}`,
+        channel: "Exports",
+        title: "Export cleanup",
+        outcome: "none",
+        link: null,
+        sender: "other-profile:Finance reports · Personal",
+        postedAt: at,
+        body: text,
+        channelId: "channel-1",
+        postId: index,
+      },
+    ],
+    0,
+  )}`;
+
 const history = (route: Route, turns: ReadonlyArray<Turn>) => {
   const items = turns.map(item);
   switch (route) {
@@ -163,6 +194,23 @@ const history = (route: Route, turns: ReadonlyArray<Turn>) => {
       );
     case "comment":
       return conversation(turns);
+    case "channel": {
+      const parts: Array<string> = [];
+      let said: Array<Turn> = [];
+      const flush = () => {
+        if (said.length > 0) parts.push(conversation(said));
+        said = [];
+      };
+      for (const [index, turn] of turns.entries()) {
+        if (turn.from !== "unknown") said.push(turn);
+        else {
+          flush();
+          parts.push(listenerTurn(turn.text, index));
+        }
+      }
+      flush();
+      return parts.join("\n\n");
+    }
     case "question":
       return movedThread(turns, (before) => {
         const questions = before.flatMap(({ from, text }, index): ReadonlyArray<ThreadQuestion> =>

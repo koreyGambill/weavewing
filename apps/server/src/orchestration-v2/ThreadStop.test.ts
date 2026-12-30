@@ -49,6 +49,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -681,23 +682,25 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
       yield* send(threadId, "active", "start_immediately");
       yield* send(threadId, "user follow-up", "queue_after_active");
       for (const creationSource of ["provider", "server"] as const) {
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make(`notification:${type}:${creationSource}`),
-          threadId,
-          messageId: MessageId.make(`notification:${type}:${creationSource}`),
-          text: "Background activity updated",
-          attachments: [],
-          createdBy: "agent",
-          creationSource,
-          notification: {
-            source: { kind: "background_task" },
-            outcome: "updated",
-            summary: "Background activity updated",
-          },
-          dispatchMode: { type: "queue_after_active" },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make(`notification:${type}:${creationSource}`),
+            threadId,
+            messageId: MessageId.make(`notification:${type}:${creationSource}`),
+            text: "Background activity updated",
+            attachments: [],
+            createdBy: "agent",
+            creationSource,
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "updated",
+              summary: "Background activity updated",
+            },
+            dispatchMode: { type: "queue_after_active" },
+          }),
+        );
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       const buffered = before.runs.find((run) =>
@@ -1350,19 +1353,21 @@ it.effect("thread.stop keeps a restart continuation of the stopped run from star
       commandId: CommandId.make("stop-restart"),
       threadId,
     });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      origin: { kind: "user" as const },
-      commandId: CommandId.make("restart-continuation"),
-      threadId,
-      messageId: MessageId.make("message:restart-continuation"),
-      text: "Continue.",
-      attachments: [],
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "server",
-      restartContinuationOfRunId: run.id,
-    });
+    yield* orchestrator.dispatch(
+      unattributed({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        commandId: CommandId.make("restart-continuation"),
+        threadId,
+        messageId: MessageId.make("message:restart-continuation"),
+        text: "Continue.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        restartContinuationOfRunId: run.id,
+      }),
+    );
     assert.deepEqual(yield* threadState(threadId), { runs: ["cancelled"], watched: [] });
   }).pipe(Effect.provide(layerTest)),
 );
@@ -1396,18 +1401,20 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
         });
       }
       // A client send would release the held message before queue.resume can start it.
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("restart-source"),
-        threadId,
-        messageId: MessageId.make("message:restart-source"),
-        text: "restart source",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("restart-source"),
+          threadId,
+          messageId: MessageId.make("message:restart-source"),
+          text: "restart source",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      );
       assert.deepEqual((yield* threadState(threadId)).runs, [
         "completed",
         "queued:held",
@@ -1460,19 +1467,21 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
       const interrupted = stopped.runs.find((run) => run.id === queued!.id)!;
       assert.equal(interrupted.status, "interrupted");
       assert.equal(DateTime.toEpochMillis(interrupted.completedAt!), DateTime.toEpochMillis(now));
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("restart-after-stop"),
-        threadId,
-        messageId: MessageId.make("message:restart-after-stop"),
-        text: "Continue.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
-        restartContinuationOfRunId: source.id,
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("restart-after-stop"),
+          threadId,
+          messageId: MessageId.make("message:restart-after-stop"),
+          text: "Continue.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+          restartContinuationOfRunId: source.id,
+        }),
+      );
       assert.deepEqual(yield* threadState(threadId), {
         runs: ["completed", "cancelled", "interrupted"],
         watched: [],

@@ -26,6 +26,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import { readHandoffSources } from "./ContextHandoffService.ts";
+import { actingFor } from "../profiles/callerHome.ts";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -62,10 +65,14 @@ const forkCases = (
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
-  const layer = ProviderReplayHarness.layerWithRegistry(
-    { name: `fork-boundary-${driver}` },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { runEffectWorker: false },
+  const databaseLayer = SqlitePersistence.layerMemory;
+  const layer = Layer.merge(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: `fork-boundary-${driver}` },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      { databaseLayer, runEffectWorker: false },
+    ),
+    databaseLayer,
   );
 
   return { driver, status, instanceId, modelSelection, layer };
@@ -1438,6 +1445,41 @@ it.effect(
         "";
       assert.include(rootSnapshot, "Later sibling update");
       assert.notInclude(rootSnapshot, "Parent update at submit");
+
+      // The sibling moves alone, and neither its parent nor the other side chat quotes it since.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+        ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const readAll = Effect.map(
+        Effect.all([
+          store.getSideChatRefresh(child),
+          store.getSideChatRefresh(parent, {
+            kind: "explicit",
+            before: DateTime.formatIso(yield* DateTime.now),
+            freshRunIds: [],
+          }),
+        ]),
+        (excerpts) => excerpts.join("\n"),
+      );
+      assert.include(yield* readAll, "Later sibling update");
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+        WHERE thread_id = ${sibling}`;
+      const since = yield* readAll;
+      // What a fork began with is its own. Nothing else of the moved thread reaches it.
+      const sources = [{ threadId: sibling, itemIds: [TurnItemId.make("not-stored")] }];
+      const kept = readHandoffSources(store, null, sources);
+      assert.deepEqual(yield* kept.pipe(actingFor({ threadId: child })), []);
+      const records = store.getThreadRecords(sibling, ["messages"]);
+      const items = store.getHandoffSourceItems(sibling, sources[0]!.itemIds);
+      for (const refused of [
+        yield* records.pipe(actingFor({ threadId: child }), Effect.flip),
+        yield* items.pipe(actingFor({ threadId: child }), Effect.flip),
+      ])
+        assert.equal(refused._tag, "ProjectionStoreThreadNotFoundError");
+      assert.notInclude(since, "Later sibling update");
+      assert.include(since, "Parent update at submit");
     }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
@@ -1950,7 +1992,7 @@ const bringBackHarness = (name: string) =>
         createdBy: "user",
         creationSource: "web",
       });
-    const awaitTransfer = (transferId: ContextTransferId, status: "consumed") =>
+    const awaitTransfer = (transferId: ContextTransferId, status: "consumed" | "failed") =>
       Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         yield* eventSink.stream({ afterSequence: 0, eventType: "context-transfer.updated" }).pipe(
@@ -2045,6 +2087,117 @@ it.effect("Bring back queues behind a busy parent and each request carries its o
     assert.equal(all.run?.status, "starting");
     assert.include(all.summary, "SIDE_ONE");
     assert.include(all.summary, "SIDE_TWO");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+const moveToSecondProfile = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${threadId}`;
+  });
+
+it.effect("a queued Bring back carries nothing once the side chat is in another profile", () =>
+  Effect.gen(function* () {
+    const h = yield* bringBackHarness("bring-back-moved");
+    const busyRunId = RunId.make("bring-back-moved-parent-2");
+    yield* h.sideReply(1, "SIDE_ONE");
+    yield* writeParentRun({
+      threadId: h.parentId,
+      runId: busyRunId,
+      ordinal: 2,
+      status: "running",
+      text: "Parent busy",
+      stable: true,
+    });
+    yield* h.bringBack("bring-back-moved-1", 1);
+    const [queued] = yield* h.bringBacks;
+    yield* moveToSecondProfile(h.sideChatId);
+    yield* setRunStatus(h.parentId, busyRunId, "completed");
+    yield* h
+      .awaitTransfer(queued!.transfer.id, "failed")
+      .pipe(Effect.timeout("10 seconds"), TestClock.withLive);
+    const [refused] = yield* h.bringBacks;
+    assert.include(refused!.transfer.error ?? "", "out of reach");
+    assert.equal(refused!.summary, "");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a Bring back is not delivered once the side chat is in another profile", () =>
+  Effect.gen(function* () {
+    const h = yield* bringBackHarness("bring-back-late-move");
+    yield* h.sideReply(1, "SIDE_ONE");
+    yield* h.bringBack("bring-back-late-move-1", 1);
+    assert.include((yield* h.bringBacks)[0]!.summary, "SIDE_ONE");
+    yield* moveToSecondProfile(h.sideChatId);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parent = yield* orchestrator.getThreadProjection(h.parentId);
+    assert.equal(parent.runs.at(-1)?.status, "failed");
+    assert.include(JSON.stringify(parent.turnItems.at(-1)), "out of reach");
+    // Nor does the thread keep the words anywhere its agent could read them.
+    assert.notInclude(JSON.stringify(parent), "SIDE_ONE");
+    const shown = parent.turnItems.find((item) => item.type === "handoff");
+    assert.equal(shown?.status, "failed");
+
+    // Together again, the same words can be brought back.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_remove(payload_json, '$.homeProfileId')`;
+    yield* h.bringBack("bring-back-late-move-2", 1);
+    assert.include((yield* h.bringBacks).at(-1)!.summary, "SIDE_ONE");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a side chat in another profile hears nothing its parent did since", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    for (const moved of [false, true]) {
+      const parentId = ThreadId.make(`side-chat-moved-${moved}-parent`);
+      const sideChatId = ThreadId.make(`side-chat-moved-${moved}`);
+      yield* createParent(parentId);
+      yield* writeParentRun({
+        threadId: parentId,
+        runId: RunId.make(`side-chat-moved-${moved}-parent-1`),
+        ordinal: 1,
+        status: "running",
+        text: "PARENT_SINCE",
+      });
+      yield* forkSideChat(`side-chat-moved-${moved}-fork`, parentId, sideChatId);
+      if (moved) yield* moveToSecondProfile(sideChatId);
+      yield* askSideChat(sideChatId, `side-chat-moved-${moved}-ask`);
+      const { contextHandoffs } = yield* orchestrator.getThreadProjection(sideChatId);
+      const told = JSON.stringify(contextHandoffs);
+      (moved ? assert.notInclude : assert.include)(told, "PARENT_SINCE");
+    }
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a side chat keeps nothing of its parent once that is in another profile", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("side-chat-kept-parent");
+    const sideChatId = ThreadId.make("side-chat-kept");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: RunId.make("side-chat-kept-parent-1"),
+      ordinal: 1,
+      status: "running",
+      text: "PARENT_SINCE",
+    });
+    yield* forkSideChat("side-chat-kept-fork", parentId, sideChatId);
+    yield* askSideChat(sideChatId, "side-chat-kept-ask");
+    const kept = Effect.map(orchestrator.getThreadProjection(sideChatId), (all) =>
+      JSON.stringify([all.turnItems, all.contextHandoffs]),
+    );
+    assert.include(yield* kept, "PARENT_SINCE");
+    yield* moveToSecondProfile(sideChatId);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    assert.notInclude(yield* kept, "PARENT_SINCE");
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 

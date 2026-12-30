@@ -1,3 +1,5 @@
+import { onlyProfileOn } from "../profiles/profiles.logic";
+import { useProfiles } from "../profiles/profiles";
 import { availableScratchWorkspaceRoot } from "@weave/client-runtime/operations/projects";
 import {
   deriveEnvironmentHomeDirectory,
@@ -28,6 +30,7 @@ export function useLogicalProjectEnvironments(
   const allProjects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const profileView = useProfiles();
 
   if (!activeProject) return [];
   const environmentById = new Map(
@@ -36,6 +39,7 @@ export function useLogicalProjectEnvironments(
   const envs: EnvironmentOption[] = [];
   const pushEnvironment = (environmentId: EnvironmentId, projectId: ProjectId | null) => {
     const environment = environmentById.get(environmentId) ?? null;
+    const onlyIn = onlyProfileOn(environmentId, primaryEnvironmentId, profileView);
     envs.push({
       environmentId,
       projectId,
@@ -45,6 +49,7 @@ export function useLogicalProjectEnvironments(
         environment !== null &&
         isEnvironmentOnThisComputer(environment.entry.target, window.desktopBridge !== undefined),
       machine: resolveEnvironmentMachineKind(environment?.serverConfig ?? null),
+      ...(onlyIn === null ? {} : { onlyIn }),
     });
   };
   if (scratchDraft) {

@@ -48,6 +48,7 @@ import {
   isTailnetHost,
 } from "@weave/shared/hostClassification";
 
+import { agentHome } from "../profiles/homes.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -988,6 +989,15 @@ const make = Effect.gen(function* () {
       const denial = yield* policyDenial;
       if (denial !== undefined) {
         return yield* new PeerLinkError({ reason: "disabled", message: denial });
+      }
+      // A linked computer knows no profiles and counts as the first one.
+      const caller = yield* agentHome(sql).pipe(Effect.catch(failStorage));
+      if (caller?.homeProfileId !== undefined) {
+        return yield* new PeerLinkError({
+          reason: "incompatible",
+          message:
+            "Linked computers can't be reached from this profile. Only threads of the first profile can work there.",
+        });
       }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",

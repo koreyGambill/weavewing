@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@weave/contracts";
+import { CommandId, MessageId } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +10,9 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
@@ -19,7 +21,7 @@ export function limitRecoveryCommand(
   autoResume: boolean,
   nowMs: number,
   snooze = false,
-): OrchestrationV2Command | null {
+): DispatchedCommand | null {
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
@@ -76,6 +78,7 @@ export function limitRecoveryCommand(
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",
     creationSource: "server",
+    wordsOf: { by: "usage-limit recovery", threadId: thread.id },
   };
 }
 
@@ -151,6 +154,9 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const sweep = yield* makeSweep;
     const scheduler = yield* Scheduler.Scheduler;
-    yield* scheduler.register("usage-limit-recovery", sweep());
+    yield* scheduler.register(
+      "usage-limit-recovery",
+      sweep().pipe(actingFor(theServer("resumes threads of every profile after a usage limit"))),
+    );
   }),
 );

@@ -30,6 +30,9 @@ const testState = vi.hoisted(() => {
     }),
   };
   const cleanup = vi.fn();
+  const refuseComputer = vi.fn(() => true);
+  /** Computers that the open profile cannot use, and whether the project is here as well. */
+  const profile = { unusable: [] as string[], isHereToo: false };
   const prepareCleanup = vi.fn(() => cleanup);
   const draftStore = {
     getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
@@ -58,6 +61,8 @@ const testState = vi.hoisted(() => {
     completeProjectFileRead: (value: null) => completeProjectFileRead(value),
     draftStore,
     cleanup,
+    refuseComputer,
+    profile,
     prepareCleanup,
     get projectFileRead() {
       return projectFileRead;
@@ -100,6 +105,8 @@ const testState = vi.hoisted(() => {
       prepareCleanup.mockClear();
       openDraftRoute = null;
       draftsWithUserText = new Set();
+      Object.assign(profile, { unusable: [], isHereToo: false });
+      refuseComputer.mockClear();
       projectRemoved = false;
       connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
       targetSettings = {
@@ -135,6 +142,11 @@ const testServerConfigs = () =>
     ["environment-ssh", { settings: testState.targetSettings }],
   ]);
 
+vi.mock("../profiles/profiles", () => ({ openHome: () => undefined }));
+vi.mock("../profiles/otherComputers", () => ({
+  canUseComputer: (id: string) => !testState.profile.unusable.includes(id),
+  refuseComputer: testState.refuseComputer,
+}));
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
@@ -233,7 +245,15 @@ vi.mock("../state/entities", () => {
   };
   return {
     readProject: () => (testState.projectRemoved ? null : project),
-    readProjects: () => (testState.projectRemoved ? [] : [project]),
+    readProjects: () =>
+      testState.projectRemoved
+        ? []
+        : [
+            project,
+            ...(testState.profile.isHereToo
+              ? [{ ...project, id: "project-here", environmentId: "environment-primary" }]
+              : []),
+          ],
     readThreadShell: () => null,
     readThreadShells: () => [],
     useProjects: () => [],
@@ -408,6 +428,28 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith("draft-open", {
       groupSource: null,
     });
+  });
+
+  it("starts on this computer when the open profile cannot use the project's", async () => {
+    testState.reset(null);
+    testState.profile.unusable = ["environment-ssh"];
+    const remote = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    await expect(useNewThreadHandler()(remote)).resolves.toBeNull();
+    expect(testState.refuseComputer).toHaveBeenCalledWith("environment-ssh");
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+
+    testState.profile.isHereToo = true;
+    testState.refuseComputer.mockClear();
+    const opened = useNewThreadHandler()(remote, { branch: "only-there" });
+    testState.completeProjectFileRead(null);
+    await expect(opened).resolves.toMatchObject({ draftId: "draft-delayed" });
+    expect(testState.refuseComputer).not.toHaveBeenCalled();
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-primary", projectId: "project-here" },
+      "draft-delayed",
+      expect.objectContaining({ branch: null }),
+    );
   });
 
   it("opens the draft without waiting on a project file from an offline machine", async () => {

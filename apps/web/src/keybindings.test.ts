@@ -520,14 +520,15 @@ describe("resolveShortcutCommand", () => {
         ),
         "projectPicker.open",
       );
-      // The default-folder command it replaced is gone; New thread covers it.
+      // The default-folder command it replaced is gone; New thread covers it. Ctrl+Alt+N now
+      // belongs to profiles, and does nothing while there is one.
       assert.equal(
         resolveShortcutCommand(
           event({ key: "n", ctrlKey: !mac, metaKey: mac, altKey: true }),
           DEFAULT_RESOLVED_KEYBINDINGS,
           { platform },
         ),
-        null,
+        mac ? null : "profile.next",
       );
       assert.equal(
         resolveShortcutCommand(

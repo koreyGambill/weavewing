@@ -1,4 +1,5 @@
 import {
+  markedChannel,
   markSource,
   MESSAGE_FOLLOW_UP_EXCERPT_MAX_LENGTH,
   MessageFollowUp,
@@ -24,6 +25,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { actingFor } from "../profiles/callerHome.ts";
+import { channelOwner } from "../profiles/channels.ts";
+import { makeStoreReads } from "../profiles/homes.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
@@ -31,6 +35,11 @@ import { sentMessageFromToolItem } from "@weave/shared/toolOutput";
 
 const REMINDER_RETRY = Duration.minutes(1);
 const REMINDER_BATCH = 100;
+const SAVED = {
+  message: "message",
+  question: "question",
+  "channel-post": "message in a channel",
+} as const;
 const REMINDER_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
@@ -91,15 +100,23 @@ const make = Effect.gen(function* () {
   const notifications = yield* NotificationService;
   const workspaces = yield* ThreadWorkspace;
 
+  // A mark belongs to a thread, or to a channel where it marks a post. See `channelPostMark`.
+  const onChannel = sql`f.thread_id GLOB 'channel:*'`;
+  const owners = sql`LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      LEFT JOIN channels c ON f.thread_id = 'channel:' || c.id`;
+  const isOwned = sql`((t.thread_id IS NOT NULL AND t.deleted_at IS NULL) OR ${onChannel})`;
+  const post = sql`LEFT JOIN notifications n ON n.channel_id = c.id AND n.channel_sequence =
+        CAST(substr(f.message_id, length('channel-post:' || c.id || ':') + 1) AS INTEGER)`;
   const select = (where: Statement.Fragment) =>
-    sql`SELECT f.bookmark_id AS "id", f.thread_id AS "threadId", t.title AS "threadTitle",
+    sql`SELECT f.bookmark_id AS "id", f.thread_id AS "threadId",
+      coalesce(t.title, '# ' || c.name, 'Deleted channel') AS "threadTitle",
       f.message_id AS "messageId", f.role, f.anchor_json AS "anchor",
-      m.created_at AS "messageCreatedAt", f.todo, f.excerpt, f.note, f.flagged_at AS "flaggedAt",
+      coalesce(m.created_at, n.created_at) AS "messageCreatedAt", f.todo, f.excerpt, f.note, f.flagged_at AS "flaggedAt",
       f.done_at AS "doneAt", f.remind_at AS "remindAt"
-      FROM message_bookmarks f
-      JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      FROM message_bookmarks f ${owners}
       LEFT JOIN orchestration_v2_projection_messages m ON m.message_id = f.message_id
-      WHERE t.deleted_at IS NULL AND ${where}
+      ${post}
+      WHERE ${isOwned} AND ${where}
       ORDER BY f.flagged_at DESC, f.message_id, f.bookmark_id`.pipe(
       Effect.flatMap(decodeRows),
       Effect.map((rows) =>
@@ -131,6 +148,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const source = markSource(mark.messageId);
         if (source.kind === "message") return mark;
+        // The post's time comes from the post itself.
+        if (source.kind === "channel-post")
+          return mark.messageCreatedAt === undefined
+            ? { ...mark, sourceGone: true as const }
+            : mark;
         // Unreadable is not gone, nor is a question older than the ones a long list reads.
         const workspace =
           saved.get(mark.threadId) ??
@@ -170,6 +192,11 @@ const make = Effect.gen(function* () {
           : `Message ${input.messageId} has no such bookmark.`,
     });
 
+  const postGone = new MessageFollowUpError({
+    code: "not_found",
+    message: "This message was deleted. Its mark can only be finished or removed.",
+  });
+
   // A message an agent showed through a tool call, which clients render as its own words.
   const sentToolMessage = Effect.fn("MessageFollowUpService.sentToolMessage")(function* (
     input: MessageFollowUpUpdateInput,
@@ -200,43 +227,59 @@ const make = Effect.gen(function* () {
     return question && { text: `${question.id} · ${question.prompt}`, role: "assistant" };
   });
 
+  const markedPost = Effect.fn("MessageFollowUpService.markedPost")(function* (
+    input: MessageFollowUpUpdateInput,
+    { channelId, postId }: { readonly channelId: string; readonly postId: number },
+  ) {
+    if (input.anchor !== undefined || markedChannel(input.threadId) !== channelId) return undefined;
+    const post = yield* notifications
+      .markedPost(channelId, postId)
+      .pipe(Effect.mapError(storageError));
+    return post ? { text: post.text, role: "assistant" } : undefined;
+  });
+
   // Reminders need no polling worker: one timer sleeps to the earliest due time, raises each due
   // reminder in the inbox and clears it. The first pass runs on start, so a reminder that came due
   // while the server was down is raised then. A failed raise keeps its reminder and retries.
   const raiseDueReminders = Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
-    const live = sql`f.remind_at IS NOT NULL AND t.deleted_at IS NULL`;
+    const live = sql`f.remind_at IS NOT NULL AND ${isOwned} AND (NOT ${onChannel} OR n.id IS NOT NULL)`;
     const due = yield* sql<{
       readonly bookmarkId: string;
       readonly threadId: string;
       readonly messageId: string;
       readonly excerpt: string;
       readonly remindAt: string;
-      readonly projectId: string;
+      readonly projectId: string | null;
     }>`SELECT f.bookmark_id AS "bookmarkId", f.thread_id AS "threadId", f.message_id AS "messageId",
         f.excerpt, f.remind_at AS "remindAt", t.project_id AS "projectId"
-      FROM message_bookmarks f
-      JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      FROM message_bookmarks f ${owners} ${post}
       WHERE ${live} AND julianday(f.remind_at) <= julianday(${now})
       ORDER BY f.remind_at LIMIT ${REMINDER_BATCH}`;
     let retry = due.length === REMINDER_BATCH;
     for (const reminder of due) {
+      const channelId = markedChannel(reminder.threadId);
       // A thread title may repeat the saved message. Keep OS alert text generic.
       const raised = yield* notifications
         .raise({
           severity: "warning",
-          title: `Reminder: saved ${markSource(reminder.messageId).kind}`,
+          title: `Reminder: saved ${SAVED[markSource(reminder.messageId).kind]}`,
           source: {
             kind: "bookmark",
             bookmarkId: reminder.bookmarkId,
             messageId: MessageId.make(reminder.messageId),
             ...(reminder.excerpt === "" ? {} : { excerpt: followUpExcerpt(reminder.excerpt) }),
           },
-          threadId: ThreadId.make(reminder.threadId),
-          projectId: ProjectId.make(reminder.projectId),
+          threadId: channelId === null ? ThreadId.make(reminder.threadId) : null,
+          projectId: reminder.projectId === null ? null : ProjectId.make(reminder.projectId),
           dedupeKey: reminder.remindAt,
         })
         .pipe(
+          actingFor(
+            channelId === null
+              ? { threadId: ThreadId.make(reminder.threadId) }
+              : { homeProfileId: yield* channelOwner(sql, channelId) },
+          ),
           Effect.as(true),
           Effect.catch((cause) =>
             Effect.logWarning("Could not raise a bookmark reminder; retrying", {
@@ -254,8 +297,7 @@ const make = Effect.gen(function* () {
         WHERE bookmark_id = ${reminder.bookmarkId} AND remind_at = ${reminder.remindAt}`;
     }
     const [next] = yield* sql<{ readonly at: string }>`SELECT f.remind_at AS at
-      FROM message_bookmarks f
-      JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+      FROM message_bookmarks f ${owners} ${post}
       WHERE ${live} AND julianday(f.remind_at) > julianday(${now})
       ORDER BY julianday(f.remind_at) LIMIT 1`;
     const at = Option.flatMap(Option.fromNullishOr(next?.at), DateTime.make);
@@ -284,8 +326,12 @@ const make = Effect.gen(function* () {
 
   const update = Effect.fn("MessageFollowUpService.update")(
     function* (input: MessageFollowUpUpdateInput) {
+      const source = markSource(input.messageId);
       const legacy =
-        input.bookmarkId === undefined && input.anchor === undefined && input.todo === undefined;
+        source.kind !== "channel-post" &&
+        input.bookmarkId === undefined &&
+        input.anchor === undefined &&
+        input.todo === undefined;
       const key =
         input.bookmarkId !== undefined
           ? sql`f.thread_id = ${input.threadId} AND f.bookmark_id = ${input.bookmarkId}`
@@ -304,14 +350,15 @@ const make = Effect.gen(function* () {
           SELECT ${messageSearchText(sql)} AS text, role FROM orchestration_v2_projection_messages messages
           WHERE message_id = ${input.messageId} AND thread_id = ${input.threadId}
             AND role IN ${legacy ? sql`('user')` : sql`('user', 'assistant')`}`;
-          const source = markSource(input.messageId);
           const message =
             stored ??
             (legacy
               ? undefined
               : source.kind === "question"
                 ? yield* markedQuestion(input, source.questionId)
-                : yield* sentToolMessage(input));
+                : source.kind === "channel-post"
+                  ? yield* markedPost(input, source)
+                  : yield* sentToolMessage(input));
           if (message === undefined) return yield* notFound(input);
           const passageKey =
             anchor === undefined ? "" : `${anchor.start}:${anchor.end}:${anchor.text}`;
@@ -325,7 +372,13 @@ const make = Effect.gen(function* () {
             ${anchor === undefined ? null : yield* encodeAnchor(anchor)},
             ${input.todo === false ? 0 : 1}, ${now})
           ON CONFLICT (thread_id, message_id, passage_key)
-            DO UPDATE SET todo = ${legacy ? sql`1` : sql`todo`}
+            DO UPDATE SET todo = ${
+              legacy
+                ? sql`1`
+                : source.kind === "channel-post"
+                  ? sql`excluded.todo, done_at = NULL`
+                  : sql`todo`
+            }
           RETURNING bookmark_id`;
           return row === undefined
             ? null
@@ -347,10 +400,16 @@ const make = Effect.gen(function* () {
               code: "invalid_reminder",
               message: "Choose a valid reminder time with a time zone.",
             });
+          // Nothing reminds of what is gone.
+          if (
+            remindAt !== null &&
+            source.kind === "channel-post" &&
+            (yield* markedPost(input, source)) === undefined
+          )
+            return yield* postGone;
           const [row] = yield* sql<{ readonly bookmark_id: string }>`UPDATE message_bookmarks AS f
             SET remind_at = ${remindAt} WHERE ${key} RETURNING bookmark_id`;
           if (row === undefined) return yield* notFound(input);
-          yield* scheduleReminders;
           return yield* selectOne(sql`f.bookmark_id = ${row.bookmark_id}`);
         }
         case "unflag":
@@ -361,6 +420,13 @@ const make = Effect.gen(function* () {
         case "reopen":
         case "todo":
         case "untodo": {
+          // What is gone can be finished or removed, but not taken up again.
+          if (
+            source.kind === "channel-post" &&
+            input.action !== "done" &&
+            (yield* markedPost(input, source)) === undefined
+          )
+            return yield* postGone;
           // Only a to-do can be done; leaving to-do drops its done state.
           const change =
             input.action === "todo"
@@ -384,7 +450,26 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return MessageFollowUpService.of({ list, update });
+  const updateAndTell = Effect.fn("MessageFollowUpService.updateAndTell")(function* (
+    input: MessageFollowUpUpdateInput,
+  ) {
+    const onPost = markSource(input.messageId).kind === "channel-post";
+    // In one step, so that no limit of the channel deletes a post between finding and marking it.
+    const result = yield* onPost
+      ? sql
+          .withTransaction(update(input))
+          .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(storageError(cause)) }))
+      : update(input);
+    // Not before the transaction ended, whose connection the timer would keep.
+    if (input.action === "remind") yield* scheduleReminders;
+    // The post shows its mark itself.
+    if (onPost) yield* notifications.publishChannels();
+    return result;
+  });
+
+  const store = MessageFollowUpService.of({ list, update: updateAndTell });
+  const failed = () => new MessageFollowUpError({ code: "storage", message: "Out of reach." });
+  return makeStoreReads(sql, failed).declareStore(store, { forServer: ["list", "update"] });
 });
 
 export const layer = Layer.effect(MessageFollowUpService, make);

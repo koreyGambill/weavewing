@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeStoreReads } from "../profiles/homes.ts";
 import type { ReviewWatermark } from "./MonitoringSnapshot.ts";
 
 const decodeFinding = Schema.decodeEffect(Schema.fromJsonString(MonitoringFinding));
@@ -64,7 +65,7 @@ export class MonitoringStore extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  return MonitoringStore.of({
+  const store = MonitoringStore.of({
     getFinding: Effect.fn("MonitoringStore.getFinding")(function* (id) {
       const rows = yield* sql<{
         payload_json: string;
@@ -156,6 +157,14 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+  });
+  const failed = (cause: unknown) => new MonitoringError({ operation: "read findings", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: {
+      "the caller has found the task first": ["getFinding", "listOpenFindings", "lastReviewAt"],
+      "as above, for one thread": ["listThreadFindings", "reviewWatermark"],
+    },
+    ofNobody: ["saveFinding", "saveReviewWatermark"],
   });
 });
 export const layer = Layer.effect(MonitoringStore, make);

@@ -29,7 +29,7 @@ import {
 } from "../../../calendar/icsCalendar.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { readCaller, requireFirstProfile, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit, type McpServerInput, McpServerUpdate } from "./tools.ts";
 
 export function preferences(settings: ServerSettings) {
@@ -339,6 +339,12 @@ export const layer = McpToolAccess.toLayer(
               message: "Calendars are readable only by agents on their own environment.",
             });
           }
+          // The calendars belong to the first profile until each can have its own.
+          if (caller.caller?.homeProfileId !== undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "This thread's profile has no calendars.",
+            });
           const zone = timeZone ?? defaultTimeZone();
           if (!isKnownTimeZone(zone)) return yield* invalid(`Unknown time zone: ${zone}.`);
           const now = yield* Clock.currentTimeMillis;
@@ -418,6 +424,7 @@ export const layer = McpToolAccess.toLayer(
               const { caller } = yield* check;
               const { settings } = yield* access;
               if (mcp === undefined) {
+                yield* requireFirstProfile();
                 return preferences(
                   yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
                 );
@@ -447,6 +454,14 @@ export const layer = McpToolAccess.toLayer(
               }
               const { projectId } = caller;
               yield* requireProject(projectId);
+              const projects = yield* Project.ProjectService;
+              yield* projects
+                .requireOnlyHere(projectId)
+                .pipe(
+                  Effect.mapError((error) =>
+                    error._tag === "ProjectInvalidError" ? invalid(error.detail) : unavailable(),
+                  ),
+                );
               const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
               const inherited = Object.hasOwn(current.mcpServers, name)
                 ? current.mcpServers[name]

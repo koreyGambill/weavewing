@@ -56,7 +56,7 @@ export const layer = McpToolAccess.toLayer(DecisionToolkit, {
       return { id: decision.id, state: decision.state };
     }),
   ),
-  decision_list: McpToolAccess.readsAsCaller(() =>
+  decision_list: McpToolAccess.readsAsCallerOfOthers(() =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const decisions = yield* Decisions.Decisions;

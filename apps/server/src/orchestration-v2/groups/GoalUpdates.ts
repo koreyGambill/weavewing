@@ -6,13 +6,14 @@ import {
   GroupId,
   GroupStatus,
   PositiveInt,
+  type ProfileId,
   type EnvironmentId,
   type GoalEvidence,
   type GoalReview,
   type GoalWatch,
   type Group,
   type GroupProjection,
-  type ThreadId,
+  ThreadId,
 } from "@weave/contracts";
 import { markUsersWords } from "@weave/provider-core/server/turnOriginText";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { WaitOutcome } from "./GroupDecision.ts";
 import { quote } from "./goalCurationContext.ts";
 import type { SeenFile } from "./goalReviews.ts";
-import { initiativeLeadPredicate } from "./GroupStore.ts";
+import { homeOf, initiativeLeadPredicate, lineage } from "./GroupStore.ts";
+import { threadsElsewhere } from "../../profiles/homes.ts";
 
 const MAX_LINES = 20;
 const MAX_NAME_CHARS = 80;
@@ -40,6 +42,7 @@ const EndedWait = Schema.Struct({
   how: Schema.Literals(["done", "reported", "dropped", "deleted"]),
   /** The goal it waited for, or null when someone reported that the wait was over. */
   awaited: Schema.NullOr(Schema.String),
+  awaitedId: Schema.optionalKey(GroupId),
   reason: Schema.NullOr(Schema.String),
 });
 type EndedWait = typeof EndedWait.Type;
@@ -70,10 +73,13 @@ const GoalUpdate = Schema.Struct({
       files: Schema.Array(GoalResultFile),
       /** The thread that offered it, when it is not the one being told. */
       offeredBy: Schema.optionalKey(Schema.String),
+      offeredById: Schema.optionalKey(ThreadId),
       /** Files that were gone or held something else when the user answered than when offered. */
       changed: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
+  /** Never stored: which threads the text may not name, because they are in another profile. */
+  unnamed: Schema.optionalKey(Schema.Struct({ by: Schema.Boolean, offeredBy: Schema.Boolean })),
 });
 type GoalUpdate = typeof GoalUpdate.Type;
 
@@ -98,20 +104,10 @@ interface CommittedChange {
   readonly evidence?: GoalEvidence;
 }
 
-/** A group with everything it sits in, nearest first. */
-function lineage(groups: ReadonlyArray<Group>, id: GroupId) {
-  const byId = new Map(groups.map((group) => [group.id, group]));
-  const path: Group[] = [];
-  for (let group = byId.get(id); group !== undefined;) {
-    path.push(group);
-    group = group.parentId === null ? undefined : byId.get(group.parentId);
-  }
-  return path;
-}
-
 /**
  * The live threads working on a goal: its member threads, or the arc's lead when it has none.
- * Delegated helpers do not count, because they answer to the thread that started them.
+ * Delegated helpers do not count, because they answer to the thread that started them, and neither
+ * does a thread that is in another profile than the goal.
  */
 const workingThreads = Effect.fn("GoalUpdates.workingThreads")(function* (
   sql: SqlClient.SqlClient,
@@ -124,7 +120,9 @@ const workingThreads = Effect.fn("GoalUpdates.workingThreads")(function* (
       WHERE deleted_at IS NULL AND archived_at IS NULL AND ${initiativeLeadPredicate(sql)}
         AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
     `;
-    return rows.map(({ thread_id }) => thread_id);
+    const found = rows.map(({ thread_id }) => thread_id);
+    const elsewhere = yield* threadsElsewhere(sql, homeOf(after.groups, goal.id), found);
+    return found.filter((threadId) => !elsewhere.has(threadId));
   });
   const members = yield* live(
     after.memberships.flatMap(({ groupId, relation, thread }) =>
@@ -186,6 +184,7 @@ function committedChanges(commit: CommittedChange): ReadonlyArray<Change> {
         id: outcome.goal.waitId ?? null,
         how: outcome.kind,
         awaited: outcome.kind === "reported" ? null : outcome.awaited.name,
+        ...(outcome.kind === "reported" ? {} : { awaitedId: outcome.awaited.id }),
         reason: outcome.goal.statusReason ?? null,
       },
     ]),
@@ -373,7 +372,9 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
       question: review.offer.question,
       answer,
       files: review.offer.files,
-      ...(working.length > 0 ? { offeredBy: review.offeredBy.title } : {}),
+      ...(working.length > 0
+        ? { offeredBy: review.offeredBy.title, offeredById: thread.threadId }
+        : {}),
       ...(changed.length > 0 ? { changed } : {}),
     },
   });
@@ -392,6 +393,8 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   sql: SqlClient.SqlClient,
   closed: ThreadId,
   after: GroupProjection,
+  /** Only answers on these goals; all without it. */
+  goalIds?: ReadonlySet<GroupId>,
 ) {
   const [thread] = yield* sql<{ readonly title: string }>`
     SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${closed}
@@ -401,12 +404,20 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   for (const { id, update } of yield* readGoalUpdates(sql, closed)) {
     const goal = after.groups.find((group) => group.id === update.goal.id);
     if (update.review === undefined || goal === undefined) continue;
+    if (goalIds !== undefined && !goalIds.has(goal.id)) continue;
     const payload = yield* encodeUpdate({
       ...update,
-      review: { offeredBy: thread?.title ?? "A deleted thread", ...update.review },
+      review: {
+        ...(update.review.offeredBy === undefined
+          ? { offeredBy: thread?.title ?? "A deleted thread", offeredById: closed }
+          : {}),
+        ...update.review,
+      },
     });
     const { environmentId } = goal.homeProject;
-    const takers = yield* workingThreads(sql, goal, { after, environmentId });
+    const takers = (yield* workingThreads(sql, goal, { after, environmentId })).filter(
+      (threadId) => threadId !== closed,
+    );
     if (takers.length === 0) waiting.push(id);
     for (const threadId of takers) {
       // Several threads can be owed one answer, and its commit tells it from every other.
@@ -471,6 +482,56 @@ export function currentUpdates(
   });
 }
 
+const ANOTHER_GOAL = "Another goal";
+
+/**
+ * Takes out the names of threads, goals and arcs that are in another profile than the recipient by
+ * now. A name stored without its id may be such a one too, so it goes as well.
+ */
+export const withoutNamesElsewhere = Effect.fn("GoalUpdates.withoutNamesElsewhere")(function* (
+  sql: SqlClient.SqlClient,
+  home: ProfileId | undefined,
+  { groups }: Pick<GroupProjection, "groups">,
+  updates: ReadonlyArray<StoredGoalUpdate>,
+) {
+  if ((yield* sql`SELECT 1 FROM profiles LIMIT 1`).length === 0) return updates;
+  const threadIds = updates.flatMap(({ update: { by, review } }) => [
+    ...(by.kind === "thread" ? [by.threadId] : []),
+    ...(review?.offeredById === undefined ? [] : [review.offeredById]),
+  ]);
+  const threads = yield* threadsElsewhere(sql, home, threadIds);
+  // One that is gone has no profile any more, so its name goes too.
+  const isHere = (id: GroupId | undefined) =>
+    id !== undefined && groups.some((group) => group.id === id) && homeOf(groups, id) === home;
+  return updates.map(({ id, update }): StoredGoalUpdate => {
+    const { arc, by, goal, review, wait, watches } = update;
+    const arcs = lineage(groups, goal.id).filter(({ kind }) => kind === "initiative");
+    return {
+      id,
+      update: {
+        ...update,
+        // An arc is stored by name alone, so only the one the goal is in now is known to be here.
+        arc: arcs.some(({ name }) => name === arc) ? arc : null,
+        wait:
+          wait === null || wait.awaited === null || isHere(wait.awaitedId)
+            ? wait
+            : { ...wait, awaited: ANOTHER_GOAL },
+        watches: watches.map((watch) =>
+          watch.group.id === goal.id || isHere(watch.group.id)
+            ? watch
+            : { ...watch, group: { ...watch.group, name: ANOTHER_GOAL } },
+        ),
+        unnamed: {
+          by: by.kind === "thread" && threads.has(by.threadId),
+          offeredBy:
+            review?.offeredBy !== undefined &&
+            (review.offeredById === undefined || threads.has(review.offeredById)),
+        },
+      },
+    };
+  });
+});
+
 /** The watches these updates finish. */
 export const endedWatches = (updates: ReadonlyArray<StoredGoalUpdate>) =>
   updates.flatMap(({ update }) => update.watches.filter(({ ends }) => ends));
@@ -520,9 +581,10 @@ function eventText({ event, result, status, wait }: GoalUpdate) {
   return result === null ? text : result === "failed" ? `not ${text}, it failed` : `partly ${text}`;
 }
 
-function actorText({ by, byTitle }: GoalUpdate) {
+function actorText({ by, byTitle, unnamed }: GoalUpdate) {
   if (by.kind === "user") return "the user";
   if (by.kind === "system") return "Weavewing";
+  if (unnamed?.by) return "another thread";
   // On one line, since a line of its own could pass for the user's words.
   return `thread ${quote(byTitle ?? "Untitled", MAX_NAME_CHARS)} (${by.threadId.replace(/\s+/g, " ")})`;
 }
@@ -530,19 +592,25 @@ function actorText({ by, byTitle }: GoalUpdate) {
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 /** The user's answer to a review. Only their own words stand behind a mark; names are quoted. */
-function reviewLines({ goal, review }: GoalUpdate): string[] {
+function reviewLines({ goal, review, unnamed }: GoalUpdate): string[] {
   if (review === undefined) return [];
   const { question, answer, files, offeredBy, changed = [] } = review;
   const whose =
     offeredBy === undefined
       ? "your review"
-      : `a review that thread ${quote(offeredBy, MAX_NAME_CHARS)} offered before it was closed,`;
-  const heading = `The user answered ${whose} on goal ${quote(goal.name, MAX_NAME_CHARS)} (${goal.id}). It asked: ${quote(question, 200)}`;
+      : unnamed?.offeredBy
+        ? "a review that another thread offered"
+        : `a review that thread ${quote(offeredBy, MAX_NAME_CHARS)} offered before it was closed,`;
+  // What the thread wrote stays in its profile. The user's own words go to whoever works here.
+  const hidden = unnamed?.offeredBy === true;
+  const heading = `The user answered ${whose} on goal ${quote(goal.name, MAX_NAME_CHARS)} (${goal.id}).${hidden ? "" : ` It asked: ${quote(question, 200)}`}`;
   const since =
     changed.length === 0
       ? []
       : [
-          `Changed or gone between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
+          hidden
+            ? "Some of its files changed or are gone since it was offered."
+            : `Changed or gone between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
         ];
   if (answer.kind !== "off") return [heading, ...since, "Their answer: Looks good."];
   return [
@@ -551,7 +619,7 @@ function reviewLines({ goal, review }: GoalUpdate): string[] {
     "Their answer: Something is off. Their own words follow, each line marked with >.",
     ...answer.pins.flatMap(({ file, x, y, note }, index) => {
       if (note.trim() === "") return [];
-      const shown = files[file];
+      const shown = hidden ? undefined : files[file];
       const where = shown?.path ? ` (${quote(shown.path, 1_024)})` : "";
       return [
         `${index + 1}. On ${quote(shown?.name ?? "a picture", 255)}${where}, ${percent(x)} from the left and ${percent(y)} from the top:`,

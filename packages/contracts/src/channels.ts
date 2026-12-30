@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  ProfileId,
   ProjectId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -101,6 +102,12 @@ export type ChannelBanner = typeof ChannelBanner.Type;
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
+  /**
+   * What `unreadDot` is behind a mute, or the same as it. A server that knows it leaves it out only
+   * for a mute from before it kept that. In a change it counts where `unreadDot` does not say it:
+   * when that is `muted`, or with `keepUnreadDot`.
+   */
+  dotWhenUnmuted: Schema.optionalKey(Schema.Literals(["bell-and-list", "list-only"])),
   historyDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
   raiseBell: Schema.Boolean,
   mustAcknowledge: Schema.Boolean,
@@ -185,6 +192,16 @@ const ChannelMutedUntil = Schema.Union([Schema.Literal("forever"), SnoozeTimesta
 export type ChannelMutedUntil = typeof ChannelMutedUntil.Type;
 
 /** Channel metadata and the retained unread count for this environment. */
+/** Whose agents read and write a channel. The user sees every channel. */
+export const ChannelProfiles = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("all") }),
+  Schema.Struct({
+    kind: Schema.Literal("profiles"),
+    ids: Schema.Array(ProfileId).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  }),
+]);
+export type ChannelProfiles = typeof ChannelProfiles.Type;
+
 export const Channel = Schema.Struct({
   id: ChannelId,
   slug: ChannelSlug,
@@ -216,7 +233,29 @@ export const Channel = Schema.Struct({
   /** The thread that messages from outside this machine may wake here, if the owner allows it. */
   listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
+  /**
+   * Where single posts differ from the read position: read ones after it, and ones anywhere that the
+   * user marked as unread. Each such mark has its own number, by which `channel.mark-seen` names it.
+   * A server that takes that command always sends both lists.
+   */
+  seenPosts: Schema.optionalKey(Schema.Array(ChannelPostId)),
+  unreadPosts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ postId: ChannelPostId, mark: Schema.Int })),
+  ),
+  /**
+   * How many posts the user has yet to read, sent with the two lists. `unreadCount` counts for older
+   * clients: what waits in Alerts, and elsewhere only posts after the position.
+   */
+  newPostCount: Schema.optionalKey(NonNegativeInt),
+  /** How many of those are failures or warnings. */
+  newIssueCount: Schema.optionalKey(NonNegativeInt),
+  /** Rises with each change of a mark on a post, so that an open list of marks loads them again. */
+  marksRevision: Schema.optionalKey(NonNegativeInt),
   postsRevision: Schema.optionalKey(NonNegativeInt),
+  /** Absent for a channel of the first profile, and on servers without profiles. */
+  belongsTo: Schema.optionalKey(ChannelProfiles),
+  /** Set when posts by agents of other profiles do not wake the listening threads. */
+  ownProfileWakesOnly: Schema.optionalKey(Schema.Literal(true)),
   latestPostAt: Schema.NullOr(Timestamp),
   /**
    * Open incidents, those the user has not seen first, then those that ended lately, each newest
@@ -276,10 +315,15 @@ const postFields = {
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
-/** The listening thread a post reached, and the thread it says it passed the post to. */
-export const ChannelPostTaken = Schema.Struct({
+const PostTaker = Schema.Struct({
   threadId: ChannelThreadId,
   passedTo: Schema.optionalKey(ChannelThreadId),
+});
+/** The listening thread a post reached, and the thread it says it passed the post to. */
+export const ChannelPostTaken = Schema.Struct({
+  ...PostTaker.fields,
+  /** The same for the listening threads of other profiles that it reached too. */
+  alsoBy: Schema.optionalKey(Schema.Array(PostTaker)),
 });
 export type ChannelPostTaken = typeof ChannelPostTaken.Type;
 
@@ -311,6 +355,8 @@ export const ChannelReply = Schema.Struct({
   postedThrough: Schema.optionalKey(PostedThrough),
   refusedBy: Schema.optionalKey(ChannelThreadId),
   origin: ChannelMessageOrigin,
+  /** The profile its author was in when it was written; absent for the first. */
+  authorProfileId: Schema.optionalKey(ProfileId),
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -321,6 +367,8 @@ export const ChannelPost = Schema.Struct({
   channelId: ChannelId,
   author: ChannelAuthor,
   createdAt: Timestamp,
+  /** Saved, or the user's to-do. Older clients know only `flagged`, which means saved. */
+  mark: Schema.optionalKey(Schema.Literals(["saved", "todo", "done"])),
   flagged: Schema.Boolean,
   notificationSuppressed: Schema.optionalKey(Schema.Boolean),
   acknowledgedAt: Schema.NullOr(Timestamp),
@@ -381,6 +429,8 @@ export const ChannelPost = Schema.Struct({
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   /** The first answer the user has not seen: from here on, all but the user's own are new. */
   newAnswersFrom: Schema.optionalKey(ChannelReply.fields.id),
+  /** The profile its author was in when it was written; absent for the first. */
+  authorProfileId: Schema.optionalKey(ProfileId),
   taken: Schema.optionalKey(ChannelPostTaken),
   origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
@@ -440,6 +490,8 @@ export const ChannelPostsInput = Schema.Struct({
   notificationId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   unacknowledged: Schema.optionalKey(Schema.Boolean),
   flagged: Schema.optionalKey(Schema.Boolean),
+  /** Only the user's open to-dos, on a server that sends `Channel.seenPosts`. */
+  todo: Schema.optionalKey(Schema.Boolean),
   /** Only posts authored by or about this thread. */
   threadId: Schema.optionalKey(ChannelThreadId),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -459,10 +511,35 @@ export const ChannelDispatchInput = Schema.Union([
     name: ChannelName,
     settings: Schema.optionalKey(ChannelSettings),
   }),
+  /**
+   * The user had these posts on screen, whatever lies before them. One marked as unread is read only
+   * with the number of that mark, so a newer mark stays, and a snoozed alert stays unread.
+   */
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-seen"),
+    channelId: ChannelId,
+    posts: Schema.Array(
+      Schema.Struct({ postId: ChannelPostId, mark: Schema.optionalKey(Schema.Int) }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  }),
+  /** The user marks one post as read or unread by hand. A snoozed alert stays unread. */
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-post"),
+    channelId: ChannelId,
+    postId: ChannelPostId,
+    seen: Schema.Boolean,
+  }),
+  /**
+   * Everything up to this post is read, except snoozed alerts and what the user marked as unread.
+   * With `everything`, the user asked for it, and those marks go too.
+   */
   Schema.Struct({
     type: Schema.Literal("channel.mark-read"),
     channelId: ChannelId,
     postId: ChannelPostId,
+    everything: Schema.optionalKey(Schema.Boolean),
+    /** How long ago the user decided. An alert that slept then stays unread. */
+    decidedMsAgo: Schema.optionalKey(NonNegativeInt),
   }),
   /**
    * The user has seen the answers up to this one: under the post where it was on screen, or, without
@@ -481,6 +558,8 @@ export const ChannelDispatchInput = Schema.Union([
     settings: ChannelSettings,
     /** The user left "Unread dot" alone, so it and any mute stay whatever `unreadDot` says. */
     keepUnreadDot: Schema.optionalKey(Schema.Boolean),
+    /** The user left the notification choice alone, so `notify`, `unreadDot` and any mute stay. */
+    keepNotify: Schema.optionalKey(Schema.Boolean),
   }),
   /** Mutes the channel for that long by the server's clock, or ends its mute with null. Needs `channelMute`. */
   Schema.Struct({
@@ -535,6 +614,18 @@ export const ChannelDispatchInput = Schema.Union([
     channelId: ChannelId,
     threadId: Schema.NullOr(ChannelThreadId),
   }),
+  /** Whose agents read and write it. Alerts belong to every profile. Needs `access:write`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-profiles"),
+    channelId: ChannelId,
+    belongsTo: ChannelProfiles,
+  }),
+  /** Whether agents of other profiles wake the listening threads. Needs `access:write`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-other-profiles-wake"),
+    channelId: ChannelId,
+    wake: Schema.Boolean,
+  }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 
@@ -542,6 +633,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
   reason: Schema.Literals([
     "channel-not-found",
     "channel-name-taken",
+    "channel-name-unavailable",
     "channel-limit",
     "unacknowledged-limit",
     "rate-limited",
@@ -587,6 +679,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
           : `${this.channel} takes at most ${this.postsPerHour} posts an hour. ${again}`;
       case "channel-name-taken":
         return "A channel already uses that name.";
+      case "channel-name-unavailable":
+        return "This name isn't available.";
       case "channel-name-reserved":
         return "That name is reserved for the built-in Alerts channel.";
       case "channel-not-found":

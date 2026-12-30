@@ -354,6 +354,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.profilesSubscribe]: "server",
   [WS_METHODS.calendarSubscribe]: "calendar",
   [WS_METHODS.calendarUpsert]: "calendar",
   [WS_METHODS.calendarDelete]: "calendar",
