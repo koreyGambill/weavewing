@@ -6251,13 +6251,14 @@ it.effect(
 );
 
 it.effect.each([
-  { keptOpen: true, archive: "succeeds" },
-  { keptOpen: false, archive: "succeeds" },
-  { keptOpen: false, archive: "fails" },
-  { keptOpen: false, archive: "hangs" },
+  { keptOpen: true, archive: "succeeds", otherProfile: false },
+  { keptOpen: true, archive: "succeeds", otherProfile: true },
+  { keptOpen: false, archive: "succeeds", otherProfile: false },
+  { keptOpen: false, archive: "fails", otherProfile: false },
+  { keptOpen: false, archive: "hangs", otherProfile: false },
 ] as const)(
-  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive)",
-  ({ keptOpen, archive }) =>
+  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive, process opened by another profile: $otherProfile)",
+  ({ keptOpen, archive, otherProfile }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
@@ -6379,6 +6380,13 @@ it.effect.each([
           yield* subscription.events.pipe(Stream.runHead);
         }
 
+        if (otherProfile) {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+            ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        }
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "archive:native-delivered");
         if (archive !== "succeeds") {
@@ -6407,8 +6415,9 @@ it.effect.each([
                 : {}),
             // Another thread's work keeps the shared session open past the children's idle unloads.
             hasPendingBackgroundWork: Effect.succeed(keptOpen),
-          }),
+          }).pipe(Layer.merge(layerTestDatabase)),
         ),
+        actingFor(otherProfile ? { homeProfileId: undefined } : theUser),
       );
     }),
 );
