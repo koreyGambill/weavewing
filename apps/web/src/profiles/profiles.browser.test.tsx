@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -24,6 +25,7 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 import { GroupNameDialog } from "~/components/sidebar/GroupNameDialog";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { groupEnvironment } from "~/state/groups";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
@@ -429,6 +431,8 @@ it("makes arcs only on this computer in every profile but the first", async () =
     environmentId: EnvironmentId.make("other-computer"),
     projectId: ProjectId.make("cookbook"),
   };
+  // The user may change arcs there, so only the profile stands in the way.
+  stack.use(vi.spyOn(groupEnvironment.dispatch, "permissionAtom").mockReturnValue(Atom.make(true)));
   stack.use(
     await render(
       <AppAtomRegistryProvider>
