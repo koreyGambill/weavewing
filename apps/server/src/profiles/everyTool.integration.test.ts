@@ -31,6 +31,7 @@ import {
   caller,
   environmentId,
   fresh,
+  heldByThreads,
   hidden,
   hiddenArc,
   hiddenChannel,
@@ -59,6 +60,19 @@ const POINTS_ACROSS: Readonly<Record<string, unknown>> = {
   initiativeId: hiddenArc,
   parentId: hiddenArc,
 };
+
+const hiddenRun = `run:thread:${encodeURIComponent(hidden)}:ordinal:1`;
+
+/** Whoever names one of these from outside is refused. A tab id counts only within its thread. */
+const HIDDEN_IDS = [
+  hidden,
+  hiddenArc,
+  hiddenChannel,
+  hiddenGoal,
+  hiddenOverride,
+  hiddenRun,
+  hiddenTask,
+];
 
 /** What a tool needs besides, one call per entry. A tool without an entry gets only the above. */
 const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = {
@@ -102,6 +116,13 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   weave_workflow_stop: [{ subagentId: "node:x" }],
   weave_xwing_environment_select: [{ xwingEnvironmentId: "0123456789abcdef" }],
   weave_notify: [{ title: "T", importance: "important" }],
+  link_pull_request: [{ url: "https://github.com/example/app/pull/2" }],
+  watch_pull_request: [{ url: "https://github.com/example/app/pull/2" }],
+  unwatch_pull_request: [{ url: "https://github.com/example/app/pull/2" }],
+  unlink_pull_request: [{ url: "https://github.com/example/app/pull/2" }],
+  read_pull_request_guide: [{ url: "https://github.com/example/app/pull/2" }],
+  decision_record: [{ text: "T" }],
+  weave_theme_set: [{ appearance: "dark" }],
   link_pull_requests: [{ urls: ["https://github.com/example/app/pull/1"] }],
   unlink_pull_requests: [{ states: ["open"] }],
   list_update: [{ expectedRevision: 0, changes: [], summaryNotes: "Taken over" }],
@@ -135,9 +156,38 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   task_status: [{ taskId: "node:hidden" }],
   task_progress: [{ taskId: "node:hidden" }],
   task_cancel: [{ taskId: "node:hidden" }],
+  answer_give: [{ id: "A1", answer: "Taken over" }],
+  design_ask: [
+    {
+      choices: [
+        {
+          prompt: "P",
+          options: [
+            { id: "a", title: "A", mock: "<p>A</p>" },
+            { id: "b", title: "B", mock: "<p>B</p>" },
+          ],
+        },
+      ],
+    },
+    {
+      choices: [
+        {
+          prompt: "P",
+          targetGroupId: hiddenGoal,
+          options: [
+            { id: "a", title: "A", mock: "<p>A</p>" },
+            { id: "b", title: "B", mock: "<p>B</p>" },
+          ],
+        },
+      ],
+    },
+  ],
   delegate_task: [
     { task: "Look around", target: { provider: "codex", model: "gpt-5" } },
-    { task: "Look around", context: { threadId: hidden } },
+    { goalId: undefined, task: "Look around" },
+    { goalId: undefined, task: "Look around", context: { threadId: hidden } },
+    { goalId: undefined, task: "Look around", context: { threadId: hidden, runId: hiddenRun } },
+    { goalId: undefined, task: "Look around", context: { runId: hiddenRun } },
   ],
   thread_brief_write: [{ text: "Taken over", expectedRevision: 0 }],
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
@@ -212,73 +262,52 @@ const doubtOf = (result: string) =>
       ? "called without valid arguments"
       : /Internal error|internal server error/.test(result)
         ? "a service behind it is a stand-in"
-        : undefined;
+        : /parent_not_active/.test(result)
+          ? "its thread no longer runs"
+          : undefined;
 
 /**
- * The tools this test says nothing about, with the first reason found. All others answered over the
- * real services and changed nothing of the other profile. Only those in `SHOWS_ITS_OWNER` also had
- * something private that they could have shown.
+ * Offered to special callers only, and called by the next test. All others answered both profiles
+ * here. Only those in `SHOWS_ITS_OWNER` had something private that they could have shown.
+ * `html_preview` needs a browser, so it is called without a page.
  */
-const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "a service behind it is a stand-in": [
-    "create_threads",
-    "delegate_task",
-    "device_close",
-    "device_list",
-    "device_open",
-    "device_screenshot",
-    "html_render",
-    "orchestrator_capabilities",
-    "preview_act",
-    "preview_dialog",
-    "preview_evaluate",
-    "preview_navigate",
-    "preview_open",
-    "preview_recording_start",
-    "preview_recording_stop",
-    "preview_resize",
-    "preview_set_appearance",
-    "preview_snapshot",
-    "preview_status",
-    "preview_wait_for",
-    "respond_monitoring_advisory",
-    "terminal_list",
-    "terminal_read",
-    "terminal_send",
-    "weave_attachment_prepare_upload",
-    "weave_environment_links",
-    "weave_environment_read",
-    "weave_project_clone",
-    "weave_theme_read",
-    "weave_thread_launch",
-    "weave_worktree_handoff",
-    "weave_xwing_environment_list",
-    "weave_xwing_environment_pull",
-  ],
-  "called without valid arguments": ["answer_give", "design_ask"],
-  "not offered to this caller": [
-    "comment_answer",
-    "comment_read",
-    "enable_mcp_server",
-    "report_goal_look",
-    "weave_channel_alert",
-    "weave_goal_plan",
-    "weave_thread_handoff_check",
-    "weave_thread_handoff_receive",
-    "weave_xwing_environment_capture",
-  ],
-};
+const NOT_OFFERED = [
+  "comment_answer",
+  "comment_read",
+  "enable_mcp_server",
+  "report_goal_look",
+  "weave_channel_alert",
+  "weave_goal_plan",
+  "weave_thread_handoff_check",
+  "weave_thread_handoff_receive",
+  "weave_xwing_environment_capture",
+];
 
-/** Refused another profile's thread before their stand-in: context records, and a checkout's branches. */
-const REACHES_A_STAND_IN = ["weave_context_read", "weave_worktree_list"];
+/**
+ * Refused another profile's thread before their stand-in: context records, a checkout's branches
+ * and a pull request on GitHub.
+ */
+const REACHES_A_STAND_IN = ["watch_pull_request", "weave_context_read", "weave_worktree_list"];
 
 /** The tools that showed the private item to an agent of its own profile, and to no other. */
 const SHOWS_ITS_OWNER = [
+  "device_open",
+  "device_screenshot",
+  "list_read",
   "list_scheduled_tasks",
+  "preview_dialog",
+  "preview_evaluate",
+  "preview_navigate",
+  "preview_open",
+  "preview_snapshot",
+  "preview_status",
   "schedule_task",
+  "terminal_list",
+  "terminal_read",
   "thread_brief_read",
   "thread_record_preview",
   "thread_record_read",
+  "weave_channel_answer",
   "weave_channel_read",
   "weave_group_list",
   "weave_preview_list",
@@ -302,7 +331,19 @@ const stored = Effect.gen(function* () {
     posts: yield* sql`SELECT * FROM notifications WHERE channel_id = ${hiddenChannel}`,
     answers: yield* sql`SELECT * FROM channel_replies`,
     tasks: yield* sql`SELECT * FROM scheduled_tasks WHERE task_id = ${hiddenTask}`,
+    // A thread that an agent starts belongs to its own profile.
+    threads: yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.homeProfileId') = 'personal' ORDER BY thread_id`,
   };
+});
+
+/** How many threads the first profile has. */
+const officeThreads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ readonly n: number }>`SELECT COUNT(*) AS n
+    FROM orchestration_v2_projection_threads
+    WHERE json_extract(payload_json, '$.homeProfileId') IS NULL`;
+  return row!.n;
 });
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -362,15 +403,22 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
     const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
       prefix: "weave-every-tool-",
     });
+    const standIns = heldByThreads();
     yield* Effect.gen(function* () {
       yield* seed(root);
       const { server, callAs } = yield* toolCaller;
       let before = JSON.stringify(yield* stored);
       const problems: Array<string> = [];
       const shown = new Set<string>();
-      /** Tools that only reached a stand-in, which says nothing about what they would have shown. */
-      const unproven = new Map<string, string>();
-      for (const { tool } of server.tools) {
+      const notOffered = new Set<string>();
+      // Readers go first and deletions last, so that everyone still finds the private items.
+      const turn = ({ tool }: (typeof server.tools)[number]) =>
+        tool.annotations?.readOnlyHint === true
+          ? 0
+          : tool.name.includes("_delete") || tool.name.startsWith("delete")
+            ? 2
+            : 1;
+      for (const { tool } of server.tools.toSorted((a, b) => turn(a) - turn(b))) {
         const properties = Object.keys(
           (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {},
         );
@@ -382,6 +430,7 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         // Every weave_ tool has a second name from before the rename.
         for (const extra of CALLS[tool.name.replace(/^t3_/, "weave_")] ?? [{}]) {
           let args = JSON.parse(JSON.stringify({ ...across, ...extra })) as Record<string, unknown>;
+          standIns.askedFor.clear();
           let result = yield* callAs(caller, tool.name, args);
           // Some actions refuse ids they have no use for, and name them.
           const unused = [...result.matchAll(/does not take \\*"(\w+)/g)].map(([, name]) => name!);
@@ -392,8 +441,19 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
             result = yield* callAs(caller, tool.name, args);
           }
           const doubt = doubtOf(result);
-          if (doubt !== undefined && !tool.name.startsWith("t3_") && !unproven.has(tool.name))
-            unproven.set(tool.name, doubt);
+          if (doubt === "not offered to this caller") notOffered.add(tool.name);
+          else if (doubt !== undefined)
+            problems.push(`${tool.name} ${JSON.stringify(args)} proves nothing: ${doubt}`);
+          for (const threadId of standIns.askedFor)
+            if (threadId !== caller)
+              problems.push(`${tool.name} ${JSON.stringify(args)} reached into ${threadId}`);
+          if (
+            result.includes('"isError":false') &&
+            // Asked for the arcs of a lead it cannot see, it lists none.
+            !/^(weave|t3)_group_list$/.test(tool.name) &&
+            HIDDEN_IDS.some((id) => JSON.stringify(args).includes(id))
+          )
+            problems.push(`${tool.name} ${JSON.stringify(args)} takes an id of the other profile`);
           // What the caller typed itself may come back.
           const heard = result.replaceAll(JSON.stringify(args).slice(1, -1), "");
           if (heard.includes(SECRET) && !JSON.stringify(args).includes(SECRET))
@@ -406,7 +466,10 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
           )
             problems.push(`${tool.name} needs an entry in CALLS: ${result.slice(0, 300)}`);
           // The same call by an agent of that profile, to know that there was something to see.
+          const inOffice = yield* officeThreads;
           const own = yield* callAs(hidden, tool.name, args);
+          if ((yield* officeThreads) !== inOffice)
+            problems.push(`${tool.name} ${JSON.stringify(args)} started a thread elsewhere`);
           if (own.includes(SECRET)) shown.add(tool.name);
           if (
             doubt === undefined &&
@@ -418,21 +481,15 @@ it.live("no tool shows an agent, or lets it change, anything of another profile"
         }
       }
       assert.deepEqual(problems, []);
-      const doubts = Object.groupBy([...unproven], ([, doubt]) => doubt);
       assert.deepEqual(
-        Object.fromEntries(
-          Object.entries(doubts).map(([doubt, tools]) => [
-            doubt,
-            tools!.map(([name]) => name).toSorted(),
-          ]),
-        ),
-        UNPROVEN,
+        [...notOffered].filter((name) => !name.startsWith("t3_")).toSorted(),
+        NOT_OFFERED,
       );
       assert.deepEqual(
         [...shown].filter((name) => !name.startsWith("t3_")).toSorted(),
         SHOWS_ITS_OWNER,
       );
-    }).pipe(Effect.provide(makeLayer(root)));
+    }).pipe(Effect.provide(makeLayer(root, standIns)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

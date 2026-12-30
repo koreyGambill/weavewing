@@ -7,6 +7,7 @@ import {
   EventId,
   GroupId,
   MessageId,
+  OrchestratorMcpFailure,
   ProfileId,
   ProjectId,
   ProviderDriverKind,
@@ -21,6 +22,10 @@ import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { actingFor } from "./callerHome.ts";
+import { threadStandIns } from "./threadStandIns.testkit.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import * as ServerConfig from "../config.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -42,7 +47,10 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
+import { PreviewBrowser } from "../preview/PreviewBrowser.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { CalendarService } from "../calendar/CalendarService.ts";
@@ -51,14 +59,18 @@ import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/Deve
 import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import { ProjectService, layer as projectServiceLayer } from "../project/ProjectService.ts";
+import { layer as projectServiceLayer } from "../project/ProjectService.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { TerminalManager } from "../terminal/Manager.ts";
 import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
+import { XwingEnvironmentPull } from "../peer/XwingEnvironmentPull.ts";
+import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
 import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
@@ -106,7 +118,11 @@ const enrichment = {
   repositoryIdentityResolved: true,
 };
 
-export const makeLayer = (root: string) => {
+/** What each thread holds in its terminals, previews and devices. */
+export const heldByThreads = () =>
+  threadStandIns((threadId) => (threadId === hidden ? SECRET : "Own"));
+
+export const makeLayer = (root: string, standIns = heldByThreads()) => {
   const database = SqlitePersistence.layerFromPath(`${root}/state.sqlite`).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -169,6 +185,26 @@ export const makeLayer = (root: string) => {
     ),
   );
   const records = ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads)));
+  const projects = projectServiceLayer.pipe(
+    Layer.provide(LegacyV1ThreadImporter.layer),
+    Layer.provide(IdAllocator.layer),
+    Layer.provide(threads),
+    Layer.provide(
+      Layer.mergeAll(
+        base,
+        settings,
+        Layer.mock(ProjectEnrichmentService)({
+          getAvailable: () => Effect.succeed(enrichment),
+          peek: () => Effect.succeed(enrichment),
+          readRepositoryIdentity: () => Effect.succeed(null),
+          invalidate: () => Effect.void,
+        }),
+        Layer.mock(WorkspacePaths)({
+          normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
+        }),
+      ),
+    ),
+  );
   const services = Layer.mergeAll(
     threads,
     tasks,
@@ -202,9 +238,9 @@ export const makeLayer = (root: string) => {
       Layer.provide(
         Layer.mergeAll(
           base,
-          Layer.mock(ProjectService)({}),
+          projects,
           Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
-          Layer.mock(DevelopmentEnvironmentCheckouts)({}),
+          Layer.mock(DevelopmentEnvironmentCheckouts)({ list: () => Effect.succeed([]) }),
           Layer.mock(TerminalManager)({}),
           Layer.mock(DevelopmentEnvironmentHolds)({}),
           Layer.mock(WorkspacePaths)({}),
@@ -241,26 +277,7 @@ export const makeLayer = (root: string) => {
           ],
         }),
     }),
-    projectServiceLayer.pipe(
-      Layer.provide(LegacyV1ThreadImporter.layer),
-      Layer.provide(IdAllocator.layer),
-      Layer.provide(threads),
-      Layer.provide(
-        Layer.mergeAll(
-          base,
-          settings,
-          Layer.mock(ProjectEnrichmentService)({
-            getAvailable: () => Effect.succeed(enrichment),
-            peek: () => Effect.succeed(enrichment),
-            readRepositoryIdentity: () => Effect.succeed(null),
-            invalidate: () => Effect.void,
-          }),
-          Layer.mock(WorkspacePaths)({
-            normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
-          }),
-        ),
-      ),
-    ),
+    projects,
     records,
     Layer.mock(ServerEnvironment)({
       getEnvironmentId: Effect.succeed(environmentId),
@@ -271,15 +288,118 @@ export const makeLayer = (root: string) => {
         platform: { os: "linux", arch: "x64" },
       } as never),
     }),
-    Layer.mock(PeerLinks)({ unlink: () => Effect.succeed(true) }),
+    standIns.layer,
+    Layer.mock(ProviderRegistry)({
+      getProviders: Effect.succeed([
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-29T09:00:00.000Z",
+          models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        },
+      ]),
+    }),
+    Layer.mock(PeerForwarding)({
+      links: () => Effect.succeed({ environmentId, links: [], notListed: "Ask the user." }),
+    }),
+    // Creates the thread as the real launch does, and starts nothing.
+    Layer.effect(
+      ThreadLaunchService,
+      Effect.map(ThreadManagement.ThreadManagementService, (management) =>
+        ThreadLaunchService.of({
+          launch: (input) =>
+            management
+              .dispatch({
+                type: "thread.create",
+                commandId: input.commandId,
+                threadId: input.threadId!,
+                projectId: input.projectId,
+                title: input.title,
+                modelSelection: input.modelSelection,
+                runtimeMode: input.runtimeMode,
+                interactionMode: input.interactionMode,
+                branch: null,
+                worktreePath: null,
+                createdBy: input.createdBy,
+                creationSource: input.creationSource,
+              })
+              .pipe(
+                Effect.andThen(management.getThreadProjection(input.threadId!)),
+                Effect.map((projection) => ({
+                  threadId: input.threadId!,
+                  projection,
+                  resumed: false,
+                })),
+                Effect.orDie,
+              ),
+        } as Partial<ThreadLaunchService["Service"]> as ThreadLaunchService["Service"]),
+      ),
+    ).pipe(Layer.provide(threads)),
+    Layer.mock(GitWorkflowService)({
+      localStatus: () =>
+        Effect.succeed({
+          isRepo: false,
+          hasPrimaryRemote: false,
+          isDefaultRef: false,
+          refName: null,
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+        }),
+    }),
+    // A guide belongs to its pull request, whoever asks.
+    Layer.mock(PullRequestReviewGuideService)({
+      get: () => Effect.succeed({ guide: null, run: null, currentHeadSha: null }),
+    }),
+    // These two work on the whole computer, and are given no thread.
+    Layer.mock(SourceControlRepositoryService)({
+      cloneRepository: ({ destinationPath, remoteUrl }) =>
+        Effect.succeed({ cwd: destinationPath, remoteUrl: remoteUrl!, repository: null }),
+    }),
+    Layer.mock(XwingEnvironmentPull)({
+      pull: () =>
+        Effect.fail(
+          new OrchestratorMcpFailure({ code: "invalid_request", message: "It is not linked." }),
+        ),
+    }),
+    Layer.mock(PreviewBrowser)({ installed: Effect.succeedNone }),
+    AssetSigner.layer.pipe(
+      Layer.provide(
+        Layer.mock(ServerSecretStore)({
+          getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes)),
+        }),
+      ),
+    ),
+    Layer.mock(HostResources)({
+      read: Effect.succeed({
+        sampledAt: 0,
+        cpuUtilization: null,
+        cpuCount: 1,
+        availableMemoryBytes: 1,
+        totalMemoryBytes: 1,
+      }),
+    }),
+    Layer.mock(PeerLinks)({ list: Effect.succeed([]), unlink: () => Effect.succeed(true) }),
     Layer.mock(PeerLinkRequests)({
       request: () => Effect.succeed({ status: "pending", turnItemId: TurnItemId.make("card") }),
     }),
-    Layer.mock(EnvironmentThemeService)({ apply: () => Effect.void }),
+    Layer.mock(EnvironmentThemeService)({
+      apply: () => Effect.void,
+      read: () => Effect.succeed({ current: "default", themes: [] }),
+    }),
     QuestionTargets.layer.pipe(Layer.provide(base)),
     ApprovalHistory.layer.pipe(Layer.provide(base)),
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
-    ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
+    ThreadWorkspace.layer.pipe(
+      Layer.provide(QuestionTargets.layer.pipe(Layer.provide(base))),
+      Layer.provide(Layer.merge(base, threads)),
+    ),
     Groups.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
