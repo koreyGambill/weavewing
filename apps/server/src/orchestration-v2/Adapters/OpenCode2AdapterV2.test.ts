@@ -3252,12 +3252,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         );
         yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
         yield* Fiber.join(done);
-        assert.deepEqual(asked, asks);
+        assert.deepEqual(asked, [...asks]);
         assert.deepEqual(
           requests.flatMap(({ allowedBy, nativeRequestRef, status }) =>
             allowedBy === undefined ? [] : [[nativeRequestRef?.nativeId, status, allowedBy]],
           ),
-          answersItself.map((id) => [id, "resolved", requests[0]!.id]),
+          answersItself.map((id: string) => [id, "resolved", requests[0]!.id]),
         );
       }),
   );
