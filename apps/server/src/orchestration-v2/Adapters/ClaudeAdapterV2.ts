@@ -3932,8 +3932,7 @@ export interface ClaudeRuntimeQueryPolicy {
   /**
    * In Plan mode, Claude Code lets its Auto mode check decide about commands, so what that finds
    * harmless never reaches the callback. Off for a thread that asks outside Plan mode, and off at
-   * all times, because Claude can switch to Plan mode by itself. Versions without the setting
-   * (2.1.80 and older) have no such check and ask.
+   * all times, because Claude can switch to Plan mode by itself.
    */
   readonly autoModeDuringPlan?: false;
 }

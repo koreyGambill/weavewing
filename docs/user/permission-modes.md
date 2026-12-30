@@ -97,11 +97,16 @@ the thread's permission mode still decides what asks you first.
   only reading, and before it changes a file.
 - **Auto** and **Full access:** Claude's own check judges each command. What it finds harmless runs
   without asking, even if it changes something. What it stops does not run, and after several stops in a
-  row Claude asks you. Claude also asks before it changes a file with its own tools.
+  row Claude asks you. If that check is unavailable, or Claude switched to Plan mode by itself in
+  **Full access**, Claude asks instead. Claude also asks before it changes a file with its own tools.
 
-What your own Claude settings allow runs without asking here too. When Plan mode ends, the thread's own
-permission mode applies again. A Claude Code too old to have its own check (2.1.80, for example) asks
-in Plan mode with every permission mode.
+With every permission mode, Claude writes its own plan file without asking. Commands that your own or the
+project's Claude settings allow can run without asking here too, but file changes still ask. While
+Claude's own check is active, it ignores very broad allow rules.
+
+When Plan mode ends, the thread's own permission mode applies again. That Claude asks in **Supervised**
+and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check
+(2.1.80, for example) asks in Plan mode with every permission mode.
 
 ## Provider differences
 

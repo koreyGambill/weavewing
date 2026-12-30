@@ -1,3 +1,4 @@
+import * as NodeModule from "node:module";
 import { NotificationService } from "../../notifications/NotificationService.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
@@ -1247,6 +1248,19 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         [own, own],
       );
     },
+  );
+
+  // The settings type takes any key, so an SDK that dropped this one would still compile.
+  it.effect("sends a Plan mode setting that the installed SDK knows", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const types = yield* fileSystem.readFileString(
+        NodeModule.createRequire(import.meta.url)
+          .resolve("@anthropic-ai/claude-agent-sdk")
+          .replace(/sdk\.mjs$/, "sdk.d.ts"),
+      );
+      assert.include(types, "useAutoModeDuringPlan?: boolean");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it("starts a new process when only the permissions behind Plan mode change", () => {
@@ -27732,7 +27746,10 @@ describe("ClaudeAdapterV2 user tools", () => {
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          settings: DEFAULT_CLAUDE_SETTINGS,
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: `--settings '{"useAutoModeDuringPlan":true}'`,
+          },
           environment: {},
           attachmentsDir,
           fileSystem,
@@ -27867,6 +27884,8 @@ describe("ClaudeAdapterV2 user tools", () => {
         assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {
           "grill-me": "off",
         });
+        // Supervised asks in Plan mode too, whatever the launch arguments say.
+        assert.isFalse(typeof settings === "object" ? settings.useAutoModeDuringPlan : undefined);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
