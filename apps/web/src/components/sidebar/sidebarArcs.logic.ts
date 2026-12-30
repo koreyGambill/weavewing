@@ -1,9 +1,13 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
+import { arcGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
-import { threadWaitingAsk, threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadRequest,
+  threadWaitingAsk,
+  threadWaitingAttention,
+} from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
@@ -424,9 +428,6 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       steady,
     );
     if (threads.length + elsewhere.length === 0) return [];
-    const goals = initiativeGoalTree(allGroups, group).filter(
-      ({ goal }) => goal.status !== "dropped",
-    );
     return [
       {
         kind: "arc",
@@ -434,11 +435,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         group: original(group),
         threads,
         elsewhere,
-        goals: {
-          done: goals.filter(({ goal }) => goalSettled(goal)).length,
-          total: goals.length,
-          open: goals.flatMap(({ goal }) => (goalSettled(goal) ? [] : [goal])),
-        },
+        goals: arcGoals(allGroups, group),
       },
     ];
   });
@@ -851,6 +848,38 @@ export function sidebarThreadNeed(
   if (status === "failed") return { tone: "fail", text: "Stopped on an error", more: 0 };
   if (status === "limited") return { tone: "limit", text: "Hit a usage limit", more: 0 };
   return null;
+}
+
+/** One thing a row's thread waits on the user for, and how many of it wait. */
+export interface SidebarNeedKind {
+  readonly kind: "approval" | "held" | "question" | "error" | "limit";
+  readonly count: number;
+}
+
+type NeedSource = Parameters<typeof threadNeedsUser>[0] & Parameters<typeof threadRequest>[0];
+
+/**
+ * Everything a thread waits on the user for, in the order to deal with it. A thread stops on one
+ * approval at a time, so only questions count higher.
+ */
+export function sidebarNeedKinds(
+  thread: NeedSource,
+  status: SidebarThreadStatus,
+  waitingCardsEnabled: boolean,
+): readonly SidebarNeedKind[] {
+  const { request, questions, tasks, answers } = threadWaitingAttention(
+    thread,
+    waitingCardsEnabled,
+  );
+  const asked = request === "input" ? 1 + (threadRequest(thread)?.more ?? 0) : 0;
+  const counts: readonly SidebarNeedKind[] = [
+    { kind: "approval", count: request === "approval" ? 1 : 0 },
+    { kind: "held", count: request === "held" ? 1 : 0 },
+    { kind: "question", count: asked + questions + tasks + answers },
+    { kind: "error", count: status === "failed" ? 1 : 0 },
+    { kind: "limit", count: status === "limited" ? 1 : 0 },
+  ];
+  return counts.filter(({ count }) => count > 0);
 }
 
 /**

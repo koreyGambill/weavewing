@@ -336,6 +336,7 @@ type ChatMarkdownAssetResource = Extract<
       | "attachment"
       | "workspace-file"
       | "media-file"
+      | "draft-workspace-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
       | "tool-output-image";
   }

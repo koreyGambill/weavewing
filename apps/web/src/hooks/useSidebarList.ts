@@ -57,6 +57,8 @@ const selectFields = ({ sidebarList: list = DEFAULT_SIDEBAR_LIST }: ClientSettin
   ) as SidebarFields;
 };
 
+export type SidebarTitleSize = "normal" | "small" | "extraSmall";
+
 const withField = (list: SidebarList, id: SidebarFieldId, shown: boolean): SidebarList => {
   const { [id]: _, ...others } = list.changes[list.density];
   const starts = SIDEBAR_FIELDS.find((field) => field.id === id)![list.density];
@@ -74,6 +76,11 @@ export function useSidebarList() {
   const list = useClientSettings((settings) => settings.sidebarList) ?? DEFAULT_SIDEBAR_LIST;
   // Selected, so it keeps its reference and an unrelated render never redraws the rows.
   const fields = useClientSettings(selectFields);
+  const titleSize: SidebarTitleSize = fields.extraSmall
+    ? "extraSmall"
+    : fields.small
+      ? "small"
+      : "normal";
   return {
     list,
     fields,
@@ -95,6 +102,15 @@ export function useSidebarList() {
       fields[id] !== SIDEBAR_FIELDS.find((field) => field.id === id)![list.density],
     setField: (id: SidebarFieldId, shown: boolean) =>
       setList((current) => withField(current, id, shown)),
+    titleSize,
+    setTitleSize: (size: SidebarTitleSize) =>
+      setList((current) =>
+        withField(
+          withField(current, "small", size === "small"),
+          "extraSmall",
+          size === "extraSmall",
+        ),
+      ),
     resetFields: () =>
       setList((current) => ({
         ...current,

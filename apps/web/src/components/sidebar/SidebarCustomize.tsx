@@ -70,7 +70,17 @@ export function SidebarCustomize(props: {
   const { triggerRef, onNewFolder, open, onOpenChange: setOpen } = props;
   const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("options", setOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
+  const {
+    list,
+    fields,
+    choose,
+    applyView,
+    isChanged,
+    setField,
+    titleSize,
+    setTitleSize,
+    resetFields,
+  } = useSidebarList();
   const saved = useSavedSidebarViews({
     list,
     onApply: (content) => {
@@ -264,6 +274,16 @@ export function SidebarCustomize(props: {
               </Button>
             ) : null}
           </div>
+          <PanelChoice
+            label="Titles"
+            value={titleSize}
+            options={[
+              { id: "normal", label: "Normal" },
+              { id: "small", label: "Small" },
+              { id: "extraSmall", label: "Extra small" },
+            ]}
+            onChange={setTitleSize}
+          />
           {PARTS.filter((part) => part !== "When closed" || list.group === "arcs").map((part) => (
             <section key={part} aria-label={part} className="flex flex-wrap gap-1">
               <h3 className="w-full text-xs text-muted-foreground">{part}</h3>

@@ -1,4 +1,4 @@
-import { WS_METHODS, type EnvironmentId } from "@weave/contracts";
+import { AuthOrchestrationReadScope, WS_METHODS, type EnvironmentId } from "@weave/contracts";
 import type {
   ThreadNotesGetInput,
   ThreadNotesSaveImageInput,
@@ -11,7 +11,24 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentPresentations } from "./presentation";
+import { environmentSession, sessionHasScope } from "./session";
+
+/** Whether the environment has a page of its own that this connection may read. */
+export const environmentNotesOfferedAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make(
+    (get) =>
+      environmentId !== null &&
+      get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment.capabilities
+        .environmentNotes === true &&
+      sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthOrchestrationReadScope,
+      ),
+  ),
+);
 
 export const threadNoteGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "threadNotes:get",

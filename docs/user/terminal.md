@@ -45,19 +45,34 @@ leader key (Ctrl+A) and then `a`: a new tile lists the areas, and one more lette
 **Areas** button at the top has the same list. Click an area to open it beside the tile in use, or
 drag it to where you want it.
 
-Calendar, Library, Channels, Collaboration, Workmap, Automations, Scripts, Usage and Throughput belong to no
-thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
+Calendar, Library, Channels, Collaboration, Workmap, Automations, Scripts, Usage, Throughput and Notes
+belong to no thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.
+
+In Files, a file that belongs to no project opens read-only and says so. Select its **Read-only** badge,
+then **Allow editing…**, to edit that one file; the badge also turns editing off again. The
+[rules for files outside the workspace](composer.md#files-outside-the-workspace) apply, and this computer
+needs at least one project.
 
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
 room. Closing the last tile ends the session.
 
+Notes is one page for the computer the session runs on, the same from every session, window and connected
+computer, so you can use it to carry text between two of them. It saves as you type, and a change made
+elsewhere shows within about two seconds. The page is `Notes.md` in the notes directory, and a file you
+already have there shows as it is. The gear on the page sets that directory, for the notes of threads too.
+Weavewing sends the page to no agent.
+
+If the page changes elsewhere while you have unsaved text, Weavewing keeps yours and lets you load the
+other. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
+saved once the computer is back. Closing or reloading the window before that loses the unsaved text.
+
 Throughput and the Workmap's Bitwing tab read the computer the session runs on. An area that this
 computer or your connection to it does not offer is grayed out in the list. A tile that already
 shows it stays and says so, and works again once the computer offers it. While the computer is
-disconnected, the drop-down hides all of the session's tiles and brings them back when it returns.
+disconnected, the drop-down hides the session's tiles, except for Notes, and brings them back when it returns.
 
 ## Moving terminals
 

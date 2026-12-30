@@ -11,20 +11,43 @@ interface Draft {
   dirty: boolean;
   saving: boolean;
   error: string | null;
+  /** The last save got no answer from the server, so it is sent again once the server answers. */
+  unsent: boolean;
 }
+/** Where a cursor belongs after the text around it was replaced: beside the text it was beside. */
+export function movedCursor(before: string, after: string, cursor: number) {
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start += 1;
+  if (cursor <= start) return cursor;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end += 1;
+  const fromEnd = before.length - cursor;
+  return fromEnd <= end ? after.length - fromEnd : start;
+}
+/** A server that answered decided about the save; anything else means it was not reached. */
+const answeredByServer = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  (error._tag === "ThreadNotesError" || error._tag === "EnvironmentAuthorizationError");
 const useDrafts = create<{ entries: Record<string, Draft> }>(() => ({ entries: {} }));
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const pending = new Map<string, Promise<ThreadNote>>();
-const keyFor = (environmentId: EnvironmentId, threadId: ThreadId) => `${environmentId}:${threadId}`;
+/** A thread's note, or with null the environment's own page. */
+export type NoteOwner = ThreadId | null;
+const keyFor = (environmentId: EnvironmentId, threadId: NoteOwner) =>
+  `${environmentId}:${threadId ?? ""}`;
 const set = (key: string, draft: Draft) =>
   useDrafts.setState((state) => ({ entries: { ...state.entries, [key]: draft } }));
-export function useNoteDraft(environmentId: EnvironmentId, threadId: ThreadId) {
+export function useNoteDraft(environmentId: EnvironmentId, threadId: NoteOwner) {
   return useDrafts((state) => state.entries[keyFor(environmentId, threadId)]);
 }
+/** Returns whether the note was taken; unsaved text stays instead, unless it is discarded. */
 export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, discard = false) {
   const key = keyFor(environmentId, note.threadId);
   const current = useDrafts.getState().entries[key];
-  if (!discard && current && (current.dirty || current.saving)) return;
+  if (!discard && current && (current.dirty || current.saving)) return false;
   set(key, {
     note,
     text: note.text,
@@ -32,11 +55,13 @@ export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, disc
     dirty: false,
     saving: false,
     error: null,
+    unsent: false,
   });
+  return true;
 }
 export async function flushNote(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
 ): Promise<ThreadNote> {
   const key = keyFor(environmentId, threadId);
   clearTimeout(timers.get(key));
@@ -62,14 +87,19 @@ export async function flushNote(
     const note = await request;
     const latest = useDrafts.getState().entries[key] ?? draft;
     const dirty = latest.text !== draft.text || latest.includeThreadId !== draft.includeThreadId;
-    set(key, { ...latest, note, dirty, saving: false, error: null });
+    set(key, { ...latest, note, dirty, saving: false, error: null, unsent: false });
     return note;
   } catch (error) {
     const latest = useDrafts.getState().entries[key] ?? draft;
     set(key, {
       ...latest,
       saving: false,
-      error: error instanceof Error ? error.message : "Could not save the note.",
+      unsent: !answeredByServer(error),
+      error: !answeredByServer(error)
+        ? "This computer cannot be reached. Your text stays here and is saved once it is back."
+        : error instanceof Error
+          ? error.message
+          : "Could not save the note.",
     });
     throw error;
   } finally {
@@ -78,7 +108,7 @@ export async function flushNote(
 }
 export function editNote(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   update: { text?: string; includeThreadId?: boolean },
 ) {
   const key = keyFor(environmentId, threadId);
@@ -95,11 +125,17 @@ export function editNote(
     );
 }
 
-export async function retryNote(environmentId: EnvironmentId, threadId: ThreadId) {
+export async function retryNote(environmentId: EnvironmentId, threadId: NoteOwner) {
   const key = keyFor(environmentId, threadId);
   const draft = useDrafts.getState().entries[key];
   if (draft) set(key, { ...draft, error: null });
   return flushNote(environmentId, threadId);
+}
+
+/** Sends a save again that never reached the server; call it when the server answers. */
+export function resendNote(environmentId: EnvironmentId, threadId: NoteOwner) {
+  if (useDrafts.getState().entries[keyFor(environmentId, threadId)]?.unsent)
+    void retryNote(environmentId, threadId).catch(() => {});
 }
 
 /**
@@ -108,7 +144,7 @@ export async function retryNote(environmentId: EnvironmentId, threadId: ThreadId
  */
 export function insertNoteText(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   anchor: { readonly notePath: string; readonly prefix: string },
   insertion: string,
 ): boolean {
@@ -150,7 +186,7 @@ export async function appendToThreadNote(
 /** Saves one image for the note at `notePath` and returns its Markdown image link. */
 export async function saveImageLink(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   notePath: string,
   file: File,
 ): Promise<string> {
