@@ -38,7 +38,7 @@ describe("settleListScroll", () => {
 
 describe("startTimelinePositionRestore", () => {
   /** A list that guessed the remembered row at 3000 and holds requests back, the first if asked. */
-  function restoreInHoldingList({ holdsFirstJump = false } = {}) {
+  function restoreInHoldingList({ holdsFirstJump = false, savedRowId = "row" } = {}) {
     vi.useFakeTimers();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
       setTimeout(() => callback(0), 16),
@@ -93,6 +93,7 @@ describe("startTimelinePositionRestore", () => {
         }),
       }),
       scrollToIndex: () => request(3_000, holdsFirstJump),
+      scrollToEnd: () => request(9_200, false),
       scrollToOffset: ({ offset }: { offset: number }) => {
         fake.requests.push(offset);
         return request(offset, fake.holding);
@@ -103,9 +104,10 @@ describe("startTimelinePositionRestore", () => {
       },
     };
     let navigate = () => {};
+    const releaseFollow = vi.fn();
     const viewport = {
       scrollNode: element,
-      navigate: () => {},
+      navigate: releaseFollow,
       holdProgrammaticScroll: () => () => {},
       subscribe: (listener: () => void) => {
         navigate = listener;
@@ -119,7 +121,7 @@ describe("startTimelinePositionRestore", () => {
       viewport: viewport as unknown as TimelineViewport,
       listIdentityKey: "thread",
       listOpenedOn: null,
-      rememberedPosition: { rowId: "row", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      rememberedPosition: { rowId: savedRowId, offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
       citationPending: false,
       releaseForFind: false,
       onPositioned,
@@ -130,6 +132,7 @@ describe("startTimelinePositionRestore", () => {
       fake,
       onPositioned,
       onAbandoned,
+      releaseFollow,
       release,
       cleanUp,
       navigate: () => navigate(),
@@ -145,6 +148,15 @@ describe("startTimelinePositionRestore", () => {
       },
     };
   }
+
+  it("goes to the end, and keeps following it, when the saved row is gone", async () => {
+    using restore = restoreInHoldingList({ savedRowId: "a-step-of-a-folded-turn" });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(restore.element.scrollTop).toBe(9_200);
+    expect(restore.fake.requests).toEqual([]);
+    expect(restore.releaseFollow).not.toHaveBeenCalled();
+    expect(restore.onPositioned).toHaveBeenCalledWith("thread");
+  });
 
   it("ends only once a correction the list held back has landed and been checked", async () => {
     using restore = restoreInHoldingList();

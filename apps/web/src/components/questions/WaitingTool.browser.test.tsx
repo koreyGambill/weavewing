@@ -1122,6 +1122,28 @@ it("opens the chosen thread when Refresh questions writes to its composer", asyn
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
 });
 
+it("names its keys above the button in a narrow panel, and beside it in a wide one", async () => {
+  setup();
+  setPanelThreadScope("questions", { kind: "thread", thread: here });
+  const panel = (width: number) => (
+    <div style={{ width, height: 600 }}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </div>
+  );
+  await using screen = await render(panel(280), { router: "/env-1/thread-a" });
+  const keys = screen.getByText(/^J K move ·$/);
+  const add = screen.getByRole("button", { name: /to message$/ }).last();
+  await expect.element(keys).toBeVisible();
+  const hint = keys.element().closest("p")!;
+  const line = () => hint.getBoundingClientRect();
+  const button = () => add.element().getBoundingClientRect();
+  expect(hint.scrollWidth).toBeLessThanOrEqual(hint.clientWidth);
+  expect(line().bottom).toBeLessThanOrEqual(button().top);
+  await screen.rerender(panel(480));
+  await vi.waitFor(() => expect(line().right).toBeLessThanOrEqual(button().left));
+  expect(line().bottom).toBeGreaterThan(button().top);
+});
+
 it("opens the chosen thread when Answer queues its drafted answers", async () => {
   setup();
   setPanelThreadScope("questions", { kind: "thread", thread: elsewhere });

@@ -776,6 +776,14 @@ const activated = (
       }
     : current;
 
+/** Gives the tab `to` the place of `from`, whose tile would otherwise close with it. */
+const handOverTile = (
+  { tileLayout }: ThreadRightPanelState,
+  from: string,
+  to: string,
+): Pick<ThreadRightPanelState, "tileLayout"> | undefined =>
+  tileLayout ? { tileLayout: renameTileTab(tileLayout, from, to) } : undefined;
+
 /** Puts `surface` in the tab `surfaceId` occupies, so it opens where that tab was. */
 const replaceSurface = (
   current: ThreadRightPanelState,
@@ -788,9 +796,7 @@ const replaceSurface = (
       ...current,
       surfaces: current.surfaces.map((entry) => (entry.id === surfaceId ? surface : entry)),
       activeSurfaceId: current.activeSurfaceId === surfaceId ? surface.id : current.activeSurfaceId,
-      ...(current.tileLayout
-        ? { tileLayout: renameTileTab(current.tileLayout, surfaceId, surface.id) }
-        : {}),
+      ...handOverTile(current, surfaceId, surface.id),
     },
     surface.id,
   );
@@ -1500,9 +1506,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeReveal(reveal ?? {}),
               (existing?.revealRequestId ?? 0) + 1,
             );
+            const explorer = current.surfaces.find(isStandaloneExplorer);
             const next = activated(
               {
                 ...current,
+                ...(explorer && !existing && !destination
+                  ? handOverTile(current, explorer.id, surface.id)
+                  : undefined),
                 surfaces: existing
                   ? withoutStandaloneExplorer.map((entry) =>
                       entry.id === surface.id ? surface : entry,
@@ -1538,7 +1548,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? []
                 : [surface];
             });
-            return activated({ ...current, surfaces }, target.id);
+            return activated(
+              {
+                ...current,
+                ...(keepSource || existing
+                  ? undefined
+                  : handOverTile(current, surfaceId, target.id)),
+                surfaces,
+              },
+              target.id,
+            );
           }),
         ),
       setFilesRoot: (ref, surfaceId, root) =>

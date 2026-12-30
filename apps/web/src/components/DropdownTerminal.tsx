@@ -104,7 +104,9 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayout";
 import { ChosenViewEnvironment } from "../views/globalViewEnvironment";
 import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
-import { DropdownViewTile } from "./DropdownViewTile";
+import { DropdownAreaFrame } from "./DropdownAreaFrame";
+import { DropdownFilesTile } from "./DropdownFilesTile";
+import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -1784,12 +1786,21 @@ function DropdownTerminalWorkspace({
         renderSurface={(surface, visible) => {
           if (surface.kind === "view")
             return (
-              <DropdownViewTile
-                surface={surface}
-                owner={ref}
-                visible={visible}
-                theme={workspaceTheme ?? sessionTheme}
-              />
+              <DropdownAreaFrame area={surface.viewId} theme={workspaceTheme ?? sessionTheme}>
+                <ViewTile surface={surface} owner={ref} visible={visible} threadless />
+              </DropdownAreaFrame>
+            );
+          if (surface.kind === "files" || surface.kind === "file")
+            return (
+              <DropdownAreaFrame area="files" theme={workspaceTheme ?? sessionTheme}>
+                <DropdownFilesTile
+                  owner={ref}
+                  surface={surface}
+                  home={root}
+                  active={visible && panelState.activeSurfaceId === surface.id}
+                  keybindings={keybindings}
+                />
+              </DropdownAreaFrame>
             );
           if (surface.kind !== "terminal") return null;
           const matchKey = terminalThemeMatchKey(

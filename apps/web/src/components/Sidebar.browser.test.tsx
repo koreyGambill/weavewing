@@ -859,6 +859,21 @@ describe("sidebar computer filter", () => {
     expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
   });
 
+  it("filters by where a thread runs, and leaves a place out", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack);
+    stack.defer(() => localStorage.removeItem("weave:sidebar:hidden-filter"));
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    const here = filterRow("Computers").getByRole("button", { name: "This computer" });
+    await userEvent.click(here);
+    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+    await userEvent.click(here, { modifiers: ["ControlOrMeta"] });
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
+  });
+
   it("filters by the only label there is", async () => {
     using stack = new DisposableStack();
     computerFixture(stack, { laptopTags: ["urgent"] });
@@ -1068,7 +1083,8 @@ describe("sidebar computer filter", () => {
       await userEvent.click(page.getByRole("option", { name: /^WSL/ }));
       const search = page.getByRole("combobox", { name: "Search computers" });
       await expect.element(search).toBeVisible();
-      await userEvent.dragAndDrop(search, outside);
+      // The open list reaches over the middle of the heading.
+      await userEvent.dragAndDrop(search, outside, { targetPosition: { x: 4, y: 4 } });
       await expect.element(filters).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await expect.element(search).not.toBeInTheDocument();

@@ -7,6 +7,7 @@ import type {
 } from "@weave/contracts/settings";
 
 import { SIDEBAR_FIELDS } from "../components/sidebar/sidebarFields";
+import { filterChoicesOf } from "../components/sidebar/sidebarFilters";
 import { randomUUID } from "../lib/utils";
 import { useClientSettings } from "./useSettings";
 import { updateSidebarSetting } from "./useSidebarList";
@@ -80,15 +81,16 @@ function savedCopies<Content>(input: {
 }
 export type SavedCopies = ReturnType<typeof savedCopies>;
 
-const filtersSignature = (filters: SidebarFilters) =>
-  JSON.stringify([
-    filters.projects.toSorted(),
-    filters.computers.toSorted(),
+const filtersSignature = (filters: SidebarFilters) => {
+  const { only, hide } = filterChoicesOf(filters);
+  return JSON.stringify([
+    [only, hide].map(({ project, computer, provider, label, arc }) =>
+      [project, computer, provider, label, arc].map((ids) => ids.toSorted()),
+    ),
     filters.automation,
     filters.remoteSubagents,
-    filters.label,
-    filters.arc,
   ]);
+};
 
 const viewSignature = (view: SidebarViewContent) => {
   const { group, folders, density, order, fields, labelHeadings = [] } = view;

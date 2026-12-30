@@ -24,7 +24,15 @@ import type {
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon, X } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 
 import {
   collectPullRequestListFacets,
@@ -122,6 +130,7 @@ import {
   type PullRequestHostRead,
 } from "./pullRequestProjectAssignment.logic";
 import { useThreadShell } from "~/state/entities";
+import { ChosenViewEnvironment } from "~/views/globalViewEnvironment";
 import { ThreadPullRequestsPanel } from "./ThreadPullRequestsPanel";
 import { pullRequestWorkListScope, pullRequestWorkPanelRef } from "./pullRequestWorkScope.logic";
 import { APP_BASE_NAME } from "~/branding";
@@ -227,6 +236,8 @@ function PullRequestsWorkspace({
   thread: ScopedThreadRef | null;
 }) {
   const threadShell = useThreadShell(thread);
+  const chosenEnvironmentId = useContext(ChosenViewEnvironment);
+  const onlyEnvironmentId = thread === null ? chosenEnvironmentId : null;
   const [showProject, setShowProject] = useState(false);
   const [threadSearch, replaceThreadSearch] = useState<PullRequestsSearch>({
     involvement: "all",
@@ -268,7 +279,7 @@ function PullRequestsWorkspace({
     linkedSelection,
     expectedHosts,
     projectsKnown,
-  } = usePullRequestScope(search, hostReads);
+  } = usePullRequestScope(search, hostReads, onlyEnvironmentId);
   const environmentQueries = pullRequestWorkListScope(
     thread,
     showProject,
@@ -358,7 +369,9 @@ function PullRequestsWorkspace({
       involvement: patch.involvement ?? search.involvement,
       state: patch.state ?? search.state,
     });
-    if (thread === null) writePullRequestListPreferences(currentPreferences);
+    // The lists of every computer share these, and must not narrow to the drop-down's one.
+    if (thread === null && onlyEnvironmentId === null)
+      writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
 

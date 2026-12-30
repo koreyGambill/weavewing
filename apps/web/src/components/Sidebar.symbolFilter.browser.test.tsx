@@ -1,0 +1,204 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { ProviderInstanceId } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import "~/index.css";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+  type FakeThread,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+// The socket is the only fake layer; see test/appScenarios.renders.tsx.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+const providers = vi.hoisted(() => new Map<string, string>());
+// A symbol of the row that filters by the thread's provider.
+vi.mock(import("./ThreadGlyph"), async (original) => {
+  const { useSidebarFilter } = await import("./sidebar/SidebarFilterContext");
+  const { pressedFilterMode } = await import("./sidebar/sidebarFilters");
+  return {
+    ...(await original()),
+    ThreadGlyph: ({ threadId }) => {
+      const { mode, toggle } = useSidebarFilter("provider", providers.get(threadId) ?? "none");
+      return (
+        <button
+          type="button"
+          data-symbol={threadId}
+          data-mode={mode ?? "off"}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggle(pressedFilterMode(event), event.currentTarget);
+          }}
+        >
+          ·
+        </button>
+      );
+    },
+  };
+});
+
+const keyOf = (thread: FakeThread) => scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+const rowOf = (thread: FakeThread) =>
+  document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
+const topOf = (thread: FakeThread) => Math.round(rowOf(thread)!.getBoundingClientRect().top);
+const symbolOf = (thread: FakeThread) =>
+  rowOf(thread)!.querySelector<HTMLElement>("button[data-symbol]")!;
+
+/** Presses a row's symbol, and says where the row was at that moment. */
+async function press(thread: FakeThread) {
+  const symbol = symbolOf(thread);
+  let top = Number.NaN;
+  symbol.addEventListener("pointerdown", () => (top = topOf(thread)), { once: true });
+  await userEvent.click(symbol);
+  return top;
+}
+
+async function openList(stack: AsyncDisposableStack) {
+  const settings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(settings));
+  stack.defer(() => localStorage.clear());
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: "none", order: "fixed" },
+  });
+  const threads = Array.from({ length: 14 }, (_, index) => {
+    const instanceId = index % 2 === 0 ? "claudeAgent" : "codex";
+    const base = threadWithHistory(`thread ${index}`, 1);
+    const thread = threadWithHistory(`thread ${index}`, 1, {
+      ...base.modelSelection!,
+      instanceId: ProviderInstanceId.make(instanceId),
+    });
+    providers.set(thread.id, instanceId);
+    return thread;
+  });
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  stack.defer(() => page.viewport(viewport.width, viewport.height));
+  await page.viewport(1440, 900);
+  const mount = async () => {
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[1]!.id}`] }),
+    );
+    await router.load();
+    const screen = await render(<AppRoot router={router} />, { router: false });
+    await expect
+      .element(page.getByRole("button", { name: new RegExp(`^${threads[1]!.title}`) }).first())
+      .toBeVisible();
+    return { router, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
+  };
+  const shown = () => threads.filter((thread) => rowOf(thread) !== null);
+  const of = (provider: string) =>
+    threads.filter((thread) => providers.get(thread.id) === provider);
+  return { mount, of, shown };
+}
+
+it("filters by a pressed symbol, and takes the filter off at the same spot", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using app = await mount();
+  const path = app.router.state.location.pathname;
+  const all = shown();
+  // The last row on screen has the most rows above it that go away.
+  const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
+
+  const top = await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(topOf(pressed)).toBe(top);
+  expect(symbolOf(pressed).dataset.mode).toBe("only");
+  await expect
+    .element(page.getByRole("button", { name: "Clear provider filter Claude" }))
+    .toBeVisible();
+
+  expect(await press(pressed)).toBe(top);
+  await vi.waitFor(() => expect(shown()).toEqual(all));
+  expect(topOf(pressed)).toBe(top);
+  expect(app.router.state.location.pathname).toBe(path);
+});
+
+it("gives back the space above the pressed row once the pointer leaves the list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
+  const top = await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
+  await vi.waitFor(() => expect(topOf(pressed)).toBeLessThan(top));
+});
+
+it("leaves no empty space for a symbol pressed with the keyboard", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const [first, ...rest] = of("claudeAgent").toSorted((a, b) => topOf(a) - topOf(b));
+  const pressed = rest.at(-1)!;
+  // Tab makes the focus one that shows, as it is for somebody without a pointer.
+  await userEvent.tab();
+  symbolOf(pressed).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  const list = rowOf(first!)!.closest("ul")!;
+  expect(list.previousElementSibling?.getBoundingClientRect().height ?? 0).toBe(0);
+  await expect.element(symbolOf(pressed)).toHaveFocus();
+});
+
+it("says that nothing is left, and offers to clear the filters", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  await userEvent.click(page.getByRole("button", { name: /^Filter threads/ }));
+  const providersRow = page.getByRole("region", { name: "Providers" });
+  for (const name of ["Claude", "Codex"]) {
+    await userEvent.click(providersRow.getByRole("button", { name }), {
+      modifiers: ["ControlOrMeta"],
+    });
+  }
+  await expect.element(page.getByText("No open threads match the filters")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Clear filters" }));
+  await vi.waitFor(() =>
+    expect(shown()).toHaveLength(of("claudeAgent").length + of("codex").length),
+  );
+});
+
+it("leaves a value out with the modifier, and remembers it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  {
+    await using _app = await mount();
+    await userEvent.click(symbolOf(of("claudeAgent")[0]!), { modifiers: ["ControlOrMeta"] });
+    await vi.waitFor(() => expect(shown()).toEqual(of("codex")));
+  }
+  await using _again = await mount();
+  expect(shown()).toEqual(of("codex"));
+  const pill = page.getByRole("button", { name: "Clear provider filter not Claude" });
+  await expect.element(pill).toHaveTextContent("Not Claude");
+  await userEvent.click(pill);
+  await vi.waitFor(() => expect(shown()).toHaveLength(14));
+});

@@ -29,7 +29,11 @@ import { cn } from "../../lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
-import { formatDayAwareTimestamp, formatShortTimestamp } from "../../timestampFormat";
+import {
+  formatDayAwareTimestamp,
+  formatFullTimestamp,
+  formatShortTimestamp,
+} from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -176,7 +180,7 @@ function PhaseTime({ phase }: { phase: GoalPhase }) {
       : worked === 0
         ? formatDayAwareTimestamp(startedAt, format)
         : workedLabel(worked);
-  const started = new Date(startedAt).toLocaleString();
+  const started = formatFullTimestamp(startedAt, format);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -189,7 +193,7 @@ function PhaseTime({ phase }: { phase: GoalPhase }) {
       <TooltipPopup>
         {endedAt === null || worked === 0
           ? started
-          : `${started} to ${new Date(endedAt).toLocaleString()}`}
+          : `${started} to ${formatFullTimestamp(endedAt, format)}`}
       </TooltipPopup>
     </Tooltip>
   );

@@ -127,6 +127,8 @@ describe("attachTimelineViewport", () => {
     { gesture: "touch", move: () => new TouchEvent("touchmove") },
   ])("a $gesture gesture", ({ gesture, move }) => {
     async function renderThread(row: "hidden" | "shown" | "none") {
+      // A turn ends the gesture of the test before, which would go on into this one.
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
       const screen = await render(
         <div data-testid="timeline" style={{ height: 300, overflowY: "auto" }}>
           {row !== "none" && (

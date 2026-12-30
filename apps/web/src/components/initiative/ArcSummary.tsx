@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { useAtomValue } from "@effect/atom-react";
 import type { GoalAsk } from "@weave/client-runtime/goal-brief";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
@@ -816,9 +817,7 @@ function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: Threa
             </>
           )}
         </TooltipTrigger>
-        <TooltipPopup>
-          {activeAt ? new Date(activeAt).toLocaleString() : "Not loaded here"}
-        </TooltipPopup>
+        <TooltipPopup>{activeAt ? <ExactTime at={activeAt} /> : "Not loaded here"}</TooltipPopup>
       </Tooltip>
     </li>
   );

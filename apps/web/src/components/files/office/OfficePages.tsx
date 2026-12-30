@@ -182,7 +182,8 @@ function OfficePage(props: {
   useEffect(() => {
     if (!row.current) return;
     const observer = new IntersectionObserver(
-      ([entry]) => setNear(entry?.isIntersecting ?? false),
+      // A busy browser reports several places at once, the latest last.
+      (places) => setNear(places.at(-1)?.isIntersecting ?? false),
       { root: root.current, rootMargin: "100% 0px" },
     );
     observer.observe(row.current);

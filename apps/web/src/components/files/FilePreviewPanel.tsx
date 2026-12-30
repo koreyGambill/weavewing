@@ -74,6 +74,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
@@ -202,7 +203,8 @@ interface FilePreviewPanelProps {
   attachment?: ChatFileAttachment;
   onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
-  composerDraftTarget: ScopedThreadRef | DraftId;
+  /** The message that comments on lines join; null where `threadRef` is no thread and none exists. */
+  composerDraftTarget: ScopedThreadRef | DraftId | null;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
@@ -221,6 +223,8 @@ interface FilePreviewPanelProps {
   /** Present only on Files tabs, which can change their root. */
   onChangeFilesRoot?: ((root: string | null) => void) | undefined;
   onOpenFilesTab: (root: string | null) => void;
+  /** Stands before the path, where the host lets people choose the workspace folder itself. */
+  folderPicker?: ReactNode;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -880,7 +884,7 @@ interface EditableFileSurfaceProps {
   projectId?: ProjectId | undefined;
   cwd: string;
   relativePath: string;
-  composerDraftTarget: ScopedThreadRef | DraftId;
+  composerDraftTarget: ScopedThreadRef | DraftId | null;
   contents: string;
   resolvedTheme: "light" | "dark";
   revealRequestId: number;
@@ -914,7 +918,8 @@ function EditableFileSurface({
   const promptCommentIds = new Set(
     useComposerDraftStore(
       (store) =>
-        store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+        (composerDraftTarget && store.getComposerDraft(composerDraftTarget)?.reviewComments) ??
+        EMPTY_REVIEW_COMMENTS,
     ).map((comment) => comment.id),
   );
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
@@ -969,7 +974,7 @@ function EditableFileSurface({
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
     changeFileSaveSession(saveTarget, file.contents);
-    if (!nextLineAnnotations) return;
+    if (!nextLineAnnotations || !composerDraftTarget) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
@@ -993,7 +998,7 @@ function EditableFileSurface({
 
   const removeAnnotationEntry = (entryId: string) => {
     setSelectedRange(null);
-    removeReviewComment(composerDraftTarget, entryId);
+    if (composerDraftTarget) removeReviewComment(composerDraftTarget, entryId);
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
@@ -1007,7 +1012,7 @@ function EditableFileSurface({
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
       .find((candidate) => candidate.id === entryId);
-    if (entry) {
+    if (entry && composerDraftTarget) {
       addReviewComment(
         composerDraftTarget,
         buildFileReviewComment({
@@ -1128,8 +1133,8 @@ function EditableFileSurface({
             onEditChange={handleEditChange}
             options={{
               disableFileHeader: true,
-              enableGutterUtility: !hasOpenCommentForm,
-              enableLineSelection: !hasOpenCommentForm,
+              enableGutterUtility: composerDraftTarget !== null && !hasOpenCommentForm,
+              enableLineSelection: composerDraftTarget !== null && !hasOpenCommentForm,
               onGutterUtilityClick: setSelectedRange,
               onLineSelectionChange: setSelectedRange,
               onLineSelectionEnd: handleLineSelectionEnd,
@@ -1321,10 +1326,11 @@ export default function FilePreviewPanel({
   filesRoot,
   onChangeFilesRoot,
   onOpenFilesTab,
+  folderPicker,
 }: FilePreviewPanelProps) {
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
-  const draft = typeof composerDraftTarget === "string";
+  const draft = composerDraftTarget === null || typeof composerDraftTarget === "string";
   const resolvedTheme = useRenderedAppearance();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -1894,6 +1900,7 @@ export default function FilePreviewPanel({
     >
       {breadcrumbPath !== null && breadcrumbTrail !== null ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+          {folderPicker}
           <ScrollArea
             radius="none"
             ref={breadcrumbRef}

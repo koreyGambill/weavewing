@@ -47,6 +47,7 @@ import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { PhoneTimingsSettings } from "./PhoneTimingsSettings";
+import { ThreadOpeningNotes } from "./ThreadOpeningNotes";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 
 const NUMBER_FORMAT = new Intl.NumberFormat();
@@ -1320,6 +1321,7 @@ function DiagnosticsSettingsBody() {
       {exportFormEnvironmentId === environmentId && (
         <>
           <PhoneTimingsSettings />
+          <ThreadOpeningNotes />
           <TelemetryExportSettings />
         </>
       )}
