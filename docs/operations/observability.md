@@ -107,6 +107,11 @@ The two are not linked. A long frame soon after an input can have another cause,
 thread can take several frames, and an input span ends at the first. Long frames exist only in
 Chromium browsers and the desktop app. Slow inputs need a browser that reports interaction ids.
 
+A third span, `web.thread.opening`, is written when a thread did not open at its end by itself. Its
+`weave.opening.*` attributes hold sizes, times and what the timeline knew, without names, ids or
+text. `outcome` is `corrected`, `still-away`, `reader-moved` or `other-place`. The page also logs each
+one to the console and keeps the last 40, which **Copy notes** under Settings > Diagnostics copies.
+
 The ten longest of each kind are written every minute, and when the page is hidden. Spans of the
 last minute can be lost when the page closes. In one sample of thread openings, the browser's
 timings ended 54 to 123 ms before the thread was visible. Other actions can differ.

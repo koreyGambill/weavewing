@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { XIcon } from "lucide-react";
+import { BanIcon, XIcon } from "lucide-react";
 import { type ReactNode, type RefObject, useLayoutEffect, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
 import { useThreadStates } from "./SidebarArcs";
@@ -36,6 +37,8 @@ export function SidebarFilterPills({
     kind: string;
     name: string;
     icon?: ReactNode;
+    /** Whether it leaves the value out, instead of leaving only it. */
+    isHidden?: boolean;
     onClear: () => void;
   } | null>;
   onMore: () => void;
@@ -44,7 +47,7 @@ export function SidebarFilterPills({
 }) {
   const active = filters.filter((filter) => filter !== null);
   const [lineRef, shown] = useFirstLineCount(
-    active.map(({ kind, name }) => `${kind}:${name}`).join("\n"),
+    active.map(({ kind, name, isHidden }) => `${kind}:${name}:${isHidden}`).join("\n"),
   );
   if (active.length === 0) return null;
   const hidden = Math.max(0, active.length - shown);
@@ -56,12 +59,12 @@ export function SidebarFilterPills({
         aria-label="Filters that are on"
         className="flex h-5.5 min-w-0 flex-1 flex-wrap gap-1 overflow-hidden sm:h-4.5"
       >
-        {active.map(({ kind, name, icon, onClear }, index) => (
+        {active.map(({ kind, name, icon, isHidden, onClear }, index) => (
           <Badge
             key={`${kind}:${name}`}
-            variant="info-outline"
-            className="max-w-full min-w-0"
-            aria-label={`Clear ${kind.toLowerCase()} filter ${name}`}
+            variant={isHidden ? "outline" : "info-outline"}
+            className={cn("max-w-full min-w-0", isHidden && "border-dashed")}
+            aria-label={`Clear ${kind.toLowerCase()} filter ${isHidden ? "not " : ""}${name}`}
             inert={index >= shown}
             render={
               <button
@@ -77,8 +80,8 @@ export function SidebarFilterPills({
               />
             }
           >
-            {icon}
-            <span className="truncate">{name}</span>
+            {isHidden ? <BanIcon aria-hidden /> : icon}
+            <span className="truncate">{isHidden ? `Not ${name}` : name}</span>
             <XIcon aria-hidden />
           </Badge>
         ))}

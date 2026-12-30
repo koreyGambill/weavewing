@@ -1,8 +1,16 @@
 import type { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { EllipsisIcon, PencilIcon, PinIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  BanIcon,
+  EllipsisIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import * as Schema from "effect/Schema";
-import { type ReactNode, type RefObject, useRef } from "react";
+import { type MouseEvent, type ReactNode, type RefObject, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -145,25 +153,30 @@ export function PanelPill(props: {
   icon?: ReactNode;
   description?: string | undefined;
   shown: boolean;
+  /** Switched the other way: what it names is left out. */
+  leftOut?: boolean;
   changed?: boolean;
-  onChange: (shown: boolean) => void;
+  onChange: (shown: boolean, event: MouseEvent) => void;
 }) {
   return (
     <button
       type="button"
-      aria-pressed={props.shown}
+      aria-pressed={props.shown || props.leftOut === true}
       aria-description={props.description}
-      aria-label={`${props.label}${props.changed ? ", changed" : ""}`}
-      onClick={() => props.onChange(!props.shown)}
+      aria-label={`${props.leftOut ? "Not " : ""}${props.label}${props.changed ? ", changed" : ""}`}
+      onClick={(event) => props.onChange(!props.shown, event)}
       className={cn(
         "inline-flex h-6 max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.shown
           ? "border-primary/40 bg-primary/10 text-foreground"
-          : "border-border text-muted-foreground hover:text-foreground",
+          : props.leftOut
+            ? "border-dashed border-foreground/40 text-foreground"
+            : "border-border text-muted-foreground hover:text-foreground",
       )}
     >
+      {props.leftOut ? <BanIcon aria-hidden className="size-3 shrink-0" /> : null}
       {props.icon}
-      <span className="truncate">{props.label}</span>
+      <span className={cn("truncate", props.leftOut && "line-through")}>{props.label}</span>
       {props.changed ? (
         <span aria-hidden className="size-1 shrink-0 rounded-full bg-primary" />
       ) : null}
