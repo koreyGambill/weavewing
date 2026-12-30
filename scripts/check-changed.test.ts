@@ -230,12 +230,13 @@ describe("check:changed", () => {
     assert.strictEqual(tail.read(), "[2 earlier characters dropped]\ncdefghij");
   });
 
-  it("runs the .github/scripts node:test files with node --test, not vitest", () => {
+  it("runs node:test files with node --test, not vitest", () => {
     assert.deepStrictEqual(
       splitTests([
         "apps/server/src/ws.test.ts",
         ".github/scripts/ci-changes.test.cjs",
         ".github\\scripts\\thread-transfer-report.test.cjs",
+        ".sparkwing/lib/suites.test.ts",
         "scripts/check-changed.test.ts",
       ]),
       {
@@ -243,6 +244,7 @@ describe("check:changed", () => {
         nodeTests: [
           ".github/scripts/ci-changes.test.cjs",
           ".github\\scripts\\thread-transfer-report.test.cjs",
+          ".sparkwing/lib/suites.test.ts",
         ],
       },
     );
@@ -430,7 +432,10 @@ const fixtureConfig = {
   "user.email": "fixture@example.invalid",
 };
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  // The landing gate runs this file with settings of its own.
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(?:GIT|CHECK_CHANGED)_/.test(name)),
+  ),
   GIT_CONFIG_GLOBAL: emptyConfig,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_COUNT: String(Object.keys(fixtureConfig).length),
