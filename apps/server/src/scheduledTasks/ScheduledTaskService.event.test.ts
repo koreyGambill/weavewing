@@ -9,6 +9,7 @@ import {
   EventId,
   MessageId,
   ProviderInstanceId,
+  ScheduledTaskId,
   RunId,
   ScheduledTaskUpsertInput,
   THREAD_BRIEF_TEMPLATE_PROMPT,
@@ -3294,6 +3295,27 @@ it.effect(
               yield* postTo(name, "Look here", { kind: "user", id: "user" }),
             );
           expect(yield* heard).toEqual(["personal own", "personal shared", "work shared"]);
+
+          // What waits is not handed out once the channel has left the profile.
+          yield* dispatchChannel(
+            {
+              type: "channel.set-profiles",
+              channelId: shared,
+              belongsTo: { kind: "profiles", ids: [ProfileId.make("work")] },
+            },
+            { kind: "user", id: "user" },
+          );
+          const fires: Array<string | undefined> = [];
+          for (const [id, name] of tasks) {
+            const { fire } = yield* EventTriggers.peekDueEvent(
+              ScheduledTaskId.make(id),
+              10,
+              "1970-01-02T00:00:00.000Z",
+              [],
+            );
+            if (fire !== null) fires.push(name);
+          }
+          expect(fires.toSorted()).toEqual(["personal own", "work shared"]);
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

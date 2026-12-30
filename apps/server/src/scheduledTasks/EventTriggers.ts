@@ -885,6 +885,13 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
         // Its feed was deleted or taken from its profile, so nothing can be sent for it any more.
         yield* clearPendingEvents(taskId);
       }
+      // Posts that wait for any other automation go once their channel leaves its profile.
+      const [owner] = yield* sql<{ home: ProfileId | null }>`
+        SELECT home_profile_id AS home FROM scheduled_tasks WHERE task_id = ${taskId}`;
+      yield* sql`UPDATE scheduled_task_event_subjects
+        SET due_at = NULL, event_key = NULL, event_json = NULL, event_count = 0
+        WHERE task_id = ${taskId} AND due_at IS NOT NULL AND subject LIKE 'channel:%'
+          AND NOT ${belongsTo(sql, sql`substr(subject, 9)`, owner?.home ?? undefined)}`;
       // An event queued just before its thread was switched off must not run there.
       if (disabledThreadIds.length > 0) {
         yield* sql`UPDATE scheduled_task_event_subjects
