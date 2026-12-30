@@ -1,3 +1,4 @@
+import { TimeOfDay } from "../ExactTime";
 import type { EnvironmentId } from "@weave/contracts";
 import { useState } from "react";
 
@@ -10,8 +11,6 @@ import { SectionHeading } from "../ThreadToolViews";
 import { Button } from "../ui/button";
 import { automationAgenda } from "./automationAgenda.logic";
 import { automationRowKey } from "./useAutomations";
-
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 function showRuns() {
   const sidebar = useThreadContextSidebarStore.getState();
@@ -107,7 +106,7 @@ function EnvironmentRuns(props: {
                 }}
               >
                 <span className="w-20 shrink-0 text-muted-foreground tabular-nums">
-                  {entry.kind === "at" ? TIME.format(entry.at) : intervalLabel(entry.everyMs)}
+                  {entry.kind === "at" ? <TimeOfDay at={entry.at} /> : intervalLabel(entry.everyMs)}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                   {entry.task.title}

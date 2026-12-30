@@ -1,3 +1,5 @@
+import { useClientSettings } from "~/hooks/useSettings";
+import { clockOption } from "~/timestampFormat";
 import {
   artifactContentParts,
   AuthOrchestrationReadScope,
@@ -72,6 +74,7 @@ export function ArtifactsPanel({
     updated && updated.revision > (query.data?.revision ?? 0) ? updated : query.data;
   const [selected, setSelected] = useState<string | null>(null);
   const [versionNumber, setVersionNumber] = useState<number | null>(null);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [notice, setNotice] = useState("");
   const canAnswer = useAtomValue(threadArtifactAnswer.permissionAtom(threadRef.environmentId));
   const artifact =
@@ -190,7 +193,7 @@ export function ArtifactsPanel({
             <div className="w-48 max-w-full shrink-0">
               <Select value={version.version} onValueChange={setVersionNumber}>
                 <SelectTrigger size="sm" aria-label="Artifact version">
-                  <SelectValue>{`v${version.version} · ${new Date(version.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}</SelectValue>
+                  <SelectValue>{`v${version.version} · ${new Date(version.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...clockOption(timestampFormat) })}`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {artifact.versions.toReversed().map((entry) => (
@@ -201,6 +204,7 @@ export function ArtifactsPanel({
                         day: "numeric",
                         hour: "numeric",
                         minute: "2-digit",
+                        ...clockOption(timestampFormat),
                       })}
                     </SelectItem>
                   ))}
