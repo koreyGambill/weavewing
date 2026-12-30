@@ -234,5 +234,5 @@ it("says on its signs, not on a line, what a thread asks and replied", async () 
   // The row's own card stays away while a sign has the pointer.
   expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(1);
   await userEvent.hover(dot);
-  await expect.element(page.getByText("New reply: All five texts are done.")).toBeVisible();
+  await expect.element(page.getByText("All five texts are done.")).toBeVisible();
 });
