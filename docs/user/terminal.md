@@ -45,14 +45,20 @@ leader key (Ctrl+A) and then `a`: a new tile lists the areas, and one more lette
 **Areas** button at the top has the same list. Click an area to open it beside the tile in use, or
 drag it to where you want it.
 
-Calendar, Library, Channels, Collaboration, Workmap, Automations, Scripts, Usage and Throughput belong to no
-thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
+Calendar, Library, Channels, Collaboration, Workmap, Automations, Scripts, Usage, Throughput and Notes
+belong to no thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.
 
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
 room. Closing the last tile ends the session.
+
+Notes is one page for the computer the session runs on, the same from every session and window. It saves
+as you type, in `Notes.md` in the notes directory, and a file you already have there shows as it is. The
+gear on the page sets that directory, for the notes of threads too. If the file changes elsewhere while
+you have unsaved text, Weavewing keeps yours and asks before it loads the other. Weavewing sends the page
+to no agent.
 
 Throughput and the Workmap's Bitwing tab read the computer the session runs on. An area that this
 computer or your connection to it does not offer is grayed out in the list. A tile that already

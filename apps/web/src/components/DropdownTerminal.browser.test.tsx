@@ -39,6 +39,7 @@ const fixture = vi.hoisted(() => {
     knownSessions: null as KnownTerminalSession[] | null,
     threads: [] as ReadonlyArray<{ id: string; title: string }>,
     sent: [] as unknown[],
+    notesOffered: false,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -86,6 +87,27 @@ vi.mock("../state/entities", async (load) => ({
       updatedAt: "2026-01-01T00:00:00.000Z",
     })),
 }));
+vi.mock(import("../state/threadNotes"), async (load) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const answer =
+    <A,>(value: A) =>
+    () =>
+      Atom.make(AsyncResult.success(value));
+  return {
+    ...(await load()),
+    environmentNotesOfferedAtom: Atom.family(() => Atom.make(() => fixture.notesOffered)) as never,
+    threadNotesSettings: answer({ directory: "/notes" }) as never,
+    threadNoteGet: answer({
+      threadId: null,
+      path: "/notes/Notes.md",
+      text: "Buy milk",
+      revision: "first",
+      includeThreadId: false,
+      resumeCommand: null,
+      resumeExplanation: "",
+    }) as never,
+  };
+});
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
   const { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } =
@@ -140,6 +162,7 @@ function setup() {
   fixture.knownSessions = null;
   fixture.sent = [];
   fixture.threads = [];
+  fixture.notesOffered = false;
   fixture.primary = local;
   fixture.permitted = new Set([local, remote, noFolder]);
   fixture.environments = (
@@ -980,6 +1003,19 @@ it("opens the chooser as a tab where the tile is too narrow to split, and holds 
   expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
 });
 
+it("opens the computer's notes with one letter, ready to type", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  fixture.notesOffered = true;
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("n");
+  const notes = dropdownTerminal().getByRole("textbox", { name: "Notes" });
+  await expect.element(notes).toHaveValue("Buy milk");
+  await expect.element(notes).toHaveFocus();
+  expect(tabsIn(dropdownTerminalRef(local)).join(" ")).toContain("view:notes");
+});
+
 it("picks no area with a key that is still held down", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();
@@ -1211,6 +1247,9 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");
   await expect.element(throughput).toHaveAccessibleDescription("Not available on this computer");
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Notes" }))
+    .toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("c");
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
   await act(() => useRightPanelStore.getState().openView(ref, "throughput", null));

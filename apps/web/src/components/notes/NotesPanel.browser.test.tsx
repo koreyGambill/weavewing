@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   save: vi.fn(),
   send: vi.fn(),
   saveImage: vi.fn(),
+  asset: vi.fn(),
 }));
 vi.mock("../../state/threadNotes", () => ({
   threadNoteGet: state.get,
@@ -31,6 +32,13 @@ vi.mock("../../state/threadNotes", () => ({
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
+}));
+vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAssetUrlState: (_environmentId: unknown, resource: unknown) => {
+    state.asset(resource);
+    return { _tag: "Loading" } as never;
+  },
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -203,4 +211,60 @@ it("links saved images where the cursor was, or at the end after earlier text ch
   await field.fill("typed first");
   releaseUpload();
   await expect.element(field).toHaveValue("typed first\n![late](thread-abc-images/4567.png)\n");
+});
+
+it("follows another window's change to the computer's page, and keeps its own text when both changed", async () => {
+  const environmentId = EnvironmentId.make("notes-computer");
+  let onServer: ThreadNote = {
+    threadId: null,
+    path: "/notes/Notes.md",
+    text: "first",
+    revision: "first",
+    includeThreadId: false,
+    resumeCommand: null,
+    resumeExplanation: "",
+  };
+  const atom = Atom.make(() => AsyncResult.success(onServer)).pipe(Atom.keepAlive);
+  state.get.mockReturnValue(atom);
+  state.settings.mockReturnValue(
+    Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
+  );
+  state.save.mockReset();
+  state.save.mockRejectedValue(new Error("This note changed outside this editor."));
+  await using _view = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <NotesPanel environmentId={environmentId} threadId={null} />
+    </RegistryContext.Provider>,
+  );
+  const field = page.getByRole("textbox", { name: "Notes", exact: true });
+  await expect.element(field).toHaveValue("first");
+  await page.getByRole("button", { name: "Notes directory", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Use directory" })).toBeVisible();
+  expect(page.getByRole("checkbox").elements()).toHaveLength(0);
+  expect(page.getByRole("button", { name: "Add selection to chat" }).elements()).toHaveLength(0);
+
+  const fromOtherWindow = (text: string) =>
+    act(() => {
+      onServer = { ...onServer, text, revision: text };
+      appAtomRegistry.refresh(atom);
+    });
+  await fromOtherWindow("other window\n\n![Plan](Notes-images/0123.png)");
+  await expect.element(field).toHaveValue("other window\n\n![Plan](Notes-images/0123.png)");
+  await page.getByRole("button", { name: "View notes", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.asset).toHaveBeenCalledWith({
+      _tag: "draft-workspace-file",
+      cwd: "/notes",
+      path: "/notes/Notes-images/0123.png",
+    }),
+  );
+  await page.getByRole("button", { name: "Edit notes", exact: true }).click();
+
+  await field.fill("mine");
+  await fromOtherWindow("theirs");
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/changed outside this editor/);
+  await expect.element(field).toHaveValue("mine");
+  await page.getByRole("button", { name: "Reload saved note" }).click();
+  await expect.element(field).toHaveValue("theirs");
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 });
