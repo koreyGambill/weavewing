@@ -41,7 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeWithDropdownTile } from "../dropdownCloses";
 import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
@@ -88,12 +88,10 @@ import {
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands } from "../shortcuts/dispatcher";
-import { deviceEnvironment } from "../state/device";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { knownTerminalSessionsAtom, useKnownTerminalSessions } from "../state/terminalSessions";
-import { useAtomCommand } from "../state/use-atom-command";
 import {
   BUILT_IN_THEMES,
   environmentThemeDefinitionsAtom,
@@ -116,7 +114,6 @@ import { DropdownFilesTile } from "./DropdownFilesTile";
 import { useThreadPreviewState } from "../previewStateStore";
 import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
-import { closeDropdownDevice } from "./device/closeDropdownDevice";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
@@ -692,7 +689,6 @@ function DropdownTerminalSessionPicker(props: {
 
 function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
   const terminalActions = useThreadTerminalActions(null);
-  const closeDevice = useAtomCommand(deviceEnvironment.close, "device close");
   return async (workspaceIds: readonly string[], askBeforeClosing = true) => {
     if (!environmentId) return true;
     const store = useRightPanelStore.getState();
@@ -727,8 +723,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
     for (const { ref, terminals, areas } of workspaces) {
       for (const area of areas) {
         store.closeSurface(ref, area.id);
-        closeDropdownDevice(closeDevice, ref, area);
-        if (area.kind === "preview" && area.resourceId) closeDropdownPage(ref, area.resourceId);
+        closeWithDropdownTile(ref, area);
       }
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);

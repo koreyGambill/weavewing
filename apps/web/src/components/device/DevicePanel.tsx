@@ -10,6 +10,7 @@ import { ArrowUpRight, CircleAlert, Play, Smartphone, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 
+import { closeDropdownDevice } from "~/dropdownCloses";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   selectThreadRightPanelState,
@@ -139,7 +140,7 @@ export function DevicePanel(props: {
           props.threadRef,
         ).surfaces.some(({ id }) => id === props.surface.id)
       ) {
-        void close({ environmentId, input: { threadId, hostId, deviceId } });
+        closeDropdownDevice(props.threadRef, result.value, result.value.openedAt);
         return;
       }
       // The server opened the device for the starting thread, so its tab opens there.

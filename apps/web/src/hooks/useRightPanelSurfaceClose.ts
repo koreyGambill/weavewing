@@ -7,9 +7,8 @@ import {
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { getTerminalLabel } from "@weave/shared/terminalLabels";
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeWithDropdownTile } from "../dropdownCloses";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
-import { closeDropdownDevice } from "../components/device/closeDropdownDevice";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
@@ -23,7 +22,6 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { deviceEnvironment } from "../state/device";
 import { readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -43,7 +41,6 @@ export function useRightPanelSurfaceClose(input: {
 }) {
   const { threadRef, terminalLabelsById } = input;
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const closeDevice = useAtomCommand(deviceEnvironment.close, "device close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
   const canOperatePreview = useEnvironmentScope(
     threadRef?.environmentId ?? null,
@@ -57,8 +54,11 @@ export function useRightPanelSurfaceClose(input: {
   );
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
-    if (surface.kind === "preview" && isDropdownTerminalThreadId(ref.threadId)) {
-      if (surface.resourceId) closeDropdownPage(ref, surface.resourceId);
+    if (
+      (surface.kind === "preview" || surface.kind === "device") &&
+      isDropdownTerminalThreadId(ref.threadId)
+    ) {
+      closeWithDropdownTile(ref, surface);
       return;
     }
     // Without preview access, server state remains until an authorized close or restart.
@@ -70,7 +70,6 @@ export function useRightPanelSurfaceClose(input: {
         threadRef: ref,
       });
     }
-    closeDropdownDevice(closeDevice, ref, surface);
     if (
       surface.kind === "terminal" &&
       readEnvironmentScope(ref.environmentId, AuthTerminalOperateScope)

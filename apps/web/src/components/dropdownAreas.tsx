@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { createElement, useRef, useState, type ReactNode } from "react";
 
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeDropdownPage } from "../dropdownCloses";
 import { startDropdownFiles } from "../dropdownFilesStore";
 import { randomUUID } from "../lib/utils";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";

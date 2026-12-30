@@ -6,6 +6,7 @@ import {
   type KnownTerminalSession,
 } from "@weave/client-runtime/state/terminal";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type DeviceServiceState,
   DROPDOWN_TERMINAL_THREAD_ID,
@@ -25,7 +26,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
-import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
+import { useDropdownCloses } from "../dropdownCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
 import { activeDropdownWorkspace, useDropdownTerminalStore } from "../dropdownTerminalStore";
@@ -39,6 +40,8 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { deviceEnvironment } from "../state/device";
+import { environmentSession } from "../state/session";
+import { environmentShell } from "../state/shell";
 import type { EnvironmentPresentation } from "../state/environments";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
@@ -751,7 +754,7 @@ it("closes a tab's browser and files with the tab", async () => {
   const buildTab = await addBuildToolsTab();
   const [session] = useDropdownTerminalStore.getState().tabs;
   const ref = dropdownTerminalRef(local, activeDropdownWorkspace(session!).id);
-  useDropdownPageCloses.setState({ pages: [] });
+  useDropdownCloses.setState({ pages: [], devices: [] });
   // Behind another tab, so neither tile has to draw here.
   await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
   await act(() => {
@@ -769,10 +772,10 @@ it("closes a tab's browser and files with the tab", async () => {
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
   ).toEqual([]);
   // This computer is not connected, so its server closes the page later.
-  expect(useDropdownPageCloses.getState().pages).toEqual([
+  expect(useDropdownCloses.getState().pages).toEqual([
     { ...ref, tabId: "page-1", serverEpoch: null },
   ]);
-  useDropdownPageCloses.setState({ pages: [] });
+  useDropdownCloses.setState({ pages: [], devices: [] });
 });
 
 it("asks before closing a session and keeps it when canceled", async () => {
@@ -1651,8 +1654,30 @@ it("opens a device in a tile, and lets go of it with the tile without powering i
   using _devices = vi
     .spyOn(deviceEnvironment, "state")
     .mockReturnValue(Atom.make(AsyncResult.success(phones)).pipe(Atom.keepAlive) as never);
+  using _shell = vi
+    .spyOn(environmentShell, "stateValueAtom")
+    .mockReturnValue(Atom.make({ status: "live" }).pipe(Atom.keepAlive) as never);
+  using _session = vi
+    .spyOn(environmentSession, "sessionStateAtom")
+    .mockReturnValue(
+      Atom.make(
+        AsyncResult.success({ authenticated: true, scopes: [AuthOrchestrationOperateScope] }),
+      ).pipe(Atom.keepAlive) as never,
+    );
+  const session = { threadId: ref.threadId, hostId: "local", deviceId: "phone", openedAt: "now" };
+  const closed: unknown[] = [];
+  using _list = vi
+    .spyOn(deviceEnvironment.list, "run")
+    .mockImplementation((async () => AsyncResult.success({ sessions: [session] })) as never);
+  using _close = vi.spyOn(deviceEnvironment.close, "run").mockImplementation((async (
+    _registry: unknown,
+    input: unknown,
+  ) => {
+    closed.push(input);
+    return AsyncResult.success(undefined);
+  }) as never);
   const isOpening = (input: unknown) => JSON.stringify(input).includes('"platform":"ios"');
-  const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } };
+  const opened = { _tag: "Success", value: session };
   const request = {
     environmentId: local,
     input: { threadId: ref.threadId, hostId: "local", deviceId: "phone" },
@@ -1681,7 +1706,7 @@ it("opens a device in a tile, and lets go of it with the tile without powering i
   // Choosing Devices again leads to the open one, by keys that still reach the drop-down.
   await chooseArea("v");
   expect(surfaces().filter(({ kind }) => kind === "device")).toHaveLength(1);
-  expect(fixture.sent).not.toContainEqual(request);
+  expect(closed).toEqual([]);
 
   const closeTile = async () => {
     await userEvent.hover(areaTile("device")!);
@@ -1689,10 +1714,9 @@ it("opens a device in a tile, and lets go of it with the tile without powering i
     await vi.waitFor(() => expect(surfaces().some(({ kind }) => kind === "device")).toBe(false));
   };
   await closeTile();
-  expect(fixture.sent).toContainEqual(request);
+  await vi.waitFor(() => expect(closed).toEqual([request]));
 
   // One that starts only after its tile has closed is let go too, and brings no tile back.
-  fixture.sent = [];
   let start = (_result: unknown) => {};
   const started = new Promise<unknown>((resolve) => (start = resolve));
   fixture.answer = (input) => (isOpening(input) ? started : undefined);
@@ -1701,9 +1725,9 @@ it("opens a device in a tile, and lets go of it with the tile without powering i
   await chooseArea("v");
   await openPhone.click();
   await closeTile();
-  expect(fixture.sent).not.toContainEqual(request);
+  expect(closed).toEqual([request]);
   await act(async () => start(opened));
-  await vi.waitFor(() => expect(fixture.sent).toContainEqual(request));
+  await vi.waitFor(() => expect(closed).toEqual([request, request]));
   expect(surfaces().some(({ kind }) => kind === "device")).toBe(false);
 });
 
