@@ -16,6 +16,7 @@ const GLOBAL_VIEW_IDS = [
   "throughput",
   "work-map",
   "usage",
+  "notes",
   "settings",
   "shortcut-reference",
   "tool-settings",
@@ -29,8 +30,14 @@ export type ViewId = ThreadViewId | GlobalViewId;
 /** The view picker's order: thread views, then the views that span threads. */
 export const VIEW_IDS: ReadonlyArray<ViewId> = [...THREAD_VIEW_IDS, ...GLOBAL_VIEW_IDS];
 
-// Settings, Tool settings and the shortcut reference have their own controls, not rail slots.
-const NOT_IN_RAIL: ReadonlyArray<ViewId> = ["settings", "shortcut-reference", "tool-settings"];
+// Settings, Tool settings and the shortcut reference have their own controls, not rail slots. Notes
+// opens in the drop-down only.
+const NOT_IN_RAIL: ReadonlyArray<ViewId> = [
+  "notes",
+  "settings",
+  "shortcut-reference",
+  "tool-settings",
+];
 
 const DEFAULT_TOOL_ORDER: ReadonlyArray<ViewId> = [
   "inbox",
@@ -466,6 +473,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   throughput: "Throughput",
   "work-map": "Work",
   usage: "Usage",
+  notes: "Notes",
   settings: "Settings",
   "shortcut-reference": "Shortcut reference",
   "tool-settings": "Tool settings",

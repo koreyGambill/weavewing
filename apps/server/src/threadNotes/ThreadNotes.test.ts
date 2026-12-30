@@ -318,3 +318,79 @@ it.effect("stores pasted images beside the note and refuses scriptable formats",
     expect(Result.isFailure(svg) && svg.failure.code).toBe("invalid");
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "shows a Notes.md that was there before, and saves it without touching anything else",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      // Reading it as a string would drop the byte order mark.
+      const bytesAsText = (filePath: string) =>
+        h.fs.readFile(filePath).pipe(Effect.map((bytes) => Buffer.from(bytes).toString()));
+      const thread = yield* h.service.save({
+        threadId,
+        expectedRevision: null,
+        text: "of the thread",
+        includeThreadId: true,
+      });
+      const threadFile = yield* h.fs.readFileString(thread.path);
+      const { directory } = yield* h.service.settings();
+      const file = h.path.join(directory, "Notes.md");
+      const windows = "\uFEFF# Mine\r\n\r\n<!-- notes -->\r\nkept\r\n";
+      yield* h.fs.writeFileString(file, windows);
+
+      const shown = yield* h.service.get({ threadId: null });
+      expect(shown).toMatchObject({ threadId: null, path: file, resumeCommand: null });
+      expect(shown.text).toBe("\uFEFF# Mine\n\n<!-- notes -->\nkept\n");
+      expect(yield* bytesAsText(file)).toBe(windows);
+
+      const image = yield* h.service.saveImage({
+        threadId: null,
+        dataUrl: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`,
+      });
+      expect(image.path).toMatch(/^Notes-images\/[0-9a-f]{20}\.png$/);
+      const saved = yield* h.service.save({
+        threadId: null,
+        expectedRevision: shown.revision,
+        text: `${shown.text}more\n`,
+        includeThreadId: false,
+      });
+      expect(saved.text).toBe(`${shown.text}more\n`);
+      // The file is the page alone, in the line endings it had.
+      expect(yield* bytesAsText(file)).toBe(`${windows}more\r\n`);
+      expect(yield* h.fs.readFileString(thread.path)).toBe(threadFile);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("never saves the page over text it has not shown", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const save = (expectedRevision: string | null, text: string) =>
+      h.service.save({ threadId: null, expectedRevision, text, includeThreadId: false });
+    const refused = Effect.fnUntraced(function* (attempt: ReturnType<typeof save>) {
+      const result = yield* Effect.result(attempt);
+      return Result.isFailure(result) ? result.failure.code : "saved";
+    });
+    const empty = yield* h.service.get({ threadId: null });
+    expect([empty.text, empty.revision, yield* h.fs.exists(empty.path)]).toEqual(["", null, false]);
+
+    // Two windows opened the empty page; the second one saves later.
+    const first = yield* save(empty.revision, "first window");
+    expect(yield* refused(save(empty.revision, "second window"))).toBe("conflict");
+    yield* h.fs.writeFileString(first.path, "changed in another program");
+    expect(yield* refused(save(first.revision, "first window again"))).toBe("conflict");
+    expect(yield* h.fs.readFileString(first.path)).toBe("changed in another program");
+
+    const latin = Uint8Array.of(0x63, 0x61, 0x66, 0xe9);
+    yield* h.fs.writeFile(first.path, latin);
+    expect(yield* refused(save(first.revision, "replaced"))).toBe("storage");
+    expect([...(yield* h.fs.readFile(first.path))]).toEqual([...latin]);
+
+    const elsewhere = h.path.join(h.root, "elsewhere.md");
+    yield* h.fs.writeFileString(elsewhere, "private");
+    yield* h.fs.remove(first.path);
+    yield* h.fs.symlink(elsewhere, first.path);
+    expect(yield* refused(save(null, "replaced"))).toBe("storage");
+    expect(yield* h.fs.readFileString(elsewhere)).toBe("private");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
