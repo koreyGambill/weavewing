@@ -2,9 +2,10 @@ import { artifactHtmlDocument } from "@weave/contracts";
 import DOMPurify from "dompurify";
 import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
+import { type PageSelection, watchPageSelection } from "./pageQuote";
 
 const formattedDocumentPolicy = {
   ALLOWED_TAGS: [
@@ -118,7 +119,12 @@ export default function DocumentPages(props: {
   readonly markup?: boolean;
   readonly maxHeight?: number;
   readonly details?: string;
+  /** Hears what the reader selects in a page with a `maxHeight`, and null once it is gone. */
+  readonly onSelection?: (frame: HTMLIFrameElement, selection: PageSelection | null) => void;
 }) {
+  const onSelection = useEffectEvent((frame: HTMLIFrameElement, selection: PageSelection | null) =>
+    props.onSelection?.(frame, selection),
+  );
   const { theme, resolvedTheme, themeHalves } = useTheme();
   const [colors, setColors] = useState(documentColors);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
@@ -165,7 +171,15 @@ export default function DocumentPages(props: {
                 );
           setOutputHeight(Math.ceil(height));
         };
-        stopObserving.current = observeResize(body, measure);
+        const frame = event.currentTarget;
+        // A new theme draws the page anew, without its selection.
+        onSelection(frame, null);
+        const stopMeasuring = observeResize(body, measure);
+        const stopReading = watchPageSelection(frame, (selection) => onSelection(frame, selection));
+        stopObserving.current = () => {
+          stopMeasuring();
+          stopReading();
+        };
         measure();
       }}
       style={

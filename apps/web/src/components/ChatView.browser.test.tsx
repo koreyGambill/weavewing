@@ -54,6 +54,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { openChangeThreadFolder } from "~/components/chat/changeThreadFolderDialogState";
+import { htmlPageCitationSource } from "@weave/shared/assistantCitations";
 import { messageRevealNavigation } from "~/lib/assistantCitationNavigation";
 import { AppRoot } from "~/AppRoot";
 import appCss from "~/index.css?inline";
@@ -70,6 +71,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
+import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useWaitingToolStore } from "./questions/waitingToolState";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { ALL_THREADS_SCOPE, setPanelThreadScope } from "../panelThreadScope";
@@ -2802,6 +2804,26 @@ it("follows a quote or Mark of another thread's question to its card, not to a m
       questionId: "Q7",
       thread: { threadId: second.id },
     }),
+  );
+});
+
+it("follows a quote of an artifact's page to the artifact", async () => {
+  const thread = threadWithHistory("page-link", 6);
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openTimelineAtEnd([thread]);
+  const show = vi.spyOn(useThreadContextSidebarStore.getState(), "show");
+  using _show = { [Symbol.dispose]: () => show.mockRestore() };
+  const source = htmlPageCitationSource({ kind: "artifact", id: "plan", title: "Plan" });
+  await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, source)));
+  await vi.waitFor(() =>
+    expect(show).toHaveBeenCalledWith(
+      "links",
+      expect.objectContaining({
+        section: "links:artifacts",
+        artifactId: "plan",
+        thread: expect.objectContaining({ threadId: thread.id }),
+      }),
+    ),
   );
 });
 

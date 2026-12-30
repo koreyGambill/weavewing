@@ -1,11 +1,8 @@
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@weave/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { type ReactNode, useState } from "react";
 
-import { formatAssistantCitationForComposer } from "../../composer-logic";
-import { useComposerDraftStore } from "../../composerDraftStore";
-import { useEnvironmentScope } from "../../state/session";
 import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
-import { useQueuedRunEditTarget } from "../chat/useQueuedRunEdit";
+import { useQuoteIntoThread } from "../chat/quoteIntoThread";
 import { toastManager } from "../ui/toast";
 
 /**
@@ -25,9 +22,7 @@ export function QuotableDetail({
   readonly children: ReactNode;
 }) {
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
-  const canSend = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  // While a queued message is being edited, the message box shows that edit's draft.
-  const target = useQueuedRunEditTarget(threadRef) ?? threadRef;
+  const quote = useQuoteIntoThread(threadRef);
   return (
     <div ref={setViewport} data-assistant-citation-viewport="true">
       <AssistantSelectionToolbar
@@ -35,18 +30,7 @@ export function QuotableDetail({
         inFlow
         threadRef={threadRef}
         onCite={(citation) => {
-          if (!canSend) {
-            toastManager.add({
-              type: "warning",
-              title: "Not quoted",
-              description: "This connection can read this thread but not send to it.",
-            });
-            return false;
-          }
-          const store = useComposerDraftStore.getState();
-          const prompt = store.getComposerDraft(target)?.prompt ?? "";
-          const gap = prompt === "" || /\s$/.test(prompt) ? "" : " ";
-          store.setPrompt(target, `${prompt}${gap}${formatAssistantCitationForComposer(citation)}`);
+          if (!quote(citation)) return false;
           // One line per thread, replaced by each quote, so several never stack.
           toastManager.add({
             id: `quote:${threadRef.environmentId}:${threadRef.threadId}`,

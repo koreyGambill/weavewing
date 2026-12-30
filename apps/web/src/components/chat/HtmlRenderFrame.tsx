@@ -93,6 +93,7 @@ export function HtmlRenderFrame(props: {
             onLoad={() => onLoadState?.("loaded")}
             onFullscreenChange={onFullscreenChange}
             onAnswer={stageAnswer}
+            quotedAs={{ kind: "page", id: attachmentId, title }}
           />
           {showFullscreenButton ? (
             <>

@@ -23,6 +23,7 @@ import { threadWorkspaceGet, threadArtifactAnswer } from "../../state/threadWork
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import DocumentPages from "../files/DocumentPages";
+import { usePageQuote } from "../files/pageQuote";
 import { QuestionOptions } from "../questions/QuestionOptions";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -285,6 +286,11 @@ function ArtifactDocument({
   onSaved: (next: ThreadWorkspace) => void;
   onRefresh: () => void;
 }) {
+  const { onSelection, quoteButton } = usePageQuote({
+    threadRef,
+    draftTarget: composerDraftTarget,
+    page: { kind: "artifact", id: artifact.id, title: version.title },
+  });
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
   const [comment, setComment] = useState("");
   const [commentOpen, setCommentOpen] = useState(false);
@@ -384,7 +390,14 @@ function ArtifactDocument({
       >
         {version.format === "html" ? (
           <div className="w-full overflow-hidden rounded border border-border">
-            <DocumentPages name={version.title} html={version.content} markup maxHeight={384} />
+            <DocumentPages
+              name={version.title}
+              html={version.content}
+              markup
+              maxHeight={384}
+              onSelection={onSelection}
+            />
+            {quoteButton}
           </div>
         ) : (
           parts.map(({ part, question: entry }) => (

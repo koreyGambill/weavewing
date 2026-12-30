@@ -210,7 +210,7 @@ vi.mock(import("../../state/entities"), async (original) => {
   // Only the other thread is loaded here, so only it has a symbol to show.
   const useQuietThreadShell: typeof actual.useQuietThreadShell = (ref) =>
     ref?.threadId === elsewhere.threadId
-      ? ({ id: elsewhere.threadId, glyphSeed: 7 } as never)
+      ? ({ id: elsewhere.threadId, glyphSeed: 7, source: { lineage: {} } } as never)
       : actual.useQuietThreadShell(ref);
   return { ...actual, useQuietThreadShell };
 });
