@@ -938,7 +938,7 @@ describe("ThreadTitleRegenerationService", () => {
 
         available = true;
         assert.equal((yield* send("retry:2", "Go on")).title, "Session storage");
-        assert.equal(harness.generateThreadTitle.mock.lastCall?.[0].message, firstMessage);
+        assert.equal(harness.generateThreadTitle.mock.lastCall?.[0]?.message, firstMessage);
         yield* send("retry:3", "Thanks");
         assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
       }).pipe(Effect.provide(harness.layer));

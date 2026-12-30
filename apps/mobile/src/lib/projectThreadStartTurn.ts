@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
 } from "@weave/contracts";
 import { deriveThreadTitleSeed, threadTitleTextFromPrompt } from "@weave/client-runtime/operations";
+import { truncateAtWord } from "@weave/shared/String";
 
 import type { UploadedMobileAttachment } from "./attachmentUpload";
 
@@ -84,6 +85,5 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
 }
 
 export function deriveThreadTitleFromPrompt(value: string): string {
-  const title = threadTitleTextFromPrompt(value) || "New thread";
-  return title.length <= 72 ? title : `${title.slice(0, 69).trimEnd()}...`;
+  return truncateAtWord(threadTitleTextFromPrompt(value) || "New thread", 72);
 }
