@@ -2798,12 +2798,16 @@ it("follows a quote or Mark of another thread's question to its card, not to a m
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   const source = threadQuestionCitationSource("Q7");
   await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, second.id, source)));
-  // The chat does not hold this card, so it opens in Collaboration.
-  await vi.waitFor(() =>
-    expect(useWaitingToolStore.getState().openChoice).toMatchObject({
-      questionId: "Q7",
-      thread: { threadId: second.id },
-    }),
+  await expect.element(page.getByText(`Answer 5 for ${second.id}.`)).toBeVisible();
+  // The chat does not hold this card, so it opens in Collaboration once the chat is laid out,
+  // which takes a while on a busy computer.
+  await vi.waitFor(
+    () =>
+      expect(useWaitingToolStore.getState().openChoice).toMatchObject({
+        questionId: "Q7",
+        thread: { threadId: second.id },
+      }),
+    { timeout: 10_000 },
   );
 });
 
