@@ -365,7 +365,9 @@ it.each(["compact", "detailed"] as const)(
       </AppAtomRegistryProvider>,
     );
     await expect.element(screen.getByText(threads[2]!.title, { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Waiting for your answer")).toBeVisible();
+    await expect
+      .element(screen.getByRole("img", { name: "Needs you: 1 question for you" }))
+      .toBeVisible();
     for (const thread of threads) {
       const row = screen
         .getByText(thread.title, { exact: true })
@@ -739,6 +741,12 @@ describe("sidebar computer filter", () => {
     const deskRow = screen.getByText("Desk thread").first().element().closest("[data-sidebar-row]");
     expect(laptopRow).toHaveAttribute("aria-label", expect.stringContaining("On this computer"));
     expect(deskRow).toHaveAttribute("aria-label", expect.stringContaining("On another computer"));
+    const arrow = (name: string) => screen.getByRole("img", { name, exact: true });
+    await expect.element(arrow("On this computer")).toBeVisible();
+    await expect.element(arrow("On another computer · Remote WSL")).toBeVisible();
+    expect(arrow("On this computer").element().getBoundingClientRect().left).toBe(
+      arrow("On another computer · Remote WSL").element().getBoundingClientRect().left,
+    );
 
     const search = screen.getByRole("combobox", { name: "Search threads" });
     await userEvent.fill(search, "Laptop thread");
@@ -1207,7 +1215,7 @@ describe("sidebar thread rename", () => {
   );
 });
 
-it("keeps a row's details on one line while its title wraps", async () => {
+it("keeps a row's details on one line and its labels on the next while its title wraps", async () => {
   const activeProject = project("active");
   const branch = "feature/late-billing-hold-close-the-mid-heartbeat-gap";
   const thread = {
@@ -1245,7 +1253,10 @@ it("keeps a row's details on one line while its title wraps", async () => {
   await expect.element(screen.getByText(branch, { exact: true })).toBeVisible();
   expect(heightOf(thread.title)).toBeGreaterThan(24);
   expect(heightOf(branch)).toBeLessThan(24);
-  expect(heightOf("design, web")).toBeLessThan(24);
+  const boxOf = (text: string) =>
+    screen.getByText(text, { exact: true }).element().getBoundingClientRect();
+  expect(boxOf("design").top).toBeGreaterThanOrEqual(boxOf(branch).bottom);
+  expect(boxOf("web").top).toBe(boxOf("design").top);
 });
 
 it.each(["computer", "project"] as const)(

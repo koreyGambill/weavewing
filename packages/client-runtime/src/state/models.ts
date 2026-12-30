@@ -182,6 +182,7 @@ export interface EnvironmentThreadShell {
   readonly latestRun: ThreadRunSummary | null;
   readonly latestRunReactionOnly?: boolean;
   readonly unreadReplyLine?: string;
+  readonly unreadEarlierReply?: string;
   readonly latestRunStoppedByUserAt?: string;
   readonly latestRunHelpersStoppedByUserAt?: string;
   readonly runtime: ThreadRuntimeSummary | null;
@@ -390,6 +391,9 @@ export function presentThreadShell(
       ? {}
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
     ...(thread.unreadReplyLine === undefined ? {} : { unreadReplyLine: thread.unreadReplyLine }),
+    ...(thread.unreadEarlierReply === undefined
+      ? {}
+      : { unreadEarlierReply: thread.unreadEarlierReply }),
     ...(thread.latestRunCutOffByRestart === undefined
       ? {}
       : { latestRunCutOffByRestart: thread.latestRunCutOffByRestart }),

@@ -64,9 +64,13 @@ type Fixture = {
 };
 
 /** A home folder of its own, with the service reading `~/.xwing/evidence` there. */
+/** The file limit of the tests that reach it. */
+const FEW_FILES = 20;
+
 const withHome = <A, E>(
   body: (fixture: Fixture) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>,
   fileSystemFor?: (real: FileSystem.FileSystem) => FileSystem.FileSystem,
+  maxFiles = EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -80,6 +84,7 @@ const withHome = <A, E>(
       Effect.provide(
         EvidenceTransfer.layer.pipe(
           Layer.provide(Layer.succeed(HostProcess.HomeDirectory, home)),
+          Layer.provide(Layer.succeed(EvidenceTransfer.EvidenceArchiveMaxFiles, maxFiles)),
           Layer.provide(
             Layer.succeed(
               FileSystem.FileSystem,
@@ -673,10 +678,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               yield* fileSystem.makeDirectory(firstSubdir, { recursive: true });
               const extraFiles = 5;
               yield* Effect.forEach(
-                Array.from(
-                  { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES + extraFiles },
-                  (_, index) => index,
-                ),
+                Array.from({ length: FEW_FILES + extraFiles }, (_, index) => index),
                 (index) =>
                   fileSystem.writeFileString(
                     path.join(firstSubdir, `${String(index).padStart(5, "0")}.log`),
@@ -696,16 +698,16 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               ]);
 
               assert.isNotNull(packed.path);
-              assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
+              assert.strictEqual(packed.files, FEW_FILES);
               assert.deepStrictEqual(packed.skipped, [
-                `xwing/projects/weavewing/many/ (remainder over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
-                `xwing/projects/weavewing/second/ (over the ${EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+                `xwing/projects/weavewing/many/ (remainder over the ${FEW_FILES}-file limit)`,
+                `xwing/projects/weavewing/second/ (over the ${FEW_FILES}-file limit)`,
               ]);
               assert.isFalse(
                 readDirectories.some((directory) => directory.endsWith("/weavewing/many/z")),
               );
               assert.isFalse(
-                lstatCalls.some((file) => file.endsWith("/weavewing/many/a/10004.log")),
+                lstatCalls.some((file) => file.endsWith("/weavewing/many/a/00024.log")),
               );
             }),
           (real) => ({
@@ -719,6 +721,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               return real.lstat(file);
             },
           }),
+          FEW_FILES,
         );
       },
     );
@@ -747,10 +750,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               );
               yield* fileSystem.makeDirectory(folder, { recursive: true });
               yield* Effect.forEach(
-                Array.from(
-                  { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES },
-                  (_, index) => index,
-                ),
+                Array.from({ length: FEW_FILES }, (_, index) => index),
                 (index) =>
                   fileSystem.writeFileString(
                     path.join(folder, `${String(index).padStart(5, "0")}.log`),
@@ -761,7 +761,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
 
               const packed = yield* evidence.pack(["xwing/projects/weavewing/filtered-first"]);
 
-              assert.strictEqual(packed.files, EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES);
+              assert.strictEqual(packed.files, FEW_FILES);
               assert.deepStrictEqual(packed.skipped, []);
               assert.strictEqual(packed.filtered.length, 1);
               assert.include(packed.filtered[0]!, "(path too long)");
@@ -799,6 +799,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
               },
             };
           },
+          FEW_FILES,
         );
       },
     );
@@ -931,27 +932,36 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
     );
 
     it.effect("refuses an archive over the file limit while reading its headers", () =>
-      withHome(({ home, evidence, writeArchive }) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const archive = yield* writeArchive(
-            archiveOf(
-              Array.from(
-                { length: EvidenceTransfer.EVIDENCE_ARCHIVE_MAX_FILES + 1 },
-                (_, index) => [`xwing/projects/weavewing/many/${index}.log`, ""] as const,
+      withHome(
+        ({ home, evidence, writeArchive }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const archive = yield* writeArchive(
+              archiveOf(
+                Array.from(
+                  { length: FEW_FILES + 1 },
+                  (_, index) => [`xwing/projects/weavewing/many/${index}.log`, ""] as const,
+                ),
               ),
-            ),
-          );
+            );
 
-          const error = yield* evidence.stage(archive).pipe(Effect.flip);
+            const error = yield* evidence.stage(archive).pipe(Effect.flip);
 
-          assert.strictEqual(
-            error._tag === "EvidenceArchiveError" && error.reason,
-            "too-many-files",
-          );
-          assert.isFalse(yield* fileSystem.exists(path.join(home, ".xwing", "evidence")));
-        }),
+            assert.strictEqual(
+              error._tag === "EvidenceArchiveError" && error.reason,
+              "too-many-files",
+            );
+            assert.isFalse(yield* fileSystem.exists(path.join(home, ".xwing", "evidence")));
+          }),
+        undefined,
+        FEW_FILES,
+      ),
+    );
+
+    it.effect("carries 10,000 files where nothing lowers the limit", () =>
+      Effect.map(EvidenceTransfer.EvidenceArchiveMaxFiles, (files) =>
+        assert.strictEqual(files, 10_000),
       ),
     );
 
