@@ -6,6 +6,7 @@ import { getSecureItemWithLegacy } from "../../persistence/mobile-secure-storage
 
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentLabelsAtom } from "../../state/environment-labels";
 import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
@@ -19,7 +20,7 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
       return session._tag === "Success" &&
         !session.waiting &&
         sessionHasLegacyPermissions(session.value)
-        ? [projectEnvironmentPresentation(environmentId, presentation)]
+        ? [projectEnvironmentPresentation(environmentId, presentation, get(environmentLabelsAtom))]
         : [];
     },
   ),

@@ -14,6 +14,7 @@ import {
   backgroundWorkFloatingStatus,
   backgroundWorkStopTargets,
   connectionFloatingStatus,
+  openQueueLabel,
 } from "./floating-working-status";
 
 const group: PendingDelegatedTaskGroup = {
@@ -132,4 +133,9 @@ describe("connectionFloatingStatus", () => {
     if (status?.kind === "connection") status.onPress?.();
     expect(pressed).toEqual([action]);
   });
+});
+
+it("names one queued message in the singular", () => {
+  expect(openQueueLabel(1)).toBe("Open queue, 1 message");
+  expect(openQueueLabel(2)).toBe("Open queue, 2 messages");
 });

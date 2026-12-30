@@ -38,6 +38,12 @@ type NoteEdit = {
   readonly text: string;
   readonly error: string | null;
 };
+/** The mark last finished or snoozed out of the open list, as it was before. */
+type UndoableMark = {
+  readonly thread: string;
+  readonly mark: MessageFollowUp;
+  readonly undone: "done" | "remind";
+};
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
 /**
@@ -198,10 +204,11 @@ export function ThreadFollowUpsSheet(
   const [reminderFor, setReminderFor] = useState<MessageFollowUp | null>(null);
   const bookmarks = kind === "bookmark";
   const [showAll, setShowAll] = useState(false);
+  const [undoable, setUndoable] = useState<UndoableMark | null>(null);
   const marks = props.marks === true && !bookmarks;
   const activeOnly = marks && !showAll;
   const canEditNotes = bookmarks && notes && canWrite;
-  const noun = bookmarks ? "bookmarks" : activeOnly ? "open marks" : "follow-ups";
+  const noun = bookmarks ? "bookmarks" : activeOnly ? "open marks" : marks ? "marks" : "follow-ups";
   const now = useFollowUpClock(query.data);
   const items = activeOnly
     ? activeFollowUps(query.data, now)
@@ -268,6 +275,19 @@ export function ThreadFollowUpsSheet(
       setNoteEdit((current) => (current === edit ? { ...current, error } : current));
     });
     if (saved) setNoteEdit((current) => (current === edit ? null : current));
+  };
+  /** Finishes or snoozes a mark, which then leaves the open list, and offers to bring it back. */
+  const putAway = async (
+    mark: MessageFollowUp,
+    undone: "done" | "remind",
+    value?: { readonly remindAt: string },
+  ) => {
+    const changed = await change(mark, undone, value);
+    if (changed && activeOnly) setUndoable({ thread, mark, undone });
+  };
+  const undo = async ({ mark, undone }: UndoableMark) => {
+    // Without a time, "remind" ends the snooze.
+    if (await change(mark, undone === "done" ? "reopen" : "remind")) setUndoable(null);
   };
   const canRemind = reminders && canWrite;
   const editReminder = (item: MessageFollowUp) => {
@@ -376,7 +396,9 @@ export function ThreadFollowUpsSheet(
                       accessibilityLabel={item.doneAt ? "Reopen follow-up" : "Mark follow-up done"}
                       disabled={changeDisabled}
                       className="size-11 items-center justify-center active:opacity-60"
-                      onPress={() => void change(item, item.doneAt ? "reopen" : "done")}
+                      onPress={() =>
+                        void (item.doneAt ? change(item, "reopen") : putAway(item, "done"))
+                      }
                     >
                       <SymbolView
                         name={item.doneAt ? "checkmark.circle.fill" : "circle"}
@@ -470,6 +492,24 @@ export function ThreadFollowUpsSheet(
             );
           })
         )}
+        {activeOnly && undoable?.thread === thread ? (
+          <View className="min-h-11 flex-row items-center gap-3">
+            <AppText
+              accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 text-sm text-foreground-muted"
+              numberOfLines={2}
+            >
+              {undoable.undone === "done" ? "Done" : "Snoozed"}:{" "}
+              {undoable.mark.excerpt || "Message without text"}
+            </AppText>
+            <Button
+              label="Undo"
+              size="compact"
+              disabled={changeDisabled}
+              onPress={() => void undo(undoable)}
+            />
+          </View>
+        ) : null}
         {marks && query.data !== null && !query.error ? (
           <View className="items-start pt-1">
             <Button
@@ -485,7 +525,7 @@ export function ThreadFollowUpsSheet(
           title={marks ? "Snooze until" : "Remind me"}
           confirmLabel={marks ? "Snooze" : "Remind"}
           onClose={() => setReminderFor(null)}
-          onSnooze={(remindAt) => void change(reminderFor, "remind", { remindAt })}
+          onSnooze={(remindAt) => void putAway(reminderFor, "remind", { remindAt })}
         />
       ) : null}
     </Sheet>

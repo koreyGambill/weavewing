@@ -99,8 +99,8 @@ export interface UsagePriceEnvironment {
 }
 
 export function readUsagePriceEnvironment(
+  label: string,
   presentation: {
-    readonly entry: { readonly target: { readonly label: string } };
     readonly connection: { readonly phase: string };
     readonly serverConfig: Pick<ServerConfig, "settings" | "managedPolicy" | "environment"> | null;
   },
@@ -108,7 +108,7 @@ export function readUsagePriceEnvironment(
 ): UsagePriceEnvironment {
   const config = presentation.serverConfig;
   return {
-    label: presentation.entry.target.label,
+    label,
     connected: presentation.connection.phase === "connected",
     settings: config?.settings ?? null,
     supported: config?.environment.capabilities.usagePriceOverrides === true,
