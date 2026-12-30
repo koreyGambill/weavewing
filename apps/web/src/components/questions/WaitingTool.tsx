@@ -1700,11 +1700,18 @@ function AnswerFooter({
     if (added && elsewhereTitle !== null) goTo(threadRef);
   };
   return (
-    <footer className="flex shrink-0 items-center gap-3 border-t border-border p-3 pe-9">
-      {/* One line that gives way to the button, so the button never moves. */}
-      <p className="hidden min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @min-[400px]/side-tool:flex">
-        <Kbd>J</Kbd>
-        <Kbd>K</Kbd> move · <Kbd>1</Kbd>–<Kbd>9</Kbd> choose · <Kbd>N</Kbd> snooze
+    <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border p-3 pe-9">
+      {/* Above the button in a narrow panel; beside it, one line that gives way to it. */}
+      <p className="flex min-w-0 grow basis-full flex-wrap items-center gap-1 overflow-hidden text-xs whitespace-nowrap text-muted-foreground @min-[400px]/side-tool:basis-0 @min-[400px]/side-tool:flex-nowrap">
+        <span>
+          <Kbd>J</Kbd> <Kbd>K</Kbd> move ·
+        </span>
+        <span>
+          <Kbd>1</Kbd>–<Kbd>9</Kbd> choose ·
+        </span>
+        <span>
+          <Kbd>N</Kbd> snooze
+        </span>
       </p>
       <Tooltip>
         <TooltipTrigger render={<span className="ms-auto inline-flex" />}>
