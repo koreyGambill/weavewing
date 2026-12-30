@@ -125,7 +125,8 @@ Claude's own check is active, it ignores very broad allow rules.
 A message you send from the web view ends Plan mode. While Claude still works in the background, Plan mode
 can be switched neither on nor off, just like the permission mode: wait for the work to finish, or press
 **Stop**. Your message is sent all the same, and the thread stays in Plan mode. A scheduled task that
-continues an existing thread runs in that thread's mode, not in one of its own.
+continues an existing thread runs with that thread's permission mode and Plan mode, not with its own.
+Its page under **Automations** names the ones its runs have.
 
 When Plan mode ends, the thread's own permission mode applies again. That Claude asks in **Supervised**
 and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check

@@ -55,16 +55,17 @@ const linked = [
   thread("far-helper", "Helper elsewhere", { subagentOf: other }),
 ];
 
-/** The app on a thread whose first message links to every thread in `linked`. */
-async function openHome() {
+/** The app on a thread whose first message links to every thread in `linked` and `more`. */
+async function openHome(more: ReadonlyArray<FakeThread> = []) {
+  const threads = [...linked, ...more];
   const base = thread("home", "Home");
-  const links = linked.map(
+  const links = threads.map(
     ({ id, title }) => `[${title}](weave-thread://v2/${ENVIRONMENT_ID}/${id})`,
   );
   const [message, ...rest] = base.items;
   const items = [{ ...message!, text: links.join("\n\n") } as typeof message & object, ...rest];
   const stack = new DisposableStack();
-  stack.use(installFakeEnvironment([{ ...base, items }, ...linked]));
+  stack.use(installFakeEnvironment([{ ...base, items }, ...threads]));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -193,4 +194,21 @@ it("lets the later of two clicks win when both threads have to be looked up", as
   answers.get("later")!();
   await second;
   expect(went).toEqual(["later"]);
+});
+
+it("opens a finished helper of the chat's own helper beside it, and another thread's as its own", async () => {
+  // Left out of the shell, so their links carry the names the server looks up.
+  const finished = { idleHelper: true } as const;
+  await using app = await openHome([
+    thread("deep", "Helper of own helper", { subagentOf: ThreadId.make("helper"), ...finished }),
+    thread("far-deep", "Helper of far helper", {
+      subagentOf: ThreadId.make("far-helper"),
+      ...finished,
+    }),
+  ]);
+  await app.link("Thread deep").click();
+  await expect.element(app.tab("Thread deep")).toBeVisible();
+  expect(app.path()).toBe(`/${ENVIRONMENT_ID}/home`);
+  await app.link("Thread far-deep").click();
+  await expect.poll(app.path).toBe(`/${ENVIRONMENT_ID}/far-deep`);
 });
