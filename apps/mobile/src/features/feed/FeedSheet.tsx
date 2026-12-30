@@ -181,7 +181,7 @@ export function FeedSheet(props: {
                 : typeof page === "object"
                   ? channel.name
                   : "Answers"
-              : (channel?.name ?? (unsentShown ? "Not sent" : "Feed"))
+              : (channel?.name ?? (unsentShown ? "Not sent" : "Channels"))
       }
       action={headerAction}
       menu={headerMenu}
@@ -195,7 +195,7 @@ export function FeedSheet(props: {
                 ? "Back to the answers"
                 : (showSettings || page !== null) && channel
                   ? "Back to the posts"
-                  : "Back to Feed",
+                  : "Back to Channels",
           }
         : {})}
     >
@@ -304,7 +304,7 @@ export function FeedSheet(props: {
             <Text key={feed.environmentId}>{offlineFeedText(feed)}</Text>
           ))}
           {props.environments.length === 0 && props.offline.length === 0 ? (
-            <Text>Connect to an environment to see its Feed.</Text>
+            <Text>Connect to an environment to see its channels.</Text>
           ) : null}
         </FitSheet>
       )}

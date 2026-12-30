@@ -162,7 +162,7 @@ question's own thread, and a notice offers to take you there.
 In an HTML page an agent shows in the chat, or in an HTML artifact, select text and choose **Cite**
 on the button beside it. The button shows the text it would quote, and only your click adds it. The
 agent is told that the text is from that page and not your words. Pages shown before this version,
-HTML files and feed posts can't be quoted this way.
+HTML files and channel posts can't be quoted this way.
 
 Mobile displays saved quotes and comments, but does not create citations or
 navigate to their sources.

@@ -173,7 +173,7 @@ alert for that change. Only the issuing thread shows the **Overrides** block
 above the composer. If a lead changes a worker’s override, look in the lead’s
 thread to compare the old and new values and see the reason, scope and end time.
 
-Choose **Acknowledge** in that thread or in **Feed → Alerts**. Acknowledging
+Choose **Acknowledge** in that thread or in **Channels → Alerts**. Acknowledging
 once clears both notices across your devices. Opening the alert or marking
 everything read leaves it pending. Acknowledgment does not change whether
 the override is in effect. Each later change has its own alert.

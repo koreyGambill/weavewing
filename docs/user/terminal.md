@@ -45,7 +45,7 @@ leader key (Ctrl+A) and then `a`: a new tile lists the areas, and one more lette
 **Areas** button at the top has the same list. Click an area to open it beside the tile in use, or
 drag it to where you want it.
 
-Calendar, Library, Feed, Collaboration, Workmap, Automations, Scripts, Usage and Throughput belong to no
+Calendar, Library, Channels, Collaboration, Workmap, Automations, Scripts, Usage and Throughput belong to no
 thread, so the Library searches every thread. Library of a thread, Context and Marks show one, so
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.

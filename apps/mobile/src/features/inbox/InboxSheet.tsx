@@ -103,7 +103,7 @@ export function InboxSheet(props: {
 
   return (
     <Sheet
-      title="Feed"
+      title="Channels"
       open={leavingTo === null}
       onClose={() => dismissal.complete(() => props.onClose(leavingTo))}
     >

@@ -149,7 +149,7 @@ const pairingCreateCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Issue a new client pairing token. With --feed and --label, issue a Post to feeds code: the agent that signs in with it may only post to those channels, under that name.",
+    "Issue a new client pairing token. With --feed and --label, issue a Post to channels code: the agent that signs in with it may only post to those channels, under that name.",
   ),
   Command.withExamples([
     {
@@ -170,7 +170,7 @@ const pairingCreateCommand = Command.make("create", {
                   Effect.mapError(
                     () =>
                       new FeedFlagError({
-                        message: `A Post to feeds code needs --label: the name its posts carry, such as "Sam's agents", up to 256 characters.`,
+                        message: `A Post to channels code needs --label: the name its posts carry, such as "Sam's agents", up to 256 characters.`,
                       }),
                   ),
                 );
@@ -385,7 +385,7 @@ const sessionSetFeedsCommand = Command.make("set-feeds", {
         const updated = yield* environmentAuth.setClientFeedChannels(flags.sessionId, feeds);
         if (!updated) {
           return yield* new FeedFlagError({
-            message: `No active Post to feeds session found for ${flags.sessionId}. It may have expired or been removed.`,
+            message: `No active Post to channels session found for ${flags.sessionId}. It may have expired or been removed.`,
           });
         }
         yield* Console.log(`${flags.sessionId} may now post only to ${feeds.join(", ")}.\n`);

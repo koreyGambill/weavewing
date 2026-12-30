@@ -19,7 +19,7 @@ the last focused control in each area. In Settings,
 dialogs and form popups retain focus; a thread context menu closes when an area command
 moves focus away.
 
-While an [urgent alert](./thread-sidebar.md#feed) shows, `F6` leads from an open window to the
+While an [urgent alert](./thread-sidebar.md#channels) shows, `F6` leads from an open window to the
 alert first, and the next press goes on from where you were. That also works in a dialog that
 asks you to confirm something, which blocks every other shortcut.
 

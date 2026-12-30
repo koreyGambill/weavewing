@@ -18,7 +18,7 @@ export async function updateFeed(
   );
   if (result._tag === "Failure") {
     if (!quiet) {
-      Alert.alert("Could not update Feed", String(squashAtomCommandFailure(result)));
+      Alert.alert("Could not update the channel", String(squashAtomCommandFailure(result)));
     }
     return false;
   }

@@ -25,5 +25,8 @@ it("keeps failed background read updates quiet while reporting failed user actio
   expect(
     await updateFeed(environmentId, { type: "channel.rename", channelId, name: "Reports" }),
   ).toBe(false);
-  expect(Alert.alert).toHaveBeenCalledWith("Could not update Feed", "Error: Connection closed");
+  expect(Alert.alert).toHaveBeenCalledWith(
+    "Could not update the channel",
+    "Error: Connection closed",
+  );
 });

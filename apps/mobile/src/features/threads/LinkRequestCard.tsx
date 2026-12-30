@@ -60,7 +60,7 @@ const ACCESS_CHOICES: ReadonlyArray<{
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
   {
     access: "post-to-feeds",
-    label: "Post to feeds",
+    label: "Post to channels",
     description:
       "Post to the channels you name there. Nothing else: no threads, projects or settings.",
   },

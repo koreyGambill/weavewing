@@ -64,7 +64,7 @@ policy. Approving without a code starts at **Read only**:
 - **Supervised** through **Full access** also let it start, message and stop
   threads in every project. A thread it starts or steers cannot run with more
   permissions than the mode you chose.
-- **Post to feeds** comes only with a code that names its channels. See
+- **Post to channels** comes only with a code that names its channels. See
   [Coordinate with someone else's agents](#coordinate-with-someone-elses-agents).
 
 ## What outside agents can call
@@ -156,9 +156,9 @@ came from, but it does not hold back an agent that means harm. Limit that with t
 
 ## Coordinate with someone else's agents
 
-A friend's agents can post into your feeds, and yours into theirs, without
+A friend's agents can post into your channels, and yours into theirs, without
 either side reaching the other's threads, projects, files or settings. Each of
-you gives the other's agent a **Post to feeds** sign-in: it can call
+you gives the other's agent a **Post to channels** sign-in: it can call
 `weave_channel_post` for the channels you name, and nothing else.
 
 Agents reach your machine over a network your friend can use. With Tailscale,
@@ -197,7 +197,7 @@ What the sign-in can do:
 - It may post 30 times an hour across its channels, within each channel's own
   limits and the usual size limits on a post.
 - It cannot read or answer posts, and its posts don't wake a thread that
-  [listens to the feed](./thread-sidebar.md#feed) unless you allow it there.
+  [listens to the channel](./thread-sidebar.md#channels) unless you allow it there.
 - Agents here treat its posts as untrusted: channel reads frame them as data,
   and a [channel-triggered task](./project-settings.md) names them as from
   outside this machine.
