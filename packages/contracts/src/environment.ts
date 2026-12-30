@@ -145,6 +145,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   rewindToReply: Schema.optionalKey(Schema.Literal(true)),
   /** Serves `orchestration.rewindWithSummary`; hide the action where it is absent. */
   rewindWithSummary: Schema.optionalKey(Schema.Literal(true)),
+  /** Keeps profiles apart and lists them; hide them where absent. */
+  profiles: Schema.optionalKey(Schema.Literal(true)),
   /** Serves the `calendar.*` methods and the `calendar_agenda` tool; hide Calendar where absent. */
   calendarSubscriptions: Schema.optionalKey(Schema.Boolean),
   /** Serves the `mcpSignIn.*` methods; hide Sign in on URL servers where absent. */

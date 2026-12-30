@@ -179,6 +179,7 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
+import * as Profiles from "./profiles/Profiles.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerTest from "./mcp/McpServerTest.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1070,6 +1071,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(CalendarService.CalendarService)({}),
+  Layer.mock(Profiles.Profiles)({}),
   Layer.mock(McpServerSignIn.McpServerSignIn)({}),
   Layer.mock(McpServerTest.McpServerTest)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

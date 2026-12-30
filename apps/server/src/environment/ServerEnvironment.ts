@@ -240,6 +240,7 @@ export const make = Effect.gen(function* () {
       rewindToReply: true,
       rewindWithSummary: true,
       calendarSubscriptions: true,
+      profiles: true,
       mcpServerSignIn: true,
       mcpServerTest: true,
       automations: true,

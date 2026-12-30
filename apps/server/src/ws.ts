@@ -168,6 +168,7 @@ import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as Profiles from "./profiles/Profiles.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as McpServerSignIn from "./mcp/McpServerSignIn.ts";
 import * as McpServerTest from "./mcp/McpServerTest.ts";
@@ -1606,6 +1607,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const calendar = yield* CalendarService.CalendarService;
+      const profiles = yield* Profiles.Profiles;
       const mcpSignIn = yield* McpServerSignIn.McpServerSignIn;
       const mcpServerTest = yield* McpServerTest.McpServerTest;
       const notifications = yield* NotificationService.NotificationService;
@@ -2655,6 +2657,7 @@ export const layerWsRpc = (
         [WS_METHODS.notificationsMarkAllRead]: () => notifications.markAllRead(),
         [WS_METHODS.messageFollowUpsList]: (input) => followUps.list(input),
         [WS_METHODS.messageFollowUpsUpdate]: (input) => followUps.update(input),
+        [WS_METHODS.profilesSubscribe]: () => profiles.subscribe(),
         [WS_METHODS.calendarSubscribe]: () => calendar.subscribe(),
         [WS_METHODS.calendarUpsert]: (input) => calendar.upsert(input),
         [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),
