@@ -86,11 +86,17 @@ const openSocket = (url: string, onOpen?: (socket: WebSocket) => void) => {
     first.reject(new Error(`Closed before it was used: ${url}`));
     closed.resolve();
   });
-  return { ready: first.promise, closed: closed.promise, isOpen: () => socket.readyState === 1 };
+  return {
+    ready: first.promise,
+    closed: closed.promise,
+    isOpen: () => socket.readyState === 1,
+    hangUp: () => socket.close(),
+  };
 };
 
 const openPicture = async (url: string) => {
-  const response = await fetch(url);
+  const hangUp = new AbortController();
+  const response = await fetch(url, { signal: hangUp.signal });
   const reader = response.body!.getReader();
   await reader.read();
   let open = true;
@@ -102,7 +108,7 @@ const openPicture = async (url: string) => {
     }
     open = false;
   })();
-  return { closed, isOpen: () => open };
+  return { closed, isOpen: () => open, hangUp: () => hangUp.abort() };
 };
 
 it.live.each(["the app's route", "the command"] as const)(
@@ -207,7 +213,12 @@ it.live.each(["the app's route", "the command"] as const)(
           }),
         );
         expect(offer.status).toBe(200);
-        return { sessionId: session.sessionId, connections: { speech, browser, phone, picture } };
+        const connections = { speech, browser, phone, picture };
+        // The server waits 20 s for connections that are still open when it stops.
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => Object.values(connections).forEach(({ hangUp }) => hangUp())),
+        );
+        return { sessionId: session.sessionId, connections };
       });
       const lost = yield* connect("lost-viewer");
       const other = yield* connect("other-viewer");

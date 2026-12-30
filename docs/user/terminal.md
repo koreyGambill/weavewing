@@ -50,6 +50,11 @@ belong to no thread, so the Library searches every thread. Library of a thread, 
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.
 
+In Files, a file that belongs to no project opens read-only and says so. Select its **Read-only** badge,
+then **Allow editing…**, to edit that one file; the badge also turns editing off again. The
+[rules for files outside the workspace](composer.md#files-outside-the-workspace) apply, and this computer
+needs at least one project.
+
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
 room. Closing the last tile ends the session.

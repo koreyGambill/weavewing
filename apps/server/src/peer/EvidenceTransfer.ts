@@ -19,6 +19,11 @@ import { WORKSPACE_BUNDLE_MAX_BYTES } from "./WorkspaceTransfer.ts";
 export const EVIDENCE_FILE_MAX_BYTES = 25 * 1024 * 1024;
 /** The most files one archive carries; once full, walking stops and any remainder stays behind. */
 export const EVIDENCE_ARCHIVE_MAX_FILES = 10_000;
+/** Lower in tests, which would otherwise write thousands of files to reach it. */
+export const EvidenceArchiveMaxFiles = Context.Reference<number>(
+  "weave/peer/EvidenceTransfer/EvidenceArchiveMaxFiles",
+  { defaultValue: () => EVIDENCE_ARCHIVE_MAX_FILES },
+);
 /** The archive travels through the same upload route as the bundle, so it has the same cap. */
 export const EVIDENCE_ARCHIVE_MAX_BYTES = WORKSPACE_BUNDLE_MAX_BYTES;
 /** Database copies can hold real user data, and app builds are signed; neither travels. */
@@ -567,6 +572,7 @@ type ValidatedRoot =
   | { readonly ok: false };
 
 const make = Effect.gen(function* () {
+  const maxFiles = yield* EvidenceArchiveMaxFiles;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -771,7 +777,7 @@ const make = Effect.gen(function* () {
       state.filtered.push(`${child} (over the handoff's total limit)`);
       return "skipped";
     }
-    if (state.archived.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
+    if (state.archived.length >= maxFiles) {
       return "truncated";
     }
     state.seenKeys.add(child);
@@ -999,7 +1005,7 @@ const make = Effect.gen(function* () {
             considerFile(relative, name, inspected.info, state, `${XWING_NAMESPACE}/`) ===
             "truncated"
           ) {
-            state.skipped.push(`${folder} (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`);
+            state.skipped.push(`${folder} (over the ${maxFiles}-file limit)`);
           }
           continue;
         }
@@ -1007,8 +1013,8 @@ const make = Effect.gen(function* () {
         if (walked.truncated) {
           state.skipped.push(
             walked.added > 0
-              ? `${folder}/ (remainder over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`
-              : `${folder}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+              ? `${folder}/ (remainder over the ${maxFiles}-file limit)`
+              : `${folder}/ (over the ${maxFiles}-file limit)`,
           );
         }
       }
@@ -1053,8 +1059,8 @@ const make = Effect.gen(function* () {
     if (walked.truncated) {
       state.skipped.push(
         walked.added > 0
-          ? `${SCRATCH_DIR_NAME}/ (remainder over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`
-          : `${SCRATCH_DIR_NAME}/ (over the ${EVIDENCE_ARCHIVE_MAX_FILES}-file limit)`,
+          ? `${SCRATCH_DIR_NAME}/ (remainder over the ${maxFiles}-file limit)`
+          : `${SCRATCH_DIR_NAME}/ (over the ${maxFiles}-file limit)`,
       );
     }
     return yield* writeArchive(
@@ -1118,7 +1124,7 @@ const make = Effect.gen(function* () {
         }> = [];
         let position = magic.byteLength;
         while (position < length) {
-          if (entries.length >= EVIDENCE_ARCHIVE_MAX_FILES) {
+          if (entries.length >= maxFiles) {
             return yield* new EvidenceArchiveError({ reason: "too-many-files" });
           }
           const pathLength = new DataView(

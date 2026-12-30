@@ -61,6 +61,8 @@ const layerProjectStore = (importedWorkspaceRoots: ReadonlyArray<string>) =>
   });
 
 interface ScannerTestInput {
+  /** Lowers how many transcripts, files and folders a scan may read. */
+  readonly maxTranscriptsPerSource?: number;
   readonly claudeHomePath: string;
   readonly codexHomePath: string;
   readonly piAgentDir?: string;
@@ -147,6 +149,12 @@ const layerScannerTest = (input: ScannerTestInput) =>
         ),
         layerProjectStore(input.importedWorkspaceRoots ?? []),
         layerRuntimeRepository(input.importedTranscripts),
+        input.maxTranscriptsPerSource === undefined
+          ? Layer.empty
+          : Layer.succeed(
+              AgentSessionScanner.MaxTranscriptsPerSource,
+              input.maxTranscriptsPerSource,
+            ),
       ),
     ),
   );
@@ -703,6 +711,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("reads up to 5,000 transcripts per source where nothing lowers the limit", () =>
+      Effect.map(AgentSessionScanner.MaxTranscriptsPerSource, (transcripts) =>
+        expect(transcripts).toBe(5_000),
+      ),
+    );
+
     it.effect("finds the newest Claude sessions in a large home beside empty ones", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -711,7 +725,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const recentWorkspace = yield* makeTempDir("weave-workspace-recent-");
         const olderWorkspace = yield* makeTempDir("weave-workspace-older-");
         // More project folders than the discovery budget reads, in an order unrelated to age.
-        const folderCount = 12_000;
+        const folderCount = 600;
         const recentCount = 40;
         const newestMs = Date.parse("2026-03-01T00:00:00.000Z");
         yield* Effect.sync(() => {
@@ -744,6 +758,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           claudeHomePath,
           codexHomePath,
           providerInstances: Object.fromEntries(emptyHomes),
+          maxTranscriptsPerSource: 250,
         });
 
         expect(
@@ -777,16 +792,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           };
           writeSessions(
             path.join(mediumHomePath, "projects", "-medium"),
-            8_000,
+            400,
             olderWorkspace,
             60_000,
           );
-          writeSessions(
-            path.join(largeHomePath, "projects", "-bulk"),
-            11_000,
-            olderWorkspace,
-            60_000,
-          );
+          writeSessions(path.join(largeHomePath, "projects", "-bulk"), 550, olderWorkspace, 60_000);
           // Read last because its folder is oldest, yet it holds the newest session.
           const lastDirectory = path.join(largeHomePath, "projects", "-last");
           writeSessions(lastDirectory, 1, lastWorkspace, 0);
@@ -797,6 +807,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({
           claudeHomePath,
           codexHomePath,
+          maxTranscriptsPerSource: 250,
           providerInstances: {
             [ProviderInstanceId.make("claude-large")]: {
               driver: ProviderDriverKind.make("claudeAgent"),
