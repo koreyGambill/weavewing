@@ -115,7 +115,11 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
 }));
 
 import { act, render } from "../../../test/render";
-import { usePanelThreadScopes } from "../../panelThreadScope";
+import {
+  ALL_THREADS_SCOPE,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { useSideToolPreferences } from "../SideToolFrame";
@@ -346,6 +350,23 @@ it("shows when runs started in UTC once that is chosen", async () => {
     useSideToolPreferences.setState({ utc: false });
   });
   await expect.element(inUtc).toBeVisible();
+});
+
+it.each([
+  ["local", 1],
+  ["copy", 0],
+])("offers a rule's switch for the open thread only where both are on %s", async (id, offers) => {
+  using _now = setup();
+  state.connected = ["copy", "local"].map((name) => EnvironmentId.make(name));
+  setPanelThreadScope("automations", ALL_THREADS_SCOPE);
+  const threadRef = { environmentId: EnvironmentId.make(id), threadId: ThreadId.make("thread:x") };
+  await using screen = await render(<AutomationsTool threadRef={threadRef} />);
+  await click(screen.getByRole("button", { name: /^Name new threads/ }));
+  await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
+  await expect.element(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Off for this thread" }).elements()).toHaveLength(
+    offers,
+  );
 });
 
 it("says in a rule's detail when its cost limit can't be checked for certain", async () => {

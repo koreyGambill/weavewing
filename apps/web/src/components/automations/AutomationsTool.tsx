@@ -243,7 +243,13 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       <AutomationDetail
         environmentId={selection.environmentId as EnvironmentId}
         taskId={selection.taskId}
-        thread={scoped?.environmentId === selection.environmentId ? scoped.context : thread}
+        thread={
+          scoped?.environmentId === selection.environmentId
+            ? scoped.context
+            : threadRef?.environmentId === selection.environmentId
+              ? thread
+              : null
+        }
         isNew={createdId === selection.taskId}
         onBack={() => backToList(listRef, selectedKey)}
         onEdit={(task) =>
