@@ -629,7 +629,7 @@ describe("source file focus", () => {
     const input = screen.getByRole("searchbox", { name: "Find in file" });
     await expect.element(input).toHaveFocus();
     await userEvent.keyboard("awning");
-    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("3 below", { exact: true })).toBeVisible();
     // The formatted view stays, and a match may span bold and plain text.
     await expect.element(heading).toBeVisible();
     const marked = (name: string) =>
@@ -638,17 +638,17 @@ describe("source file focus", () => {
     expect(marked("weave-file-find").toSorted()).toEqual(["Awning", "awning", "awning"]);
 
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
-    await expect.element(screen.getByText("4/4", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("3 above", { exact: true })).toBeVisible();
     await expect.poll(() => marked("weave-file-find-active")).toEqual(["Awning"]);
     await expect.element(screen.getByRole("cell", { name: "Awning" })).toBeInViewport();
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("1/4", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("3 below", { exact: true })).toBeVisible();
     await expect.element(heading).toBeInViewport();
 
     // Stepping leaves every other mark alone.
     const added = vi.spyOn(CSS.highlights.get("weave-file-find")!, "add");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("2/4", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("2 below", { exact: true })).toBeVisible();
     await expect.poll(() => marked("weave-file-find-active")).toEqual(["awning"]);
     expect(marked("weave-file-find")).toHaveLength(3);
     expect(added).toHaveBeenCalledOnce();
