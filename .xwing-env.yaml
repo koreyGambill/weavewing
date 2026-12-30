@@ -31,10 +31,11 @@ commands:
       - test
     description: Run the admitted changed-files landing checks
   land-check:
+    # A Sparkwing home of its own, so a landing never waits for cores (.sparkwing/lib/landing.ts).
     argv:
       - sh
       - -c
-      - 'exec sparkwing run test -C "${WEAVEWING_SPARKWING_CHECKOUT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}" -- --worktree "$PWD" --landing "$@"'
+      - 'SPARKWING_HOME="$HOME/.sparkwing-weavewing-landing" exec sparkwing run gate -C "${WEAVEWING_SPARKWING_CHECKOUT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}" -- --worktree "$PWD" --landing "$@"'
       - land-check
     description: What xwing env land runs, the checks of test and a passed server suite for the database and permissions
   suite:
