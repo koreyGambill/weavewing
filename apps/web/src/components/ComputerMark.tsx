@@ -4,9 +4,16 @@ import { ArrowDownLeftIcon, ArrowUpRightIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 
-/** Not orange for another computer: orange says that something needs the user. */
-export const computerLocalityClass = (onThisComputer: boolean) =>
-  onThisComputer ? "text-success-foreground" : "text-muted-foreground";
+/**
+ * Green for this computer, cyan for another, and gray where that is not known, as in a browser.
+ * Not orange, which says that something needs the user.
+ */
+export const computerLocalityClass = (onThisComputer: boolean | null) =>
+  onThisComputer === null
+    ? "text-muted-foreground"
+    : onThisComputer
+      ? "text-success-foreground"
+      : "text-cyan-700 dark:text-cyan-400";
 
 export function ComputerArrow({
   onThisComputer,
@@ -37,7 +44,7 @@ export function ComputerSymbol({
     <EnvironmentMachineIcon
       aria-hidden
       kind={machine}
-      className={cn("size-3.5 shrink-0", computerLocalityClass(onThisComputer ?? false))}
+      className={cn("size-3.5 shrink-0", computerLocalityClass(onThisComputer))}
     />
   );
 }

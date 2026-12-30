@@ -76,7 +76,7 @@ symbols and the time are at the right end; point at a symbol to read what it mea
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
 In the desktop app, a list with threads from this computer and from others marks each with an arrow: a green
-one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
+one pointing in for this computer, a cyan one pointing out for another. Turn it off with **Computer arrow**
 under **Fields**. **Machine** shows the computer's symbol before it.
 
 Signs at the end of the title say what a thread waits for, how it is going and whether it has a new reply.
