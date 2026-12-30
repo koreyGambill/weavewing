@@ -790,11 +790,12 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
 );
 
 it.each([
-  { pressed: 120, question: "Q1", note: "just the first" },
-  { pressed: 900, question: "Q2", note: "ust the first" },
+  { pressed: 120, arrives: 400, question: "Q1", note: "just the first" },
+  { pressed: 250, arrives: 250, question: "Q1", note: "just the first" },
+  { pressed: 900, arrives: 900, question: "Q2", note: "ust the first" },
 ])(
-  "puts letters that arrive late after J by when they were pressed: $pressed ms after it, in $question",
-  async ({ pressed, question, note }) => {
+  "puts letters pressed $pressed ms after J, arriving after $arrives ms, into the note of $question",
+  async ({ pressed, arrives, question, note }) => {
     setup();
     await using screen = await renderList();
     await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
@@ -802,8 +803,7 @@ it.each([
       using _timers = fakeTimers();
       await pressKeys("j");
       expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q2 /);
-      // Past the time J waits for a second letter, so only the letters' own times can tell.
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(arrives);
     }
     await pressKeys("ust the first", pressed);
     const field = screen.getByRole("textbox", { name: `Note for ${question}` });

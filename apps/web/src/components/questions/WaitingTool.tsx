@@ -210,8 +210,8 @@ const toggleRow = (key: string, open: boolean) =>
 /** What an open question's 1–9 and N keys do, from its card, which holds the full question. */
 type DetailKeys = (key: string) => (() => void) | null;
 
-/** A small letter this soon after J or K makes the two a word: too soon to answer what they opened. */
-const WORD_AFTER_MOVE_MS = 200;
+/** A small letter this soon after J or K makes the two a word: too soon to have read what they opened. */
+const WORD_AFTER_MOVE_MS = 350;
 
 /** So long N waits before it snoozes, and a key that only opened a question can become a word. */
 const WORD_MS = 500;
