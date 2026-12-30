@@ -226,10 +226,12 @@ export function startTimelinePositionRestore({
   let cancelled = false;
   const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
   const index = position ? rows.findIndex((row) => row.id === position.rowId) : -1;
-  // Reading history or finding: follow lets go before the restore claims the viewport.
-  if (position?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
-  const releaseScrollHold = viewport.holdProgrammaticScroll();
+  // A saved row can be gone, such as a step of a turn that has folded since. The old offset would
+  // then be any place, also the very top, so the thread opens at its end.
   const restoresRow = position?.atEnd === false && index >= 0;
+  // Reading history or finding: follow lets go before the restore claims the viewport.
+  if (restoresRow || releaseForFind) viewport.navigate({ releasesFollow: true });
+  const releaseScrollHold = viewport.holdProgrammaticScroll();
   const savedRowOffset = (element: HTMLElement) => {
     if (!position) return undefined;
     const state = list.getState();
@@ -265,21 +267,20 @@ export function startTimelinePositionRestore({
     stop();
     onPositioned(listIdentityKey);
   };
-  const scrolling =
-    position?.atEnd === false
-      ? index >= 0
-        ? list.scrollToIndex({
-            index,
-            animated: false,
-            viewPosition: 0,
-            viewOffset: -position.offsetWithinRow,
-          })
-        : list.scrollToOffset({ offset: position.scrollOffset, animated: false })
-      : // initialScrollAtEnd measured this target; scrollToEnd would replace it with an estimate.
-        listOpenedOn === listIdentityKey
-        ? undefined
-        : list.scrollToEnd({ animated: false });
-  const settlesAtEnd = position?.atEnd !== false && scrolling !== undefined;
+  // initialScrollAtEnd measured the end when the list opened there; scrollToEnd would replace that
+  // with an estimate.
+  const openedAtEnd = listOpenedOn === listIdentityKey && position?.atEnd !== false;
+  const scrolling = restoresRow
+    ? list.scrollToIndex({
+        index,
+        animated: false,
+        viewPosition: 0,
+        viewOffset: -position.offsetWithinRow,
+      })
+    : openedAtEnd
+      ? undefined
+      : list.scrollToEnd({ animated: false });
+  const settlesAtEnd = !restoresRow && scrolling !== undefined;
   // The list can hold a request back, and would carry it out after the reader has moved on or
   // another thread shows. Without a request of this restore, the list's own opening scroll goes on.
   function abandon() {
