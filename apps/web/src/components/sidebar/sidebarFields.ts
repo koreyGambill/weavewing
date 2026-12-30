@@ -2,11 +2,13 @@ import type { SidebarList } from "@weave/contracts/settings";
 
 /** Every field a row or heading can show, with the density that shows it from the start. */
 export const SIDEBAR_FIELDS = [
-  { id: "need", label: "What it needs", part: "Row", compact: true, detailed: true },
-  { id: "reply", label: "Unread reply", part: "Row", compact: true, detailed: true },
+  { id: "need", label: "What it needs", part: "Row", compact: false, detailed: false },
+  { id: "reply", label: "Unread reply", part: "Row", compact: false, detailed: false },
   { id: "time", label: "Time", part: "Row", compact: true, detailed: true },
   { id: "wrap", label: "Wrap titles", part: "Row", compact: false, detailed: false },
-  { id: "small", label: "Smaller titles", part: "Row", compact: false, detailed: false },
+  // Both off is the normal size. Two switches, as saved lists already hold the first of them.
+  { id: "small", label: "Small", part: "Title size", compact: false, detailed: false },
+  { id: "extraSmall", label: "Extra small", part: "Title size", compact: false, detailed: false },
   { id: "numbers", label: "Numbers", part: "Row", compact: false, detailed: false },
   { id: "project", label: "Project", part: "Details", compact: false, detailed: false },
   { id: "branch", label: "Branch", part: "Details", compact: false, detailed: true },
@@ -16,6 +18,7 @@ export const SIDEBAR_FIELDS = [
   { id: "agents", label: "Agents", part: "Details", compact: false, detailed: false },
   { id: "provider", label: "Provider", part: "Details", compact: false, detailed: false },
   { id: "machine", label: "Machine", part: "Details", compact: false, detailed: false },
+  { id: "locality", label: "Computer arrow", part: "Details", compact: true, detailed: true },
   { id: "terminal", label: "Terminals", part: "Details", compact: false, detailed: false },
   { id: "automation", label: "Automation", part: "Details", compact: false, detailed: false },
   { id: "labels", label: "Labels", part: "Details", compact: false, detailed: false },

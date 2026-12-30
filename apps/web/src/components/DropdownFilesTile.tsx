@@ -14,6 +14,7 @@ import { useProjects, useThreadShells } from "../state/entities";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { filesRootBrowsePath } from "./files/filesRoot";
+import { fileTargetIn } from "./files/fileTarget";
 import { getUnsavedProjectFileQueryData } from "./files/projectFilesQueryState";
 import { focusTileContent } from "./chat/viewTileActions";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
@@ -118,6 +119,26 @@ function FolderChoice({
   );
 }
 
+/**
+ * Finds where files of `environmentId` are saved. One in no project is asked for from the folder for
+ * threads without a project, or else from the oldest project, so the place does not move about.
+ */
+function useFileTargetIn(environmentId: ScopedThreadRef["environmentId"]) {
+  const projects = useProjects()
+    .filter((project) => project.environmentId === environmentId)
+    .toSorted(
+      (left, right) =>
+        Number(right.isScratch === true) - Number(left.isScratch === true) ||
+        left.createdAt.localeCompare(right.createdAt),
+    );
+  const worktrees = useThreadShells().flatMap((thread) =>
+    thread.environmentId === environmentId && thread.worktreePath ? [thread.worktreePath] : [],
+  );
+  const workspaces = [...projects.map((project) => project.workspaceRoot), ...worktrees];
+  return (folder: string, path: string) =>
+    fileTargetIn(folder, path, workspaces, projects[0]?.workspaceRoot ?? null);
+}
+
 /** Files of the session's computer in a drop-down tile, in a folder chosen there. */
 export function DropdownFilesTile({
   owner,
@@ -136,17 +157,18 @@ export function DropdownFilesTile({
   const [choosing, setChoosing] = useState(false);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const store = useRightPanelStore.getState;
+  const targetIn = useFileTargetIn(owner.environmentId);
   const choose = (next: string) => {
     const { surfaces } = selectThreadRightPanelState(store().byThreadKey, owner);
     // Edits save within a second, so one still unsaved may be failing, and closing it could lose it.
     const unsaved =
       folder !== undefined &&
       next !== folder &&
-      surfaces.find(
-        (open) =>
-          open.kind === "file" &&
-          getUnsavedProjectFileQueryData(owner.environmentId, folder, open.relativePath),
-      );
+      surfaces.find((open) => {
+        if (open.kind !== "file") return false;
+        const { cwd, relativePath } = targetIn(folder, open.relativePath);
+        return getUnsavedProjectFileQueryData(owner.environmentId, cwd, relativePath);
+      });
     if (unsaved && unsaved.kind === "file")
       return `${unsaved.relativePath} is not saved yet, so this folder stays open.`;
     setChoosing(false);
@@ -169,6 +191,7 @@ export function DropdownFilesTile({
         <FolderChoice owner={owner} home={home} onChoose={choose} />
       </div>
     );
+  const fileTarget = surface.kind === "file" ? targetIn(folder, surface.relativePath) : undefined;
   const folderPicker = (
     <Popover open={choosing} onOpenChange={setChoosing}>
       <PopoverTrigger
@@ -226,9 +249,10 @@ export function DropdownFilesTile({
             return next;
           })
         }
-        selectedFilePending={surface.kind === "file" && pending.has(surface.relativePath)}
+        selectedFilePending={fileTarget !== undefined && pending.has(fileTarget.relativePath)}
         workspaceMutationId={null}
         folderPicker={folderPicker}
+        fileTarget={fileTarget}
       />
     </Suspense>
   );

@@ -565,6 +565,11 @@ export const SidebarList = Schema.Struct({
   folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
+  /**
+   * Under Fixed, holds only the headings, while the threads in and outside them follow recency. It
+   * is a key of its own because an older version drops the whole list over an order it cannot read.
+   */
+  threadsByRecency: Schema.optionalKey(Schema.Boolean),
   /** Where Fixed puts a thread the user has not placed. */
   newThreads: Schema.Literals(["top", "bottom"]),
   labelHeadings: SidebarLabelHeadings,
@@ -606,6 +611,7 @@ export const SidebarViewContent = Schema.Struct({
   folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
+  threadsByRecency: Schema.optionalKey(Schema.Boolean),
   labelHeadings: SidebarLabelHeadings,
   fields: SidebarFieldChanges,
 });

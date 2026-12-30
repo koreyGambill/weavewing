@@ -374,3 +374,41 @@ it("keeps the browser's save dialog shut, and the draft, for a chat without a me
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(promptRef.current).toBe("Main draft");
 });
+
+it("opens the stash from the page, but not with the save key of a file editor", async () => {
+  const onOpenMenu = vi.fn();
+  const input = stashInput({
+    environmentId: EnvironmentId.make("stash-env"),
+    target: DraftId.make("stash-beside-file"),
+    promptRef: { current: "" },
+  });
+  // With a question open the key goes straight to the menu.
+  const pendingUserInputs = [{}] as unknown as StashInput["pendingUserInputs"];
+  await using screen = await render(
+    <>
+      <Harness input={{ ...input, pendingUserInputs, onOpenMenu }} />
+      <p role="status">Chat</p>
+      <div data-file-find-scope="">
+        <div contentEditable suppressContentEditableWarning role="textbox" aria-label="note.txt">
+          first line
+        </div>
+      </div>
+    </>,
+  );
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const press = async (element: Element) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => void element.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  // The browser's own save dialog stays shut too.
+  expect(await press(screen.getByRole("textbox", { name: "note.txt" }).element())).toBe(true);
+  expect(onOpenMenu).not.toHaveBeenCalled();
+  expect(await press(screen.getByRole("status").element())).toBe(true);
+  expect(onOpenMenu).toHaveBeenCalledOnce();
+});

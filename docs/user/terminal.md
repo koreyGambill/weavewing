@@ -53,6 +53,11 @@ choosing it again leads to it.
 Files starts in the folder you last chose on that computer. Click the folder's name to choose
 another, or type a path, such as `~/notes` or `C:\Work` on a Windows computer.
 
+In Files, a file that belongs to no project opens read-only and says so. Select its **Read-only** badge,
+then **Allow editing…**, to edit that one file; the badge also turns editing off again. The
+[rules for files outside the workspace](composer.md#files-outside-the-workspace) apply, and this computer
+needs at least one project.
+
 Browser needs the desktop app. It keeps its own sign-ins, apart from the browser in your threads, and
 agents can neither see nor use its page.
 
@@ -66,8 +71,8 @@ elsewhere shows within about two seconds. The page is `Notes.md` in the notes di
 already have there shows as it is. The gear on the page sets that directory, for the notes of threads too.
 Weavewing sends the page to no agent.
 
-If the page changes elsewhere while you have unsaved text, Weavewing keeps yours and lets you load the
-other. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
+If the page changes elsewhere while you have unsaved text, Weavewing keeps yours. One button then copies
+your text and loads the saved page, so you can paste it where it belongs. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
 saved once the computer is back. Closing or reloading the window before that loses the unsaved text.
 
 Throughput and the Workmap's Bitwing tab read the computer the session runs on. An area that this

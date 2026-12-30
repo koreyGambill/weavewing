@@ -164,7 +164,17 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
+import {
+  claimSidebarSort,
+  forgetSidebarSort,
+  saveSidebarOrders,
+  updateSidebarSetting,
+  useSidebarList,
+} from "../hooks/useSidebarList";
+import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { AsyncResult } from "effect/reactivity";
+import { registerSidebarSort } from "./sidebar/sidebarSort";
+import { type SidebarSortScope, sortSidebarByRecency } from "./sidebar/sortSidebar.logic";
 import {
   layoutSidebarArcs,
   planSidebarFiling,
@@ -194,7 +204,11 @@ import {
   SidebarAreaHeading,
   SidebarHiddenNeeds,
 } from "./sidebar/SidebarArcs";
-import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
+import {
+  ROW_HOVER_DELAY_MS,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
+} from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
@@ -282,6 +296,7 @@ import {
   sidebarMarkerId,
   sidebarThreadKeyAtY,
   sortPinnedThreadsForSidebar,
+  sortSidebarV2ProjectGroups,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
   resolveSidebarRowStatus,
@@ -505,6 +520,8 @@ interface ValueFilter {
   readonly only: readonly string[];
   readonly hide: readonly string[];
 }
+
+const NO_VALUE_FILTER: ValueFilter = { only: [], hide: [] };
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -788,10 +805,9 @@ function arcFold(
 
 interface ArcRowMarks {
   readonly projectId: string | null;
-  readonly environmentId: string | null;
 }
 
-/** The project and machine most of the threads share, so only a row that differs names its own. */
+/** The project most of the threads share, so only a row that differs names its own. */
 function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMarks {
   const most = (values: readonly string[]) => {
     const counts = new Map<string, number>();
@@ -800,7 +816,6 @@ function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMa
   };
   return {
     projectId: most(threads.map((thread) => thread.projectId)),
-    environmentId: most(threads.map((thread) => thread.environmentId)),
   };
 }
 
@@ -873,6 +888,8 @@ function useSidebarThreads(input: {
     readonly manualOrder: readonly string[];
     readonly entryOrder: readonly string[];
     readonly placesThreads: boolean;
+    // Fixed holds only the headings, and the threads follow recency around them.
+    readonly threadsByRecency: boolean;
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
     readonly runStartsMove: boolean;
@@ -985,12 +1002,25 @@ function useSidebarThreads(input: {
     ? snoozedThreads
     : routeThreadOnly(snoozedThreads, routeRowThreadKey);
   const { closedIds } = input.layout;
-  const layout = layoutSidebarArcs({
+  const byHand = {
     ...input.layout,
     order: threadOrder,
     threads: activeThreads,
     listedElsewhere: [...pinnedThreads, ...snoozedThreads],
-  });
+  };
+  const followed = input.layout.threadsByRecency
+    ? sortSidebarByRecency({
+        layout: byHand,
+        sectionOf,
+        threadOrder: byHand.manualOrder,
+        scope: "threads",
+      })
+    : null;
+  const layout = layoutSidebarArcs(
+    followed === null
+      ? byHand
+      : { ...byHand, manualOrder: followed.threadOrder, entryOrder: followed.entryOrder },
+  );
   // What the list shows under a folder, or outside every folder, that no arc lists.
   const bodyOf = (folderId: string | null, threads: readonly EnvironmentThreadShell[]) => {
     const scope = folderId === null ? "" : `${folderId}/`;
@@ -1147,6 +1177,40 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     layout,
+    /** Whose place in the hand order an entry on screen has. */
+    handPlaceOf: (id: string) => followed?.placeOf.get(id) ?? id,
+    /** The hand orders after sorting once by recency, along with what a filter hides. */
+    sortedByRecency: (
+      scope: SidebarSortScope,
+      showsFolders: boolean,
+      handOrder: readonly string[],
+    ) => {
+      const unfiltered = partitionSidebarThreads({
+        ...input,
+        clockKey: "",
+        optimisticDrop: null,
+        scopedProjectKeys: null,
+        automationFilter: "show",
+        remoteSubagentFilter: remoteSubagentFilter === "only" ? "show" : remoteSubagentFilter,
+        labelFilter: NO_VALUE_FILTER,
+        providerFilter: NO_VALUE_FILTER,
+        hiddenEnvironmentIds: new Set(),
+        initiativeThreadKeys: null,
+        environmentScope: null,
+      });
+      return sortSidebarByRecency({
+        layout: {
+          ...input.layout,
+          folders: showsFolders ? "all" : "hidden",
+          order: "fixed",
+          threads: unfiltered.activeThreads,
+          listedElsewhere: [...unfiltered.pinnedThreads, ...unfiltered.snoozedThreads],
+        },
+        sectionOf,
+        threadOrder: handOrder,
+        scope,
+      });
+    },
     /** Where rows are after a change, with one dragged from a shelf back among the active. */
     placesAfter: (change: SidebarGroupChange | null, draggedKey: string) => {
       const isDragged = (thread: EnvironmentThreadShell) => threadShellKey(thread) === draggedKey;
@@ -1510,6 +1574,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     list.group === "arcs" || list.group === "none" ? "none" : list.group;
   const compactView = list.density === "compact";
   const threadOrder = list.order;
+  const threadsByRecency = threadOrder === "fixed" && list.threadsByRecency === true;
+  const placesThreadsByHand = threadOrder === "fixed" && !threadsByRecency;
   const threadHandOrder = useClientSettings((settings) => settings.sidebarThreadOrder) ?? NO_IDS;
   const arcManualOrder = useClientSettings((settings) => settings.sidebarArcOrder) ?? NO_IDS;
   const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
@@ -1725,6 +1791,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
+  // An arrow that is the same in every row says nothing.
+  const localityDiffers = new Set(computerLocalityById.values()).size > 1;
   const [automationFilter, setAutomationFilter] = useLocalStorage(
     AUTOMATION_THREAD_FILTER_KEY,
     "show",
@@ -2434,6 +2502,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    handPlaceOf,
+    sortedByRecency,
     filteredOutThreads,
     placesAfter,
     looseBody,
@@ -2528,6 +2598,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [...new Set([...threadHandOrder, ...memberOrder])],
       entryOrder: arcManualOrder,
       placesThreads: arcView,
+      threadsByRecency,
       heldOrder: heldArcOrder,
       chosenArcs,
       runStartsMove: list.group !== "arcs",
@@ -2656,7 +2727,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // Entries are ordered among their neighbours, so each level is placed on its own.
   const placedEntryOrder = (current: readonly string[] = NO_IDS) =>
-    levels.reduce(placeShownEntries, [...current]);
+    levels.map((ids) => ids.map(handPlaceOf)).reduce(placeShownEntries, [...current]);
   // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
   const keepShownOrder = () => {
     const shown = containers.map(({ hiddenThreads, threads }) =>
@@ -2687,8 +2758,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     beside: SidebarEntryDrop["beside"],
   ) => {
     setHeldArcOrder(null);
+    const { entries, below } = levelIds(folderId);
     updateSidebarSetting("sidebarArcOrder", (current) =>
-      moveSidebarEntries(placedEntryOrder(current), ids, beside, levelIds(folderId)),
+      moveSidebarEntries(
+        placedEntryOrder(current),
+        ids,
+        beside && { ...beside, id: handPlaceOf(beside.id) },
+        { entries: entries.map(handPlaceOf), below: below.map(handPlaceOf) },
+      ),
     );
   };
   /** Puts threads below the arcs of their folder again. */
@@ -2883,6 +2960,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Freezes the order on screen, so switching to Fixed never reshuffles the folders.
   const freezeProjectOrder = () =>
     setProjectOrder(projectGroupMemberKeys(projectGroups.map((group) => group.projectKey)));
+  const sortSidebar = useStableCallback((scope: SidebarSortScope) => {
+    const before = {
+      sidebarThreadOrder: threadHandOrder,
+      sidebarArcOrder: arcManualOrder,
+    };
+    const projectOrder = useUiStateStore.getState().projectOrder;
+    const { threadOrder, entryOrder } = sortedByRecency(scope, list.folders, threadHandOrder);
+    setHeldArcOrder(null);
+    saveSidebarOrders({ sidebarThreadOrder: threadOrder, sidebarArcOrder: entryOrder });
+    if (scope === "everything" && byProject) {
+      const recent = sortSidebarV2ProjectGroups(
+        projectGroups,
+        threads,
+        settingProjectSortOrder,
+        delegatedUnderParent,
+      );
+      setProjectOrder(projectGroupMemberKeys(recent.map((group) => group.projectKey)));
+    }
+    showThreadUndoNotice({
+      action: "Sorted",
+      claim: claimSidebarSort(),
+      failureTitle: "Failed to restore the order",
+      undo: () => {
+        setHeldArcOrder(null);
+        saveSidebarOrders(before);
+        setProjectOrder(projectOrder);
+        return Promise.resolve(AsyncResult.success(undefined));
+      },
+    });
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this list's sort to the command palette while Fixed is on
+  useEffect(
+    () => (placesThreadsByHand ? registerSidebarSort(sortSidebar) : undefined),
+    [sortSidebar, placesThreadsByHand],
+  );
   const selectProjectFolder = useStableCallback(
     (group: SidebarProjectSnapshot, mode: "toggle" | "range" | "clear") => {
       const key = group.projectKey;
@@ -2939,6 +3051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         side === "after",
       );
       if (next === null) return;
+      forgetSidebarSort();
       setProjectOrder(projectGroupMemberKeys(next));
       setSelectedFolderKeys(new Set());
     },
@@ -2956,7 +3069,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   /** Moves a thread one place, among the arcs too; null at either end. */
   const threadStep = (threadKey: string, delta: -1 | 1, containerId?: string) => {
-    if (threadOrder !== "fixed") return null;
+    if (!placesThreadsByHand) return null;
     const container = containers.find(({ id }) => id === containerId);
     const siblings = levelEntries(container?.folderId ?? null).map(({ id }) => id);
     const plain = dragArrangement.groups.find(
@@ -3848,7 +3961,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : activeStart.getBoundingClientRect().top -
             listTop +
             // Fixed takes drops above the first row, so there Pinned keeps to its own space.
-            (threadOrder === "fixed" ? 0 : PIN_REACH_PX),
+            (placesThreadsByHand ? 0 : PIN_REACH_PX),
       settledTop: settled === null ? null : settled.getBoundingClientRect().top - listTop,
     };
   };
@@ -3915,7 +4028,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return takesPlace ? { ...mark, plan: { move: filing.change, save } } : chooseFolder(toId);
     };
     // Recency decides the place, so a drop only chooses the folder.
-    if (threadOrder !== "fixed") {
+    if (!placesThreadsByHand) {
       const folderId = folderAt(places, listY);
       return folderId === undefined ? null : chooseFolder(folderId);
     }
@@ -4925,7 +5038,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           isRunning: !threadRuntimeCanArchive(thread.runtime),
           canChangeFolder: true,
           order:
-            sectionByThreadKeyRef.current.get(threadKey) !== "active" || threadOrder !== "fixed"
+            sectionByThreadKeyRef.current.get(threadKey) !== "active" || !placesThreadsByHand
               ? null
               : {
                   canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
@@ -5452,6 +5565,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   open={openPanel === "options"}
                   onOpenChange={setPanelOpen("options")}
                   onKeepOrder={keepShownOrder}
+                  onSort={sortSidebar}
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
                   }}
@@ -5718,8 +5832,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads ? (
             <TooltipProvider
-              key="sidebar-thread-tooltips-150"
-              delay={150}
+              key="sidebar-thread-tooltips-500"
+              delay={ROW_HOVER_DELAY_MS}
               closeDelay={0}
               timeout={400}
             >
@@ -5813,7 +5927,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onGoToArc={goToArc}
                             namesArc={list.group !== "arcs" || section === "pinned"}
                             marksProject={thread.projectId !== marks.projectId}
-                            marksMachine={thread.environmentId !== marks.environmentId}
+                            showsLocality={localityDiffers}
                             navigationParent={
                               groupRow ??
                               familyParent ??
