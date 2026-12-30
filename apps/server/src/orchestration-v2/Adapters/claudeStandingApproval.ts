@@ -12,8 +12,10 @@ type ClaudeAsk = Pick<
   Parameters<CanUseTool>[2],
   "blockedPath" | "decisionReason" | "defaultToNo" | "matchedAskRule" | "suppressAlwaysAllowRule"
 > & {
-  /** Claude Code sends it and the SDK passes it on, though its callback type leaves it out. */
+  /** Claude Code sends both and the SDK passes them on, though its callback type leaves them out. */
   readonly decisionReasonType?: string | undefined;
+  /** Names a stop of its own, such as an organization's limit. */
+  readonly decisionReasonCode?: string | undefined;
 };
 
 const SHELLS = new Set(["Bash", "PowerShell"]);
@@ -24,6 +26,8 @@ const SHELLS = new Set(["Bash", "PowerShell"]);
  * hides one.
  */
 const ORDINARY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, "other"]);
+/** A rule of the user's that Claude found inside a script, but sends as the type "other". */
+const DENIED_IN_SCRIPT = "A permission rule denies a command in this shell -c script";
 const FILE_EDITORS = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
 
 /**
@@ -47,6 +51,8 @@ export function claudeStandingApproval(input: {
   if (
     ask.matchedAskRule !== undefined ||
     !ORDINARY_TYPES.has(ask.decisionReasonType) ||
+    ask.decisionReasonCode !== undefined ||
+    ask.decisionReason?.includes(DENIED_IN_SCRIPT) ||
     ask.suppressAlwaysAllowRule ||
     ask.defaultToNo
   )

@@ -36,25 +36,11 @@ it("offers this command only with the whole command and a folder inside the thre
   ).toBeUndefined();
 });
 
-it("tells commands, files and each other tool apart", () => {
-  expect(ask("bash").action.kind).toBe("command");
-  expect(ask("edit").action.kind).toBe("file-change");
-  expect(ask("webfetch").action.kind).toBe("tool:webfetch");
-  expect(labels(ask("bash"))).toContain("Allow all commands");
-  expect(labels(ask("webfetch"))).toContain("Allow every use of this tool");
-});
-
-it("says on the card that everything includes what the user's own settings ask about", () => {
-  const { options, repeat } = ask("bash", { command: "ls" });
-  const everything = options.find(({ decision }) => decision === "acceptForSession");
-  const settings = " This includes what your own OpenCode settings ask about.";
-  expect(everything?.lasts).toBe(`${repeat?.lasts}${settings}`);
-});
-
-it("allows nothing in advance where OpenCode stops for a reason of its own", () => {
-  for (const permission of ["external_directory", "doom_loop"]) {
+it("never offers everything of a kind, because the user's own settings may ask about some of it", () => {
+  for (const permission of ["bash", "edit", "webfetch", "external_directory", "doom_loop"]) {
     const standing = ask(permission, { command: "ls" });
-    expect(standing.action).toEqual({});
+    expect(standing.action.kind).toBeUndefined();
     expect(labels(standing)).toEqual(["Approve once", "Decline", "Cancel"]);
+    expect(standing.repeat !== undefined).toBe(permission === "bash");
   }
 });

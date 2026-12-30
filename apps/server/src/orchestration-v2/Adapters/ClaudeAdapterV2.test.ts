@@ -7419,7 +7419,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       turn: Effect.Success<ReturnType<typeof openPlanTurn>>,
       toolName: string,
       toolInput: Record<string, unknown>,
-      options?: { toolUseID: string; agentID?: string },
+      options?: { toolUseID: string; agentID?: string; decisionReasonType?: string },
     ) {
       const decision = yield* Effect.promise(() =>
         turn.canUseTool(toolName, toolInput, {
@@ -7427,6 +7427,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           toolUseID: options?.toolUseID ?? "tool-plan-write",
           requestId: "request-plan-write",
           ...(options?.agentID === undefined ? {} : { agentID: options.agentID }),
+          ...(options?.decisionReasonType === undefined
+            ? {}
+            : { decisionReasonType: options.decisionReasonType }),
         }),
       ).pipe(Effect.forkScoped);
       const first = yield* Effect.raceFirst(
@@ -7583,6 +7586,42 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.equal(other.request.status, "pending");
           yield* answer(other, { decision: "decline" });
         }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("asks again once one of the user's ask rules covers what they had allowed", () =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn("auto");
+        const input = { file_path: "/workspace/notes.txt" };
+        const first = yield* requestWrite(turn, "Edit", input, { toolUseID: "first" });
+        if (first.first.type !== "request") return assert.fail("not asked");
+        yield* turn.runtime.respondToRuntimeRequest({
+          requestId: first.first.event.runtimeRequest.id,
+          decision: "acceptForSession",
+        });
+        yield* Fiber.join(first.decision);
+        const covered = yield* requestWrite(turn, "Edit", input, { toolUseID: "covered" });
+        assert.equal((yield* Fiber.join(covered.decision))?.behavior, "allow");
+        if (covered.first.type === "decision") yield* Queue.take(turn.runtimeRequestReceipts);
+
+        const ruled = yield* requestWrite(turn, "Edit", input, {
+          toolUseID: "ruled",
+          decisionReasonType: "rule",
+        });
+        if (ruled.first.type !== "request") return assert.fail("answered without asking");
+        const request = ruled.first.event.runtimeRequest;
+        assert.equal(request.status, "pending");
+        yield* turn.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "decline" });
       }).pipe(
         Effect.scoped,
         Effect.provide(

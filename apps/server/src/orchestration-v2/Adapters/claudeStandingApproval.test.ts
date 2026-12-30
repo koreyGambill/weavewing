@@ -147,6 +147,18 @@ it("offers something standing only for the types Claude sends with ordinary requ
   expect(offers("inventedLater")).toEqual([false, false]);
 });
 
+it("offers nothing standing for a stop that Claude sends as an ordinary type", () => {
+  for (const ask of [
+    { decisionReasonCode: "org_ask_ceiling" },
+    { decisionReason: "A permission rule denies a command in this shell -c script" },
+  ])
+    for (const decisionReasonType of ["other", undefined]) {
+      const result = bash("npm test", { decisionReasonType, ...ask });
+      expect(result.action).toEqual({});
+      expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
+    }
+});
+
 it("leaves this command out where the folder is unknown, changes or lies elsewhere", () => {
   expect(bash("npm test", {}, "/tmp").repeat).toBeUndefined();
   expect(

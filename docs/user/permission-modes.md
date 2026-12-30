@@ -49,7 +49,7 @@ single command itself, so those runs carry no such note.
 | ------------------------------------------------------- | ------------------------------------ | ------------------------------------------------ |
 | Claude                                                  | Yes                                  | File changes, each other tool                    |
 | Codex                                                   | Yes, remembered by Codex itself      | Commands, file changes, network requests         |
-| OpenCode                                                | Yes                                  | Commands, file changes, each other tool          |
+| OpenCode                                                | Yes                                  | No                                               |
 | Pi                                                      | The same request, whatever it is for | No                                               |
 | Grok, Kiro, Antigravity, fx, Muse, and other ACP agents | No                                   | Only the agent's own choice, where it offers one |
 | Cursor                                                  | Does not ask                         | Does not ask                                     |
@@ -60,17 +60,25 @@ over from the card; add them to your Claude settings instead.
 Codex may remember a single command past a permission change. For the agents that offer only their own
 choice, the agent decides what it covers and for how long.
 
-Your own ask rules in the settings of Claude or Codex win over everything you allowed on a card. A
-request that such a rule caused, or that does not say whether one did, offers no standing choice. For
-Claude that includes a command made of several parts, and Claude has no **Allow all commands**, because
-it misses a rule inside `bash -c` without saying so. OpenCode never says which requests your settings
-asked for, so what you allow there covers them too.
+If your agent's own settings have rules that always ask, what they do here depends on the agent:
 
-Some requests ask even after you allowed everything of their kind: for Claude, anything it could not check or
-marks as needing care, a path it reports as outside the thread's folder, and requests from connected apps; for Codex, input to a
-program that is already running; for OpenCode, a path outside the folder and a call it keeps
-repeating. Other commands can still reach files elsewhere without asking. **Always allow this command** is
-missing when the command changes the folder itself or runs outside the thread's folder.
+- **Claude:** a request it reports as caused by one of your ask rules offers no standing choice, and
+  nothing you allowed earlier answers it. The same goes for a command made of several parts, because
+  Claude does not say whether a rule covers one of them. Claude has no **Allow all commands**, because
+  it does not notice a rule inside `bash -c`, for example.
+- **Codex:** a command that one of your `prompt` rules caused offers no standing choice, and nothing
+  you allowed earlier in Weavewing answers it. Codex does not notice a rule inside `bash -c` either,
+  so **Allow all commands** covers such a command.
+- **OpenCode:** it never says which requests your settings asked for, so only a single command can be
+  allowed.
+
+**Always allow this command** covers exactly the text you approved, even if one of your rules applies
+to it and the agent did not say so. It is missing when the command changes the folder itself or runs
+outside the thread's folder. A command you allowed can still reach files elsewhere.
+
+Even after you allowed everything of a kind, Claude asks when it gives a reason to, such as a path
+outside the thread's folder, and for every request from a connected app. Codex asks before it types
+into a program that is already running.
 
 Sending a message to steer or restart the agent declines the request it is waiting on, so Weavewing
 asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when
