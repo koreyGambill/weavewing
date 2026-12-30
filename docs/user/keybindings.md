@@ -272,9 +272,10 @@ or **Cmd+Down** on macOS), or use the button that appears when you reach an end.
 the counts but do not move you. Press **Escape** to close find and stay where you are. In a
 side chat's own pane, find searches that side chat when you start it from its message field.
 
-On mobile, choose **Find in this thread** in the thread's menu. A bar shows which match you're at, and
-its arrows go to the previous and next one. The message that holds the match is marked at its left
-edge. A thread you open from a message result in the search over all chats starts with that search.
+On mobile, choose **Find in this thread** in the thread's menu. It searches messages and plans, and
+follows the same rules: typing leaves the thread where it is, the bar counts the matches above, here
+and below, and its arrows go to the nearest one each way. At an end, the phone vibrates and the bar
+offers the other end. The message that holds the match is marked at its left edge. A thread you open from a message result in the search over all chats starts with that search.
 
 ## Find on a browser page
 

@@ -1,9 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
-import {
-  formatThreadFindCount,
-  type ThreadFindStart,
-} from "@weave/client-runtime/state/thread-find";
 import { type EnvironmentId, MessageId, type ThreadId } from "@weave/contracts";
+import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Pressable, type TextInputInstance, View } from "react-native";
 
@@ -17,16 +14,32 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import {
+  changeThreadFind,
   closeThreadFind,
+  followThreadFindView,
+  goToThreadFindPlace,
   markThreadFound,
+  queueThreadFindStep,
   setThreadFindQuery,
-  stepThreadFind,
+  subscribeThreadFindScrollRest,
   useThreadFindState,
   type ThreadFind,
+  type ThreadFindPlace,
+  type ThreadFindStep,
 } from "./threadFind";
+import {
+  countThreadFindFromMatch,
+  countThreadFindFromView,
+  readThreadFindView,
+  THREAD_FIND_CLEARANCE,
+  threadFindMatchAt,
+  threadFindStepIndex,
+  type ThreadFindCounts,
+} from "./threadFindPosition";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
 const TYPING_PAUSE_MS = 250;
+const FEED_PAUSE_MS = 300;
 const MAX_QUERY_LENGTH = 200;
 
 interface ThreadFindBarProps {
@@ -36,6 +49,9 @@ interface ThreadFindBarProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly top: number;
+  /** What covers the list above, without this bar, and below. */
+  readonly coveredTop: number;
+  readonly coveredBottom: () => number;
 }
 
 /** Search inside the open thread, while it is on. Leaving the thread ends it. */
@@ -47,15 +63,28 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   return find === null ? null : <OpenThreadFind {...props} threadKey={threadKey} find={find} />;
 }
 
-/** The first message the reader can see, so the search starts with what is in front of them. */
-function firstVisibleMessage(list: LegendListRef | null): ThreadFindStart | undefined {
-  const anchor = list?.anchorVisibleContent({ hold: false });
-  if (!list || !anchor) return undefined;
-  const rows = list.getState().data as ReadonlyArray<ThreadFeedEntry>;
-  const from = rows.findIndex((row) => row.id === anchor.key);
-  const message = from === -1 ? undefined : rows.slice(from).find((row) => row.type === "message");
-  return message && { entryId: message.id, occurrence: 0 };
+/** From the screen the server is asked for the last match before what lies below it. */
+function requestFor(place: ThreadFindPlace) {
+  switch (place.kind) {
+    case "match":
+      return { start: { entryId: place.match.entryId, occurrence: place.match.occurrence } };
+    case "seek":
+      return {
+        ...(place.start === undefined ? {} : { start: place.start }),
+        ...(place.offset === 0 ? {} : { offset: place.offset }),
+      };
+    case "view":
+      return {
+        ...(place.view.endId === undefined
+          ? {}
+          : { start: { entryId: place.view.endId, occurrence: 0 } }),
+        offset: -1,
+      };
+  }
 }
+
+const describeCounts = ({ above, here, below }: ThreadFindCounts) =>
+  [`${above} above`, ...(here > 0 ? [`${here} here`] : []), `${below} below`].join(" · ");
 
 function OpenThreadFind({
   threadKey,
@@ -66,8 +95,11 @@ function OpenThreadFind({
   skills,
   listRef,
   top,
+  coveredTop,
+  coveredBottom,
 }: ThreadFindBarProps & { readonly threadKey: string; readonly find: ThreadFind }) {
   const inputRef = useRef<TextInputInstance>(null);
+  const { place, queued, end } = find;
   const query = find.query.trim();
   const settledQuery = useDebouncedValue(query, TYPING_PAUSE_MS);
   const asked = query !== "" && query === settledQuery;
@@ -78,8 +110,7 @@ function OpenThreadFind({
           input: {
             threadId,
             query,
-            ...(find.start === undefined ? {} : { start: find.start }),
-            ...(find.offset === 0 ? {} : { offset: find.offset }),
+            ...requestFor(place),
             skills: (skills ?? []).map(({ name, displayName }) => ({
               name,
               ...(displayName ? { displayName } : {}),
@@ -89,50 +120,122 @@ function OpenThreadFind({
       : null,
   );
   const answer = result.successResult?.value ?? null;
-  // The count stays while the next step loads, so the bar does not flicker.
-  const [shown, setShown] = useState({ query, answer });
-  if (shown.query !== query || (answer !== null && answer !== shown.answer))
-    setShown({ query, answer });
-  const counted = shown.query === query ? (answer ?? shown.answer) : answer;
-
-  const goToMatch = useEffectEvent(() => {
-    if (answer === null) return;
-    const match = answer.match;
-    markThreadFound(threadKey, match?.entryId ?? null);
-    const count = formatThreadFindCount(answer.activeIndex, answer.totalMatches);
-    AccessibilityInfo.announceForAccessibility(match === null ? "No matches" : `Match ${count}`);
-    if (match === null || match.entryId === find.openedAt) return;
-    // With nothing from here on the server starts over at the oldest match, which can mean
-    // loading the whole thread. The match just above is the closest one.
-    if (find.offset === 0 && find.start !== undefined && answer.totalMatches > 1) {
-      const position = (id: string) => feed.findIndex((entry) => entry.id === id);
-      if (position(match.entryId) < position(find.start.entryId)) {
-        stepThreadFind(threadKey, -1, null);
-        return;
-      }
-    }
-    requestThreadMessageJump(threadKey, MessageId.make(match.entryId));
-  });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match each server answer names
-  useEffect(() => {
-    if (answer !== null) goToMatch();
-  }, [answer]);
-
-  const none = counted !== null && counted.totalMatches === 0;
-  const label =
-    query === ""
+  const counts =
+    answer === null || (place.kind === "seek" && answer.match !== null)
       ? null
-      : result.error !== null
-        ? "Failed"
-        : counted === null
-          ? "…"
-          : formatThreadFindCount(counted.activeIndex, counted.totalMatches);
-  const cannotStep = counted === null || counted.totalMatches === 0;
-  const step = (delta: number) => {
+      : place.kind === "view"
+        ? countThreadFindFromView(answer, place.view)
+        : countThreadFindFromMatch(answer);
+  // The counts stay while the next place is counted, so the bar does not flicker.
+  const text = counts === null ? null : counts.total === 0 ? "No matches" : describeCounts(counts);
+  const [shown, setShown] = useState({ query, text });
+  if (shown.query !== query || (text !== null && text !== shown.text)) setShown({ query, text });
+  const shownText = text ?? (shown.query === query ? shown.text : null);
+
+  const readView = () =>
+    readThreadFindView(listRef.current, feed, {
+      top: coveredTop + THREAD_FIND_CLEARANCE,
+      bottom: coveredBottom(),
+    });
+
+  const arriveAt = useEffectEvent((entryId: string) => {
+    markThreadFound(threadKey, entryId);
+    // What the reader can see already stays where it is.
+    if (entryId === find.openedAt || readView().isSeen(entryId)) return;
+    requestThreadMessageJump(threadKey, MessageId.make(entryId));
+  });
+  const activeEntryId = place.kind === "match" ? place.match.entryId : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match a step led to
+  useEffect(() => {
+    if (activeEntryId === null) markThreadFound(threadKey, null);
+    else arriveAt(activeEntryId);
+  }, [activeEntryId, threadKey]);
+
+  const named = place.kind === "seek" ? (answer?.match ?? null) : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- goes to the match once the server has named it
+  useEffect(() => {
+    if (named !== null)
+      changeThreadFind(threadKey, (now) =>
+        now.place === place ? { ...now, place: { kind: "match", match: named } } : now,
+      );
+  }, [named, place, threadKey]);
+
+  const takeQueued = useEffectEvent(() => {
+    const [direction] = queued;
+    if (direction === undefined || answer === null || counts === null) return;
+    // Steps the same way go in one; a turn waits for the match they lead to.
+    const turn = queued.findIndex((step) => step !== direction);
+    const presses = turn === -1 ? queued.length : turn;
+    const rest = queued.slice(presses);
+    const index = threadFindStepIndex(counts, place.kind === "match", direction, presses);
+    if (index === null) {
+      const side = direction === 1 ? "last" : "first";
+      const pushes = (end?.side === side ? end.pushes : 0) + 1;
+      changeThreadFind(threadKey, (now) => ({ ...now, queued: rest, end: { side, pushes } }));
+      if (counts.total === 0) return;
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      AccessibilityInfo.announceForAccessibility(
+        side === "last" ? "This is the last match" : "This is the first match",
+      );
+      return;
+    }
+    const match = threadFindMatchAt(answer, index);
+    goToThreadFindPlace(
+      threadKey,
+      match === null
+        ? { kind: "seek", start: requestFor(place).start, offset: index - counts.from }
+        : { kind: "match", match },
+      rest,
+    );
+    AccessibilityInfo.announceForAccessibility(`Match ${index + 1} of ${counts.total}`);
+  });
+  const canStep = counts !== null && queued.length > 0;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a step taken while the server still counted runs once it has
+  useEffect(() => {
+    if (canStep) takeQueued();
+  }, [
+    canStep,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The steps left go on from each new place, and after a step against an end, which keeps the place.
+    place,
+    queued,
+  ]);
+
+  const follow = useEffectEvent(() => {
+    if (query !== "") followThreadFindView(threadKey, readView());
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the native list's scrolling, which React does not see
+  useEffect(
+    () =>
+      subscribeThreadFindScrollRest((scrolled) => {
+        if (scrolled === threadKey) follow();
+      }),
+    [threadKey],
+  );
+  const feedRef = useRef(feed);
+  const refreshForFeed = useEffectEvent(() => {
+    if (query === "") return;
+    follow();
+    result.refresh();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a timer that counts again once new messages have come in
+  useEffect(() => {
+    if (feedRef.current === feed) return;
+    const timer = setTimeout(() => {
+      feedRef.current = feed;
+      refreshForFeed();
+    }, FEED_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [feed]);
+
+  const step = (direction: ThreadFindStep) => {
+    // The reader may have scrolled since the counts were made.
+    follow();
     // Whoever steps reads now, and the keyboard leaves little of the thread to see.
     inputRef.current?.blur();
-    stepThreadFind(threadKey, delta, answer?.match ?? null);
+    queueThreadFindStep(threadKey, direction);
   };
+  const cannotStep = query === "" || result.error !== null || counts?.total === 0;
+  const none = shownText === "No matches";
 
   return (
     <View className="absolute inset-x-3 z-[90] gap-1" style={{ top: top + 6 }}>
@@ -147,40 +250,20 @@ function OpenThreadFind({
           clearAccessibilityLabel="Clear search"
           placeholder="Find in thread"
           value={find.query}
-          onChangeText={(text) =>
-            setThreadFindQuery(
-              threadKey,
-              text.slice(0, MAX_QUERY_LENGTH),
-              firstVisibleMessage(listRef.current),
-            )
+          onChangeText={(next) =>
+            setThreadFindQuery(threadKey, next.slice(0, MAX_QUERY_LENGTH), readView())
           }
         />
-        {label === null ? null : result.error === null ? (
-          <Text
-            accessibilityLabel={none ? "No matches" : `Match ${label}`}
-            className={
-              none
-                ? "min-w-10 text-center text-xs tabular-nums text-danger-foreground"
-                : "min-w-10 text-center text-xs tabular-nums text-foreground-muted"
-            }
-          >
-            {label}
-          </Text>
-        ) : (
-          <Pressable accessibilityRole="button" hitSlop={10} onPress={result.refresh}>
-            <Text className="px-1 text-xs font-weave-medium text-primary-text">Retry</Text>
-          </Pressable>
-        )}
         <IconButton
           compact
-          accessibilityLabel="Previous match"
+          accessibilityLabel="Match above"
           icon="chevron.up"
           disabled={cannotStep}
           onPress={() => step(-1)}
         />
         <IconButton
           compact
-          accessibilityLabel="Next match"
+          accessibilityLabel="Match below"
           icon="chevron.down"
           disabled={cannotStep}
           onPress={() => step(1)}
@@ -192,11 +275,45 @@ function OpenThreadFind({
           onPress={() => closeThreadFind(threadKey)}
         />
       </View>
-      {none ? (
-        <View className="self-start rounded-lg border border-border bg-card px-3 py-1.5">
-          <Text className="text-xs text-foreground-muted">Searches messages, not tool output</Text>
+      {query === "" ? null : (
+        <View className="flex-row items-center gap-3 self-start rounded-lg border border-border bg-card px-3 py-1">
+          {result.error !== null ? (
+            <>
+              <Text className="text-xs text-danger-foreground">Search failed</Text>
+              <TextButton label="Retry" onPress={result.refresh} />
+            </>
+          ) : (
+            <Text
+              accessibilityLiveRegion="polite"
+              className="text-xs tabular-nums text-foreground-muted"
+            >
+              {none
+                ? "No matches. Searches messages, not tool output"
+                : (shownText ?? "Searching…")}
+            </Text>
+          )}
+          {end === null || none || result.error !== null ? null : (
+            <TextButton
+              label={end.side === "last" ? "Go to the first" : "Go to the last"}
+              onPress={() =>
+                goToThreadFindPlace(threadKey, {
+                  kind: "seek",
+                  // One before the start of a search without a start is the last match.
+                  offset: end.side === "last" ? 0 : -1,
+                })
+              }
+            />
+          )}
         </View>
-      ) : null}
+      )}
     </View>
+  );
+}
+
+function TextButton(props: { readonly label: string; readonly onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" hitSlop={10} onPress={props.onPress}>
+      <Text className="text-xs font-weave-medium text-primary-text">{props.label}</Text>
+    </Pressable>
   );
 }

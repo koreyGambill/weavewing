@@ -309,7 +309,8 @@ import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-ope
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
-import { useThreadFoundEntryId } from "./threadFind";
+import { noteThreadFindScroll, useThreadFoundEntryId } from "./threadFind";
+import { THREAD_FIND_CLEARANCE } from "./threadFindPosition";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3393,7 +3394,6 @@ function DisclosureRow(props: {
   );
 }
 
-const FIND_BAR_CLEARANCE = 80;
 const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: { dataChange: true, itemLayout: true, layout: true },
@@ -4012,6 +4012,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    noteThreadFindScroll(feedThreadKey);
   };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4050,7 +4051,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // With a keyboard open a fifth of the way down can lie under the search bar.
             ...(foundEntryId === null
               ? { viewPosition: 0.2 }
-              : { viewPosition: 0, viewOffset: FIND_BAR_CLEARANCE }),
+              : { viewPosition: 0, viewOffset: THREAD_FIND_CLEARANCE }),
           });
     return Promise.resolve(positioning).then(() => list);
   });

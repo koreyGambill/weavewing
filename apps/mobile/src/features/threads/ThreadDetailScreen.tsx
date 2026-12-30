@@ -1143,20 +1143,20 @@ function ThreadDetailBody(
       : COMPOSER_COLLAPSED_CHROME +
         (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0)) +
       composerBottomInset;
+  const listCoveredBottom = () =>
+    (promptOverlayHeight.current ?? composerOverlapHeight) +
+    FLOATING_WORKING_CONTROL_COVERAGE +
+    Math.max(0, liveKeyboardHeight - composerKeyboardOffset);
+  const listCoveredTop =
+    props.usesAutomaticContentInsets === true && Platform.OS === "ios" ? barInset : contentTopInset;
   const previousPrompt = usePreviousPromptNavigation({
     threadKey: selectedThreadKey,
     feed: displayedThreadFeed,
     listRef,
     history: props.historyControls,
     pendingJumpId: jumpMessageId,
-    coveredBottom: () =>
-      (promptOverlayHeight.current ?? composerOverlapHeight) +
-      FLOATING_WORKING_CONTROL_COVERAGE +
-      Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
-    coveredTop:
-      props.usesAutomaticContentInsets === true && Platform.OS === "ios"
-        ? barInset
-        : contentTopInset,
+    coveredBottom: listCoveredBottom,
+    coveredTop: listCoveredTop,
     requestJump: (messageId) => {
       void Haptics.selectionAsync();
       requestThreadMessageJump(selectedThreadKey, messageId);
@@ -2674,10 +2674,12 @@ function ThreadDetailBody(
         <ThreadFindBar
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
-          feed={props.selectedThreadFeed}
+          feed={displayedThreadFeed}
           skills={selectedProviderSkills}
           listRef={listRef}
           top={barInset}
+          coveredTop={listCoveredTop}
+          coveredBottom={listCoveredBottom}
         />
       )}
     </View>
