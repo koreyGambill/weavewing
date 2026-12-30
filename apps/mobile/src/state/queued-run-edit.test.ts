@@ -19,6 +19,7 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import {
   activeComposerDraftKey,
+  addToComposer,
   beginQueuedRunEdit,
   deleteSetAsideEdit,
   endQueuedRunEdit,
@@ -27,7 +28,6 @@ import {
   takeBackEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
-  quoteReplyInComposer,
   removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
   startQueuedRunEditSave,
@@ -36,6 +36,7 @@ import {
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { collectAssistantCitations } from "@weave/shared/assistantCitations";
+import { draftWithReplyQuote } from "../lib/replyCitation";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { beginForegroundHandoff } from "../lib/foreground-handoff";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -681,7 +682,7 @@ describe("activeComposerDraftKey", () => {
   });
 });
 
-describe("quoteReplyInComposer", () => {
+describe("addToComposer", () => {
   const source = {
     environmentId: EnvironmentId.make("env-quote"),
     threadId: ThreadId.make("thread-quote"),
@@ -689,7 +690,8 @@ describe("quoteReplyInComposer", () => {
   };
   const threadKey = scopedThreadKey(source.environmentId, source.threadId);
   const editKey = queuedEditDraftKey(threadKey, RunId.make("run-1"));
-  const cite = (text: string) => quoteReplyInComposer(source, { text, start: 0 });
+  const cite = (text: string) =>
+    addToComposer(source, (draft) => draftWithReplyQuote(draft, source, { text, start: 0 }));
   const quotes = (key: string) =>
     collectAssistantCitations(getComposerDraftSnapshot(key).text).map(
       ({ citation }) => citation.text,
