@@ -71,11 +71,13 @@ export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
   readonly onStartRename: () => void;
+  readonly onEditLabels: () => void;
   readonly onOpenSideChat?: (() => void) | undefined;
   readonly onOpenChanges?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, onOpenChanges, onOpenSideChat } = input;
+  const { threadRef, projectCwd, onStartRename, onEditLabels, onFind } = input;
+  const { onOpenChanges, onOpenSideChat } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -163,6 +165,7 @@ export function useThreadActionMenu(input: {
         canSettleDelegates:
           readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
         canChangeFolder: true,
+        canEditLabels: true,
       });
       const clicked = await showThreadMenu(items, position);
       if (clicked === null) return;
@@ -290,6 +293,9 @@ export function useThreadActionMenu(input: {
           return;
         case "rename":
           onStartRename();
+          return;
+        case "edit-labels":
+          onEditLabels();
           return;
         case "regenerate-title": {
           if (isRegeneratingTitle) return;

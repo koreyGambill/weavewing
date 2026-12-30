@@ -5373,7 +5373,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {labelEditorThread === null ? null : (
         <ThreadLabelsDialog
           threadRef={labelEditorThread}
-          labels={labels}
           onClose={() => setLabelEditorThread(null)}
         />
       )}

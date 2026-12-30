@@ -172,6 +172,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
     threadRef: target,
     projectCwd: "/project",
     onStartRename: () => recordEffect("rename"),
+    onEditLabels: () => recordEffect("edit-labels"),
     onFind: options.onFind,
   });
 
@@ -214,6 +215,14 @@ describe("thread menu permissions", () => {
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
   });
+});
+
+it("opens the labels from the header, for which the entry did nothing before", async () => {
+  state.granted.add("secondary");
+  state.show.mockResolvedValue("edit-labels");
+  createMenu().openMenu(position);
+  await state.completed.promise;
+  expect(state.effects).toEqual(["edit-labels"]);
 });
 
 it("asks before it deletes even where that question is turned off", async () => {

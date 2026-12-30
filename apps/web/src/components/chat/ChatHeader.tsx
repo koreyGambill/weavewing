@@ -36,6 +36,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
+import { ThreadLabelsDialog } from "../sidebar/ThreadLabelsDialog";
 import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -183,10 +184,12 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const [editingLabels, setEditingLabels] = useState(false);
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
+    onEditLabels: () => setEditingLabels(true),
     onFind: onFindInThread,
     onOpenChanges,
     onOpenSideChat,
@@ -196,7 +199,7 @@ export const ChatHeader = memo(function ChatHeader({
     const rect = event.currentTarget.getBoundingClientRect();
     openMenu({ x: rect.left, y: rect.bottom + 4 });
   };
-  // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
+  // The first click of a double-click has opened the menu.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
@@ -244,6 +247,9 @@ export const ChatHeader = memo(function ChatHeader({
       data-docked-tool-clearance
       onContextMenu={handleHeaderContextMenu}
     >
+      {editingLabels && isServerThread ? (
+        <ThreadLabelsDialog threadRef={activeThreadRef} onClose={() => setEditingLabels(false)} />
+      ) : null}
       <Tooltip>
         <TooltipTrigger
           render={
