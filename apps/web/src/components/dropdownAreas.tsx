@@ -45,7 +45,13 @@ const AREA_GROUPS: ReadonlyArray<{
   readonly name: string;
   readonly areas: ReadonlyArray<DropdownArea>;
 }> = [
-  { name: "Open", areas: [{ label: "Files", key: "e", view: "files" }] },
+  {
+    name: "Open",
+    areas: [
+      { label: "Files", key: "e", view: "files" },
+      { label: "Notes", key: "n", view: "notes" },
+    ],
+  },
   {
     name: "Work",
     areas: [
