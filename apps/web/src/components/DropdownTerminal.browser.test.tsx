@@ -15,7 +15,7 @@ import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
-import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { activeDropdownWorkspace, useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import {
@@ -682,6 +682,36 @@ it("asks before closing a session tab and keeps it when canceled", async () => {
   await expect
     .element(terminal.getByRole("button", { name: "Tab 1", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
+});
+
+it("closes a tab's browser and files with the tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  const buildTab = await addBuildToolsTab();
+  const [session] = useDropdownTerminalStore.getState().tabs;
+  const ref = dropdownTerminalRef(local, activeDropdownWorkspace(session!).id);
+  // Behind another tab, so neither tile has to draw here.
+  await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
+  await act(() => {
+    useRightPanelStore.getState().openBrowser(ref, "page-1");
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+  });
+  await userEvent.hover(buildTab);
+  await terminal.getByRole("button", { name: "Close tab Build tools", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Confirm close tab Build tools" })
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click();
+  await expect.element(buildTab).not.toBeInTheDocument();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
+  ).toEqual([]);
+  expect(fixture.sent).toContainEqual({
+    environmentId: local,
+    input: { threadId: ref.threadId, tabId: "page-1" },
+  });
 });
 
 it("asks before closing a session and keeps it when canceled", async () => {
