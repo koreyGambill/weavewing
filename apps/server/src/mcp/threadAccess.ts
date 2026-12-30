@@ -116,6 +116,12 @@ export const readCaller = Effect.fn("mcp.readCaller")(function* () {
   return yield* loadCaller();
 });
 
+const callerNotFound = () =>
+  new OrchestratorMcpFailure({
+    code: "thread_not_found",
+    message: "The calling thread was not found.",
+  });
+
 /** For what holds for the whole computer: an agent of another profile than the first leaves it. */
 export const requireFirstProfile = Effect.fn("mcp.requireFirstProfile")(function* () {
   const { thread, client } = yield* McpInvocationContext.McpInvocationContext;
@@ -124,7 +130,8 @@ export const requireFirstProfile = Effect.fn("mcp.requireFirstProfile")(function
   const caller = yield* (yield* ThreadManagement.ThreadManagementService)
     .getThreadShell(threadId)
     .pipe(Effect.mapError(unavailable));
-  if (caller?.homeProfileId !== undefined)
+  if (caller === null) return yield* callerNotFound();
+  if (caller.homeProfileId !== undefined)
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "This holds for the whole computer, so ask the user to change it in Settings.",
@@ -146,10 +153,7 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
     .getThreadShell(scope.thread.threadId)
     .pipe(Effect.mapError(unavailable));
   if (caller === null || caller.deletedAt !== null) {
-    return yield* new OrchestratorMcpFailure({
-      code: "thread_not_found",
-      message: "The calling thread was not found.",
-    });
+    return yield* callerNotFound();
   }
   return {
     scope,

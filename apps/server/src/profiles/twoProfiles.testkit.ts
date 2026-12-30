@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   type GroupCommand,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +39,8 @@ import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderRepl
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
+import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -267,6 +270,10 @@ export const makeLayer = (root: string) => {
       } as never),
     }),
     Layer.mock(PeerLinks)({ unlink: () => Effect.succeed(true) }),
+    Layer.mock(PeerLinkRequests)({
+      request: () => Effect.succeed({ status: "pending", turnItemId: TurnItemId.make("card") }),
+    }),
+    Layer.mock(EnvironmentThemeService)({ apply: () => Effect.void }),
     QuestionTargets.layer.pipe(Layer.provide(base)),
     ApprovalHistory.layer.pipe(Layer.provide(base)),
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),

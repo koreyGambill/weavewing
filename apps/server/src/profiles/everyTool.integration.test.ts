@@ -181,7 +181,6 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
     "preview_snapshot",
     "preview_status",
     "terminal_list",
-    "weave_environment_link",
     "weave_environment_links",
     "weave_environment_read",
     "weave_preview_list",
@@ -626,6 +625,8 @@ it.live("a refusal for the sake of another profile tells only that there is one"
       for (const [name, args] of [
         ["weave_environment_preferences_update", { newWorktreesStartFromOrigin: true }],
         ["weave_environment_unlink", { environmentId: "environment:laptop" }],
+        ["weave_theme_set", { appearance: "dark" }],
+        ["weave_environment_link", {}],
       ] as const) {
         const refused = yield* callAs(hidden, name, args);
         assert.include(refused, "ask the user to change it in Settings", name);
@@ -654,6 +655,23 @@ it.live("a refusal for the sake of another profile tells only that there is one"
         })
         .pipe(actingFor({ threadId: caller }), Effect.flip);
       assert.deepEqual(yield* switches, untouched);
+
+      // A command line that names a thread nobody finds is not taken for the first profile's.
+      const stray = yield* callAs(
+        caller,
+        "weave_environment_unlink",
+        { environmentId: "environment:laptop" },
+        {
+          thread: undefined,
+          client: {
+            label: "weave",
+            sessionId: "cli",
+            access: "full-access",
+            postingIdentity: McpInvocationContext.localCliIdentity("thread:gone"),
+          } as never,
+        },
+      );
+      assert.include(stray, "The calling thread was not found.");
 
       // The calendars are the first profile's until each can have its own.
       assert.include(yield* callAs(caller, "calendar_agenda", {}), "Office visit");

@@ -287,6 +287,7 @@ const handlers = {
   // environment setting: full access, and never for linked work.
   weave_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      yield* requireFirstProfile();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
       return yield* requests.request(scope, input);
