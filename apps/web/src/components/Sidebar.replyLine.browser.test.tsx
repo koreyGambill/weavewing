@@ -210,6 +210,7 @@ it("keeps a row's labels on one line and counts those that do not fit", async ()
 it("marks a new reply beside an old question, and shows its line until it is read", async () => {
   await using stack = new AsyncDisposableStack();
   const asked = finished("asked", "All five texts are done.", {
+    latestRunStartedAt: at("10:30"),
     waiting: [
       {
         kind: "question",
