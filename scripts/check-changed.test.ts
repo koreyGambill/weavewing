@@ -742,6 +742,35 @@ it("runs the checks again for the landing gate, whatever an earlier run left", (
   expect(project.run("lint", { CHECK_CHANGED_CACHE: "off" }).status).toBe(1);
 });
 
+it("compiles a changed phone file with only the cases that name it", () => {
+  const coverage = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../apps/mobile/src/reactCompilerCoverage.test.ts"),
+    "utf8",
+  );
+  const feed = "src/features/threads/ThreadFeed.tsx";
+  const titles = [...coverage.matchAll(/^ {2}it\("([^"]+)"/gm)].map(([, title]) => title!);
+  using project = launcherFixture({
+    [`apps/mobile/${feed}`]: "export const feed = 1;\n",
+    "apps/mobile/src/reactCompilerCoverage.test.ts": "",
+  });
+  project.write(`apps/mobile/${feed}`, "export const feed = 2;\n");
+  expect(project.run().status).toBe(0);
+  const step = project.calls().find(({ args }) => args.includes("-t"))!.args;
+  const selects = new RegExp(step[step.indexOf("-t") + 1]!);
+  expect([`compiles ${feed}`, ...titles].filter((title) => selects.test(title))).toEqual([
+    `compiles ${feed}`,
+    `caches the thread feed derivation in ${feed}`,
+    "lists only files that exist",
+  ]);
+  // A case about one file that does not name it would run only at night.
+  const cases = coverage.split(/^ {2}it/gm).slice(1);
+  for (const [, file] of coverage.matchAll(/"(src\/[^"]+\.tsx?)"/g))
+    for (const text of cases.filter(
+      (text) => text.includes("compilerCachedCalls") && text.includes(`"${file}"`),
+    ))
+      expect(text.split("\n")[0]).toContain(file);
+});
+
 it("takes a browser test over that passed with the same change, unless it is red on main", () => {
   using project = launcherFixture();
   for (const args of [
