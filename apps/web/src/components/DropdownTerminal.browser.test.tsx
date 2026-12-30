@@ -14,6 +14,7 @@ import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
+import { useDropdownFilesStore } from "../dropdownFilesStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -23,6 +24,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import type { EnvironmentPresentation } from "../state/environments";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
@@ -38,6 +40,8 @@ const fixture = vi.hoisted(() => {
     permitted: new Set<EnvironmentId>(),
     knownSessions: null as KnownTerminalSession[] | null,
     threads: [] as ReadonlyArray<{ id: string; title: string }>,
+    projects: [] as ReadonlyArray<EnvironmentProject>,
+    projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -77,6 +81,8 @@ vi.mock("../state/session", async (load) => ({
 }));
 vi.mock("../state/entities", async (load) => ({
   ...(await load<typeof import("../state/entities")>()),
+  useProjects: () => fixture.projects,
+  useThreadShells: () => fixture.projectThreads,
   useVisibleThreadShells: () =>
     fixture.threads.map((thread) => ({
       ...thread,
@@ -140,6 +146,9 @@ function setup() {
   fixture.knownSessions = null;
   fixture.sent = [];
   fixture.threads = [];
+  fixture.projects = [];
+  fixture.projectThreads = [];
+  useDropdownFilesStore.setState({ last: {}, shown: {} });
   fixture.primary = local;
   fixture.permitted = new Set([local, remote, noFolder]);
   fixture.environments = (
@@ -190,6 +199,16 @@ function setup() {
   useRightPanelStore.setState({ byThreadKey: {} });
   return { local, remote };
 }
+
+const project = (environmentId: EnvironmentId, id: string) =>
+  ({
+    environmentId,
+    id,
+    title: id,
+    workspaceRoot: `/code/${id}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  }) as unknown as EnvironmentProject;
 
 const pressMod = (key: string) => {
   const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -1017,6 +1036,48 @@ it("gives the focus back to the area or chooser in use, after the session list a
   await expect.element(dropdownTerminal()).not.toBeInTheDocument();
   await pressMod("j");
   await vi.waitFor(() => expect(keyboardIn()).toBe("chooser"));
+});
+
+it("shows Files in a folder of the session's computer, and starts the next one there", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local, remote } = setup();
+  const ref = dropdownTerminalRef(local);
+  fixture.projects = [project(local, "older"), project(local, "newer"), project(remote, "away")];
+  fixture.projectThreads = [
+    {
+      environmentId: local,
+      projectId: "newer",
+      archivedAt: null,
+      createdAt: "2026-02-01T00:00:00.000Z",
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    } as unknown as EnvironmentThreadShell,
+  ];
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("e");
+  const folders = dropdownTerminal().getByRole("option");
+  await vi.waitFor(() =>
+    expect(folders.elements().map((option) => option.getAttribute("title"))).toEqual([
+      "/home/local",
+      "/code/newer",
+      "/code/older",
+    ]),
+  );
+  await folders.nth(1).click();
+  const folder = dropdownTerminal().getByRole("button", { name: /^Folder: newer/ });
+  await expect.element(folder).toBeVisible();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("files"));
+
+  // Choosing Files again leads to the open one.
+  await chooseArea("e");
+  expect(tabsIn(ref).filter((tab) => tab === "files")).toHaveLength(1);
+
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "files"));
+  await act(() => useDropdownFilesStore.setState({ shown: {} }));
+  await page.elementLocator(areaTile("terminal:term-1")!).click({ position: { x: 40, y: 40 } });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("e");
+  await expect.element(folder).toBeVisible();
 });
 
 it("asks whose Library to show, and Escape leads back to the areas", async () => {
