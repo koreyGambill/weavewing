@@ -6510,7 +6510,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
          */
         const answerApproval = Effect.fnUntraced(function* ({
           nativeThreadId,
-          kind,
+          kind: asked,
+          maybeRuled = false,
           command,
           folder,
           replySettled,
@@ -6522,6 +6523,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly nativeThreadId: string;
           /** Absent for a request no allowance may cover, such as input to a running program. */
           readonly kind: CodexStandingKind | undefined;
+          /** One of the user's own Codex rules may want this asked each time, so nothing covers it. */
+          readonly maybeRuled?: boolean;
           /** The command and folder to offer again; a network prompt has none. */
           readonly command?: string | null | undefined;
           readonly folder?: string | null | undefined;
@@ -6530,13 +6533,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ProviderApprovalDecision,
           ProviderAdapter.ProviderAdapterProtocolError | IdAllocator.IdAllocatorV2AllocationError
         > {
+          const kind = maybeRuled ? undefined : asked;
           const allowance = standingApprovals.of(
             nativeThreadId,
             request.context.input.runtimePolicy,
           );
           const requestKind: ProviderRequestKind =
-            kind === "network" ? "command" : (kind ?? "permission");
+            asked === "network" ? "command" : (asked ?? "permission");
           const repeats =
+            !maybeRuled &&
             command &&
             repeatableCommand({
               command,
@@ -6595,6 +6600,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeItemId: payload.itemId,
                 nativeRequestId: payload.approvalId ?? payload.itemId,
                 kind: runs ? (network ? "network" : "command") : undefined,
+                // Codex 0.179.0 proposes a rule for the user to add, except where one made it ask.
+                maybeRuled:
+                  (network
+                    ? payload.proposedNetworkPolicyAmendments
+                    : payload.proposedExecpolicyAmendment) == null,
                 prompt: runs
                   ? (payload.command ?? null)
                   : `Type into a running program:\n${payload.command ?? ""}`.trim(),
@@ -6837,6 +6847,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: payload.callId,
               nativeRequestId: payload.approvalId ?? payload.callId,
               kind: "command",
+              // This older request never says whether a rule made Codex ask.
+              maybeRuled: true,
               prompt: payload.command.join(" "),
               exactAction: codexExactCommand(payload.command, payload.cwd),
               command: payload.command.join(" "),

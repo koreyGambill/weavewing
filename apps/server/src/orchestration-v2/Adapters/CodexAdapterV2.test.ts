@@ -5140,37 +5140,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     NodeCrypto.layer,
   );
   const askCommand = "item/commandExecution/requestApproval";
+  /** What Codex proposes with a request that none of the user's own rules caused. */
+  const ordinary = { proposedExecpolicyAmendment: ["npm", "test"] };
 
-  it.effect("offers this command only in the thread's folder, on both of Codex's routes", () =>
-    Effect.gen(function* () {
-      const places = [
-        { command: "npm test", cwd: "/workspace", offered: true },
-        { command: "npm test", cwd: "/workspace/api", offered: true },
-        { command: "npm test", cwd: "/etc", offered: false },
-        { command: "npm test", cwd: "/workspace2", offered: false },
-        { command: "cd api && npm test", cwd: "/workspace", offered: false },
-      ];
-      const { cards } = yield* approvalRequests(
-        places.flatMap(({ command, cwd }) => [
-          { method: askCommand, params: { command, cwd }, reply: "decline", answer: "decline" },
-          {
-            method: "execCommandApproval",
-            params: { command: ["bash", "-lc", command], cwd },
-            reply: { denied: { rejection: "User declined the request." } },
-            answer: "decline",
-          },
-        ]),
-      );
-      assert.deepEqual(
-        cards.map(({ repeat }) => repeat !== undefined),
-        places.flatMap(({ offered }) => [offered, offered]),
-      );
-    }).pipe(Effect.provide(layerApprovalRequests)),
+  it.effect(
+    "offers this command only in the thread's folder, and never on Codex's older route",
+    () =>
+      Effect.gen(function* () {
+        const places = [
+          { command: "npm test", cwd: "/workspace", offered: true },
+          { command: "npm test", cwd: "/workspace/api", offered: true },
+          { command: "npm test", cwd: "/etc", offered: false },
+          { command: "npm test", cwd: "/workspace2", offered: false },
+          { command: "cd api && npm test", cwd: "/workspace", offered: false },
+        ];
+        const { cards } = yield* approvalRequests(
+          places.flatMap(({ command, cwd }) => [
+            {
+              method: askCommand,
+              params: { command, cwd, ...ordinary },
+              reply: "decline",
+              answer: "decline",
+            },
+            {
+              method: "execCommandApproval",
+              params: { command: ["bash", "-lc", command], cwd },
+              reply: { denied: { rejection: "User declined the request." } },
+              answer: "decline",
+            },
+          ]),
+        );
+        assert.deepEqual(
+          cards.map(({ repeat }) => repeat !== undefined),
+          places.flatMap(({ offered }) => [offered, false]),
+        );
+      }).pipe(Effect.provide(layerApprovalRequests)),
   );
 
   it.effect("asks each time before Codex types into a running program", () =>
     Effect.gen(function* () {
-      const params = { command: "yes", cwd: "/workspace" };
+      const params = { command: "yes", cwd: "/workspace", ...ordinary };
       const input = { ...params, kind: "writeStdin" };
       const { cards, events } = yield* approvalRequests([
         { method: askCommand, params, reply: "accept", answer: "acceptForSession" },
@@ -5197,11 +5206,30 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerApprovalRequests)),
   );
 
+  // Codex 0.179.0 with `prefix_rule(pattern=["git", "push"], decision="prompt")`.
+  it.effect("asks each time where one of the user's own rules may have made Codex ask", () =>
+    Effect.gen(function* () {
+      const push = { command: "git push", cwd: "/workspace", reason: "requires approval" };
+      const npm = { command: "npm test", cwd: "/workspace", ...ordinary };
+      const { cards } = yield* approvalRequests([
+        { method: askCommand, params: npm, reply: "accept", answer: "acceptForSession" },
+        { method: askCommand, params: push, reply: "decline", answer: "decline" },
+      ]);
+      assert.lengthOf(cards, 2);
+      assert.equal(cards[1]!.requestKind, "command");
+      assert.isUndefined(cards[1]!.repeat);
+      assert.deepEqual(
+        cards[1]!.options?.map(({ label }) => label),
+        ["Approve once", "Decline", "Cancel"],
+      );
+    }).pipe(Effect.provide(layerApprovalRequests)),
+  );
+
   it.effect.each([false, true])(
     "says a command was allowed earlier only once Codex has the answer (lost: %s)",
     (lost) =>
       Effect.gen(function* () {
-        const params = { command: "npm test", cwd: "/workspace" };
+        const params = { command: "npm test", cwd: "/workspace", ...ordinary };
         const { events } = yield* approvalRequests(
           [
             { method: askCommand, params, reply: "accept", answer: "acceptForSession" },
@@ -5290,7 +5318,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               itemId: input.itemId,
               startedAtMs: 1782622441000,
               ...(input.kind === "commandExecution"
-                ? { command: `cat ${input.itemId}`, cwd: "/workspace" }
+                ? {
+                    command: `cat ${input.itemId}`,
+                    cwd: "/workspace",
+                    proposedExecpolicyAmendment: ["cat", input.itemId],
+                  }
                 : {}),
             },
           },

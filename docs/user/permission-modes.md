@@ -60,13 +60,14 @@ over from the card; add them to your Claude settings instead.
 Codex may remember a single command past a permission change. For the agents that offer only their own
 choice, the agent decides what it covers and for how long.
 
-Claude has no **Allow all commands**, because it does not always say when one of your own ask rules
-covers a command. For the same reason, a command made of several parts, or one Claude asks about
-because of such a rule, offers no standing choice at all.
+Your own ask rules in the settings of Claude or Codex win over everything you allowed on a card. A
+request that such a rule caused, or that does not say whether one did, offers no standing choice. For
+Claude that includes a command made of several parts, and Claude has no **Allow all commands**, because
+it misses a rule inside `bash -c` without saying so. OpenCode never says which requests your settings
+asked for, so what you allow there covers them too.
 
 Some requests ask even after you allowed everything of their kind: for Claude, anything it could not check or
-marks as needing care, a path it reports as outside the thread's folder, requests from connected apps,
-and requests it reports as covered by an ask rule in your own Claude settings; for Codex, input to a
+marks as needing care, a path it reports as outside the thread's folder, and requests from connected apps; for Codex, input to a
 program that is already running; for OpenCode, a path outside the folder and a call it keeps
 repeating. Other commands can still reach files elsewhere without asking. **Always allow this command** is
 missing when the command changes the folder itself or runs outside the thread's folder.
