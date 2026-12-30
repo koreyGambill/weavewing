@@ -5,7 +5,7 @@ import {
   type UpcomingEvent,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
-import { meetingKey, unjoinedFirst } from "@weave/shared/nextEvent";
+import { addSilenced, meetingKey, unjoinedFirst } from "@weave/shared/nextEvent";
 import * as Electron from "electron";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { meetingReminder, seriesOf, SNOOZE_MS, type ReminderCard } from "./meetingReminder.ts";
 import { menuBarEntry, type MenuBarRow } from "./menuBarEntry.ts";
 import { MENU_BAR_ICON } from "./menuBarIcon.ts";
-import { ReminderWindow } from "./reminderWindow.ts";
+import { ReminderWindow, reminderWindowOptions } from "./reminderWindow.ts";
 
 const MINUTE_MS = 60_000;
 /** How long the last list holds with no window open to bring a newer one. */
@@ -95,7 +95,9 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
   const platform = yield* HostProcess.Platform;
   const { png } = yield* (yield* DesktopAssets.DesktopAssets).iconPaths;
   const clock = yield* Clock.Clock;
-  const run = Effect.runForkWith(yield* Effect.context<never>());
+  const context = yield* Effect.context<never>();
+  const run = Effect.runForkWith(context);
+  const runSync = Effect.runSyncWith(context);
 
   let list: (DesktopNextEvents & { readonly receivedAt: number }) | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +120,7 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
           ...settings.value,
           ...(action.type === "turn-off"
             ? { showNextEvent: false }
-            : { silencedMeetings: [...settings.value.silencedMeetings, action.series] }),
+            : { silencedMeetings: addSilenced(settings.value.silencedMeetings, action.series) }),
         });
       }
     },
@@ -148,6 +150,18 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
     if (row.type === "turn-off" || row.type === "open-calendar") run(act({ type: row.type }));
   });
 
+  const watched = new WeakSet<Electron.BrowserWindow>();
+  /** Off the Mac the app ends with its last workspace, so the card must not outlive that. */
+  const endWithWorkspace = Effect.gen(function* () {
+    const window = Option.getOrNull(yield* electronWindow.main);
+    if (platform === "darwin" || window === null || watched.has(window)) return;
+    watched.add(window);
+    window.once("closed", () => {
+      list = null;
+      update();
+    });
+  });
+
   const reminderWindow = new ReminderWindow(
     platform,
     {
@@ -158,8 +172,8 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
           Electron.nativeImage.createFromPath(path).resize({ width: 36, height: 36 }).toDataURL(),
       }),
     },
-    (action) => {
-      const shown = (list?.events ?? []).filter((event) => card?.keys.includes(meetingKey(event)));
+    () => runSync(electronWindow.create(reminderWindowOptions(platform), { auxiliary: true })),
+    (action, shown) => {
       const chosen = "index" in action ? shown[action.index] : undefined;
       if (action.type === "snooze") {
         const until = clock.currentTimeMillisUnsafe() + SNOOZE_MS;
@@ -181,15 +195,14 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
     clearTimeout(timer);
     const now = clock.currentTimeMillisUnsafe();
     if (list !== null && now - list.receivedAt > LIST_HOLDS_MS) list = null;
-    const allJoined = new Set([...joined, ...(list?.joined ?? [])]);
     menuBar.show(
-      list?.showNext ? menuBarEntry(unjoinedFirst(list.events, allJoined, now), now) : null,
+      list?.showNext ? menuBarEntry(unjoinedFirst(list.events, joined, now), now) : null,
     );
     const look = list?.reminder ?? null;
     const reminder = meetingReminder(
       look && list ? list.events : [],
       {
-        answered: new Set([...allJoined, ...dismissed]),
+        answered: new Set([...joined, ...dismissed]),
         snoozed,
         silenced: new Set([...silenced, ...(look?.silenced ?? [])]),
         card,
@@ -200,7 +213,9 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
     if (look && card) {
       reminderWindow
         .show(reminder, now, look)
-        .catch((cause: unknown) => run(Effect.logWarning("Could not show a reminder", cause)));
+        .catch((cause: unknown) =>
+          run(Effect.logWarning("Could not draw or sound a reminder", cause)),
+        );
     } else reminderWindow.close();
     if (list === null) return;
     const nextMinute = now - (now % MINUTE_MS) + MINUTE_MS;
@@ -212,16 +227,18 @@ export const installNextEvents = Effect.fn("desktop.nextEvents.install")(functio
       channel: SET_NEXT_EVENTS_CHANNEL,
       payload: Schema.NullOr(DesktopNextEvents),
       result: Schema.Boolean,
-      handler: (input) =>
-        Effect.sync(() => {
-          // The window's list is the whole truth, so "Remind me of all again" also counts here.
-          silenced.clear();
-          list = input && { ...input, receivedAt: clock.currentTimeMillisUnsafe() };
-          update();
-          const openCalendar = calendarAskedFor;
-          calendarAskedFor = false;
-          return openCalendar;
-        }),
+      handler: Effect.fn("desktop.nextEvents.setNextEvents")(function* (input) {
+        yield* endWithWorkspace;
+        // Kept here, because a window that is opened anew knows nothing of them.
+        for (const key of input?.joined ?? []) joined.add(key);
+        // The window's list is the whole truth, so "Remind me of all again" also counts here.
+        silenced.clear();
+        list = input && { ...input, receivedAt: clock.currentTimeMillisUnsafe() };
+        update();
+        const openCalendar = calendarAskedFor;
+        calendarAskedFor = false;
+        return openCalendar;
+      }),
     }),
   );
   yield* Effect.addFinalizer(() =>

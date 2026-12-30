@@ -50,9 +50,12 @@ export const DesktopReminder = Schema.Struct({
     primary: CardColor,
     primaryForeground: CardColor,
   }),
-  sound: Schema.String.check(
-    Schema.isMaxLength(100_000),
-    Schema.isPattern(/^data:audio\/[a-z0-9]+;base64,[a-z0-9+/]+={0,2}$/i),
+  /** Null when it could not be read; the card then comes in silence. */
+  sound: Schema.NullOr(
+    Schema.String.check(
+      Schema.isMaxLength(100_000),
+      Schema.isPattern(/^data:audio\/[a-z0-9]+;base64,[a-z0-9+/]+={0,2}$/i),
+    ),
   ),
 });
 export type DesktopReminder = typeof DesktopReminder.Type;

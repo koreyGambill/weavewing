@@ -114,14 +114,20 @@ export function announcedEvents(
   };
 }
 
-/** "10:00 – 10:15 · Office", in the reader's own time and notation. */
-export function eventTimeAndCalendar({ start, end, calendar, tentative }: UpcomingEvent): string {
-  return [
-    `${CLOCK.format(start)} – ${CLOCK.format(end)}`,
-    calendar,
-    ...(tentative ? ["Tentative"] : []),
-  ].join(" · ");
+/** "10:00 – 10:15", in the reader's own time and notation. */
+export const eventTime = ({ start, end }: Pick<UpcomingEvent, "start" | "end">) =>
+  `${CLOCK.format(start)} – ${CLOCK.format(end)}`;
+
+/** "10:00 – 10:15 · Office". */
+export function eventTimeAndCalendar(event: UpcomingEvent): string {
+  return [eventTime(event), event.calendar, ...(event.tentative ? ["Tentative"] : [])].join(" · ");
 }
+
+/** Adds a series to those that never remind, each once; the oldest go when the list is long. */
+export const addSilenced = (
+  silenced: ReadonlyArray<string>,
+  series: string,
+): ReadonlyArray<string> => [...silenced.filter((known) => known !== series), series].slice(-200);
 
 /** Names the address a join button opens, except for a private event. */
 export function joinLabel(event: Pick<UpcomingEvent, "private">, meetingUrl: string): string {

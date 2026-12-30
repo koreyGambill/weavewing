@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  addSilenced,
   announcedEvents,
   eventTimeAndCalendar,
   meetingKey,
@@ -143,4 +144,11 @@ describe("upcomingEvents", () => {
     const [shown] = upcoming([event("Standup", 30, 60, { status: "tentative" })]);
     expect(eventTimeAndCalendar(shown!)).toMatch(/ · Office · Tentative$/);
   });
+});
+
+it("keeps each silenced series once, and the newest 200", () => {
+  expect(addSilenced(["a", "b"], "a")).toEqual(["b", "a"]);
+  const many = Array.from({ length: 200 }, (_, index) => `series-${index}`);
+  const added = addSilenced(many, "new");
+  expect([added.length, added[0], added.at(-1)]).toEqual([200, "series-1", "new"]);
 });

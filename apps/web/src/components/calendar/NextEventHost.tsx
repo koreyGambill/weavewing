@@ -1,4 +1,5 @@
 import type { DesktopReminder } from "@weave/contracts";
+import { addSilenced } from "@weave/shared/nextEvent";
 import { useEffect } from "react";
 
 import {
@@ -51,7 +52,7 @@ export function NextEventHost() {
           void persistClientSettingsPatch({ showNextEvent: false });
         else
           void persistClientSettingsPatch({
-            silencedMeetings: [...getClientSettings().silencedMeetings, action.series],
+            silencedMeetings: addSilenced(getClientSettings().silencedMeetings, action.series),
           });
       }),
     [],
@@ -76,7 +77,7 @@ function DesktopSupply({
     let current = true;
     const send = async () => {
       const reminder = remind
-        ? { silenced, theme: cardTheme(), sound: await inputSoundDataUrl() }
+        ? { silenced, theme: cardTheme(), sound: await inputSoundDataUrl().catch(() => null) }
         : null;
       if (!current) return;
       const list = { events, showNext, joined: [...joined], reminder };

@@ -11,6 +11,8 @@ const SOUND_AGAIN_MS = MINUTE_MS;
 /** What every occurrence of an event shares. */
 export const seriesOf = ({ id }: Pick<UpcomingEvent, "id">) => id.slice(0, id.lastIndexOf("/"));
 
+export type ReminderEvent = UpcomingEvent & { readonly meetingUrl: string };
+
 export interface ReminderCard {
   readonly keys: ReadonlyArray<string>;
   /** When to sound once more if nobody has pressed anything; null once that is done. */
@@ -30,7 +32,7 @@ export interface ReminderState {
 
 export interface Reminder {
   /** The meetings the card shows; none means no card. */
-  readonly events: ReadonlyArray<UpcomingEvent & { readonly meetingUrl: string }>;
+  readonly events: ReadonlyArray<ReminderEvent>;
   readonly card: ReminderCard | null;
   readonly sound: boolean;
   /** When something next changes, for a timer. Null while only a new list can change it. */
@@ -45,24 +47,22 @@ export function meetingReminder(
 ): Reminder {
   const shown = new Set(card?.keys);
   const changes: number[] = [];
-  const events = upcoming.filter(
-    (event): event is UpcomingEvent & { readonly meetingUrl: string } => {
-      const key = meetingKey(event);
-      if (
-        !event.meetingUrl ||
-        !isMeetingUrl(event.meetingUrl) ||
-        answered.has(key) ||
-        silenced.has(seriesOf(event))
-      )
-        return false;
-      const from = Math.max(event.start, snoozed[key] ?? 0);
-      if (now < from) changes.push(from);
-      if (now < from || now >= event.end) return false;
-      if (!shown.has(key) && now - from >= LATE_MS) return false;
-      changes.push(event.end);
-      return true;
-    },
-  );
+  const events = upcoming.filter((event): event is ReminderEvent => {
+    const key = meetingKey(event);
+    if (
+      !event.meetingUrl ||
+      !isMeetingUrl(event.meetingUrl) ||
+      answered.has(key) ||
+      silenced.has(seriesOf(event))
+    )
+      return false;
+    const from = Math.max(event.start, snoozed[key] ?? 0);
+    if (now < from) changes.push(from);
+    if (now < from || now >= event.end) return false;
+    if (!shown.has(key) && now - from >= LATE_MS) return false;
+    changes.push(event.end);
+    return true;
+  });
   const keys = events.map(meetingKey);
   const added = keys.some((key) => !shown.has(key));
   const againAt = card?.soundAgainAt ?? null;

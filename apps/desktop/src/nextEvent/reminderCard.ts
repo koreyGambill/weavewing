@@ -1,5 +1,7 @@
 import type { DesktopReminder, UpcomingEvent } from "@weave/contracts";
-import { eventTimeAndCalendar, joinLabel } from "@weave/shared/nextEvent";
+import { eventTime, eventTimeAndCalendar, joinLabel } from "@weave/shared/nextEvent";
+
+import type { ReminderEvent } from "./meetingReminder.ts";
 
 const MINUTE_MS = 60_000;
 
@@ -40,19 +42,30 @@ export function startedAgo(start: number, now: number): string {
   return `Started ${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
 }
 
+/** A private event tells its time only, because the card comes up in front of others. */
+function details(event: UpcomingEvent): string {
+  if (event.private) return eventTime(event);
+  return [eventTimeAndCalendar(event), ...(event.place ? [event.place] : [])].join(" · ");
+}
+
 export function reminderCardHtml(
-  events: ReadonlyArray<UpcomingEvent & { readonly meetingUrl: string }>,
+  events: ReadonlyArray<ReminderEvent>,
   now: number,
-  { theme, sound }: DesktopReminder,
+  { theme, sound }: Pick<DesktopReminder, "theme" | "sound">,
   { appName, icon }: { readonly appName: string; readonly icon: string | null },
 ): string {
   const items = events
     .map(
       (event, index) => `<li>
-<i style="background:${escapeHtml(event.color)}"></i>
+<i style="background:${escapeHtml(event.private ? theme.muted : event.color)}"></i>
 <div><p class="since">${startedAgo(event.start, now)}</p>
 <h1>${escapeHtml(event.title)}</h1>
-<p>${escapeHtml([eventTimeAndCalendar(event), ...(event.place ? [event.place] : [])].join(" · "))}</p>
+<p>${escapeHtml(details(event))}</p>${
+        event.staleSince && !event.private
+          ? `
+<p>Its calendar can’t be reached right now</p>`
+          : ""
+      }
 <a class="join" href="${ACTION_ORIGIN}/join/${index}">${escapeHtml(joinLabel(event, event.meetingUrl))}</a>
 <a class="quiet" href="${ACTION_ORIGIN}/silence/${index}">Don’t remind me of this event</a></div></li>`,
     )
@@ -83,5 +96,5 @@ footer a { padding: 8px 14px; border: 1px solid ${theme.border}; font-weight: 50
 <footer><span>${icon === null ? "" : `<img src="${escapeHtml(icon)}" alt="">`}${escapeHtml(appName)}</span>
 <a href="${ACTION_ORIGIN}/snooze">Snooze for a minute</a>
 <a href="${ACTION_ORIGIN}/dismiss">Dismiss</a></footer>
-<audio src="${escapeHtml(sound)}"></audio></body></html>`;
+${sound === null ? "" : `<audio src="${escapeHtml(sound)}"></audio>`}</body></html>`;
 }

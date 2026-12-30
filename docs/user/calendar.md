@@ -69,7 +69,8 @@ notification sounds are off.
   many events are silenced, and **Remind me of all again** brings them all back.
 
 If you do nothing, the card sounds once more after a minute, then stays quietly until the meeting
-ends. It never takes the keyboard while you type. A meeting that started more than five minutes ago,
+ends. It never takes the keyboard while you type. For a private event it shows only the
+time. A meeting that started more than five minutes ago,
 such as while the computer slept, no longer reminds.
 
 Weavewing knows that you joined only if you pressed **Join** in Weavewing, and it can't tell which
