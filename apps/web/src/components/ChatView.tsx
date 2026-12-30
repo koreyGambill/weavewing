@@ -9,8 +9,9 @@ import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
 import SideChatPane from "./chat/SideChatPane";
 import { Button } from "./ui/button";
-import { ComposerConversationMenu } from "./chat/ComposerConversationMenu";
-import { SideChatContextButton } from "./chat/SideChatContextButton";
+import { ComposerLeadingControls } from "./chat/ComposerLeadingControls";
+import type { ComposerStashBadgeProps } from "./chat/ComposerStashBadge";
+import { useKeptWhileEqual } from "../hooks/useKeptWhileEqual";
 import type { RightPanelSurface } from "../rightPanelStore";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
 import { useMoveToDropdownMenu } from "./terminal/useTerminalMoveMenus";
@@ -41,6 +42,7 @@ import {
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
   turnBlockedOnUser,
+  placeSideChats,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
@@ -132,7 +134,6 @@ import {
   workflowOpeningParentThreadId,
 } from "@weave/client-runtime/state/subagentRuntime";
 import {
-  resolveLatestForkableAssistantItem,
   getUserQueuedThreadRuns,
   threadSteersDuringCompaction,
   threadSupportsActiveSteering,
@@ -572,8 +573,10 @@ export default function ChatView(props: ChatViewProps) {
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
-  const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const relatedWorkspace = useContext(RelatedThreadWorkspaceContext);
+  // Keep the context read above: between two uses of the ref it stops the compiler caching it, and
+  // every render then redraws the composer.
+  const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const workspaceThreadRef = relatedWorkspace ?? parentPanel?.hostRef ?? routeThreadRef;
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const sideChatRefreshArmed = useSideChatRefreshArmed(routeThreadKey);
@@ -1747,6 +1750,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
+  const contextReading = useKeptWhileEqual(
+    composerContextReading(
+      activeContextWindow,
+      activeThreadLiveTokenUsage,
+      serverProjection?.providerTurns ?? [],
+      serverProjection?.providerThreads ?? [],
+      serverProjection,
+    ),
+  );
   const activeContextBreakdown = latestProviderTurnContextBreakdown(
     serverProjection?.providerTurns ?? [],
     activeProviderThread,
@@ -1865,6 +1877,7 @@ export default function ChatView(props: ChatViewProps) {
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);
+  const sideChatPlaces = useKeptWhileEqual(placeSideChats(sideChatShells, timelineMessages));
   const inlineSideChatFamilies = useInlineSideChatFamilies(
     isServerThread && !inlineSideChat ? displayedThreadRef : null,
   );
@@ -1884,6 +1897,11 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread &&
     serverConfig?.environment.capabilities.sideChatContextRefresh === true &&
     (activeThread?.lineage.sideChat === true || sideChatShells.length > 0);
+  const isSideChat = activeThread?.lineage.sideChat === true;
+  const showsSideChatContextButton =
+    sideChatRefreshAvailable &&
+    !inlineSideChat &&
+    (isSideChat || serverConfig?.environment.capabilities.sideChatAutoContext !== true);
   const branchRunIds = new Set(
     sideChatShells.flatMap((shell) =>
       shell.lineage.sideChatAnchor === undefined &&
@@ -2905,19 +2923,23 @@ export default function ChatView(props: ChatViewProps) {
     activeThread !== undefined &&
     isListedThreadLineage(activeThread.lineage) &&
     delegatedFrom === null;
-  const composerHasDraft = useComposerDraftStore((store) =>
-    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
-  );
   // A draft shows the first agent that is ready. Once the user has begun it, that agent stays,
   // also when the status of another one arrives later.
-  const agentToKeep =
-    !composerHasDraft || composerSelectedModelSelection !== null
+  const agentWhileEmpty =
+    composerSelectedModelSelection !== null
       ? null
       : isServerThread
         ? unchosenAgent
         : draftDefaultModelSelection === null
           ? (draftModelResolution?.selection ?? null)
           : null;
+  // Any other thread has no agent to keep, so typing's first character does not render this view.
+  const hasAgentToKeep = agentWhileEmpty !== null;
+  const keepsAgent = useComposerDraftStore(
+    (store) =>
+      hasAgentToKeep && composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  );
+  const agentToKeep = keepsAgent ? agentWhileEmpty : null;
   const setComposerModelSelection = useComposerDraftStore((store) => store.setModelSelection);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- content reaches a draft from many places, and provider statuses arrive from the server
   useEffect(() => {
@@ -2945,9 +2967,7 @@ export default function ChatView(props: ChatViewProps) {
       ? "Answer or dismiss the question first."
       : queuedRunEdit.isEditing
         ? "Finish editing the queued message first."
-        : composerHasDraft
-          ? "Send or clear the composer's draft first."
-          : null;
+        : null;
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -3696,34 +3716,6 @@ export default function ChatView(props: ChatViewProps) {
     focusThreadDraft(parent);
   };
 
-  const inlineSideChats = new Map<MessageId, Array<(typeof sideChatShells)[number]>>();
-  const unplacedSideChats: Array<(typeof sideChatShells)[number]> = [];
-  const hasUnanchoredSideChats = sideChatShells.some(
-    (child) => !child.lineage.sideChatAnchor && !child.lineage.contextArchive,
-  );
-  const assistantRepliesByRun = new Map<RunId, MessageId>();
-  if (hasUnanchoredSideChats) {
-    for (const message of timelineMessages) {
-      if (message.role === "assistant" && message.runId && !message.streaming) {
-        assistantRepliesByRun.set(message.runId, message.id);
-      }
-    }
-  }
-  for (const child of sideChatShells) {
-    if (child.lineage.contextArchive !== undefined) continue;
-    const source =
-      child.lineage.sideChatAnchor?.messageId ??
-      (child.forkedFrom?.type === "run"
-        ? assistantRepliesByRun.get(child.forkedFrom.runId)
-        : undefined);
-    if (!source) {
-      unplacedSideChats.push(child);
-      continue;
-    }
-    const branches = inlineSideChats.get(source);
-    if (branches) branches.push(child);
-    else inlineSideChats.set(source, [child]);
-  }
   const renderInlineBranch = (child: (typeof sideChatShells)[number]) =>
     displayedThreadRef ? (
       <InlineSideChat
@@ -3919,6 +3911,75 @@ export default function ChatView(props: ChatViewProps) {
   );
   const showComposerRowAlone =
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
+  // Inside the JSX below the compiler would not cache these, and the composer and the
+  // timeline would render with every change of this view.
+  const renderLocalControls =
+    isServerThread && activeThreadRef
+      ? (stash: ComposerStashBadgeProps) => (
+          <ComposerLocalControls
+            stash={stash}
+            scheduledEdit={{
+              blockedReason: scheduledEditBlockedReason,
+              restore: restoreScheduledMessageStable,
+            }}
+            threadRef={activeThreadRef}
+            waiting={threadWaiting}
+            stepAside={composerRequestOpen}
+            commentsEnabled={commentsEnabled}
+            navigation={
+              showComposerTimelineNavigation ? (
+                <TimelineNavigationControls
+                  previous={promptNavigation.previous}
+                  next={promptNavigation.next}
+                  awayFromEnd={showScrollToBottom}
+                  summary={scrollToEndSummary}
+                  onPrevious={() => promptNavigation.go("previous")}
+                  onNext={() => promptNavigation.go("next")}
+                  onEnd={scrollToEndFromComposer}
+                />
+              ) : undefined
+            }
+          />
+        )
+      : undefined;
+  const inlineBranchHeader =
+    sideChatPlaces.unplaced.length > 0 && displayedThreadRef ? (
+      <div className="mt-1.5 flex flex-col gap-1">
+        {sideChatPlaces.unplaced.map(renderInlineBranch)}
+      </div>
+    ) : null;
+  const inlineSideChats =
+    sideChatPlaces.byReply.size > 0
+      ? (messageId: MessageId) =>
+          (sideChatPlaces.byReply.get(messageId) ?? []).map((child) => ({
+            id: child.id,
+            anchor: child.lineage.sideChatAnchor,
+            node: renderInlineBranch(child),
+          }))
+      : undefined;
+  const footerLeadingControls = isServerThread ? (
+    <ComposerLeadingControls
+      key={routeThreadKey}
+      threadRef={routeThreadRef}
+      isSideChat={isSideChat}
+      showsContextButton={showsSideChatContextButton}
+      embedded={embedded}
+      visibleTurnItems={serverVisibleTurnItems}
+      runs={serverProjection?.runs ?? EMPTY_RUNS}
+      location={showComposerContextStrip ? composerLocationRef : null}
+      forkDisabledReason={
+        activeEnvironmentUnavailable
+          ? "The environment is unavailable."
+          : !canOperateThread
+            ? "You don’t have permission to fork this thread."
+            : null
+      }
+      onForkFromRun={onForkFromRunStable}
+      offersSideChat={sideChatsOffered && sideChat.available}
+      sideChatDisabledReason={sideChatDisabledReason}
+      onOpenSideChat={openSideChatStable}
+    />
+  ) : undefined;
   const conversationColumn = (
     <div
       className={cn(
@@ -4164,23 +4225,8 @@ export default function ChatView(props: ChatViewProps) {
                   onBranchAssistantText={canBranchAssistantText ? branchAssistantText : undefined}
                   stableSideChatRunIds={stableSideChatRunIds}
                   commentsEnabled={commentsEnabled}
-                  inlineSideChats={
-                    inlineSideChats.size > 0
-                      ? (messageId) =>
-                          (inlineSideChats.get(messageId) ?? []).map((child) => ({
-                            id: child.id,
-                            anchor: child.lineage.sideChatAnchor,
-                            node: renderInlineBranch(child),
-                          }))
-                      : undefined
-                  }
-                  inlineBranchHeader={
-                    unplacedSideChats.length > 0 && displayedThreadRef ? (
-                      <div className="mt-1.5 flex flex-col gap-1">
-                        {unplacedSideChats.map(renderInlineBranch)}
-                      </div>
-                    ) : null
-                  }
+                  inlineSideChats={inlineSideChats}
+                  inlineBranchHeader={inlineBranchHeader}
                   branchOriginMessageIds={branchOriginMessageIds}
                   inlineSideChatMarkers={inlineSideChatMarkers}
                   onReplyToResponse={replyToResponseStable}
@@ -4407,105 +4453,8 @@ export default function ChatView(props: ChatViewProps) {
                           {!composerMounted ? null : (
                             <ChatComposer
                               localControlsOutlet={composerLocalControlsOutlet}
-                              renderLocalControls={
-                                isServerThread && activeThreadRef
-                                  ? (stash) => (
-                                      <ComposerLocalControls
-                                        stash={stash}
-                                        scheduledEdit={{
-                                          blockedReason: scheduledEditBlockedReason,
-                                          restore: restoreScheduledMessageStable,
-                                        }}
-                                        threadRef={activeThreadRef}
-                                        waiting={threadWaiting}
-                                        stepAside={composerRequestOpen}
-                                        commentsEnabled={commentsEnabled}
-                                        navigation={
-                                          showComposerTimelineNavigation ? (
-                                            <TimelineNavigationControls
-                                              previous={promptNavigation.previous}
-                                              next={promptNavigation.next}
-                                              awayFromEnd={showScrollToBottom}
-                                              summary={scrollToEndSummary}
-                                              onPrevious={() => promptNavigation.go("previous")}
-                                              onNext={() => promptNavigation.go("next")}
-                                              onEnd={scrollToEndFromComposer}
-                                            />
-                                          ) : undefined
-                                        }
-                                      />
-                                    )
-                                  : undefined
-                              }
-                              footerLeadingControls={
-                                isServerThread ? (
-                                  <>
-                                    {sideChatRefreshAvailable &&
-                                    !inlineSideChat &&
-                                    (activeThread.lineage.sideChat ||
-                                      serverConfig?.environment.capabilities.sideChatAutoContext !==
-                                        true) ? (
-                                      <SideChatContextButton threadKey={routeThreadKey} />
-                                    ) : null}
-                                    {(() => {
-                                      const forkSource =
-                                        activeThread.lineage.sideChat === true
-                                          ? null
-                                          : resolveLatestForkableAssistantItem({
-                                              visibleTurnItems: serverVisibleTurnItems,
-                                              runs: serverProjection?.runs ?? [],
-                                            });
-                                      return (
-                                        <ComposerConversationMenu
-                                          key={activeThreadKey}
-                                          // A side chat pane has its own Hand off in its header.
-                                          handoffSource={
-                                            embedded
-                                              ? null
-                                              : scopeThreadRef(
-                                                  activeThread.environmentId,
-                                                  activeThread.id,
-                                                )
-                                          }
-                                          locationThread={
-                                            embedded
-                                              ? null
-                                              : scopeThreadRef(
-                                                  activeThread.environmentId,
-                                                  activeThread.id,
-                                                )
-                                          }
-                                          location={
-                                            showComposerContextStrip ? composerLocationRef : null
-                                          }
-                                          fork={
-                                            forkSource
-                                              ? {
-                                                  environmentId: activeThread.environmentId,
-                                                  source: forkSource,
-                                                  disabledReason: activeEnvironmentUnavailable
-                                                    ? "The environment is unavailable."
-                                                    : !canOperateThread
-                                                      ? "You don’t have permission to fork this thread."
-                                                      : null,
-                                                  onFork: onForkFromRunStable,
-                                                }
-                                              : null
-                                          }
-                                          sideChat={
-                                            sideChatsOffered && sideChat.available
-                                              ? {
-                                                  disabledReason: sideChatDisabledReason,
-                                                  onOpen: openSideChatStable,
-                                                }
-                                              : null
-                                          }
-                                        />
-                                      );
-                                    })()}
-                                  </>
-                                ) : undefined
-                              }
+                              renderLocalControls={renderLocalControls}
+                              footerLeadingControls={footerLeadingControls}
                               cornerControls={
                                 isServerThread &&
                                 !embedded &&
@@ -4582,7 +4531,9 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={
-                                isDraftHeroState ? EMPTY_COMPOSER_BANNER_ITEMS : composerBannerItems
+                                isDraftHeroState || composerBannerItems.length === 0
+                                  ? EMPTY_COMPOSER_BANNER_ITEMS
+                                  : composerBannerItems
                               }
                               sideChatAvailable={sideChat.available}
                               sideChatDisabledReason={sideChatDisabledReason}
@@ -4619,13 +4570,7 @@ export default function ChatView(props: ChatViewProps) {
                               compactThreadUnavailable={compactThreadUnavailable}
                               compactDisabledReason={compactDisabledReason}
                               contextSwitchPending={providerSwitch.switchPending}
-                              contextReading={composerContextReading(
-                                activeContextWindow,
-                                activeThreadLiveTokenUsage,
-                                serverProjection?.providerTurns ?? [],
-                                serverProjection?.providerThreads ?? [],
-                                serverProjection,
-                              )}
+                              contextReading={contextReading}
                               contextBreakdown={activeContextBreakdown}
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}

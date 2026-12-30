@@ -51,7 +51,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
-import type { ComposerThreadTarget } from "../../composerDraftStore";
+import { type ComposerThreadTarget, useDraftBlocksTakeBack } from "../../composerDraftStore";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -173,6 +173,7 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+  const draftBlocks = useDraftBlocksTakeBack(props.takeBack.target);
   const optimisticQueued = props.optimisticMessages.filter(
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
@@ -189,7 +190,7 @@ export function QueuedRunsControl({
         entry.message?.createdBy === "user"
           ? takeBackBlockedReason(
               { messages: entry.messages, attachments },
-              props.takeBack.blockedReason,
+              props.takeBack.blockedReason ?? draftBlocks,
             )
           : undefined,
       keptHere: takeBackBlockedReason({ messages: entry.messages, attachments }),

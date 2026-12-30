@@ -5749,6 +5749,15 @@ export function useComposerThreadDraft(threadRef: ComposerThreadTarget): Compose
   });
 }
 
+/** Why the composer cannot take back a message now: it holds a draft. Null when it is empty. */
+export function useDraftBlocksTakeBack(target: ComposerThreadTarget): string | null {
+  return useComposerDraftStore((store) =>
+    composerDraftHasUserContent(store.getComposerDraft(target))
+      ? "Send or clear the composer's draft first."
+      : null,
+  );
+}
+
 export function clearSentTrackedAnswer(target: ComposerThreadTarget, sent: TrackedAnswerDraft) {
   const store = useComposerDraftStore.getState();
   if (store.getComposerDraft(target)?.trackedAnswer === sent)

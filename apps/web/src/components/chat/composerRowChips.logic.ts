@@ -27,11 +27,11 @@ import { resolveDisplayedThreadPr } from "../ThreadStatusIndicators";
  */
 export function resolveComposerRowBranchPullRequest(input: {
   readonly threadBranch: string | null;
-  /** The ref the row's branch picker shows; undefined while no picker shows one. */
-  readonly pickerBranch: string | null | undefined;
+  /** Whether the row's branch picker shows another ref than the thread's. */
+  readonly pickerShowsOtherBranch: boolean;
   readonly gitStatus: Pick<VcsStatusResult, "refName" | "pr"> | null;
 }) {
-  if (input.pickerBranch !== undefined && input.pickerBranch !== input.threadBranch) return null;
+  if (input.pickerShowsOtherBranch) return null;
   return resolveDisplayedThreadPr({ threadBranch: input.threadBranch, gitStatus: input.gitStatus });
 }
 

@@ -1,3 +1,4 @@
+import { useDraftBlocksTakeBack } from "~/composerDraftStore";
 import { useAtomValue } from "@effect/atom-react";
 import { untilLabel } from "@weave/client-runtime/relative-time";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
@@ -70,6 +71,7 @@ export function ScheduledMessagesControl({
   const { environmentId } = threadRef;
   const { timestampFormat } = useEnvironmentSettings(environmentId);
   const nowMs = minuteTickMs(useNowMinute());
+  const draftBlocks = useDraftBlocksTakeBack(threadRef);
   const [busy, setBusy] = useState(false);
   const canRemove = useAtomValue(
     serverEnvironment.deleteScheduledTask.permissionAtom(environmentId),
@@ -122,7 +124,9 @@ export function ScheduledMessagesControl({
           ? "This connection cannot edit scheduled messages."
           : message.attachmentCount > 0
             ? "Messages with files can be sent now or cancelled."
-            : (edit?.blockedReason ?? null);
+            : edit
+              ? (edit.blockedReason ?? draftBlocks)
+              : null;
         const relativeTime = untilLabel(Date.parse(message.at), nowMs).toLowerCase();
         return (
           <li

@@ -28,6 +28,7 @@ import {
   type EnvironmentId,
   isProviderDriverKind,
   ProjectId,
+  type OrchestrationV2ThreadShell,
   type MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -1681,4 +1682,37 @@ export function isThreadEnvironmentLocked(input: {
   readonly activeProviderThreadId: ProviderThreadId | null;
 }): boolean {
   return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
+}
+
+/** Sorts a thread's side chats by the reply each belongs to; the rest go above the timeline. */
+export function placeSideChats<
+  Shell extends Pick<OrchestrationV2ThreadShell, "lineage" | "forkedFrom">,
+>(
+  shells: ReadonlyArray<Shell>,
+  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "runId" | "streaming">>,
+) {
+  const byReply = new Map<MessageId, Shell[]>();
+  const unplaced: Shell[] = [];
+  const replyByRun = new Map<RunId, MessageId>();
+  if (shells.some(({ lineage }) => !lineage.sideChatAnchor && !lineage.contextArchive)) {
+    for (const message of messages) {
+      if (message.role === "assistant" && message.runId && !message.streaming) {
+        replyByRun.set(message.runId, message.id);
+      }
+    }
+  }
+  for (const shell of shells) {
+    if (shell.lineage.contextArchive !== undefined) continue;
+    const reply =
+      shell.lineage.sideChatAnchor?.messageId ??
+      (shell.forkedFrom?.type === "run" ? replyByRun.get(shell.forkedFrom.runId) : undefined);
+    if (!reply) {
+      unplaced.push(shell);
+      continue;
+    }
+    const placed = byReply.get(reply);
+    if (placed) placed.push(shell);
+    else byReply.set(reply, [shell]);
+  }
+  return { byReply, unplaced };
 }
