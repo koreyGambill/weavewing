@@ -183,6 +183,28 @@ async function passesAlone(ctx: Context, co: Checkout, { log, file }: TestFile, 
   return passed && NodeFS.existsSync(path) && Number(TEST_FILES_SUMMARY.exec(NodeFS.readFileSync(path, "utf8"))?.[1]) > 0;
 }
 
+async function resultOf(ctx: Context, co: Checkout, name: SuiteName, suite: Suite, packages: readonly string[]): Promise<SuiteResult> {
+  const passed = await suite.run(ctx, co).then(
+    () => true,
+    (error: unknown) => {
+      ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    },
+  );
+  return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
+}
+
+/** Runs the server suite, then each failed file once more on its own, as everySuite does. */
+export async function serverSuite(
+  ctx: Context,
+  co: Checkout,
+  suite: Suite = SUITES.server,
+  again: (file: TestFile) => Promise<boolean> = (file) => passesAlone(ctx, co, file, []),
+): Promise<{ readonly server: SuiteResult; readonly passedAgain: readonly TestFile[] }> {
+  const { results, passedAgain } = await retryFailures(co, { server: await resultOf(ctx, co, "server", suite, []) }, again);
+  return { server: results.server, passedAgain };
+}
+
 /**
  * Runs web and server side by side, then the packages, then each failed file once more on its own.
  * A suite whose failed files all pass then counts as passed, and those files are named.
@@ -194,20 +216,17 @@ export async function everySuite(
   packageNames = packageTestNames,
   again: (file: TestFile) => Promise<boolean> = (file) => passesAlone(ctx, co, file, packageNames(co)),
 ): Promise<CompleteRun> {
-  const result = async (name: SuiteName): Promise<SuiteResult> => {
-    const passed = await suites[name].run(ctx, co).then(
-      () => true,
-      (error: unknown) => {
-        ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-        return false;
-      },
-    );
-    const packages = name === "packages" ? packageNames(co) : [];
-    return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
-  };
+  const result = (name: SuiteName) => resultOf(ctx, co, name, suites[name], name === "packages" ? packageNames(co) : []);
   const [web, server] = await Promise.all([result("web"), result("server")]);
-  const results: Record<SuiteName, SuiteResult> = { web, server, packages: await result("packages") };
+  return retryFailures(co, { web, server, packages: await result("packages") }, again);
+}
 
+async function retryFailures<Name extends SuiteName>(
+  co: Checkout,
+  first: Readonly<Record<Name, SuiteResult>>,
+  again: (file: TestFile) => Promise<boolean>,
+): Promise<{ readonly results: Record<Name, SuiteResult>; readonly passedAgain: readonly TestFile[] }> {
+  const results: Record<Name, SuiteResult> = { ...first };
   const failures = failingTestFiles(co.evidence);
   const withErrors = new Set(
     NodeFS.readdirSync(co.evidence)
@@ -216,7 +235,7 @@ export async function everySuite(
   );
   if (failures.length > MOST_FILES_AGAIN) return { results, passedAgain: [] };
   const passedAgain: TestFile[] = [];
-  for (const name of Object.keys(results) as SuiteName[]) {
+  for (const name of Object.keys(results) as Name[]) {
     const files = failures.filter(({ log }) => suiteOf(log) === name);
     if (results[name] !== "failed" || files.length === 0 || withErrors.has(name)) continue;
     const passed: TestFile[] = [];
@@ -247,13 +266,27 @@ export function receiptsDir(): string {
   return NodePath.join(home, ".xwing/evidence/projects/weavewing/sparkwing/full-suites");
 }
 
+/** Where `suite --suite server --install` keeps its receipts, apart from those of complete runs. */
+export function serverReceiptsDir(): string {
+  return NodePath.join(NodePath.dirname(receiptsDir()), "server-suites");
+}
+
 /** The full commit and tree ids of a checkout with no uncommitted or untracked files, else undefined. */
 export function testedTree(root: string): { commit: string; tree: string } | undefined {
   if (git(root, "status", "--porcelain", "--untracked-files=all")) return undefined;
   return { commit: git(root, "rev-parse", "HEAD"), tree: git(root, "rev-parse", "HEAD^{tree}") };
 }
 
-export function writeReceipt(dir: string, receipt: SuiteReceipt): void {
+/** Evidence that the server suite alone ran to a result against one committed tree. */
+export interface ServerReceipt {
+  readonly commit: string;
+  readonly tree: string;
+  readonly server: "passed" | "failed";
+  readonly passedAgain: readonly TestFile[];
+  readonly finishedAt: string;
+}
+
+export function writeReceipt(dir: string, receipt: SuiteReceipt | ServerReceipt): void {
   if (!OBJECT_ID.test(receipt.tree) || !OBJECT_ID.test(receipt.commit)) throw new Error("Receipts need full object ids");
   NodeFS.mkdirSync(dir, { recursive: true });
   const file = NodePath.join(dir, `${receipt.tree}.json`);
@@ -278,10 +311,38 @@ export function recordReceipt(
   passedAgain: readonly TestFile[] = [],
 ): boolean {
   const ran = Object.values(results).every((result) => result !== "not-run");
-  const unchanged = before !== undefined && after?.commit === before.commit && after.tree === before.tree;
-  if (!ran || !unchanged || !isCommittedCheckout(root)) return false;
+  if (!ran || !provesTree(root, before, after)) return false;
   writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], passedAgain, finishedAt: new Date().toISOString() });
   return true;
+}
+
+type Tested = { readonly commit: string; readonly tree: string } | undefined;
+
+const provesTree = (root: string, before: Tested, after: Tested): before is NonNullable<Tested> =>
+  before !== undefined && after?.commit === before.commit && after.tree === before.tree && isCommittedCheckout(root);
+
+/** Writes the receipt for the server suite alone, by the same rules as recordReceipt. */
+export function recordServerReceipt(
+  dir: string,
+  root: string,
+  server: SuiteResult,
+  before: Tested,
+  after: Tested,
+  passedAgain: readonly TestFile[] = [],
+): boolean {
+  if (server === "not-run" || !provesTree(root, before, after)) return false;
+  writeReceipt(dir, { ...before, server, passedAgain, finishedAt: new Date().toISOString() });
+  return true;
+}
+
+/** The server suite's result on exactly this tree, from a run of its own. */
+export function serverResultFor(dir: string, tree: string): ServerReceipt["server"] | undefined {
+  try {
+    const receipt: ServerReceipt = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, `${tree}.json`), "utf8"));
+    return receipt.tree === tree && ["passed", "failed"].includes(receipt.server) ? receipt.server : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The receipt whose full commit or tree id equals the one given, compared exactly. */

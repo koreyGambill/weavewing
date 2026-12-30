@@ -20,8 +20,8 @@ import {
   testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
-import { completeRunMissing } from "../lib/complete-run.ts";
-import { receiptsDir, testedTree } from "../lib/suites.ts";
+import { serverRunMissing } from "../lib/server-run.ts";
+import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
 // Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
 // by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured). A smaller
@@ -86,11 +86,11 @@ definePipeline({
     // A landing goes ahead of ordinary checks that wait for cores; it never interrupts a running one.
     if (run.args.landing === "true") p.priority(LANDING_PRIORITY);
 
-    const completeRun = p
-      .job("complete-run", (ctx) => {
+    const serverRun = p
+      .job("server-run", (ctx) => {
         const { root } = checkout(ctx);
         const files = changedFiles(root, comparisonBase(root, ctx.args.ref || undefined));
-        const missing = completeRunMissing({ files, tested: testedTree(root), receipts: receiptsDir(), root });
+        const missing = serverRunMissing({ files, tested: testedTree(root), receipts: receiptsDir(), serverReceipts: serverReceiptsDir(), root });
         if (missing) throw new Error(missing);
       })
       .inline()
@@ -106,11 +106,11 @@ definePipeline({
           "npm", "ci", "--prefix", ".sparkwing", "--ignore-scripts", "--no-audit", "--no-fund",
         ]);
       await logged(ctx, co, "pipelines-typecheck", ["npm", "--prefix", ".sparkwing", "run", "typecheck"]);
-      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/complete-run.test.ts"]);
+      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/server-run.test.ts"]);
     })
       .inline()
       .cores(0.25)
-      .needs(completeRun)
+      .needs(serverRun)
       .skipIf((ctx) => {
         const co = checkout(ctx);
         const base = comparisonBase(co.root, ctx.args.ref || undefined);
@@ -142,7 +142,7 @@ definePipeline({
     })
       .inline()
       .cores(gateCores(run.args))
-      .needs(completeRun)
+      .needs(serverRun)
       .memo((ctx) => {
         const co = checkout(ctx);
         const inputs = checkChangedInputs(co.root, comparisonBase(co.root, ctx.args.ref || undefined), checksEnv(co));

@@ -36,7 +36,7 @@ commands:
       - -c
       - 'exec sparkwing run test -C "${WEAVEWING_SPARKWING_CHECKOUT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}" -- --worktree "$PWD" --landing "$@"'
       - land-check
-    description: What xwing env land runs, the checks of test and a complete run for the database and permissions
+    description: What xwing env land runs, the checks of test and a passed server suite for the database and permissions
   suite:
     argv:
       - sh
