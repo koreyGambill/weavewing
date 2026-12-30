@@ -1077,7 +1077,8 @@ describe("sidebar computer filter", () => {
       await userEvent.click(page.getByRole("option", { name: /^WSL/ }));
       const search = page.getByRole("combobox", { name: "Search computers" });
       await expect.element(search).toBeVisible();
-      await userEvent.dragAndDrop(search, outside);
+      // The open list reaches over the middle of the heading.
+      await userEvent.dragAndDrop(search, outside, { targetPosition: { x: 4, y: 4 } });
       await expect.element(filters).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await expect.element(search).not.toBeInTheDocument();
