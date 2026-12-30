@@ -1,35 +1,30 @@
+// @effect-diagnostics nodeBuiltinImport:off - Claude awaits this hook outside of Effect.
 import type { HookCallback, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { isInsideFolder } from "@weave/provider-core/server/standingApprovals";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
-const FILES_AND_COMMANDS = /^(Bash|Edit|Monitor|MultiEdit|NotebookEdit|PowerShell|Write)$/;
-/** Commands that write nothing and run nothing else, whatever their options. */
-const READING_COMMAND = /^(cat|grep|head|ls|pwd|stat|tail|wc)( |$)/;
-/** No quotes, variables, globs, redirects or operators, so the words are what the shell sees. */
-const PLAIN_WORDS = /^[\w@%+=:,./ -]+$/;
+/** Modes that ask at least as much as any thread that asks. Any other name counts as looser. */
+const STRICT = new Set<string | undefined>(["default", "plan", "dontAsk", "bubble"]);
+/** What "acceptEdits" can let through. Loading a skill can run commands no hook sees as such. */
+const CHANGES = /^(Bash|Edit|Monitor|MultiEdit|NotebookEdit|PowerShell|Skill|Write)$/;
 
-/** Whether a call only reads inside the thread's folder, as far as its text shows. */
-function onlyReads(
+/** Whether a reading tool stays in the folder, links included. Grep and Glob follow none below it. */
+async function readsInside(
   tool: string,
-  call: Readonly<Record<string, unknown>>,
+  call: Record<string, unknown>,
   cwd: string,
   folder: string,
 ) {
-  const inside = (path: unknown) =>
-    typeof path === "string" &&
-    !path.split(/[\\/]/).includes("..") &&
-    isInsideFolder(folder, /^([A-Za-z]:|[\\/])/.test(path) ? path : `${cwd}/${path}`);
-  if (tool === "Read") return inside(call["file_path"]);
-  if (tool === "Grep") return inside(call["path"] ?? ".");
-  if (tool === "Glob") return inside(call["path"] ?? ".") && inside(call["pattern"]);
-  const command = tool === "Bash" && typeof call["command"] === "string" ? call["command"] : "";
-  return (
-    inside(".") &&
-    (command === "git status" ||
-      // An option can hold a path too, as in `--file=/etc/hosts`.
-      (READING_COMMAND.test(command) &&
-        PLAIN_WORDS.test(command) &&
-        command.split(/[ =]/).every(inside)))
-  );
+  if (tool !== "Read" && tool !== "Grep" && tool !== "Glob") return false;
+  const path = tool === "Read" ? call["file_path"] : (call["path"] ?? ".");
+  const pattern = tool === "Glob" ? call["pattern"] : ".";
+  // Claude trims and expands these two only after the hook, so their raw text has to be plain.
+  const plain = (text: unknown): text is string =>
+    typeof text === "string" && text !== "" && text === text.trim() && !/^~|\.\./.test(text);
+  if (!plain(path) || !plain(pattern) || /^([A-Za-z]:|[\\/])/.test(pattern)) return false;
+  const target = await NodeFSP.realpath(NodePath.resolve(cwd, path));
+  return isInsideFolder(await NodeFSP.realpath(folder), target);
 }
 
 /**
@@ -38,28 +33,34 @@ function onlyReads(
  */
 export function claudeSubagentModeHook(
   thread: PermissionMode,
+  /** Differs from the thread's mode while it plans. */
+  startedIn: PermissionMode,
   folder: string | null,
 ): HookCallback | undefined {
   if (thread === "auto" || thread === "bypassPermissions") return undefined;
+  // Nobody answers in a thread that never asks, so there even a mode that asks is looser.
+  const neverAsks = thread === "dontAsk";
+  const answer = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse" as const,
+      permissionDecision: neverAsks ? ("deny" as const) : ("ask" as const),
+      permissionDecisionReason: "This subagent's own settings ask less than its thread does.",
+    },
+  };
   return async (hook) => {
-    if (hook.hook_event_name !== "PreToolUse" || hook.agent_id === undefined) return {};
-    const { permission_mode: mode, tool_name: tool, cwd } = hook;
-    const looser =
-      mode === "auto" ||
-      mode === "bypassPermissions" ||
-      // This mode lets only changes to files through.
-      (mode === "acceptEdits" && mode !== thread && FILES_AND_COMMANDS.test(tool));
-    const call = hook.tool_input as Readonly<Record<string, unknown>>;
-    // Weavewing's own tools are allowed in the thread as well.
-    if (!looser || tool.startsWith("mcp__weave__")) return {};
-    if (folder !== null && onlyReads(tool, call, cwd, folder)) return {};
-    return {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        // Nobody answers in a thread that never asks.
-        permissionDecision: thread === "dontAsk" ? "deny" : "ask",
-        permissionDecisionReason: "This subagent's own settings ask less than its thread does.",
-      },
-    };
+    try {
+      if (hook.hook_event_name !== "PreToolUse" || hook.agent_id === undefined) return {};
+      const { permission_mode: mode, tool_name: tool } = hook;
+      if (mode === thread || mode === startedIn) return {};
+      if (!neverAsks && (STRICT.has(mode) || (mode === "acceptEdits" && !CHANGES.test(tool))))
+        return {};
+      // Weavewing's own tools are allowed in the thread as well.
+      if (tool.startsWith("mcp__weave__")) return {};
+      const call = hook.tool_input as Record<string, unknown>;
+      return folder !== null && (await readsInside(tool, call, hook.cwd, folder)) ? {} : answer;
+    } catch {
+      // Claude lets a call run when its hook fails.
+      return answer;
+    }
   };
 }

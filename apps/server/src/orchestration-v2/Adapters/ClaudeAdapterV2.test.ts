@@ -643,6 +643,46 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
+  it.each([
+    ["", "ask"],
+    ["--permission-mode acceptEdits", undefined],
+    ["--permission-mode dontAsk", "deny"],
+    ["--dangerously-skip-permissions", undefined],
+  ])(
+    "holds subagents to the mode Claude really starts in, with %s",
+    async (launchArgs, expected) => {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-subagent-mode",
+        resume: false,
+        cwd: "/workspace",
+        permissionMode: "default",
+        threadMode: "default",
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
+      });
+      const hook = options.hooks?.PreToolUse?.[0]?.hooks[0];
+      const output = await hook?.(
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "session",
+          transcript_path: "",
+          cwd: "/workspace",
+          tool_name: "Write",
+          tool_input: { file_path: "notes.txt" },
+          tool_use_id: "call",
+          agent_id: "helper",
+          permission_mode: "acceptEdits",
+        },
+        "call",
+        { signal: new AbortController().signal },
+      );
+      assert.equal(
+        /"permissionDecision":"(\w+)"/.exec(JSON.stringify(output ?? {}))?.[1],
+        expected,
+      );
+    },
+  );
+
   it("holds a looks-only Claude thread to reading whatever its settings and launch arguments say", () => {
     const weave = { type: "http", url: "http://127.0.0.1:43123/mcp" } as const;
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({

@@ -83,6 +83,19 @@ it("offers an ordinary command again and all commands, and says what they can co
   expect(bash("npm test\u202e").repeat?.allows).toBe("Only this exact text in this folder.");
 });
 
+it("offers all commands for PowerShell too", () => {
+  const { action, options } = claudeStandingApproval({
+    toolName: "PowerShell",
+    toolInput: { command: "npm test" },
+    ask: { decisionReason: "This command requires approval", decisionReasonType: "other" },
+    threadFolder,
+    folder: threadFolder,
+    version,
+  });
+  expect(action.kind).toBe("command");
+  expect(options.map(({ label }) => label)).toContain("Allow all commands");
+});
+
 it("keeps what Claude stops for a reason of its own out of all commands", () => {
   const kind = (decisionReason: string) =>
     bash("npm test", { decisionReason, decisionReasonType: "other" }).action.kind;

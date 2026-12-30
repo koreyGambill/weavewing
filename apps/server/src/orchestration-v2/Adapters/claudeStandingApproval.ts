@@ -38,7 +38,7 @@ const COMMANDS = new Set(["Bash", "PowerShell"]);
 /** What Claude says about a command that no rule allows. Any other reason is a stop of its own. */
 const ORDINARY_REASONS = new Set(["", "This command requires approval"]);
 const ALL_COMMANDS_NOTE =
-  "It can also cover a command your own rules ask about, when that is wrapped in another one and Claude misses the rule. Claude still asks where it reports a rule, for commands in several parts, and when its own check stops something.";
+  "It can also cover a command your own rules ask about, when that is wrapped in another one and Claude misses the rule. Claude still asks where it reports a rule, for commands it reports as made of several parts, and when its own check stops something.";
 
 /**
  * What one of Claude's requests could allow beyond itself, to look up, remember and offer. Claude
