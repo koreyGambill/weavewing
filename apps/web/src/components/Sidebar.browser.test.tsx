@@ -365,7 +365,9 @@ it.each(["compact", "detailed"] as const)(
       </AppAtomRegistryProvider>,
     );
     await expect.element(screen.getByText(threads[2]!.title, { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Waiting for your answer")).toBeVisible();
+    await expect
+      .element(screen.getByRole("img", { name: "Needs you: 1 question for you" }))
+      .toBeVisible();
     for (const thread of threads) {
       const row = screen
         .getByText(thread.title, { exact: true })
