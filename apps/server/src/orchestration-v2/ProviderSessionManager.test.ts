@@ -6551,7 +6551,11 @@ it.effect("archives a thread that holds wider access before it resumes, or refus
       const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
       const runtime = yield* manager.open(open);
       yield* manager.open({ ...open, threadId: sibling });
-      const resume = (id: ThreadId, runtimeMode: RuntimeMode) =>
+      const resume = (
+        id: ThreadId,
+        runtimeMode: RuntimeMode,
+        interactionMode: "default" | "plan" = "default",
+      ) =>
         runtime.resumeThread({
           threadId: id,
           providerThread: makeProviderThread({
@@ -6562,11 +6566,14 @@ it.effect("archives a thread that holds wider access before it resumes, or refus
             nativeThreadId: `native-${id}`,
           }),
           modelSelection,
-          runtimePolicy: { ...runtimePolicy, runtimeMode },
+          runtimePolicy: { ...runtimePolicy, interactionMode, runtimeMode },
         });
       yield* resume(threadId, "full-access");
       yield* resume(sibling, "full-access");
 
+      const plan = yield* Effect.flip(resume(threadId, "full-access", "plan"));
+      assert.equal(plan._tag, "ProviderAdapterThreadInUseError");
+      assert.include(plan.message, "Plan mode cannot start yet");
       const busy = yield* Effect.flip(resume(threadId, "approval-required"));
       assert.equal(busy._tag, "ProviderAdapterThreadInUseError");
       assert.include(busy.message, "previous access level");
@@ -6575,6 +6582,8 @@ it.effect("archives a thread that holds wider access before it resumes, or refus
       yield* Ref.set(pending, false);
       const failed = yield* Effect.flip(resume(threadId, "approval-required"));
       assert.equal(failed._tag, "ProviderAdapterThreadInUseError");
+      // Nothing runs, so the message must not send the user looking for work to stop.
+      assert.include(failed.message, "could not be reloaded");
       assert.equal((yield* Ref.get(state)).resumeCount, 2);
 
       yield* Ref.set(archiveFails, false);
@@ -6585,6 +6594,10 @@ it.effect("archives a thread that holds wider access before it resumes, or refus
       ]);
       assert.equal((yield* Ref.get(state)).resumeCount, 3);
       assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      // Plan mode only waits for running work; nothing is reloaded for it.
+      yield* resume(threadId, "full-access", "plan");
+      assert.equal(yield* Queue.size(unloads), 0);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -6592,7 +6605,12 @@ it.effect("archives a thread that holds wider access before it resumes, or refus
           idleTimeoutMs: 60 * 60_000,
           unloads,
           hasPendingBackgroundWorkForThread: Ref.get(pending),
-          holdsWiderAccess: (_thread, policy) => policy.runtimeMode !== "full-access",
+          holdsWiderAccess: (_thread, policy) =>
+            policy.runtimeMode !== "full-access"
+              ? "until_archived"
+              : policy.interactionMode === "plan"
+                ? "while_working"
+                : false,
           archive: Ref.get(archiveFails).pipe(
             Effect.flatMap((fails) =>
               fails

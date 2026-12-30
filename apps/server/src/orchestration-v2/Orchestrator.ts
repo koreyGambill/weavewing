@@ -241,7 +241,10 @@ import * as ProviderContinuationRequests from "@weave/provider-core/server/Provi
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { providerSessionHasBackgroundWork } from "./providerBackgroundWork.ts";
+import {
+  providerSessionHasBackgroundWork,
+  providerSessionHasWorkBeyondStop,
+} from "./providerBackgroundWork.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   followsCurrentConversation,
@@ -6087,12 +6090,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !detachSessionIds.has(session.id),
           )
         ) {
+          const wayOut = (yield* providerSessionHasWorkBeyondStop(
+            providerSessions,
+            session,
+            providerThreads,
+          ))
+            ? "Wait for them to finish, or restart Weavewing, then try again."
+            : "Wait for them to finish, or press Stop, then try again.";
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: changesPlanMode
-              ? "Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. Wait for them to finish, or press Stop, then try again."
-              : "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+              ? `Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. ${wayOut}`
+              : `The current session is still running background agents or commands, and this change would end them. ${wayOut}`,
           });
         }
       }

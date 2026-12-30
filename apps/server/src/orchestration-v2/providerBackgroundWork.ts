@@ -47,3 +47,23 @@ export const providerSessionHasBackgroundWork = Effect.fn("providerSessionHasBac
     return false;
   },
 );
+
+/** Whether part of that work goes on after Stop, so that only waiting or a restart ends it. */
+export const providerSessionHasWorkBeyondStop = Effect.fn("providerSessionHasWorkBeyondStop")(
+  function* (
+    providerSessions: ProviderSessionManagerV2["Service"],
+    session: OrchestrationV2ThreadProjection["providerSessions"][number],
+    providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+  ) {
+    const live = yield* providerSessions
+      .get(session.id)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(live)) return false;
+    for (const providerThread of providerThreads) {
+      if (providerThread.providerSessionId !== session.id) continue;
+      if (yield* live.value.hasWorkBeyondStop?.(providerThread) ?? Effect.succeed(false))
+        return true;
+    }
+    return false;
+  },
+);

@@ -85,6 +85,7 @@ interface RestartAdapterState {
   readonly backgroundWork?: boolean;
   /** The session takes a new access level, but that work keeps the one it started with. */
   readonly workKeepsAccessLevel?: true;
+  readonly workBeyondStop?: true;
   /** Records active steer attempts when testing restart-precedence over deliveryIntent. */
   readonly steered?: ReadonlyArray<string>;
   /** Records providerTurnIds sent to interruptTurn. */
@@ -210,6 +211,8 @@ function makeRestartAdapter(
           ...((yield* Ref.get(state)).workKeepsAccessLevel === true
             ? {
                 workKeepsAccessLevel: true as const,
+                hasWorkBeyondStop: () =>
+                  Ref.get(state).pipe(Effect.map((current) => current.workBeyondStop === true)),
                 hasPendingBackgroundWorkForThread: () =>
                   Ref.get(state).pipe(Effect.map((current) => current.backgroundWork === true)),
               }
@@ -578,6 +581,16 @@ it.live("refuses only a stricter level while work would keep the wider one", () 
       assert.include(JSON.stringify(stricter), "still running background agents or commands");
       const plan = yield* Effect.exit(setPlan("plan", "plan-during-work"));
       assert.include(JSON.stringify(plan), "Plan mode cannot change now");
+      assert.include(JSON.stringify([stricter, plan]), "press Stop");
+      yield* Ref.update(scenario.state, (current) => ({
+        ...current,
+        workBeyondStop: true as const,
+      }));
+      const unreachable = JSON.stringify(
+        yield* Effect.exit(scenario.applyMode("auto-accept-edits")),
+      );
+      assert.include(unreachable, "restart Weavewing");
+      assert.notInclude(unreachable, "press Stop");
       assert.deepEqual(yield* modes, ["full-access", "default"]);
 
       yield* working(false);

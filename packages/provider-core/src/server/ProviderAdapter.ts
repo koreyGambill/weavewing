@@ -830,15 +830,19 @@ export interface ProviderAdapterV2SessionRuntime {
    * one they started with. A stricter level is then refused while such work runs.
    */
   readonly workKeepsAccessLevel?: true;
+  /** Whether the thread's subagents or commands do work that `interruptTurn` cannot reach. */
+  readonly hasWorkBeyondStop?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<boolean>;
   /**
-   * Whether the loaded thread ran at a wider access level than the policy's, which its idle
-   * subagents and what a stopped turn left running still have. Archiving the thread through
-   * `unloadThread` must end that.
+   * Whether what the thread's earlier turns started may still do more than the policy allows.
+   * `until_archived`: also its idle subagents; archiving the thread through `unloadThread` must end
+   * that. `while_working`: only what still runs.
    */
   readonly holdsWiderAccess?: (
     providerThread: OrchestrationV2ProviderThread,
     runtimePolicy: ProviderAdapterV2RuntimePolicy,
-  ) => boolean;
+  ) => "until_archived" | "while_working" | false;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
    * session then clears its task roster and interrupts its open tool calls; otherwise threads

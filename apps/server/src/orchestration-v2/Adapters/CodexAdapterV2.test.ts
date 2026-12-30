@@ -8466,7 +8466,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(yield* pending(providerThread, { exceptRunningTurn: true }), over);
         assert.deepEqual(
           [holds("full-access"), holds("auto"), holds("approval-required")],
-          [false, true, true],
+          [false, "until_archived", "until_archived"],
+        );
+        // Codex hands Plan mode to no subagent, so only running work matters there.
+        assert.equal(
+          runtime.holdsWiderAccess!(providerThread, {
+            ...CODEX_TEST_RUNTIME_POLICY,
+            runtimeMode: "full-access",
+            interactionMode: "plan",
+          }),
+          "while_working",
         );
         yield* runtime.unloadThread!({ providerThread, archive: true });
         assert.isFalse(holds("approval-required"));
@@ -8481,6 +8490,78 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("counts a command that outlives its failed turn until Codex no longer lists it", () =>
+    Effect.gen(function* () {
+      const listed = (id: number, data: ReadonlyArray<{ readonly processId: string }>) => [
+        {
+          type: "expect_outbound" as const,
+          label: `list ${id}`,
+          frame: {
+            id,
+            method: "thread/backgroundTerminals/list",
+            params: { threadId: BG_NATIVE_THREAD },
+          },
+        },
+        {
+          type: "emit_inbound" as const,
+          label: `list ${id}`,
+          frame: { id, result: { data, nextCursor: null } },
+        },
+      ];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-command-past-failed-turn",
+          entries: [
+            ...backgroundExecTranscript.entries.slice(0, -3),
+            {
+              type: "emit_inbound",
+              label: "turn failed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: BG_NATIVE_THREAD,
+                  turn: {
+                    ...makeCodexReplayTurn({ id: BG_NATIVE_TURN, status: "failed" }),
+                    error: { message: "Bad request", codexErrorInfo: "badRequest" },
+                  },
+                },
+              },
+            },
+            ...listed(4, [{ processId: "4242" }]),
+            ...listed(5, []),
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-command-past-failed-turn"),
+          text: BG_PROMPT,
+        }),
+      );
+      yield* harness.firstTerminal;
+      const works = harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread, {
+        includeSubagents: true,
+      });
+      assert.isTrue(yield* works);
+      assert.isFalse(yield* works);
+      // The third question needs no answer from Codex.
+      assert.isFalse(yield* works);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   const backgroundStopCases = [true, false, "still_running", "thread_unloaded"] as const;
@@ -11382,19 +11463,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     };
   };
 
-  it.effect("counts a subagent from before a restart as work while it has a task", () =>
-    Effect.gen(function* () {
-      const activity = (kind: "interacted" | "completed") =>
-        ({
+  it.effect.each(["completed", "interrupted"] as const)(
+    "counts a subagent from before a restart as work only while its turn runs, after a root turn that was %s",
+    (ending) =>
+      Effect.gen(function* () {
+        const message: CodexReplay.CodexAppServerReplayEntry = {
           type: "emit_inbound",
-          label: `subagent ${kind}`,
+          label: "work for an earlier subagent",
           frame: {
             method: "item/completed",
             params: {
               item: {
                 type: "subAgentActivity",
-                id: `earlier-subagent-${kind}`,
-                kind,
+                id: "earlier-subagent-message",
+                kind: "interacted",
                 agentThreadId: RESUME_CHILD_THREAD,
                 agentPath: "/root/resume_agent",
               },
@@ -11403,49 +11485,77 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               completedAtMs: 1782622441000,
             },
           },
-        }) satisfies CodexReplay.CodexAppServerReplayEntry;
-      const harness = yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario: "codex-earlier-subagent",
-          entries: [
-            ...codexReplayPreamble({
-              nativeThreadId: RESUME_NATIVE_THREAD,
-              nativeTurnId: RESUME_NATIVE_TURN,
-              prompt: RESUME_PROMPT,
-            }),
-            activity("interacted"),
-            ...lateChildPrefix().rootFinished,
-            { ...activity("completed"), afterMs: 60_000 },
-          ],
-        }),
-      );
-      const works = harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread, {
-        includeSubagents: true,
-        exceptRunningTurn: true,
-      });
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-codex-earlier-subagent"),
-          text: RESUME_PROMPT,
-        }),
-      );
-      yield* harness.awaitTerminal(1);
-      assert.isTrue(yield* works);
-      yield* TestClock.adjust("60 seconds");
-      assert.isFalse(yield* works);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        };
+        const rootEnds: CodexReplay.CodexAppServerReplayEntry = {
+          type: "emit_inbound",
+          label: "root ends",
+          frame: {
+            method: "turn/completed",
+            params: {
+              threadId: RESUME_NATIVE_THREAD,
+              turn: makeCodexReplayTurn({ id: RESUME_NATIVE_TURN, status: ending }),
+            },
+          },
+        };
+        const turnEvents = yield* Queue.unbounded<string>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `codex-earlier-subagent-${ending}`,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId: RESUME_NATIVE_THREAD,
+                nativeTurnId: RESUME_NATIVE_TURN,
+                prompt: RESUME_PROMPT,
+              }),
+              ...(ending === "completed" ? [message, rootEnds] : [rootEnds, message]),
+              childTurnStarted(RESUME_CHILD_TURN_1, 60_000),
+              childTurnCompleted(RESUME_CHILD_TURN_1, 60_000),
+            ],
+          }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          (method) =>
+            method === "turn/started" || method === "turn/completed"
+              ? Queue.offer(turnEvents, method).pipe(Effect.asVoid)
+              : Effect.void,
+        );
+        const works = harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread, {
+          includeSubagents: true,
+          exceptRunningTurn: true,
+        });
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-codex-earlier-subagent-${ending}`),
+            text: RESUME_PROMPT,
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+        yield* Queue.takeAll(turnEvents);
+        // A message alone starts no turn.
+        assert.isFalse(yield* works);
+        yield* TestClock.adjust("60 seconds");
+        assert.equal(yield* Queue.take(turnEvents), "turn/started");
+        assert.isTrue(yield* works);
+        assert.isTrue(yield* harness.runtime.hasWorkBeyondStop!(harness.providerThread));
+        yield* TestClock.adjust("60 seconds");
+        assert.equal(yield* Queue.take(turnEvents), "turn/completed");
+        assert.isFalse(yield* works);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each(["starts a turn with other permissions", "is unloaded"] as const)(
@@ -12056,6 +12166,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.until(() => harness.continuationRequests.length > 0);
       assert.lengthOf(harness.continuationRequests, 1);
       assert.include(harness.continuationRequests[0]?.detail, "CHILD_AFTER_GRANDCHILD");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("counts a subagent's own subagent as work after the turns above it ended", () =>
+    Effect.gen(function* () {
+      const grandchildThread = "native-codex-working-grandchild-thread";
+      const grandchildTurn = "native-codex-working-grandchild-turn";
+      const grandchildTurnEntry = (
+        method: "turn/started" | "turn/completed",
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `${method}/grandchild`,
+        ...(method === "turn/completed" ? { afterMs: 30_000 } : {}),
+        frame: {
+          method,
+          params: {
+            threadId: grandchildThread,
+            turn: makeCodexReplayTurn({
+              id: grandchildTurn,
+              status: method === "turn/started" ? "inProgress" : "completed",
+            }),
+          },
+        },
+      });
+      const { spawned, rootFinished } = lateChildPrefix();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-working-grandchild",
+          entries: [
+            ...spawned,
+            {
+              type: "emit_inbound",
+              label: "grandchild spawn",
+              frame: {
+                method: "item/completed",
+                params: {
+                  item: {
+                    type: "subAgentActivity",
+                    id: "call-codex-working-grandchild",
+                    kind: "started",
+                    agentThreadId: grandchildThread,
+                    agentPath: "/root/resume_agent/grandchild",
+                  },
+                  threadId: RESUME_CHILD_THREAD,
+                  turnId: RESUME_CHILD_TURN_1,
+                  completedAtMs: 1782622441500,
+                },
+              },
+            },
+            grandchildTurnEntry("turn/started"),
+            ...rootFinished,
+            childTurnCompleted(RESUME_CHILD_TURN_1),
+            grandchildTurnEntry("turn/completed"),
+          ],
+        }),
+      );
+      const works = harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread, {
+        includeSubagents: true,
+        exceptRunningTurn: true,
+      });
+      const finished = (title: string) =>
+        harness
+          .subagentUpdates()
+          .some(({ subagent }) => subagent.title === title && subagent.status === "completed");
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-working-grandchild"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      yield* harness.until(() => finished("/root/resume_agent"));
+      assert.isTrue(yield* works);
+      yield* TestClock.adjust("30 seconds");
+      yield* harness.until(() => finished("/root/resume_agent/grandchild"));
+      assert.isFalse(yield* works);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

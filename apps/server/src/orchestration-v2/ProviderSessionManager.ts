@@ -106,6 +106,12 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const WORK_BEYOND_STOP_MESSAGE =
+  "The agent's earlier subagents or commands are still running with their previous permissions. Wait for them to finish, or restart Weavewing, then try again.";
+const PLAN_BESIDE_WORK_MESSAGE =
+  "Plan mode cannot start yet, because the agent's background agents or commands would go on without it. Wait for them to finish, or stop them, then try again.";
+const RELOAD_FAILED_MESSAGE =
+  "The agent's session could not be reloaded with the new access level, so this message was not sent to it. Try again, or restart Weavewing if that keeps failing.";
 const PREVIOUS_ACCESS_LEVEL_MESSAGE =
   "The agent's session still runs at its previous access level, and reopening it now would end its background work, its open requests or its conversation. Wait for that work to finish, or stop it, and try again.";
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
@@ -2481,7 +2487,7 @@ export const layerWithOptions = (
 
       /**
        * Reloads this thread alone when its idle subagents or a stopped turn's commands would keep a
-       * wider access level. Fails instead of starting a turn beside them.
+       * wider access level. Fails instead of starting a stricter turn beside running work.
        */
       const endWiderAccess = Effect.fn("ProviderSessionManager.endWiderAccess")(function* (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -2491,38 +2497,46 @@ export const layerWithOptions = (
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
-        const unloadThread = entry?.runtime.unloadThread;
-        if (
-          entry === undefined ||
-          entry.runtime.holdsWiderAccess?.(input.providerThread, input.runtimePolicy) !== true
-        )
-          return;
-        const refuse = (cause: unknown) =>
+        if (entry === undefined) return;
+        const { runtime } = entry;
+        const held = runtime.holdsWiderAccess?.(input.providerThread, input.runtimePolicy);
+        if (held === undefined || held === false) return;
+        const refuse = (detail: string, cause: unknown) =>
           new ProviderAdapter.ProviderAdapterThreadInUseError({
-            driver: entry.runtime.driver,
+            driver: runtime.driver,
             providerThreadId: input.providerThread.id,
-            detail: PREVIOUS_ACCESS_LEVEL_MESSAGE,
+            detail,
             cause,
           });
         yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
             const latest = (yield* Ref.get(sessions)).get(key);
-            if (
-              unloadThread === undefined ||
-              latest?.runtime !== entry.runtime ||
-              hasBusyTurn(latest, input.providerThread.id)
-            )
-              return yield* refuse("The thread is busy.");
+            const workMessage =
+              held === "while_working" ? PLAN_BESIDE_WORK_MESSAGE : PREVIOUS_ACCESS_LEVEL_MESSAGE;
+            if (latest?.runtime !== runtime || hasBusyTurn(latest, input.providerThread.id))
+              return yield* refuse(workMessage, "The thread is busy.");
             const hasPendingWork = yield* (
-              entry.runtime.hasPendingBackgroundWorkForThread?.(input.providerThread, {
+              runtime.hasPendingBackgroundWorkForThread?.(input.providerThread, {
                 includeSubagents: true,
               }) ?? Effect.succeed(false)
             ).pipe(Effect.catchCause(() => Effect.succeed(true)));
-            if (hasPendingWork) return yield* refuse("Background work is running.");
+            if (hasPendingWork) {
+              const beyondStop = yield* (
+                runtime.hasWorkBeyondStop?.(input.providerThread) ?? Effect.succeed(false)
+              ).pipe(Effect.catchCause(() => Effect.succeed(true)));
+              return yield* refuse(
+                beyondStop ? WORK_BEYOND_STOP_MESSAGE : workMessage,
+                "Background work is running.",
+              );
+            }
+            if (held === "while_working") return;
+            const { unloadThread } = runtime;
+            if (unloadThread === undefined)
+              return yield* refuse(RELOAD_FAILED_MESSAGE, "The provider cannot unload a thread.");
             yield* Ref.update(sessions, (current) => {
               const existing = current.get(key);
-              if (existing?.runtime !== entry.runtime) return current;
+              if (existing?.runtime !== runtime) return current;
               const loadedProviderThreadKeyByThread = new Map(
                 existing.loadedProviderThreadKeyByThread,
               );
@@ -2531,7 +2545,7 @@ export const layerWithOptions = (
             });
             yield* unloadThread({ providerThread: input.providerThread, archive: true }).pipe(
               Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-              Effect.mapError(refuse),
+              Effect.mapError((cause) => refuse(RELOAD_FAILED_MESSAGE, cause)),
             );
           }),
         );
