@@ -2,7 +2,8 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
-import type { TimelineViewport } from "./timelineViewport";
+import { noteThreadOpening } from "./timelineOpeningNotes";
+import type { TimelineNavigation, TimelineViewport } from "./timelineViewport";
 
 // A streaming reply moves the end every frame, so the target may never hold
 // still. Past this many frames the list's own end maintenance takes over.
@@ -97,28 +98,85 @@ export const measuredEndOffset = (element: HTMLElement) =>
 // The list's own opening scroll is over by the first look, also on a slow machine by the second.
 const OPENING_CHECKS_MS = [500, 2_000];
 
+/** What the timeline knows of a thread's opening, for the note about one that went wrong. */
+export type TimelineOpeningState = Pick<
+  Parameters<typeof noteThreadOpening>[0],
+  | "rows"
+  | "listLoaded"
+  | "remembered"
+  | "rememberedOffset"
+  | "rememberedRowFound"
+  | "restoring"
+  | "following"
+  | "find"
+  | "citation"
+  | "working"
+  | "moreHistory"
+>;
+
+const inputName = (navigation: TimelineNavigation) =>
+  "direction" in navigation ? `${navigation.source} ${navigation.direction}` : navigation.source;
+
 /**
  * Looks after a thread that opens at its end: should the list have stopped more than a screen short
- * of it, whatever the reason, this scrolls there. Any input or command of the reader ends it.
+ * of it, whatever the reason, this scrolls there. Any input or command of the reader ends it. Each
+ * opening that did not reach the end by itself leaves one note.
  */
 export function ensureTimelineOpensAtEnd(
   list: LegendListRef,
   viewport: TimelineViewport,
   followsEnd: () => boolean,
+  describe: () => TimelineOpeningState,
 ): () => void {
+  const openedAt = performance.now();
   let cancelled = false;
-  const unsubscribe = viewport.subscribe(() => {
+  let noted = false;
+  let input = "none";
+  const unsubscribe = viewport.subscribe((navigation) => {
+    if (!cancelled) input = inputName(navigation);
     cancelled = true;
   });
-  const check = () => {
-    const element = list.getScrollableNode();
-    if (cancelled || !element || !followsEnd()) return;
-    if (measuredEndOffset(element) - element.scrollTop <= element.clientHeight) return;
-    void Promise.resolve(list.scrollToEnd({ animated: false })).then(() =>
-      settleListScroll(list, measuredEndOffset, () => cancelled || !followsEnd()),
-    );
+  const look = (element: HTMLElement) => ({
+    fromEnd: Math.round(measuredEndOffset(element) - element.scrollTop),
+    scrollTop: Math.round(element.scrollTop),
+    listScroll: Math.round(list.getState().scroll),
+    contentHeight: element.scrollHeight,
+    viewHeight: element.clientHeight,
+    drawnRows: element.querySelectorAll("[data-timeline-row-id]").length,
+  });
+  const note = (
+    outcome: Parameters<typeof noteThreadOpening>[0]["outcome"],
+    seen: ReturnType<typeof look>,
+    afterMs: number,
+    fromEndNow: number,
+  ) => {
+    if (noted) return;
+    noted = true;
+    noteThreadOpening({ outcome, afterMs, fromEndNow, input, ...seen, ...describe() });
   };
-  const timers = OPENING_CHECKS_MS.map((ms) => setTimeout(check, ms));
+  const check = (last: boolean) => {
+    const element = list.getScrollableNode();
+    if (!element) return;
+    const seen = look(element);
+    if (seen.fromEnd <= seen.viewHeight) return;
+    const afterMs = Math.round(performance.now() - openedAt);
+    if (cancelled || !followsEnd()) {
+      // A place chosen on purpose is seldom the very top.
+      if (last && (cancelled || seen.scrollTop <= 1))
+        note(cancelled ? "reader-moved" : "other-place", seen, afterMs, seen.fromEnd);
+      return;
+    }
+    void Promise.resolve(list.scrollToEnd({ animated: false }))
+      .then(() => settleListScroll(list, measuredEndOffset, () => cancelled || !followsEnd()))
+      .then(() => {
+        const { fromEnd } = look(element);
+        const outcome = fromEnd <= seen.viewHeight ? "corrected" : "still-away";
+        note(outcome, seen, afterMs, fromEnd);
+      });
+  };
+  const timers = OPENING_CHECKS_MS.map((ms, index) =>
+    setTimeout(() => check(index === OPENING_CHECKS_MS.length - 1), ms),
+  );
   return () => {
     cancelled = true;
     unsubscribe();
