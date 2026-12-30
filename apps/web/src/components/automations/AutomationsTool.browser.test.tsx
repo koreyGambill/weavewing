@@ -314,6 +314,24 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
 });
 
+it("keeps the automation chosen under Runs, on the computer it was opened for first", async () => {
+  using _now = setup();
+  state.connected = ["copy", "local"].map((id) => EnvironmentId.make(id));
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await click(screen.getByRole("button", { name: "All runs" }));
+  const filters = screen.getByRole("combobox", { name: "Filter runs by automation" });
+  await expect.element(filters.first()).toHaveTextContent("Idle check-in");
+  await expect.element(filters.nth(1)).toHaveTextContent("Select automation");
+
+  await click(filters.first());
+  await click(page.getByRole("option", { name: "Nightly gate" }));
+  await expect.element(filters.first()).toHaveTextContent("Nightly gate");
+  await click(screen.getByRole("tab", { name: /^Rules/ }));
+  await click(screen.getByRole("tab", { name: "Runs" }));
+  await expect.element(filters.first()).toHaveTextContent("Nightly gate");
+});
+
 it("says in a rule's detail when its cost limit can't be checked for certain", async () => {
   using _now = setup();
   const [first, ...rest] = state.tasks;

@@ -116,7 +116,10 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
   const navigate = useNavigate();
   const tab = useThreadContextSidebarStore((state) => state.automationTab);
   const setTab = useThreadContextSidebarStore((state) => state.setAutomationTab);
-  const [runsFor, setRunsFor] = useState<{ environmentId: string; taskId: string } | null>(null);
+  /** The computer whose runs were asked for last, listed first. */
+  const [runsFirst, setRunsFirst] = useState<string | null>(null);
+  /** The automation each computer's runs are of; every one's without an entry. */
+  const [runsOf, setRunsOf] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<AutomationStatusFilter>("all");
   const [showFinished, setShowFinished] = useState(false);
@@ -247,7 +250,8 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
           setEditor({ environmentId: selection.environmentId as EnvironmentId, task })
         }
         onShowRuns={() => {
-          setRunsFor(selection);
+          setRunsFirst(selection.environmentId);
+          setRunsOf(new Map([[selection.environmentId, selection.taskId]]));
           setTab("runs");
         }}
       />
@@ -474,14 +478,17 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
           {connected.length === 0 ? (
             <SideToolEmpty>Connect to a server to see automation runs.</SideToolEmpty>
           ) : null}
-          {connected.map((environmentId) => (
-            <EnvironmentAutomationHistory
-              key={`${environmentId}:${runsFor?.environmentId === environmentId ? runsFor.taskId : ""}`}
-              environmentId={environmentId}
-              grouped={multipleEnvironments}
-              initialTaskId={runsFor?.environmentId === environmentId ? runsFor.taskId : undefined}
-            />
-          ))}
+          {connected
+            .toSorted((a, b) => Number(b === runsFirst) - Number(a === runsFirst))
+            .map((environmentId) => (
+              <EnvironmentAutomationHistory
+                key={environmentId}
+                environmentId={environmentId}
+                grouped={multipleEnvironments}
+                chosen={runsOf.get(environmentId) ?? null}
+                onChoose={(taskId) => setRunsOf(new Map(runsOf).set(environmentId, taskId))}
+              />
+            ))}
         </div>
       )}
       {editor ? (
