@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - layerMemory needs no FileSystem from the tests that use it.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -138,9 +143,38 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
 
 export const layerFromPath = makeLayerFromPath(() => layerSetup);
 
-export const layerMemory = Layer.provideMerge(
+/** Every migration really run on an empty in-memory database. */
+export const layerMemoryMigrated = Layer.provideMerge(
   layerSetup,
   NodeSqliteClient.layer({ filename: ":memory:" }),
+);
+
+const readMigratedContents = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const folder = yield* Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-database-"))),
+    (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true, force: true })),
+  );
+  const file = NodePath.join(folder, "migrated.sqlite");
+  yield* sql`VACUUM INTO ${file}`;
+  return new Uint8Array(NodeFS.readFileSync(file));
+}).pipe(Effect.provide(layerMemoryMigrated), Effect.scoped);
+
+let migratedContents: Uint8Array | undefined;
+
+/**
+ * An in-memory database for tests. Replaying every migration takes about a third of a second, so a
+ * process does it once and starts later databases from the result. Never share that result between
+ * processes: it would then outlive a change to a migration.
+ */
+export const layerMemory = Layer.unwrap(
+  Effect.gen(function* () {
+    migratedContents ??= yield* readMigratedContents;
+    return Layer.provideMerge(
+      layerSetup,
+      NodeSqliteClient.layer({ filename: ":memory:", contents: migratedContents }),
+    );
+  }),
 );
 
 const makeLayerConfig = <E, R>(

@@ -1,11 +1,11 @@
-import { receiptFor } from "./suites.ts";
+import { receiptFor, serverResultFor } from "./suites.ts";
 
 /**
- * What a landing may change only after every suite passed on exactly the tree it lands: the database
- * and who may do what. A path ending in "/" covers the folder. The nightly run covers the rest, so
- * keep this short.
+ * What a landing may change only after the server suite passed on exactly the tree it lands: the
+ * database and who may do what. A path ending in "/" covers the folder. The nightly run covers the
+ * rest, so keep this short.
  */
-export const COMPLETE_RUN_PATHS = [
+export const SERVER_RUN_PATHS = [
   // The database: its migrations, their order and how it is opened.
   "apps/server/src/persistence/Migrations.ts",
   "apps/server/src/persistence/Migrations/",
@@ -33,12 +33,12 @@ export const COMPLETE_RUN_PATHS = [
 
 const TEST_ONLY = /\.(?:test|testkit|fixture)\.[cm]?tsx?$/;
 
-/** The changed files that make a landing need a complete run. Tests alone never do. */
-export function needsCompleteRun(files: readonly string[]): string[] {
+/** The changed files that make a landing need the whole server suite. Tests alone never do. */
+export function needsServerRun(files: readonly string[]): string[] {
   return files.filter(
     (file) =>
       !TEST_ONLY.test(file) &&
-      COMPLETE_RUN_PATHS.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path)),
+      SERVER_RUN_PATHS.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path)),
   );
 }
 
@@ -46,20 +46,21 @@ export function needsCompleteRun(files: readonly string[]): string[] {
  * Why a landing must wait, or undefined when it may go on. `tree` is the committed tree that lands,
  * undefined when the checkout has uncommitted files, which no receipt can match.
  */
-export function completeRunMissing(input: {
+export function serverRunMissing(input: {
   readonly files: readonly string[];
   readonly tested: { readonly commit: string; readonly tree: string } | undefined;
+  /** Receipts of complete runs, and of the server suite alone. */
   readonly receipts: string;
+  readonly serverReceipts: string;
   readonly root: string;
 }): string | undefined {
-  const causes = needsCompleteRun(input.files);
+  const causes = needsServerRun(input.files);
   if (causes.length === 0) return undefined;
   const why = `This landing changes the database or permissions:\n${causes.map((file) => `  ${file}`).join("\n")}\n`;
-  if (!input.tested) return `${why}Commit everything first: a complete run counts only for a committed tree.`;
+  if (!input.tested) return `${why}Commit everything first: a server run counts only for a committed tree.`;
   const { commit, tree } = input.tested;
-  const results = receiptFor(input.receipts, { tree })?.results;
-  const failed = Object.entries(results ?? {}).flatMap(([suite, result]) => (result === "passed" ? [] : [suite]));
-  if (results && failed.length === 0) return undefined;
-  const found = results ? `The complete run on this tree failed in: ${failed.join(", ")}.` : "No complete run has tested exactly this tree.";
-  return `${why}${found} Every suite must pass on it first:\n  sparkwing run suite -C ${input.root} --ref ${commit} -- --full --install`;
+  const results = [serverResultFor(input.serverReceipts, tree), receiptFor(input.receipts, { tree })?.results.server];
+  if (results.includes("passed")) return undefined;
+  const found = results.includes("failed") ? "The server suite failed on this tree." : "The server suite has not run on exactly this tree.";
+  return `${why}${found} It must pass there first:\n  sparkwing run suite -C ${input.root} --ref ${commit} -- --suite server --install`;
 }

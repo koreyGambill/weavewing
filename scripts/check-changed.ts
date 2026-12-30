@@ -591,8 +591,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       `Left to the nightly run, ${tonight.length} browser or slow test files that only import a change:\n  ${tonight.toSorted().join("\n  ")}`,
     );
   for (const test of unscannedTests(files, affected)) tests.add(test);
-  // A moved file can be one that .sparkwing/lib/complete-run.ts names.
-  if (present.length < files.length) tests.add(".sparkwing/lib/complete-run.test.ts");
+  // A moved file can be one that .sparkwing/lib/server-run.ts names.
+  if (present.length < files.length) tests.add(".sparkwing/lib/server-run.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the

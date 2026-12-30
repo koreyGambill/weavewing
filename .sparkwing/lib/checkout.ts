@@ -87,7 +87,7 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
 export const landingArg: ArgSpec = {
   name: "landing",
   type: "bool",
-  description: "Refuse a change to the database or permissions until every suite passed on its tree; xwing env land passes this",
+  description: "Refuse a change to the database or permissions until the server suite passed on its tree; xwing env land passes this",
 };
 
 const MOST_TEST_FILES_AT_ONCE = 4;
@@ -201,6 +201,11 @@ export function changedFiles(root: string, base: string): string[] {
       ...gitPaths(root, "ls-files", "--others", "--exclude-standard"),
     ]),
   ].sort();
+}
+
+/** Whether a change touches only docs/ and the Markdown files at the root, where the gate checks little but format. */
+export function onlyDocuments(files: readonly string[]): boolean {
+  return files.length > 0 && files.every((file) => /^(?:docs\/.+|[^/]+\.md)$/.test(file));
 }
 
 export interface CheckChangedInputs {

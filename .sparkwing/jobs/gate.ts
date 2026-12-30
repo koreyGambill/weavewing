@@ -15,12 +15,13 @@ import {
   definitionDigest,
   landingArg,
   logged,
+  onlyDocuments,
   testWorkersArg,
   testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
-import { completeRunMissing } from "../lib/complete-run.ts";
-import { receiptsDir, testedTree } from "../lib/suites.ts";
+import { serverRunMissing } from "../lib/server-run.ts";
+import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
 // Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
 // by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured). A smaller
@@ -53,6 +54,13 @@ function pipelineDepsMatchLockfile(root: string): boolean {
   });
 }
 const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
+const LANDING_PRIORITY = 10;
+
+/** Documents only get their format checked, so they need not wait until GATE_CORES are free. */
+function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref?: string }): number {
+  if (!worktree || !NodeFS.existsSync(NodePath.join(worktree, ".git"))) return GATE_CORES;
+  return onlyDocuments(changedFiles(worktree, comparisonBase(worktree, ref || undefined))) ? 1 : GATE_CORES;
+}
 
 /** The environment check:changed runs with, which the key covers. */
 // check:changed's own record of a pass knows less than this pipeline's key and would answer --no-memo.
@@ -74,12 +82,15 @@ definePipeline({
     testWorkersArg,
     landingArg,
   ],
-  plan(p) {
-    const completeRun = p
-      .job("complete-run", (ctx) => {
+  plan(p, run) {
+    // A landing goes ahead of ordinary checks that wait for cores; it never interrupts a running one.
+    if (run.args.landing === "true") p.priority(LANDING_PRIORITY);
+
+    const serverRun = p
+      .job("server-run", (ctx) => {
         const { root } = checkout(ctx);
         const files = changedFiles(root, comparisonBase(root, ctx.args.ref || undefined));
-        const missing = completeRunMissing({ files, tested: testedTree(root), receipts: receiptsDir(), root });
+        const missing = serverRunMissing({ files, tested: testedTree(root), receipts: receiptsDir(), serverReceipts: serverReceiptsDir(), root });
         if (missing) throw new Error(missing);
       })
       .inline()
@@ -95,11 +106,11 @@ definePipeline({
           "npm", "ci", "--prefix", ".sparkwing", "--ignore-scripts", "--no-audit", "--no-fund",
         ]);
       await logged(ctx, co, "pipelines-typecheck", ["npm", "--prefix", ".sparkwing", "run", "typecheck"]);
-      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/complete-run.test.ts"]);
+      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/server-run.test.ts"]);
     })
       .inline()
       .cores(0.25)
-      .needs(completeRun)
+      .needs(serverRun)
       .skipIf((ctx) => {
         const co = checkout(ctx);
         const base = comparisonBase(co.root, ctx.args.ref || undefined);
@@ -130,8 +141,8 @@ definePipeline({
       return { log };
     })
       .inline()
-      .cores(GATE_CORES)
-      .needs(completeRun)
+      .cores(gateCores(run.args))
+      .needs(serverRun)
       .memo((ctx) => {
         const co = checkout(ctx);
         const inputs = checkChangedInputs(co.root, comparisonBase(co.root, ctx.args.ref || undefined), checksEnv(co));

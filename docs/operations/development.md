@@ -249,8 +249,8 @@ test suites run every night, and with the jobs the summary lists in full CI, whi
 releases, so a local pass does not promise a green full CI run.
 
 `xwing env land` runs the same checks as `land-check`. When the landing changes the database or
-permissions, which [complete-run.ts](../../.sparkwing/lib/complete-run.ts) lists, it first looks for a
-receipt that every suite passed on exactly the tree that lands. Without one it refuses, naming the
+permissions, which [server-run.ts](../../.sparkwing/lib/server-run.ts) lists, it first looks for a
+receipt that the server suite passed on exactly the tree that lands, alone or in a complete run. Without one it refuses, naming the
 files and the command that makes the receipt.
 
 Sparkwing pipelines in `.sparkwing/` run these checks under the machine's admission control, so
@@ -292,7 +292,9 @@ cache to delete.
 does (`web`, `server` or `packages`), when someone needs one, and reports every failing file or package.
 `--full` in place of `--suite` runs all three, web and server side by side, then up to ten failed files
 once more on their own. A file that passes then no longer fails its suite, and the results and the
-receipt name it. To run a suite on a clean tree,
+receipt name it. `--suite server --install` with `--ref <commit>` does the same for the server suite in a
+checkout Sparkwing makes. Its receipt lets a change to the database or permissions land; `confirm-main`
+never reads it. To run a suite on a clean tree,
 `git clone` the repository and install it with `vp i`, not `xwing app install`, which also links
 the main checkout's env files that a clean clone must not contain.
 `sparkwing run gate --help` and `sparkwing run suite --help` list their arguments.
