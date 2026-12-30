@@ -39,17 +39,26 @@ vocabulary gives these grants a familiar meaning.
 ### A server can prove that it issued a sign-in
 
 A bearer token is a readable description and a signature only its server can compute.
-`POST /api/auth/server-proof` takes the description and a random nonce. The server computes the
-signature again and answers with its own nonce and a check value, an HMAC keyed with the signature
-over a versioned label, its environment id, the description and both nonces. A client that holds the
-token can verify it. [serverProof](../../packages/shared/src/serverProof.ts) holds the format for
-both sides.
+`POST /api/auth/server-proof` takes the description, a random nonce, the versions the client offers
+and a check value that only the token's holder can make. The server computes the signature again,
+verifies that check value, and answers with its own nonce and a check value of its own. Both are
+HMACs keyed with the signature. Each starts with its own label, so neither passes as the other, and
+covers the versions, the environment id, the description and the nonces.
+[serverProof](../../packages/shared/src/serverProof.ts) holds the format for both sides.
 
-Anyone may ask, so [ServerProofs](../../apps/server/src/auth/ServerProofs.ts) limits questions per
-address, apart from the count of failed sign-ins, and writes nothing. Whether the session is active,
-expired, revoked or unknown is inside the check value and not stated beside it: only the token's
-holder can read it, and to anyone else every answer looks the same. Cookies and socket tickets
-cannot be asked about.
+[ServerProofs](../../apps/server/src/auth/ServerProofs.ts) verifies the question before it reads the
+database and refuses every bad one alike. It limits questions per address, apart from the count of
+failed sign-ins, and writes nothing. Its nonce is signed with a key that each start makes anew, so
+it recognizes its own later without having kept it. Whether the session is active, expired, revoked
+or unknown is inside the check value and not stated beside it. Cookies, socket tickets and sign-ins
+bound to a device key cannot be asked about.
+
+A server has to keep answering version 1. Clients that shipped with it ask with nothing newer, and
+the announced version means that one and every version below it.
+
+All local programs, and proxies that send no forwarded address, share one count of 60 questions a
+minute. That is enough for a check nobody waits for. A step that a sign-in depends on needs its own
+count, or a local program could hold it off.
 
 The proof says that the issuing server is reachable. It does not say that nothing sits between it
 and the client, and it does not encrypt.

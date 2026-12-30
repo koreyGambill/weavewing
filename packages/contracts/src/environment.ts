@@ -389,7 +389,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
-  /** The version of `POST /api/auth/server-proof` it answers; absent on servers that cannot. */
+  /** The highest version of `POST /api/auth/server-proof` it supports, along with all below it. */
   serverProofVersion: Schema.optionalKey(Schema.Int),
   /** Looks at finished goals the user keeps checked, and takes the four commands for it. */
   goalKeepChecking: Schema.optionalKey(Schema.Boolean),

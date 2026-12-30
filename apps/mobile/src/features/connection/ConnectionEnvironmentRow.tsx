@@ -5,6 +5,7 @@ import {
   connectionNeedsPairing,
   hasSavedBearerRoute,
   hostFreezeNotice,
+  serverProofSentences,
 } from "@weave/client-runtime/connection";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
@@ -22,6 +23,8 @@ import { useEnvironmentAccent } from "../../state/environment-accents";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { environmentCatalog } from "../../connection/catalog";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
@@ -71,6 +74,10 @@ export function ConnectionEnvironmentRow(props: {
   // The user edits the name itself, without what the lists add to tell equal names apart.
   const [label, setLabel] = useState(
     presentation?.entry.target.label ?? props.environment.environmentLabel,
+  );
+  const proofSentences = serverProofSentences(
+    useAtomValue(environmentCatalog.serverProofsValueAtom(props.environment.environmentId)),
+    useNowMinuteMs(),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
@@ -235,6 +242,11 @@ export function ConnectionEnvironmentRow(props: {
               diagnosis={diagnosis}
             />
           ) : null}
+          {proofSentences.map((sentence) => (
+            <Text key={sentence} className="text-xs text-foreground-muted">
+              {sentence}
+            </Text>
+          ))}
           <ConnectionFormField
             label="Label"
             autoCapitalize="words"

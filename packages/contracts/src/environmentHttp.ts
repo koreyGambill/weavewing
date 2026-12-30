@@ -108,7 +108,7 @@ const OptionalDpopProofHeaders = Schema.Struct({
 
 export const EnvironmentRequestInvalidReason = Schema.Literals([
   "invalid_scope",
-  "unsupported_session",
+  "server_proof_refused",
   "scope_not_granted",
   "invalid_command",
   "invalid_history_cursor",

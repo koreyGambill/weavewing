@@ -8,9 +8,11 @@ import {
   hasSavedBearerRoute,
   connectionStatusText,
   environmentMcpUrl,
+  serverProofSentences,
 } from "@weave/client-runtime/connection";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { EnvironmentAccentPicker } from "./EnvironmentAccentPicker";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -45,6 +47,17 @@ import {
   ServerUpdateAction,
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
+
+/** In the details only: checks are recorded and nothing here asks for an action. */
+function ServerProofLines({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const proofs = useAtomValue(environmentCatalog.serverProofsValueAtom(environmentId));
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  return serverProofSentences(proofs, nowMs).map((sentence) => (
+    <p key={sentence} className="mt-2 text-xs text-muted-foreground">
+      {sentence}
+    </p>
+  ));
+}
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -281,10 +294,13 @@ export function SavedBackendListRow({
             />
           ) : null}
           {routesOpen && (
-            <EnvironmentRoutesList
-              environment={environment}
-              onAddRoute={() => onAddRoute(environment)}
-            />
+            <>
+              <EnvironmentRoutesList
+                environment={environment}
+                onAddRoute={() => onAddRoute(environment)}
+              />
+              <ServerProofLines environmentId={environmentId} />
+            </>
           )}
           {permissionsOpen && (
             <div

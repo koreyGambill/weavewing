@@ -3,45 +3,76 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   makeServerProof,
+  makeServerProofAsk,
   readSignInToken,
-  type ServerProofInput,
+  type ServerProofAnswer,
   verifyServerProof,
+  verifyServerProofAsk,
 } from "./serverProof.ts";
 
-const input: ServerProofInput = {
+const answer: ServerProofAnswer = {
   signature: new Uint8Array(32).fill(7),
   environmentId: "environment-1",
   description: "ZGVzY3JpcHRpb24",
   clientNonce: Base64Url.encode(new Uint8Array(32).fill(1)),
-  serverNonce: Base64Url.encode(new Uint8Array(32).fill(2)),
+  offeredVersions: [1],
+  version: 1,
+  serverNonce: "server-nonce",
 };
+
+const changedQuestions = [
+  ["another signature", { signature: new Uint8Array(32).fill(8) }],
+  ["another server", { environmentId: "environment-2" }],
+  ["another description", { description: "b3RoZXI" }],
+  ["an earlier question", { clientNonce: Base64Url.encode(new Uint8Array(32).fill(3)) }],
+  ["other offered versions", { offeredVersions: [1, 2] }],
+] satisfies ReadonlyArray<readonly [string, Partial<ServerProofAnswer>]>;
 
 describe("server proof", () => {
   it.each(["active", "expired", "revoked", "unknown"] as const)(
     "tells the client that its session is %s",
     (state) => {
-      expect(verifyServerProof({ ...input, proof: makeServerProof(input, state) })).toBe(state);
+      expect(verifyServerProof({ ...answer, proof: makeServerProof(answer, state) })).toBe(state);
     },
   );
 
   it.each([
-    ["another signature", { signature: new Uint8Array(32).fill(8) }],
-    ["another server", { environmentId: "environment-2" }],
-    ["another description", { description: "b3RoZXI" }],
-    ["an earlier question", { clientNonce: input.serverNonce }],
-    ["swapped nonces", { clientNonce: input.serverNonce, serverNonce: input.clientNonce }],
-  ])("refuses a proof made for %s", (_, change) => {
-    const proof = makeServerProof({ ...input, ...change }, "active");
-    expect(verifyServerProof({ ...input, proof })).toBeNull();
+    ...changedQuestions,
+    ["another version", { version: 2 }],
+    ["another server nonce", { serverNonce: "other" }],
+  ] satisfies ReadonlyArray<readonly [string, Partial<ServerProofAnswer>]>)(
+    "refuses a proof made for %s",
+    (_, change) => {
+      const proof = makeServerProof({ ...answer, ...change }, "active");
+      expect(verifyServerProof({ ...answer, proof })).toBeNull();
+    },
+  );
+
+  it("accepts a question from the sign-in's holder", () => {
+    expect(verifyServerProofAsk({ ...answer, check: makeServerProofAsk(answer) })).toBe(true);
   });
 
-  it.each(["", "not base64url!", "AAAA"])("refuses the malformed proof %j", (proof) => {
-    expect(verifyServerProof({ ...input, proof })).toBeNull();
+  it.each(changedQuestions)("refuses a question made for %s", (_, change) => {
+    const check = makeServerProofAsk({ ...answer, ...change });
+    expect(verifyServerProofAsk({ ...answer, check })).toBe(false);
   });
 
-  // Fixed so that a changed label or field order, which older clients would refuse, is noticed.
-  it("keeps version 1's check value", () => {
-    expect(makeServerProof(input, "active")).toBe("oOfe-n09DQ261R7gC9KLY_kWVUxCxCuQFslYrKWX6Mo");
+  it("never takes one message for the other", () => {
+    expect(verifyServerProof({ ...answer, proof: makeServerProofAsk(answer) })).toBeNull();
+    expect(verifyServerProofAsk({ ...answer, check: makeServerProof(answer, "active") })).toBe(
+      false,
+    );
+  });
+
+  it.each(["", "not base64url!", "AAAA"])("refuses the malformed value %j", (value) => {
+    expect(verifyServerProof({ ...answer, proof: value })).toBeNull();
+    expect(verifyServerProofAsk({ ...answer, check: value })).toBe(false);
+  });
+
+  // Fixed so that a changed label or field order, which other releases would refuse, is noticed.
+  it("keeps version 1's check values", () => {
+    expect(makeServerProofAsk(answer)).toBe("CFQx1l09sK1TvsZOfcYgPP2lqX8i--nnGX7Yg4AAhuM");
+    expect(makeServerProof(answer, "active")).toBe("dezcmmoQ3QWgBsAMpTME-epd9Ax-fX2sNVxsM2-DNyI");
   });
 
   it.each([

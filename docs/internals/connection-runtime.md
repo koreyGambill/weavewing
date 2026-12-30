@@ -107,7 +107,14 @@ environment, and the socket goes to the same scheme, host and port. Saved tokens
 tailcat, the local desktop server and web sessions all read that descriptor, so they
 qualify; a socket at another address waits. The descriptor identifies an environment; it
 does not authenticate it. This check therefore only decides timing and must not be used
-to grant access. Nothing the server answers early is applied until the supervisor
+to grant access. Beside each sign-in with a saved token, the client also asks for a
+[proof](./environment-auth.md#a-server-can-prove-that-it-issued-a-sign-in) and records the
+result on the device ([serverProofs](../../packages/client-runtime/src/connection/serverProofs.ts)).
+Only a complete answer with a wrong check value counts
+as a mismatch; anything else is no answer. Each server has a record of its own, apart from the
+saved connections. Nothing waits for that check or acts on it: the token is sent either way. The local desktop
+server, web sessions with a cookie, linked environments and the command line are not checked.
+Nothing the server answers early is applied until the supervisor
 publishes the session, and a connection that fails first is withdrawn with its answers.
 
 Each environment synchronizes at its own time, so a thread list that follows every

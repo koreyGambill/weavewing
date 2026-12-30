@@ -54,6 +54,7 @@ import {
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
+import { ServerProofHistory } from "./serverProofs.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import {
   PullRequestRoutingPermissions,
@@ -1585,6 +1586,40 @@ describe("EnvironmentRegistry", () => {
           (state) => state.phase === "connected",
         );
       }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("counts only a new sign-in as a pairing, not a new name or address", () =>
+    Effect.gen(function* () {
+      const told: Array<string> = [];
+      const harness = yield* makeHarness([]);
+      const registration = (token: string, label: string, httpBaseUrl: string) =>
+        new BearerConnectionRegistration({
+          target: new BearerConnectionTarget({ ...BEARER_TARGET, label }),
+          profile: new BearerConnectionProfile({ ...BEARER_PROFILE, label, httpBaseUrl }),
+          credential: new BearerConnectionCredential({ token }),
+        });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.register(registration("first", "Desk", "http://192.168.1.2:3773/"));
+        yield* registry.register(registration("first", "Renamed", "http://192.168.1.3:3773/"));
+        yield* registry.register(registration("second", "Renamed", "http://192.168.1.3:3773/"));
+        yield* registry.remove(BEARER_TARGET.environmentId);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(ServerProofHistory, {
+          watch: () => Stream.succeed(undefined),
+          begin: () => Effect.succeed(() => Effect.void),
+          paired: (_, address) => Effect.sync(() => void told.push(`paired ${address}`)),
+          forget: () => Effect.sync(() => void told.push("forgotten")),
+        }),
+        Effect.scoped,
+      );
+      expect(told).toEqual([
+        "paired http://192.168.1.2:3773",
+        "paired http://192.168.1.3:3773",
+        "forgotten",
+      ]);
     }),
   );
 

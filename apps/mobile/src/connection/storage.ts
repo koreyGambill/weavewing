@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@weave/contracts";
 import {
   registerConnectionInCatalog,
   removeConnectionFromCatalog,
@@ -13,12 +14,15 @@ import {
   ProfileStore,
   PullRequestRoutingPermissions,
   makePullRequestRoutingPermissions,
+  makeServerProofHistory,
+  ServerProofHistory,
 } from "@weave/client-runtime/connection";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import * as CatalogStore from "./catalog-store";
 
 function targetPersistenceError(
@@ -37,6 +41,8 @@ function targetPersistenceError(
   });
 }
 
+/** Its own entry per server, apart from the catalog, which holds the sign-ins. */
+const serverProofsKey = (environmentId: EnvironmentId) => `weave.server-proofs.${environmentId}`;
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const catalog = yield* CatalogStore.make();
@@ -44,6 +50,14 @@ export const layer = Layer.effectContext(
       read: catalog.read.pipe(Effect.map((document) => document.githubRoutingPermissions ?? [])),
       write: (githubRoutingPermissions) =>
         catalog.update((document) => ({ ...document, githubRoutingPermissions })),
+    });
+    const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
+    const serverProofs = yield* makeServerProofHistory({
+      read: (environmentId) => secureStorage.getItem(serverProofsKey(environmentId)),
+      write: (environmentId, raw) =>
+        raw === null
+          ? secureStorage.removeItem(serverProofsKey(environmentId))
+          : secureStorage.setItem(serverProofsKey(environmentId), raw),
     });
 
     const targetStore = Persistence.ConnectionTargetStore.of({
@@ -139,6 +153,7 @@ export const layer = Layer.effectContext(
     });
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
       Context.add(PullRequestRoutingPermissions, githubRoutingPermissions),
+      Context.add(ServerProofHistory, serverProofs),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),

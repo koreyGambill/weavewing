@@ -285,8 +285,10 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     input: {
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
-      readonly bearerToken?: string;
-    },
+    } & Pick<
+      Parameters<ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"]>[0],
+      "bearerToken" | "onReached"
+    >,
   ) {
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
@@ -305,6 +307,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
           detail: `That host reaches ${descriptor.label}, a different machine. Add it as its own environment instead.`,
         });
       }
+      if (input.onReached !== undefined) yield* input.onReached(bootstrap.httpBaseUrl, descriptor);
       const session = yield* Effect.tryPromise({
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
         catch: sshPreparationError,

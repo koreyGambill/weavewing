@@ -462,8 +462,7 @@ export const layer = HttpApiBuilder.group(
           return yield* serverProofs.answer(request, args.payload).pipe(
             Effect.catchTags({
               ServerProofRateLimitError: failEnvironmentTooManyAttempts,
-              ServerProofUnsupportedSessionError: () =>
-                failEnvironmentInvalidRequest("unsupported_session"),
+              ServerProofRefusedError: () => failEnvironmentInvalidRequest("server_proof_refused"),
               ServerProofError: (error) => failEnvironmentInternal("internal_error", error),
             }),
           );

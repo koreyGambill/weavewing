@@ -148,6 +148,19 @@ On web and desktop, select the route count under the machine's name in
 or remove it. On mobile, open the machine under **Settings → Environments** and
 choose **Edit**.
 
+Each time Weavewing connects to a saved machine, it also asks for a proof that only the server you
+paired with can make. The result is below the routes on web and desktop, and in the machine's
+connection details on mobile:
+
+- **Your paired server last answered a check 5 minutes ago.** It was reachable then. Something in
+  between can pass the check on, so this does not say that nobody else sees the connection.
+- **On December 29, something else may have answered at this address.** Another program or machine
+  may be using it. Check the address, and that your server is running there, before you pair again:
+  pairing gives a one-time code to whatever answers.
+
+A check without an answer is not shown. For now Weavewing only notes the result and sends the saved
+sign-in either way.
+
 Open **Permissions** next to **Routes** in web or desktop, or **Your permissions**
 in the mobile route details, to see what your current connection can do on that
 environment. For a remote environment, this is in its route details. Permissions

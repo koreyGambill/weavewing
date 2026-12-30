@@ -10,8 +10,6 @@ import * as Result from "effect/Result";
  */
 export const SERVER_PROOF_VERSION = 1;
 
-const SERVER_LABEL = `weave-server-proof:v${SERVER_PROOF_VERSION}:server`;
-
 export const SERVER_PROOF_NONCE_BYTES = 32;
 
 /** What the server holds under the session number in the description. */
@@ -23,33 +21,54 @@ const SESSION_STATES: ReadonlyArray<ServerProofSessionState> = [
   "unknown",
 ];
 
-export interface ServerProofInput {
-  /** The sign-in's signature, decoded. Both sides know it and neither sends it. */
+export interface ServerProofQuestion {
+  /** The sign-in's 32 decoded signature bytes. Both sides know them and neither sends them. */
   readonly signature: Uint8Array;
   readonly environmentId: string;
   readonly description: string;
   readonly clientNonce: string;
+  readonly offeredVersions: ReadonlyArray<number>;
+}
+
+export interface ServerProofAnswer extends ServerProofQuestion {
+  readonly version: number;
   readonly serverNonce: string;
 }
 
 const utf8 = (value: string) => new TextEncoder().encode(value);
 
-const checkValue = (input: ServerProofInput, state: ServerProofSessionState) =>
-  hmac(
-    sha256,
-    input.signature,
-    // A JSON array keeps the fields apart, so no two different inputs read the same.
-    utf8(
-      JSON.stringify([
-        SERVER_LABEL,
-        input.environmentId,
-        Base64Url.encode(sha256(utf8(input.description))),
-        input.clientNonce,
-        input.serverNonce,
-        state,
-      ]),
-    ),
-  );
+/**
+ * Each message has its own label and a fixed list of fields. A JSON array keeps them apart, so no
+ * two different inputs read the same.
+ */
+const checkValue = (
+  signature: Uint8Array,
+  label: "weave-server-proof/ask" | "weave-server-proof/answer",
+  fields: ReadonlyArray<string | number | ReadonlyArray<number>>,
+) => hmac(sha256, signature, utf8(JSON.stringify([label, ...fields])));
+
+const questionFields = (question: ServerProofQuestion) => [
+  question.offeredVersions,
+  question.environmentId,
+  Base64Url.encode(sha256(utf8(question.description))),
+  question.clientNonce,
+];
+
+const askValue = (question: ServerProofQuestion) =>
+  checkValue(question.signature, "weave-server-proof/ask", questionFields(question));
+
+const answerValue = (answer: ServerProofAnswer, state: ServerProofSessionState) =>
+  checkValue(answer.signature, "weave-server-proof/answer", [
+    answer.version,
+    ...questionFields(answer),
+    answer.serverNonce,
+    state,
+  ]);
+
+const matches = (expected: Uint8Array, received: string) => {
+  const decoded = Base64Url.decode(received);
+  return Result.isSuccess(decoded) && Mac.timingSafeEqual(expected, decoded.success);
+};
 
 /** The two parts of a saved sign-in, or null for a token of another shape, which cannot be asked about. */
 export function readSignInToken(
@@ -63,17 +82,21 @@ export function readSignInToken(
     : null;
 }
 
-export const makeServerProof = (input: ServerProofInput, state: ServerProofSessionState): string =>
-  Base64Url.encode(checkValue(input, state));
+/** Shows the server that the asker holds the sign-in, before it looks anything up. */
+export const makeServerProofAsk = (question: ServerProofQuestion): string =>
+  Base64Url.encode(askValue(question));
+
+export const verifyServerProofAsk = (
+  question: ServerProofQuestion & { readonly check: string },
+): boolean => matches(askValue(question), question.check);
+
+export const makeServerProof = (
+  answer: ServerProofAnswer,
+  state: ServerProofSessionState,
+): string => Base64Url.encode(answerValue(answer, state));
 
 /** The session's state as the issuing server stated it, or null when this is not that server's proof. */
-export function verifyServerProof(
-  input: ServerProofInput & { readonly proof: string },
-): ServerProofSessionState | null {
-  const proof = Base64Url.decode(input.proof);
-  if (Result.isFailure(proof)) return null;
-  return (
-    SESSION_STATES.find((state) => Mac.timingSafeEqual(checkValue(input, state), proof.success)) ??
-    null
-  );
-}
+export const verifyServerProof = (
+  answer: ServerProofAnswer & { readonly proof: string },
+): ServerProofSessionState | null =>
+  SESSION_STATES.find((state) => matches(answerValue(answer, state), answer.proof)) ?? null;

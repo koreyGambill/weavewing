@@ -10,6 +10,12 @@ export * as Connection from "./layer.ts";
 export * from "./model.ts";
 export * as ConnectionOnboarding from "./onboarding.ts";
 export * from "./presentation.ts";
+export {
+  makeServerProofHistory,
+  ServerProofHistory,
+  serverProofSentences,
+  type StoredServerProofs,
+} from "./serverProofs.ts";
 export * as ProfileStore from "./profileStore.ts";
 export * from "./routes.ts";
 export * from "./unsentData.ts";

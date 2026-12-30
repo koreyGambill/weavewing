@@ -311,11 +311,17 @@ describe("desktop SSH pairing", () => {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
         bearerToken: "saved-token",
+        onReached: (httpBaseUrl) => Effect.sync(() => void calls.push(`reached ${httpBaseUrl}`)),
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
       expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
-      expect(calls).toEqual(["ensure", "descriptor", "session"]);
+      expect(calls).toEqual([
+        "ensure",
+        "descriptor",
+        `reached ${SSH_BOOTSTRAP.httpBaseUrl}`,
+        "session",
+      ]);
     }),
   );
 
