@@ -197,7 +197,12 @@ export function placeDroppedView(
 }
 
 /** Returns a view tab to the side panel, locked to its thread when that is not the tile's own. */
-export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface) {
+export function moveViewToSidePanel(
+  owner: ScopedThreadRef,
+  surface: ViewSurface,
+  /** The tile is in the drop-down, where a view without a thread of its own shows every thread. */
+  threadless: boolean,
+) {
   const side = useToolSidebarStore.getState();
   if (viewTileThread(surface, owner) !== null) {
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
@@ -207,7 +212,8 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
       ? (surface.contextTab ?? DEFAULT_CONTEXT_TAB)
       : viewTileTab(surface);
   const isLibrary = surface.viewId === "links";
-  if (isLibrary) carryLibrarySearch(viewTileId(owner, surface.id), null);
+  if (isLibrary)
+    carryLibrarySearch(viewTileId(owner, surface.id), null, threadless && !surface.threadRef);
   // A section would start the Library's search anew, over the one just brought along.
   const section = isLibrary
     ? undefined

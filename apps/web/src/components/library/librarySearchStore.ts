@@ -474,9 +474,15 @@ export function tileShowsPanelSearch(tile: string, startsAt: LibraryTile): boole
   return shown(librarySearchOf(tile, startsAt)) === shown(librarySearchOf(null));
 }
 
-/** Gives one view's search to another, which asks for it anew. Null is the side panel's. */
-export const carryLibrarySearch = (from: string | null, to: string | null) =>
-  librarySearchOf(to).store.setState(chosenIn(librarySearchOf(from)));
+/**
+ * Gives one view's search to another, which asks for it anew. Null is the side panel's.
+ * `everyThread` is for a view that looks in all threads, whatever its search says.
+ */
+export const carryLibrarySearch = (from: string | null, to: string | null, everyThread = false) =>
+  librarySearchOf(to).store.setState({
+    ...chosenIn(librarySearchOf(from)),
+    ...(everyThread ? { scope: "all" } : {}),
+  });
 
 const SECTION_KINDS: { readonly [Section in LibrarySection]: ReadonlyArray<ShownKind> } = {
   "links:everything": [],

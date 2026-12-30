@@ -3241,7 +3241,9 @@ export function ThreadTileWorkspace(props: {
                             {moveMenu ? <TerminalMoveMenuItem menu={moveMenu} /> : null}
                             {activeSurface?.kind === "view" ? (
                               <MenuItem
-                                onClick={() => moveViewToSidePanel(props.threadRef, activeSurface)}
+                                onClick={() =>
+                                  moveViewToSidePanel(props.threadRef, activeSurface, threadless)
+                                }
                               >
                                 <PanelRight />
                                 Move to side panel
