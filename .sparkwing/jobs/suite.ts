@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
 import { type Checkout, checkoutArgs, checkoutAt, evidencePath, git, testWorkersArg } from "../lib/checkout.ts";
+import { knownFailuresFile, listFlaky, nightlyContacts } from "../lib/confirm.ts";
 import {
   EVERY_SUITE_CORES,
   everySuite,
@@ -88,6 +89,11 @@ definePipeline({
       // Written only once every suite reached a result, so a stopped run reports nothing about main.
       NodeFS.writeFileSync(NodePath.join(co.evidence, "results.json"), JSON.stringify({ commit, tree, results, passedAgain }));
       for (const { log, file } of passedAgain) ctx.log.warn(`Passed only when run again on its own: ${log}: ${file}`);
+      try {
+        listFlaky(nightlyContacts(knownFailuresFile()), commit, passedAgain);
+      } catch (error) {
+        ctx.log.warn(`The flaky files did not reach their ticket: ${error instanceof Error ? error.message : String(error)}`);
+      }
       const after = testedTree(co.root);
       if (!recordReceipt(receiptsDir(), co.root, results, before, after, passedAgain))
         ctx.log.warn(

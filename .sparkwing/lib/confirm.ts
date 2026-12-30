@@ -93,13 +93,55 @@ function weavewingCommand(): string {
 
 /** Posts through the running app's own command line, which needs no stored credential. */
 export function postToFeed(title: string, body: string, command = weavewingCommand()): void {
-  const { error, status, stderr } = NodeChildProcess.spawnSync(
-    command,
-    ["channel", "post", "weavewing-nightly", "--title", title, "--outcome", "fail", "--body", body],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 },
-  );
+  runCommand(command, ["channel", "post", "weavewing-nightly", "--title", title, "--outcome", "fail", "--body", body]);
+}
+
+/** Beside the report, outside the repository: who hears of a red night, and where flaky files are listed. */
+export const nightlyContacts = (report: string) => NodePath.join(NodePath.dirname(report), "nightly.json");
+
+/** Where confirm-main collects failing files unless told otherwise. */
+export const knownFailuresFile = () =>
+  NodePath.join(NodeOS.homedir(), ".xwing/evidence/projects/weavewing/main-green/known-main-failures.md");
+
+function contact(file: string, name: "thread" | "ticket"): string {
+  const value: unknown = NodeFS.existsSync(file) ? JSON.parse(NodeFS.readFileSync(file, "utf8"))[name] : undefined;
+  if (typeof value !== "string" || !value || value.startsWith("-")) throw new Error(`${file} names no ${name}`);
+  return value;
+}
+
+function runCommand(command: string, args: readonly string[]): void {
+  const { error, status, stderr } = NodeChildProcess.spawnSync(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+  });
   if (error) throw error;
   if (status !== 0) throw new Error(stderr.trim() || `${command} exited with ${status}`);
+}
+
+/** Sends the message to the thread `contacts` names, which starts its next turn. */
+export function wakeThread(contacts: string, text: string, command = weavewingCommand()): void {
+  runCommand(command, ["thread", "send", contact(contacts, "thread"), text]);
+}
+
+/** Adds one line per file that passed only on its own to the ticket `contacts` names. */
+export function listFlaky(contacts: string, commit: string, files: readonly TestFile[], command = "bitwing"): void {
+  if (files.length === 0) return;
+  const lines = files.map(({ log, file }) => `- ${log}: ${file} failed in the complete run on ${commit.slice(0, 10)} and passed on its own`);
+  runCommand(command, ["ticket", "comment", "-i", contact(contacts, "ticket"), "-m", lines.join("\n")]);
+}
+
+/** The newest commit in the range that touched a failing row's test file or a file it sits beside. */
+export function likelyCommit(root: string, since: string, until: string, row: string): string | undefined {
+  const [log = "", file = ""] = row.split(" | ");
+  if (!/\.(test|renders)\.[cm]?tsx?$/.test(file)) return undefined;
+  const app = log === "test-server" ? "apps/server/" : /^test-(web|renders)$/.test(log) ? "apps/web/" : "**/";
+  const beside = file.replace(/(\.(browser|integration))?\.(test|renders)\.[cm]?tsx?$/, "");
+  try {
+    return git(root, "log", "-1", "--no-merges", "--format=%h %s", `${since}..${until}`, "--", `:(glob)${app}${beside}.*`) || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).trim();
@@ -116,6 +158,9 @@ export interface Night {
   readonly logs: string;
   readonly landings: (since: string) => readonly string[];
   readonly post: (title: string, body: string) => void;
+  /** Tells the lead about a red night or one that broke off. A green night is silent. */
+  readonly wake: (text: string) => void;
+  readonly likely: (since: string, until: string, row: string) => string | undefined;
   /** Waits before the second try; rejects when the run is cancelled. */
   readonly pause: () => Promise<void>;
   readonly cancelled: () => boolean;
@@ -143,6 +188,13 @@ async function testNight(night: Night, logs: string): Promise<Tested> {
  * once more after a pause. Files that did not fail the night before are posted once.
  */
 export async function confirmNight(night: Night): Promise<void> {
+  const tell = (action: () => void, what: string) => {
+    try {
+      action();
+    } catch (error) {
+      night.warn(`${what} did not go out: ${message(error)}`);
+    }
+  };
   let logs = night.logs;
   let tested: Tested;
   try {
@@ -155,6 +207,10 @@ export async function confirmNight(night: Night): Promise<void> {
     try {
       tested = await testNight(night, logs);
     } catch (second) {
+      const title = "Nightly check of main broke off twice";
+      const body = `Nothing is known about ${night.branch} tonight. The last error: ${message(second)}\nLogs: ${logs}`;
+      tell(() => night.post(title, body), "The Feed post");
+      tell(() => night.wake(`${title}\n\n${body}`), "The message to the lead");
       throw new Error(`${night.branch} is not confirmed: both tries stopped on an error. The last: ${message(second)}`, {
         cause: second,
       });
@@ -186,6 +242,30 @@ export async function confirmNight(night: Night): Promise<void> {
       postError = message(error);
     }
   }
+  const named = (rows: readonly string[]) =>
+    shortened(
+      rows.map((row) => {
+        const commitNear = previous && fresh.includes(row) ? night.likely(previous.commit, commit, row) : undefined;
+        return `- ${row.replace(" | ", ": ")}${commitNear ? `, likely ${commitNear}` : ""}`;
+      }),
+    );
+  const lasting = tested.failures.filter((row) => !fresh.includes(row));
+  tell(
+    () =>
+      night.wake(
+        [
+          `Nightly check of main: ${commit} is red.`,
+          ...(fresh.length > 0 ? ["", previous ? `New since ${previous.commit}:` : "Failing:", ...named(fresh)] : []),
+          ...(lasting.length > 0 ? ["", "Still failing from earlier nights:", ...named(lasting)] : []),
+          ...(previous && fresh.length > 0
+            ? ["", `Landed since ${previous.commit}:`, ...shortened(night.landings(previous.commit)).map((line) => `- ${line}`)]
+            : []),
+          "",
+          `Logs: ${logs}`,
+        ].join("\n"),
+      ),
+    "The message to the lead",
+  );
   const state = (row: string) => (!fresh.includes(row) ? "known" : postError ? "not posted" : "posted");
   const table = `| Log | File | Feed |\n| --- | --- | --- |\n${tested.failures.map((row) => `| ${row} | ${state(row)} |`).join("\n")}\n`;
   appendReport(night.report, `${heading}Run \`${night.runId}\` failed. Logs: \`${logs}\`.\n\n${table}`);

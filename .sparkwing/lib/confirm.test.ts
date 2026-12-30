@@ -5,7 +5,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { appendReport, confirmNight, landingsSince, lastNight, markdownCell, type Night, postToFeed, readTested } from "./confirm.ts";
+import { appendReport, confirmNight, landingsSince, lastNight, likelyCommit, listFlaky, markdownCell, type Night, postToFeed, readTested, wakeThread } from "./confirm.ts";
 
 test("the failure report is appended only at an absolute path that is not a symlink", () => {
   const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "confirm-report-"));
@@ -37,6 +37,7 @@ const WEB_FAILED: Suites = { ...PASSED, web: "failed" };
 function nights(dir: string) {
   const report = Path.join(dir, "known.md");
   const posts: Array<{ title: string; body: string }> = [];
+  const woken: string[] = [];
   const warnings: string[] = [];
   const pauses: number[] = [];
   let count = 0;
@@ -65,6 +66,8 @@ function nights(dir: string) {
       },
       landings: (since) => [`landed after ${since}`],
       post: (title, body) => void posts.push({ title, body }),
+      wake: (text) => void woken.push(text),
+      likely: (since, until, row) => `${since}..${until} near ${row}`,
       pause: async () => void pauses.push(1),
       cancelled: () => false,
       info: () => {},
@@ -73,7 +76,7 @@ function nights(dir: string) {
     });
     assert.deepEqual(tries, [], "every planned suite run happened");
   };
-  return { report, posts, warnings, pauses, run };
+  return { report, posts, woken, warnings, pauses, run };
 }
 
 async function withNights(body: (night: ReturnType<typeof nights>) => Promise<void>) {
@@ -186,6 +189,68 @@ test("evidence without a complete result says nothing, and a failed suite is nev
     assert.equal(readTested(dir), undefined);
     FS.writeFileSync(Path.join(dir, "results.json"), JSON.stringify({ commit: "c", results: WEB_FAILED }));
     assert.deepEqual(readTested(dir)?.failures, ["web | failed without naming a test file"]);
+  } finally {
+    FS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the lead hears of every red or broken-off night, with new and lasting failures, and of no green one", () =>
+  withNights(async ({ posts, woken, run }) => {
+    await run("a", [{ results: PASSED }]);
+    assert.deepEqual(woken, []);
+    await assert.rejects(run("b", [{ results: WEB_FAILED, files: ["src/new.test.ts"] }]));
+    assert.match(woken[0]!, /New since a{10}:\n- test-web: src\/new\.test\.ts, likely a{10}\.\.b{10} near/);
+    assert.match(woken[0]!, /landed after a{10}/);
+    await assert.rejects(run("c", [{ results: WEB_FAILED, files: ["src/new.test.ts"] }]));
+    assert.match(woken[1]!, /Still failing from earlier nights:\n- test-web: src\/new\.test\.ts/);
+    assert.doesNotMatch(woken[1]!, /New since/);
+    await assert.rejects(run("d", [new Error("one"), new Error("no host")]), /both tries stopped/);
+    assert.match(woken[2]!, /broke off twice[^]*no host/);
+    assert.match(posts.at(-1)!.title, /broke off twice/);
+    const refused = () => {
+      throw new Error("no running server");
+    };
+    await assert.rejects(run("e", [{ results: WEB_FAILED, files: ["src/x.test.ts"] }], { wake: refused }), /web failed/);
+  }));
+
+test("the thread and the ticket come from the contacts file, and a missing one says so", () => {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "confirm-contacts-"));
+  try {
+    const contacts = Path.join(dir, "nightly.json");
+    const command = Path.join(dir, "command");
+    FS.writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\n`, { mode: 0o755 });
+    assert.throws(() => wakeThread(contacts, "text", command), /names no thread/);
+    FS.writeFileSync(contacts, JSON.stringify({ thread: "a-thread", ticket: "T-1" }));
+    wakeThread(contacts, "two\nlines", command);
+    assert.equal(FS.readFileSync(Path.join(dir, "args"), "utf8"), "thread\nsend\na-thread\ntwo\nlines\n");
+    listFlaky(contacts, "c".repeat(40), [{ log: "test-web", file: "src/a.test.ts" }], command);
+    assert.match(FS.readFileSync(Path.join(dir, "args"), "utf8"), /^ticket\ncomment\n-i\nT-1\n-m\n- test-web: src\/a\.test\.ts failed in the complete run on c{10} /);
+  } finally {
+    FS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the likely commit is the newest one that touched the test or the file it sits beside", () => {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "confirm-likely-"));
+  try {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    const git = (...args: string[]) =>
+      ChildProcess.execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8", env }).trim();
+    git("init", "-q");
+    const change = (file: string, subject: string) => {
+      FS.mkdirSync(Path.dirname(Path.join(dir, file)), { recursive: true });
+      FS.writeFileSync(Path.join(dir, file), subject);
+      git("add", ".");
+      git("commit", "-q", "-m", subject);
+      return git("rev-parse", "HEAD");
+    };
+    const since = change("apps/web/src/Panel.browser.test.tsx", "the test");
+    change("apps/web/src/Panel.tsx", "the panel");
+    const until = change("apps/web/src/Other.tsx", "something else");
+    const near = (row: string) => likelyCommit(dir, since, until, row);
+    assert.match(near("test-web | src/Panel.browser.test.tsx")!, / the panel$/);
+    assert.equal(near("test-web | src/Untouched.test.ts"), undefined);
+    assert.equal(near("web | failed without naming a test file"), undefined);
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }

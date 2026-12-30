@@ -302,7 +302,10 @@ appends the failing files to the known-failures list. Files that did not fail in
 completed run also go to the `weavewing-nightly` channel of the Feed, in one post with the landings
 since that run, through `weavewing channel post` on the same machine. If the post fails, for example
 because Weavewing is not running, the next run posts them again. A run that stops on an error, such as
-a failed fetch, tries once more an hour later and says main is not confirmed. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
+a failed fetch, tries once more an hour later and says main is not confirmed. Every red night, and one
+that broke off twice, is also sent to a thread, with the new and the lasting failures and the newest
+commit that touched each new one's file. `nightly.json` beside the known-failures list names that
+`thread`, and the `ticket` that collects files which passed only on their own. Only a `suite --full` run in a checkout Sparkwing made for a branch writes a receipt; a run
 on `--worktree` reports but confirms nothing, because ignored files there can change a result. Never
 set `install` as a default argument in `.sparkwing/sparkwing.yaml`: it lets `suite` install into its
 own checkout, so only the run that asks for it should pass it. The
