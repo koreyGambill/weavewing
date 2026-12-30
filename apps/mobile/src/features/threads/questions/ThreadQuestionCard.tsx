@@ -66,6 +66,7 @@ import {
 } from "./VisualQuestionOptions";
 import { useWaitingItemKeysInComposer } from "../waiting/waitingItemDiscuss";
 
+import { QuestionFollowUpButton } from "../ThreadFollowUps";
 import { questionIndex } from "./questionIndex";
 import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 
@@ -486,6 +487,13 @@ function QuestionCard(props: {
     }
   };
 
+  const keep = (
+    <QuestionFollowUpButton
+      environmentId={environmentId}
+      threadId={threadId}
+      questionId={original.id}
+    />
+  );
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const errorNotice =
     error === null ? null : (
@@ -548,6 +556,7 @@ function QuestionCard(props: {
             {question.state === "answered" && correction !== undefined ? (
               <StatusBadge status={status} />
             ) : null}
+            {keep}
             {reopenable ? (
               <Button
                 label="Reopen"
@@ -594,7 +603,10 @@ function QuestionCard(props: {
         <Text className="text-foreground-muted">{threadQuestionRefLabel(original)} </Text>
         {question.prompt}
       </Text>
-      <StatusBadge status={status} />
+      <View className={cn("gap-1.5", largeText ? "items-start" : "items-end")}>
+        <StatusBadge status={status} />
+        {keep}
+      </View>
     </View>
   );
   const details = (

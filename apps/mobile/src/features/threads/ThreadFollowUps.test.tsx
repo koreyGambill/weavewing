@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
   notes: true,
   reminders: false,
   canWrite: true,
+  questions: true,
   pickedAt: "2026-12-01T09:00:00.000Z",
   update: vi.fn(),
   refresh: vi.fn(),
@@ -88,6 +89,7 @@ vi.mock("../../state/message-follow-ups", () => ({
   updateMessageFollowUp: {},
   useThreadMessageFollowUps: () => ({
     modern: true,
+    questions: harness.questions,
     notes: harness.notes,
     reminders: harness.reminders,
     supported: true,
@@ -115,6 +117,7 @@ vi.mock("./CustomSnoozeSheet", () => ({
 
 import {
   MessageFollowUpButton,
+  QuestionFollowUpButton,
   ThreadFollowUpsSheet,
   useActiveThreadFollowUps,
 } from "./ThreadFollowUps";
@@ -632,4 +635,36 @@ it("shows a saved question that no longer exists without a way to it", async () 
   )!;
   expect(row.textContent).toContain("No longer available");
   expect(row.disabled).toBe(true);
+});
+
+it("bookmarks a question by its number, and offers nothing on a server that cannot keep one", async () => {
+  const threadId = ThreadId.make("thread-question");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const show = () =>
+    act(async () =>
+      root.render(
+        <QuestionFollowUpButton
+          environmentId={environmentId}
+          threadId={threadId}
+          questionId="Q3"
+        />,
+      ),
+    );
+  harness.data = [];
+  harness.update.mockReset().mockResolvedValue({ _tag: "Success", value: null });
+  await show();
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="Bookmark Q3"]')!.click(),
+  );
+  expect(harness.update).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { threadId, messageId: "thread-question:Q3", action: "flag", todo: false },
+  });
+  expect(container.querySelector('[aria-label="Flag Q3 for follow-up"]')).not.toBeNull();
+  harness.questions = false;
+  using _supported = { [Symbol.dispose]: () => void (harness.questions = true) };
+  await show();
+  expect(container.innerHTML).toBe("");
 });

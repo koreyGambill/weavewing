@@ -10,6 +10,7 @@ import {
   type MessageFollowUpUpdateInput,
   type MessageId,
   type ThreadId,
+  threadQuestionCitationSource,
 } from "@weave/contracts";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -66,9 +67,11 @@ export function MessageFollowUpButton(
     readonly role: "user" | "assistant";
     readonly messageId: MessageId;
     readonly sourceThreadId: ThreadId;
+    /** What the buttons name to a screen reader; a message when absent. */
+    readonly noun?: string;
   },
 ) {
-  const { environmentId, threadId, messageId, role } = props;
+  const { environmentId, threadId, messageId, role, noun = "message" } = props;
   const { modern, supported, canWrite, query } = useThreadMessageFollowUps(
     environmentId,
     threadId,
@@ -127,10 +130,12 @@ export function MessageFollowUpButton(
           bookmark
             ? selected
               ? "Remove bookmark"
-              : "Bookmark message"
+              : `Bookmark ${noun}`
             : selected
               ? "Remove follow-up flag"
-              : "Flag for follow-up"
+              : noun === "message"
+                ? "Flag for follow-up"
+                : `Flag ${noun} for follow-up`
         }
         accessibilityState={{ selected }}
         {...(bookmark || selected
@@ -151,6 +156,24 @@ export function MessageFollowUpButton(
       </Pressable>
     );
   });
+}
+
+/** A question card's bookmark and to-do; marking a question answers and reopens nothing. */
+export function QuestionFollowUpButton(props: ThreadTarget & { readonly questionId: string }) {
+  const { questions } = useThreadMessageFollowUps(props.environmentId, props.threadId, "assistant");
+  if (!questions) return null;
+  return (
+    <View className="flex-row gap-2">
+      <MessageFollowUpButton
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        sourceThreadId={props.threadId}
+        messageId={threadQuestionCitationSource(props.questionId)}
+        role="assistant"
+        noun={props.questionId}
+      />
+    </View>
+  );
 }
 
 export function ThreadFollowUpsSheet(

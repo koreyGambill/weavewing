@@ -33,6 +33,7 @@ export function useThreadMessageFollowUps(
 ) {
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
   const modern = capabilities?.messageBookmarks === true;
+  const questions = capabilities?.questionBookmarks === true;
   const notes = capabilities?.messageBookmarkNotes === true;
   const reminders = capabilities?.messageBookmarkReminders === true;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -46,5 +47,5 @@ export function useThreadMessageFollowUps(
         })
       : null,
   );
-  return { modern, notes, reminders, supported, canWrite, query };
+  return { modern, questions, notes, reminders, supported, canWrite, query };
 }

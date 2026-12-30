@@ -64,6 +64,11 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../ThreadFollowUps", () => ({
+  QuestionFollowUpButton: (props: { questionId: string }) => (
+    <button type="button" aria-label={`Bookmark ${props.questionId}`} />
+  ),
+}));
 vi.mock("../CustomSnoozeSheet", () => ({
   CustomSnoozeSheet: (props: {
     title: string;
@@ -466,7 +471,12 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
     "Dismiss",
     "Add to message",
   ]);
-  expect(card.container.querySelector("[data-body] button")).toBeNull();
+  // Of the body's own, only the mark, which acts on nothing the footer does.
+  expect(
+    [...card.container.querySelectorAll("[data-body] button")].map((button) =>
+      button.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Bookmark Q1"]);
   expect(card.container.querySelector("[data-body] textarea")).toBeNull();
   expect(card.text()).not.toContain("Discuss");
   expect(card.text()).not.toContain("Keep open");
@@ -732,3 +742,17 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   await act(async () => card.button("Show your answer")!.click());
   expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "resubmitted");
 });
+
+it.each(["open", "answered", "withdrawn"] as const)(
+  "lets the user keep a question that is %s",
+  async (questionState) => {
+    setup({
+      canAct: true,
+      draftText: null,
+      questionState,
+      ...(questionState === "answered" ? { answer: noteOnly } : {}),
+    });
+    await using card = await renderCard();
+    expect(card.container.querySelectorAll('[aria-label="Bookmark Q1"]')).toHaveLength(1);
+  },
+);
