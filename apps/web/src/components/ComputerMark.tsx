@@ -13,7 +13,7 @@ export const computerLocalityClass = (onThisComputer: boolean | null) =>
     ? "text-muted-foreground"
     : onThisComputer
       ? "text-success-foreground"
-      : "text-cyan-700 dark:text-cyan-400";
+      : "text-cyan-600 dark:text-cyan-400";
 
 export function ComputerArrow({
   onThisComputer,
