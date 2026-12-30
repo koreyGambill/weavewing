@@ -258,16 +258,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "storage-worktree-keep-when",
-    targetId: "storage-worktrees",
-    title: "Keep worktrees with local changes",
-    to: "/settings/worktrees",
-    scope: "project-defaults",
-    searchTerms: [
-      "any local files uncommitted changes edited tracked files ignored env build output cleanup",
-    ],
-  },
-  {
     id: "storage-delete-now",
     title: "Delete now",
     to: "/settings/maintenance",
@@ -280,7 +270,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/worktrees",
     scope: "project-defaults",
     searchTerms: [
-      "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
+      "disk storage automatic delete deleted list history old merged settled worktrees folders ignored files env retention days project inherit off custom",
     ],
   },
   {

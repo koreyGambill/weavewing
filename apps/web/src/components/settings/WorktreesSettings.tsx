@@ -15,6 +15,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
+import { DeletedWorktreesSection } from "./DeletedWorktreesSection";
 import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
 import {
   useScopedSettings,
@@ -132,6 +133,7 @@ export function WorktreesSettingsPanel() {
         <BranchNamingSettings />
       </SettingsSection>
       <WorktreeCleanupSection />
+      <DeletedWorktreesSection />
     </SettingsPageContainer>
   );
 }
