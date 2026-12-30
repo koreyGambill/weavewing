@@ -40,6 +40,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
+import { actingFor } from "../profiles/callerHome.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -4539,6 +4540,57 @@ it.effect("ProviderSessionManagerV2 marks pending runtime requests non-live on r
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000 })));
   }),
 );
+it.effect("ends a shared process for a thread of another profile too", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const [own, moved] = [ThreadId.make("shared-own"), ThreadId.make("shared-moved")];
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: own,
+      });
+      for (const threadId of [own, moved]) {
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      }
+      const pending = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId: moved,
+        providerSessionId,
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: moved,
+          providerSessionId,
+          now,
+        }),
+        now,
+      });
+      yield* eventSink.write({ events: pending.events });
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal') WHERE thread_id = ${moved}`;
+      yield* manager
+        .release({ providerSessionId, reason: "runtime_error", detail: "process exited" })
+        .pipe(actingFor({ threadId: own }));
+      const { runtimeRequests } = yield* projectionStore.getThreadRecords(moved, [
+        "runtimeRequests",
+      ]);
+      assert.equal(runtimeRequests[0]?.status, "expired");
+    }).pipe(
+      Effect.provide(Layer.merge(layerTest({ state, idleTimeoutMs: 1000 }), layerTestDatabase)),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 retries release records that failed to persist", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

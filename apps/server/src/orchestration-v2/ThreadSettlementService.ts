@@ -720,6 +720,7 @@ export const make = Effect.gen(function* () {
         thread.lineage.parentThreadId !== null
       ) {
         const parent = yield* projections.getThread(thread.lineage.parentThreadId).pipe(
+          actingFor(theServer("a settled helper leaves its lead's folder alone")),
           Effect.catchTags({
             ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
           }),

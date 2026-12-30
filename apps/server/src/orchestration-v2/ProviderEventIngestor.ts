@@ -39,6 +39,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@weave/provider-core/server/failure";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
@@ -473,6 +474,7 @@ export const layer: Layer.Layer<
             case "app_thread.created": {
               const offered = input.event.appThread;
               const existing = yield* projections.getThread(offered.id).pipe(
+                actingFor(theServer("sees whether a thread exists before it stores a new one")),
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
                 }),

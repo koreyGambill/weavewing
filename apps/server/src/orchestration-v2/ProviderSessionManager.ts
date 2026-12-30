@@ -47,6 +47,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 import * as InstructionFootprints from "../threadInsights/InstructionFootprints.ts";
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
@@ -1687,6 +1688,7 @@ export const layerWithOptions = (
               }),
             ),
           ),
+          actingFor(theServer("a provider process ends for every thread that shares it")),
         );
 
       /**
