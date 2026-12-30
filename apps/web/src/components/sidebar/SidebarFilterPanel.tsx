@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { SidebarFilters } from "@weave/contracts/settings";
-import { EllipsisIcon, ListFilterIcon } from "lucide-react";
+import { BanIcon, EllipsisIcon, ListFilterIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { useSavedSidebarFilters } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
@@ -29,9 +29,22 @@ import {
   SavedPills,
   usePanelPin,
 } from "./SidebarPanelParts";
+import {
+  pressedFilterMode,
+  type SidebarFilterChoices,
+  type SidebarFilterKindId,
+  sidebarFilterMode,
+  type SidebarFilterMode,
+} from "./sidebarFilters";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 type Thread = EnvironmentThreadShell;
+
+interface FilterUse {
+  readonly choices: SidebarFilterChoices;
+  readonly onToggle: (kind: SidebarFilterKindId, id: string, mode: SidebarFilterMode) => void;
+  readonly onListOpenChange: ReturnType<typeof usePanelPin>["onListOpenChange"];
+}
 
 interface SidebarFilterValue {
   readonly id: string;
@@ -49,21 +62,19 @@ interface SidebarFilterValue {
 
 /** One thing the list can be filtered by, such as Projects. */
 export interface SidebarFilterKind {
+  readonly id: SidebarFilterKindId;
   readonly label: string;
   /** Set where every thread has a value, so filtering by the only one would change nothing. */
   readonly needsChoice?: boolean;
   readonly values: readonly SidebarFilterValue[];
-  readonly chosen: readonly string[];
-  readonly onToggle: (id: string) => void;
   /** Keys that do what a row's actions do, for the highlighted row of the full list. */
   readonly onRowKeyDown?: (event: KeyboardEvent, id: string) => void;
   /** Reads the values a thread has, to put the ones used last first. */
   readonly readValues: () => (thread: Thread) => readonly string[];
 }
 
-type ListOpenChange = ReturnType<typeof usePanelPin>["onListOpenChange"];
-
 const PILLS_SHOWN = 5;
+const HIDE_CLICK_LABEL = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl+click";
 const SHOW_FILTERS = [
   { id: "show", label: "Show" },
   { id: "hide", label: "Hide" },
@@ -89,13 +100,11 @@ function recentIds({ values, readValues }: SidebarFilterKind, threads: readonly 
 /** Every value of a kind, to search. It stays open, so several can be chosen. */
 function AllValues({
   kind,
-  hidden,
+  unlisted,
+  choices,
+  onToggle,
   onListOpenChange,
-}: {
-  kind: SidebarFilterKind;
-  hidden: number;
-  onListOpenChange: ListOpenChange;
-}) {
+}: FilterUse & { kind: SidebarFilterKind; unlisted: number }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const highlightedId = useRef<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -107,6 +116,7 @@ function AllValues({
   const text = query.trim();
   const matches = text ? values.filter(({ label }) => contains(label, text)) : values;
   const name = kind.label.toLowerCase();
+  const only = choices.only[kind.id];
   return (
     <Combobox
       multiple
@@ -126,19 +136,21 @@ function AllValues({
       onItemHighlighted={(value) => {
         highlightedId.current = value?.id ?? null;
       }}
-      value={values.filter(({ id }) => kind.chosen.includes(id))}
-      onValueChange={(next) => {
+      value={values.filter(({ id }) => only.includes(id))}
+      onValueChange={(next, { event }) => {
         const ids = next.map(({ id }) => id);
-        const changed = values.find(({ id }) => ids.includes(id) !== kind.chosen.includes(id));
-        if (changed) kind.onToggle(changed.id);
+        const changed = values.find(({ id }) => ids.includes(id) !== only.includes(id));
+        if (!changed) return;
+        const isModified = event instanceof MouseEvent || event instanceof KeyboardEvent;
+        onToggle(kind.id, changed.id, isModified ? pressedFilterMode(event) : "only");
       }}
     >
       <ComboboxTrigger
         ref={triggerRef}
-        aria-label={hidden > 0 ? `All ${name}, ${hidden} more` : `All ${name}`}
+        aria-label={unlisted > 0 ? `All ${name}, ${unlisted} more` : `All ${name}`}
         render={<Button size="xs" variant="ghost-muted" />}
       >
-        {hidden > 0 ? `+${hidden}` : <EllipsisIcon />}
+        {unlisted > 0 ? `+${unlisted}` : <EllipsisIcon />}
       </ComboboxTrigger>
       <ComboboxPopup
         anchor={triggerRef}
@@ -170,7 +182,11 @@ function AllValues({
                 value={value}
                 aria-description={value.description}
               >
-                <CheckboxMark checked={kind.chosen.includes(value.id)} />
+                {choices.hide[kind.id].includes(value.id) ? (
+                  <BanIcon role="img" aria-label="Hidden" className="size-4 shrink-0" />
+                ) : (
+                  <CheckboxMark checked={only.includes(value.id)} />
+                )}
                 {value.icon}
                 <span className="min-w-0 flex-1 wrap-break-word">{value.label}</span>
                 {value.detail}
@@ -187,15 +203,12 @@ function AllValues({
 function KindRow({
   kind,
   threads,
-  onListOpenChange,
-}: {
-  kind: SidebarFilterKind;
-  threads: readonly Thread[];
-  onListOpenChange: ListOpenChange;
-}) {
+  ...use
+}: FilterUse & { kind: SidebarFilterKind; threads: readonly Thread[] }) {
   const [recent] = useState(() => recentIds(kind, threads));
-  const pills = kind.values.filter(({ id }) => recent.includes(id) || kind.chosen.includes(id));
-  const hidden = kind.values.length - pills.length;
+  const modeOf = (id: string) => sidebarFilterMode(use.choices, kind.id, id);
+  const pills = kind.values.filter(({ id }) => recent.includes(id) || modeOf(id) !== null);
+  const unlisted = kind.values.length - pills.length;
   return (
     <section aria-label={kind.label} className="flex flex-wrap gap-1">
       <h3 className="w-full text-xs text-muted-foreground">{kind.label}</h3>
@@ -205,15 +218,16 @@ function KindRow({
           label={label}
           icon={icon}
           description={description}
-          shown={kind.chosen.includes(id)}
-          onChange={() => kind.onToggle(id)}
+          shown={modeOf(id) === "only"}
+          leftOut={modeOf(id) === "hide"}
+          onChange={(_, event) => use.onToggle(kind.id, id, pressedFilterMode(event))}
         />
       ))}
       {/* It stays when its last hidden value is chosen, as it has the focus. */}
-      {hidden > 0 ||
+      {unlisted > 0 ||
       kind.values.length > PILLS_SHOWN ||
       kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
-        <AllValues kind={kind} hidden={hidden} onListOpenChange={onListOpenChange} />
+        <AllValues kind={kind} unlisted={unlisted} {...use} />
       ) : null}
     </section>
   );
@@ -231,13 +245,15 @@ export function SidebarFilterPanel(props: {
   onFilters: (filters: SidebarFilters) => void;
   onClear: () => void;
   kinds: readonly SidebarFilterKind[];
+  choices: SidebarFilterChoices;
+  onToggle: FilterUse["onToggle"];
   threads: readonly Thread[];
   count: { readonly shown: number; readonly total: number };
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
-  const { triggerRef, anchorRef, label, icon, kinds, threads, onClear } = props;
+  const { triggerRef, anchorRef, label, icon, kinds, threads, onClear, choices, onToggle } = props;
   const { pinned, togglePin, onOpenChange, onListOpenChange, onPointerDownCapture } = usePanelPin(
     "filters",
     setOpen,
@@ -312,17 +328,21 @@ export function SidebarFilterPanel(props: {
         <div className="space-y-2.5 border-t border-border/60 px-3 pt-2 pb-3">
           {kinds
             .filter(
-              ({ values, chosen, needsChoice }) =>
-                values.length > (needsChoice ? 1 : 0) || chosen.length > 0,
+              ({ id, values, needsChoice }) =>
+                values.length > (needsChoice ? 1 : 0) ||
+                choices.only[id].length + choices.hide[id].length > 0,
             )
             .map((kind) => (
               <KindRow
-                key={kind.label}
+                key={kind.id}
                 kind={kind}
                 threads={threads}
+                choices={choices}
+                onToggle={onToggle}
                 onListOpenChange={onListOpenChange}
               />
             ))}
+          <p className="text-xs text-muted-foreground">{HIDE_CLICK_LABEL} hides instead.</p>
           <div>
             <PanelChoice
               label="Automations"

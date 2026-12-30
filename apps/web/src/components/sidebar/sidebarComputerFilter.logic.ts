@@ -63,7 +63,3 @@ export function isSidebarComputerThreadShown(
     `${thread.environmentId}:${thread.id}` === openThreadKey
   );
 }
-
-export function toggleSidebarComputerScope(ids: readonly string[], id: string): string[] {
-  return ids.includes(id) ? ids.filter((candidate) => candidate !== id) : [...ids, id];
-}
