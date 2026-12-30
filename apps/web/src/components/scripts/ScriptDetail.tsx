@@ -29,7 +29,7 @@ export function ScriptDetail(props: {
   );
   const text = output.data?.text ?? "";
   return (
-    <section aria-label={script.name} className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
+    <section aria-label={script.name} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2.5">
       <div className="flex min-w-0 items-center gap-1.5">
         <Button size="xs" variant="ghost" aria-label="Close the script" onClick={props.onClose}>
           <span className="contents @min-[760px]/side-tool:hidden">

@@ -97,11 +97,16 @@ it("adds a file, runs it, shows what it prints as it comes, and stops it", async
   expect(run).toHaveBeenCalledWith({ path });
 
   await list.emit(snapshot([script({ lastRun: running })]));
+  const address = "x".repeat(400);
   await output.emit({ runId, text: "reading acme/shop", append: false, cut: false });
-  await output.emit({ runId, text: " … 5 open\n", append: true, cut: false });
+  await output.emit({ runId, text: ` … 5 open\n${address}`, append: true, cut: false });
   await expect
     .element(screen.getByRole("log", { name: "Output" }))
-    .toHaveTextContent("reading acme/shop … 5 open");
+    .toHaveTextContent(`reading acme/shop … 5 open ${address}`);
+  // One long word, such as a web address, wraps instead of widening the panel.
+  const log = screen.getByRole("log", { name: "Output" });
+  const panel = log.element().closest("aside")!.getBoundingClientRect();
+  expect(log.element().getBoundingClientRect().right).toBeLessThanOrEqual(panel.right);
   await userEvent.click(screen.getByRole("button", { name: "Stop Open pull requests" }).first());
   expect(stop).toHaveBeenCalledWith({ path });
 });
