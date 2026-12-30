@@ -174,7 +174,8 @@ export interface DraftState {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
-  readonly intervalMinutes: string;
+  readonly intervalCount: string;
+  readonly intervalUnit: "minutes" | "hours";
   readonly intervalOptions?: Pick<
     Extract<ScheduledTaskUpsertSchedule, { type: "interval" }>,
     "wakeWhen" | "checkin" | "alwaysRun"
@@ -533,7 +534,9 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   if (draft.scheduleMode === "idle_checkin")
     return { ...draft.intervalOptions, type: "interval", everyMs: 1_800_000, idleCheckin: true };
   if (draft.scheduleMode === "interval") {
-    const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
+    const everyMs = Math.round(
+      Number(draft.intervalCount) * (draft.intervalUnit === "hours" ? HOUR_MS : 60_000),
+    );
     return { ...draft.intervalOptions, type: "interval", everyMs };
   }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
@@ -544,6 +547,14 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   };
 }
 
+const HOUR_MS = 3_600_000;
+
+/** The units as they read after the count: "1 hour", "2 hours". */
+export const intervalUnitLabels = (count: string): Record<DraftState["intervalUnit"], string> =>
+  Number(count) === 1
+    ? { minutes: "minute", hours: "hour" }
+    : { minutes: "minutes", hours: "hours" };
+
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
@@ -552,6 +563,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       ? new Set(schedule.weekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
   const script = scriptAutomationOf(task);
+  const everyMs = schedule.type === "interval" ? Math.max(60_000, schedule.everyMs) : 900_000;
+  const isHours = everyMs % HOUR_MS === 0;
   return {
     ...(schedule.type === "interval" ? { intervalOptions: schedule } : {}),
     editingId: task.id,
@@ -564,8 +577,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         : schedule.type === "fixed_time"
           ? "fixed"
           : schedule.type,
-    intervalMinutes:
-      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+    intervalCount: String(everyMs / (isHours ? HOUR_MS : 60_000)),
+    intervalUnit: isHours ? "hours" : "minutes",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     ...(schedule.type === "cron" ? { cronExpression: schedule.expression } : {}),
