@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { type ComponentProps, type MouseEvent, use } from "react";
 
@@ -6,10 +6,11 @@ import { contextMenuSourceOf } from "~/contextMenuSource";
 import { isElectron } from "~/env";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { openRelatedThread } from "~/lib/openRelatedThread";
-import { ThreadOpenerContext } from "~/lib/sideChatPane";
+import { resolveThreadOpenRoute, ThreadOpenerContext } from "~/lib/sideChatPane";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "~/threadRoutes";
 import { toastManager } from "./ui/toast";
@@ -32,7 +33,7 @@ export const routeDelegator = (route: ScopedThreadRef) => ({
 /**
  * Opens a thread from the current workspace, through the enclosing chat's opener or for the route's
  * thread: a helper or side chat of the thread on screen in a tile, any other by going to it, and
- * with `beside` always in a tile. Returns false where no thread workspace is showing.
+ * with `beside` always in a tile. Where no thread workspace is showing, it goes there.
  */
 function useOpenThreadInWorkspace() {
   const chatOpener = use(ThreadOpenerContext);
@@ -47,24 +48,27 @@ function useOpenThreadInWorkspace() {
         hint.title,
         beside,
       );
-      return true;
+      return;
     }
+    const go = (target: ScopedThreadRef) =>
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(target),
+      });
     const host = readHost();
-    if (host === null) return false;
+    if (host === null) {
+      go(resolveThreadOpenRoute(thread, readThreadShell(thread)));
+      return;
+    }
     const location = router.latestLocation;
     void openRelatedThread(host, thread, {
       delegator: routeDelegator(host),
       ...(hint.subagent ? { subagent: true } : {}),
       ...(hint.title ? { title: hint.title } : {}),
       beside,
-      go: (target) =>
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(target),
-        }),
+      go,
       isCurrent: () => router.latestLocation === location,
     });
-    return true;
   };
   return { open, hasWorkspace: () => chatOpener !== null || readHost() !== null };
 }
@@ -77,11 +81,7 @@ function useOpenThreadInWorkspace() {
  */
 export function useOpenThread() {
   const { open } = useOpenThreadInWorkspace();
-  const navigate = useNavigate();
-  return (thread: ScopedThreadRef, hint?: ThreadOpenHint) => {
-    if (open(thread, hint)) return;
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
-  };
+  return (thread: ScopedThreadRef, hint?: ThreadOpenHint) => open(thread, hint);
 }
 
 /** A primary click with no modifier key, which a link may handle itself instead of following. */
@@ -91,6 +91,15 @@ export function isPlainClick(event: MouseEvent) {
 
 const isPlainOrAltClick = (event: MouseEvent) =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+
+/** Selected text and images keep the browser's menu, which copies them. */
+function hasOwnContextMenu({ currentTarget, target }: MouseEvent) {
+  const selection = window.getSelection();
+  return (
+    (selection?.isCollapsed === false && selection.containsNode(currentTarget as Node, true)) ||
+    (target as Element).closest("img, video") !== null
+  );
+}
 
 /** How a thread link's tooltip says it opens beside the chat. */
 export const openBesideHint = () =>
@@ -120,12 +129,14 @@ export function ThreadOpenLink({
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented || !isPlainOrAltClick(event)) return;
-        if (open(thread, hint, event.altKey)) event.preventDefault();
+        event.preventDefault();
+        open(thread, hint, event.altKey);
       }}
       onContextMenu={(event) => {
         onContextMenu?.(event);
         const api = readLocalApi();
         if (event.defaultPrevented || api === undefined || !hasWorkspace()) return;
+        if (hasOwnContextMenu(event)) return;
         event.preventDefault();
         event.stopPropagation();
         const { href } = event.currentTarget;

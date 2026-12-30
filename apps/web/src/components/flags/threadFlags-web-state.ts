@@ -20,9 +20,11 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
-import { resolveThreadRouteRef } from "../../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
 import { keepWaitingOpenOn } from "../questions/openThreadQuestions";
 import { opensBeside } from "../../lib/openRelatedThread";
+import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { readThreadShell } from "../../state/entities";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { routeDelegator, useOpenThread } from "../ThreadOpenLink";
 import { flagSourceOpening } from "./flagSource.logic";
@@ -94,9 +96,10 @@ export function useRevealFlagSource() {
     if (opening === "route") {
       if (host !== null) makeRoomBesideSideArea();
       const sideArea = useToolSidebarStore.getState();
-      void navigate(reveal);
+      const route = resolveThreadOpenRoute(thread, readThreadShell(thread));
+      void navigate({ ...reveal, params: buildThreadRouteParams(route) });
       // Collaboration stays open where it was showing; opening from elsewhere leaves the side area alone.
-      if (sideArea.open && sideArea.view === "questions") keepWaitingOpenOn(thread);
+      if (sideArea.open && sideArea.view === "questions") keepWaitingOpenOn(route);
       return;
     }
     const revealed = navigate({

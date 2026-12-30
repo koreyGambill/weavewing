@@ -22,6 +22,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { messageRevealFromLocation } from "../../lib/assistantCitationNavigation";
@@ -37,6 +38,7 @@ const harness = vi.hoisted(() => ({
   saveMark: vi.fn(async (_environmentId: string, _input: unknown) => ({ _tag: "Success" })),
   openRelated: vi.fn(async (_host: unknown, _target: unknown, _options: unknown) => {}),
   beside: false,
+  shell: null as unknown,
   refresh: vi.fn(),
   workspaceReads: vi.fn(),
   workspaceFlags: [] as ReadonlyArray<unknown>,
@@ -67,6 +69,10 @@ vi.mock(import("../../lib/openRelatedThread"), async (original) => ({
   ...(await original()),
   openRelatedThread: harness.openRelated as never,
   opensBeside: () => harness.beside,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  readThreadShell: (() => harness.shell) as never,
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -134,6 +140,7 @@ function setup(
 ) {
   harness.source = source;
   harness.beside = false;
+  harness.shell = null;
   harness.sourceReads.length = 0;
   harness.submit.mockClear();
   harness.saveMark.mockClear();
@@ -232,6 +239,21 @@ it("goes to another thread's passage", async () => {
     .toEqual({ threadId: flagged.threadId, messageId: "message-1" });
   expect(router.state.location.pathname).toBe(`/env-1/${flagged.threadId}`);
   expect(harness.openRelated).not.toHaveBeenCalled();
+});
+
+it("goes to another thread's side chat on its parent, for a passage and a link", async () => {
+  setup([row("F1", "open")]);
+  harness.shell = { lineage: { sideChat: true, parentThreadId: "parent" } };
+  const router = await threadRouter("/env-1/thread-a");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
+  await expect.poll(() => router.state.location.pathname).toBe("/env-1/parent");
+  expect(messageRevealFromLocation(router.state.location.href)?.threadId).toBe(flagged.threadId);
+
+  await using outside = await render(<ThreadOpenLink thread={flagged}>Side chat</ThreadOpenLink>);
+  await userEvent.click(outside.getByRole("link", { name: "Side chat" }));
+  await expect.poll(() => outside.router!.state.location.pathname).toBe("/env-1/parent");
 });
 
 it("opens a passage from a page with no thread without opening the side area", async () => {

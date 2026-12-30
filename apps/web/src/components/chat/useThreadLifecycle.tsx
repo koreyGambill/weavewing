@@ -45,7 +45,7 @@ import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { type SetStateAction, useRef, useState } from "react";
+import { type SetStateAction, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -490,7 +490,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
-  const openRelatedThreadGenerationRef = useRef(0);
   // A task delegated to a linked environment opens there; the default is this thread's own.
   const onOpenRelatedThread = async (
     threadId: ThreadId,
@@ -499,7 +498,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     title?: string,
     beside = false,
   ) => {
-    const generation = ++openRelatedThreadGenerationRef.current;
     const location = router.latestLocation;
     await openRelatedThread(workspaceThreadRef, scopeThreadRef(threadEnvironmentId, threadId), {
       delegator: { environmentId, projection: input.projection },
@@ -512,9 +510,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           params: buildThreadRouteParams(thread),
         }),
       isCurrent: () =>
-        generation === openRelatedThreadGenerationRef.current &&
-        currentRouteThreadKeyRef.current === routeThreadKey &&
-        router.latestLocation === location,
+        currentRouteThreadKeyRef.current === routeThreadKey && router.latestLocation === location,
     });
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);

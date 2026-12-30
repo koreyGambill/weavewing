@@ -389,8 +389,7 @@ it("opens Activity rows in the workspace thread's tiles, uncovering them, once p
       },
     ],
   };
-  // Work's Activity shows the panel in the side area, over the route thread's tiles.
-  const hostRef = scopeThreadRef(environmentId, ThreadId.make("route-thread"));
+  const hostRef = scopeThreadRef(environmentId, threadId);
   const surfaces = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, hostRef).surfaces;
   const drillRelated = `related-thread:${scopedThreadKey(scopeThreadRef(environmentId, drillId))}`;
@@ -425,11 +424,31 @@ it("opens Activity rows in the workspace thread's tiles, uncovering them, once p
     title: "Remote task",
     threadRef: remoteRef,
   });
+});
+
+it("leaves for the side chat of a thread that is not on screen", async () => {
+  setup();
+  const drillId = ThreadId.make("drill");
+  state.relatedShells = [
+    { id: drillId, title: "Drill", lineage: { sideChat: true, parentThreadId: threadId } },
+  ];
+  const onScreen = scopeThreadRef(environmentId, ThreadId.make("on-screen"));
+  await using screen = await render(
+    <RelatedThreadWorkspaceContext value={onScreen}>
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={threadId}
+        showLineage={false}
+        showSideChats
+      />
+    </RelatedThreadWorkspaceContext>,
+  );
+  await screen.getByRole("button", { name: /Drill/ }).click();
+  await expect
+    .poll(() => screen.router!.state.location.pathname)
+    .toBe(`/${environmentId}/${drillId}`);
   expect(
-    selectThreadRightPanelState(
-      useRightPanelStore.getState().byThreadKey,
-      scopeThreadRef(environmentId, threadId),
-    ).surfaces,
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, onScreen).surfaces,
   ).toEqual([]);
 });
 

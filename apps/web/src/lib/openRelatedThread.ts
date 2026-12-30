@@ -15,6 +15,8 @@ import { makeRoomBesideSideArea } from "../toolSidebarStore";
 import { openThreadInWorkspace, resolveThreadOpenRoute } from "./sideChatPane";
 
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
+/** Counts openings, so one that waited for a lookup gives way to any later click. */
+let latestOpening = 0;
 
 /** The delegated task in `projection`, a thread of `environmentId`, whose child is `thread`. */
 export function findSubagent(
@@ -73,6 +75,8 @@ export async function openRelatedThread(
     readonly isCurrent?: () => boolean;
   },
 ) {
+  const opening = ++latestOpening;
+  const isCurrent = () => opening === latestOpening && options.isCurrent?.() !== false;
   const isEnvironmentLive = () =>
     appAtomRegistry.get(environmentShell.stateValueAtom(target.environmentId)).status === "live";
   const shellOmitsChildren =
@@ -81,7 +85,7 @@ export async function openRelatedThread(
   // A just-launched child can reach a link before its shell syncs.
   if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(target) === null) {
     await waitForThreadShell(target, RELATED_THREAD_SHELL_WAIT_MS);
-    if (options.isCurrent?.() === false) return;
+    if (!isCurrent()) return;
   }
   const shell = readThreadShell(target);
   if (shell?.deletedAt != null) {
@@ -94,7 +98,7 @@ export async function openRelatedThread(
       environmentId: target.environmentId,
       input: { threadIds: [target.threadId] },
     });
-    if (options.isCurrent?.() === false) return;
+    if (!isCurrent()) return;
     // A failed lookup proves nothing, so the tile opens and shows what the thread's route finds.
     if (titles._tag === "Success") {
       storedTitle = titles.value[target.threadId];

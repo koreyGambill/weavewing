@@ -1,8 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { ThreadId } from "@weave/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -11,11 +12,13 @@ import "~/components/ChatView";
 import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { openRelatedThread } from "~/lib/openRelatedThread";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   ENVIRONMENT_ID,
+  answerRpc,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -144,4 +147,46 @@ it.each([
   // Already in a tile, a plain click still goes there.
   await app.link("Other work").click();
   await expect.poll(app.path).toBe(`/${ENVIRONMENT_ID}/other`);
+});
+
+it("keeps the browser's menu on selected text and images, which copies them", async () => {
+  await using app = await openHome();
+  const link = app.link("Other work");
+  const rightClick = (target: Element) =>
+    target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  const image = link.element().appendChild(document.createElement("img"));
+  expect(rightClick(image)).toBe(true);
+  image.remove();
+  window.getSelection()!.selectAllChildren(link.element());
+  expect(rightClick(link.element())).toBe(true);
+  window.getSelection()!.removeAllRanges();
+  expect(rightClick(link.element())).toBe(false);
+});
+
+it("lets the later of two clicks win when both threads have to be looked up", async () => {
+  await using _app = await openHome();
+  const slow = ThreadId.make("slow");
+  const answers = new Map<string, () => void>();
+  using _titles = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, (input) => {
+    const [id] = (input as { readonly threadIds: ReadonlyArray<ThreadId> }).threadIds;
+    return Effect.promise(
+      () =>
+        new Promise<Record<string, string>>((resolve) =>
+          answers.set(id!, () => resolve({ [id!]: "Archived" })),
+        ),
+    );
+  });
+  const went: string[] = [];
+  const open = (id: ThreadId) =>
+    openRelatedThread(scopeThreadRef(ENVIRONMENT_ID, home), scopeThreadRef(ENVIRONMENT_ID, id), {
+      delegator: { environmentId: ENVIRONMENT_ID, projection: null },
+      go: ({ threadId }) => went.push(threadId),
+    });
+  const opened = [open(slow), open(ThreadId.make("later"))];
+  await vi.waitFor(() => expect(answers.size).toBe(2), { timeout: 5_000 });
+  answers.get("slow")!();
+  await opened[0];
+  answers.get("later")!();
+  await opened[1];
+  expect(went).toEqual(["later"]);
 });
