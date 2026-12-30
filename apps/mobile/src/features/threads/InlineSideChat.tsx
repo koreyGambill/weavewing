@@ -1,3 +1,7 @@
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
@@ -439,17 +443,24 @@ function InlineSideChatConversation(props: {
     }
   };
 
-  const handleStop = () => {
+  const handleStop = async () => {
     if (
       interruptibleRunId === null ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
-    void interruptTurn({
+    const result = await interruptTurn({
       environmentId,
       input: { threadId: child.id, runId: interruptibleRunId },
     });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        "Could not stop the side chat",
+        error instanceof Error ? error.message : "Try again.",
+      );
+    }
   };
 
   const handleSendReply = () => {
