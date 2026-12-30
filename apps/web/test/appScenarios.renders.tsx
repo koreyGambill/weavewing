@@ -4,7 +4,14 @@
 // atoms the app reads. See renderScenarios.renders.tsx for the counting rules.
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
-import { NodeId, RuntimeRequestId, TurnItemId, type ThreadId } from "@weave/contracts";
+import {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  TurnItemId,
+  type ThreadId,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -63,6 +70,7 @@ const HISTORY_TURNS = 20;
 const STREAM_DELTAS = 30;
 const TYPED_TEXT = "fix the flaky tests!";
 const TERMINAL_UPDATES = 20;
+const USAGE_REPORTS = 10;
 // The stream scenario leaves a turn on its thread, so it streams into one no other scenario opens.
 const THREADS = ["thread-warm", "thread-a", "thread-b", "thread-live"].map((name) =>
   threadWithHistory(name, HISTORY_TURNS),
@@ -286,6 +294,58 @@ it("app-stream-assistant-turn", async () => {
   // Each delta adds a paragraph; finished blocks keep their render.
   expect(counted.components.MarkdownParagraph).toBe(STREAM_DELTAS);
   await report("app-stream-assistant-turn", [counted], { commits: false });
+});
+
+it("app-usage-reports-during-turn", async () => {
+  using _clock = frozenClock();
+  await using _app = (await openThread(B)).screen;
+  const live = runningRun(B, "usage-run", HISTORY_TURNS + 1, "usage-user");
+  const usage = (usedTokens: number, second: number) =>
+    act(() =>
+      emitThreadEvent(B, {
+        type: "provider-turn.updated",
+        payload: {
+          id: ProviderTurnId.make("usage-turn"),
+          providerThreadId: ProviderThreadId.make("usage-provider-thread"),
+          nodeId: NodeId.make("usage-node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: QUESTION_AT,
+          completedAt: null,
+          tokenUsage: {
+            usedTokens,
+            maxTokens: 200_000,
+            updatedAt: `2026-03-18T09:01:${String(second).padStart(2, "0")}.000Z`,
+          },
+        },
+      }),
+    );
+  const write = (text: string) =>
+    act(() =>
+      emitThreadEvent(B, {
+        type: "turn-item.updated",
+        payload: assistantItem(B, live.id, "usage-reply", HISTORY_TURNS * 2 + 1, text, true),
+      }),
+    );
+  await act(() => emitThreadEvent(B, { type: "run.created", payload: live }));
+  let text = "word0 ";
+  await write(text);
+  await usage(1_000, 0);
+  const counted = await measure(async () => {
+    for (let report = 1; report <= USAGE_REPORTS; report++) {
+      text += `word${report} `;
+      await write(text);
+      // Every other report repeats the numbers and only its time is new.
+      await usage(1_000 * (1 + Math.floor(report / 2)), report);
+    }
+  });
+  // Only the ring in the composer shows a report; the composer around it keeps its render.
+  expect(counted.components.ComposerContextRing).toBe(USAGE_REPORTS);
+  expect(counted.components.ChatComposer).toBeUndefined();
+  expect(counted.components.UserTimelineRow).toBeUndefined();
+  await report("app-usage-reports-during-turn", [counted], { commits: false });
 });
 
 it("app-terminal-updates-in-other-thread", async () => {

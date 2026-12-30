@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
+  type OrchestrationV2ThreadShell,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -3744,6 +3745,48 @@ describe("MessagesTimeline sent references", () => {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
   });
+});
+
+it("keeps a side chat at its reply while a thread's remembered timeline shows", async () => {
+  setup();
+  const props = baseProps();
+  const runId = RunId.make("side-chat-run");
+  const sideChat = {
+    ...makeThreadFixture({ id: ThreadId.make("side-chat") }),
+    forkedFrom: { type: "run" as const, threadId: ThreadId.make("parent"), runId },
+  } as unknown as OrchestrationV2ThreadShell;
+  const ui = (entries: Entry[], syncing: boolean) => (
+    <ThreadTimeline
+      {...props}
+      threadDetailRef={parseScopedThreadKey(props.routeThreadKey)}
+      entriesInput={{ optimisticMessages: [] }}
+      draftEntries={entries}
+      questionDismissals={[]}
+      historyComplete
+      activeThreadKey={props.routeThreadKey}
+      syncing={syncing}
+      detailLoading={syncing}
+      sideChats={[sideChat]}
+      renderSideChat={(child) => <div key={child.id}>The side chat</div>}
+    />
+  );
+  await using screen = await renderElement(
+    ui(
+      [
+        message("The question", {}, "ask"),
+        message("The reply", { role: "assistant", runId }, "reply"),
+      ],
+      false,
+    ),
+  );
+  const isBelowReply = () =>
+    screen.getByText("The side chat").element().getBoundingClientRect().top >
+    screen.getByText("The reply").element().getBoundingClientRect().top;
+  await vi.waitFor(() => expect(isBelowReply()).toBe(true));
+  // The thread loads again: nothing has arrived yet, so the timeline from before still shows.
+  await screen.rerender(ui([], true));
+  await expect.element(screen.getByText("The reply")).toBeVisible();
+  expect(isBelowReply()).toBe(true);
 });
 
 it("opens Checklist for a task with no filing row even when chat work is folded", async () => {

@@ -1687,18 +1687,15 @@ export function isThreadEnvironmentLocked(input: {
 /** Sorts a thread's side chats by the reply each belongs to; the rest go above the timeline. */
 export function placeSideChats<
   Shell extends Pick<OrchestrationV2ThreadShell, "lineage" | "forkedFrom">,
->(
-  shells: ReadonlyArray<Shell>,
-  messages: ReadonlyArray<Pick<ChatMessage, "id" | "role" | "runId" | "streaming">>,
-) {
+>(shells: ReadonlyArray<Shell>, entries: ReadonlyArray<TimelineEntry>) {
   const byReply = new Map<MessageId, Shell[]>();
   const unplaced: Shell[] = [];
   const replyByRun = new Map<RunId, MessageId>();
   if (shells.some(({ lineage }) => !lineage.sideChatAnchor && !lineage.contextArchive)) {
-    for (const message of messages) {
-      if (message.role === "assistant" && message.runId && !message.streaming) {
-        replyByRun.set(message.runId, message.id);
-      }
+    for (const entry of entries) {
+      if (entry.kind !== "message") continue;
+      const { id, role, runId, streaming } = entry.message;
+      if (role === "assistant" && runId && !streaming) replyByRun.set(runId, id);
     }
   }
   for (const shell of shells) {

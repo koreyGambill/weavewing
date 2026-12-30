@@ -11,7 +11,6 @@ import SideChatPane from "./chat/SideChatPane";
 import { Button } from "./ui/button";
 import { ComposerLeadingControls } from "./chat/ComposerLeadingControls";
 import type { ComposerStashBadgeProps } from "./chat/ComposerStashBadge";
-import { useKeptWhileEqual } from "../hooks/useKeptWhileEqual";
 import type { RightPanelSurface } from "../rightPanelStore";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
 import { useMoveToDropdownMenu } from "./terminal/useTerminalMoveMenus";
@@ -42,7 +41,6 @@ import {
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
   turnBlockedOnUser,
-  placeSideChats,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
@@ -442,9 +440,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
-  composerContextReading,
   deriveLatestContextWindowSnapshot,
-  latestProviderTurnContextBreakdown,
   latestProviderTurnTokenUsage,
 } from "@weave/client-runtime/state/context-window";
 import {
@@ -1750,19 +1746,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
-  const contextReading = useKeptWhileEqual(
-    composerContextReading(
-      activeContextWindow,
-      activeThreadLiveTokenUsage,
-      serverProjection?.providerTurns ?? [],
-      serverProjection?.providerThreads ?? [],
-      serverProjection,
-    ),
-  );
-  const activeContextBreakdown = latestProviderTurnContextBreakdown(
-    serverProjection?.providerTurns ?? [],
-    activeProviderThread,
-  );
   const activeThreadApiCost = useThreadApiCost({
     environmentId: activeThread?.environmentId ?? environmentId,
     threadId: isServerThread ? (activeThread?.id ?? null) : null,
@@ -1877,7 +1860,6 @@ export default function ChatView(props: ChatViewProps) {
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);
-  const sideChatPlaces = useKeptWhileEqual(placeSideChats(sideChatShells, timelineMessages));
   const inlineSideChatFamilies = useInlineSideChatFamilies(
     isServerThread && !inlineSideChat ? displayedThreadRef : null,
   );
@@ -3911,8 +3893,8 @@ export default function ChatView(props: ChatViewProps) {
   );
   const showComposerRowAlone =
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
-  // Inside the JSX below the compiler would not cache these, and the composer and the
-  // timeline would render with every change of this view.
+  // Inside the composer's own JSX the compiler would not cache these two, and the composer
+  // would render with every change of this view.
   const renderLocalControls =
     isServerThread && activeThreadRef
       ? (stash: ComposerStashBadgeProps) => (
@@ -3941,21 +3923,6 @@ export default function ChatView(props: ChatViewProps) {
             }
           />
         )
-      : undefined;
-  const inlineBranchHeader =
-    sideChatPlaces.unplaced.length > 0 && displayedThreadRef ? (
-      <div className="mt-1.5 flex flex-col gap-1">
-        {sideChatPlaces.unplaced.map(renderInlineBranch)}
-      </div>
-    ) : null;
-  const inlineSideChats =
-    sideChatPlaces.byReply.size > 0
-      ? (messageId: MessageId) =>
-          (sideChatPlaces.byReply.get(messageId) ?? []).map((child) => ({
-            id: child.id,
-            anchor: child.lineage.sideChatAnchor,
-            node: renderInlineBranch(child),
-          }))
       : undefined;
   const footerLeadingControls = isServerThread ? (
     <ComposerLeadingControls
@@ -4225,8 +4192,8 @@ export default function ChatView(props: ChatViewProps) {
                   onBranchAssistantText={canBranchAssistantText ? branchAssistantText : undefined}
                   stableSideChatRunIds={stableSideChatRunIds}
                   commentsEnabled={commentsEnabled}
-                  inlineSideChats={inlineSideChats}
-                  inlineBranchHeader={inlineBranchHeader}
+                  sideChats={sideChatShells}
+                  renderSideChat={renderInlineBranch}
                   branchOriginMessageIds={branchOriginMessageIds}
                   inlineSideChatMarkers={inlineSideChatMarkers}
                   onReplyToResponse={replyToResponseStable}
@@ -4570,8 +4537,7 @@ export default function ChatView(props: ChatViewProps) {
                               compactThreadUnavailable={compactThreadUnavailable}
                               compactDisabledReason={compactDisabledReason}
                               contextSwitchPending={providerSwitch.switchPending}
-                              contextReading={contextReading}
-                              contextBreakdown={activeContextBreakdown}
+                              contextThreadRef={routeThreadDetailRef}
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}
                               settings={settings}

@@ -1,22 +1,30 @@
 import {
+  composerContextReading,
   contextBreakdown,
+  contextReadingAttribution,
   type ContextWindowSnapshot,
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnContextBreakdown,
+  latestProviderTurnTokenUsage,
 } from "@weave/client-runtime/state/context-window";
 import type {
+  ModelSelection,
   ProviderInstanceId,
   OrchestrationV2AppThread,
   ProviderTurnContextBreakdown,
   ScopedThreadRef,
+  ServerProvider,
 } from "@weave/contracts";
 import type { UnifiedSettings } from "@weave/contracts/settings";
 import { formatContextWindowTokens, formatCount, formatUsd } from "@weave/shared/usageFormat";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 import { GaugeIcon } from "lucide-react";
-import { useId } from "react";
+import { type ComponentProps, useId } from "react";
 
 import { formatFullTimestamp } from "../../timestampFormat";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { cn } from "../../lib/utils";
+import { useQuietThreadProjection, useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { Button } from "../ui/button";
 import { ComposerChatReplay } from "./ComposerChatReplay";
 import { ComposerCompaction } from "./ComposerCompaction";
@@ -38,6 +46,44 @@ const CONTEXT_TABS = ["Overview", "Latest", "History", "Sources", "Handoff", "Co
 
 const RING_RADIUS = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/**
+ * The ring with a thread's latest usage report. It reads the reports itself, so each one that comes
+ * during a turn draws the ring and not the composer around it.
+ */
+export function ThreadContextRing({
+  detailRef,
+  selection,
+  providers,
+  switchPending,
+  ...ring
+}: Omit<
+  ComponentProps<typeof ComposerContextRing>,
+  "usage" | "previousReading" | "attribution" | "measured"
+> & {
+  readonly detailRef: ScopedThreadRef | null;
+  readonly selection: Pick<ModelSelection, "model" | "instanceId">;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly switchPending: boolean;
+}) {
+  const projection = useQuietThreadProjection(detailRef)?.projection ?? null;
+  const visibleTurnItems = useQuietThreadVisibleTurnItems(detailRef);
+  const turns = projection?.providerTurns ?? [];
+  const threads = projection?.providerThreads ?? [];
+  const thread = threads.find(({ id }) => id === projection?.thread.activeProviderThreadId);
+  const report = latestProviderTurnTokenUsage(turns, projection, thread);
+  const usage = deriveLatestContextWindowSnapshot(visibleTurnItems, report, thread);
+  const reading = composerContextReading(usage, report, turns, threads, projection);
+  return (
+    <ComposerContextRing
+      {...ring}
+      usage={reading.usage}
+      previousReading={reading.previous}
+      attribution={contextReadingAttribution(reading, selection, providers, switchPending)}
+      measured={latestProviderTurnContextBreakdown(turns, thread)}
+    />
+  );
+}
 
 /**
  * How full the context window is, opening the Context quick look with the breakdown, Compact and
