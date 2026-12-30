@@ -1,5 +1,6 @@
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
   type ScopedThreadRef,
 } from "@weave/contracts";
@@ -11,16 +12,18 @@ import {
   GripVerticalIcon,
   LayoutGridIcon,
   type LucideIcon,
+  SmartphoneIcon,
 } from "lucide-react";
 import { createElement, useRef, useState, type ReactNode } from "react";
 
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeDropdownPage } from "../dropdownCloses";
 import { startDropdownFiles } from "../dropdownFilesStore";
 import { randomUUID } from "../lib/utils";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
+  type RightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -41,11 +44,13 @@ import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 
+/** The areas that are no side panel view. */
+type OwnAreaId = "files" | "browser" | "device";
+
 interface DropdownArea {
   readonly label: string;
   readonly key: string;
-  /** The side panel view it shows; Files and Browser are none. */
-  readonly view: ViewId | "files" | "browser";
+  readonly view: ViewId | OwnAreaId;
   readonly tab?: ViewTab;
   readonly icon?: LucideIcon;
   /** It shows one thread, so it asks which one. */
@@ -61,6 +66,7 @@ const AREA_GROUPS: ReadonlyArray<{
     areas: [
       { label: "Files", key: "e", view: "files" },
       { label: "Browser", key: "b", view: "browser" },
+      { label: "Devices", key: "v", view: "device" },
       { label: "Notes", key: "n", view: "notes" },
     ],
   },
@@ -113,49 +119,21 @@ const AREA_GROUPS: ReadonlyArray<{
 
 const AREAS = AREA_GROUPS.flatMap(({ areas }) => areas);
 
-const iconOf = (area: DropdownArea): LucideIcon =>
-  area.icon ??
-  (area.view === "files"
-    ? FilesIcon
-    : area.view === "browser"
-      ? Globe2Icon
-      : VIEW_ICONS[area.view]);
-
 const UNAVAILABLE = "Not available on this computer";
 
-/** The tab an area opens as, which is there once at most. */
-const tabOf = (owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) =>
-  area.view === "files"
-    ? filesTabOf(owner)
-    : area.view === "browser"
-      ? browserTabOf(owner)
-      : viewSurface(area.view, owner, thread, area.tab).id;
+type Surfaces = ReadonlyArray<RightPanelSurface>;
 
-type PanelState = ReturnType<typeof useRightPanelStore.getState>;
+const surfacesOf = (owner: ScopedThreadRef): Surfaces =>
+  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, owner).surfaces;
 
-/** An open file stands for Files, since it replaced the tree it was opened from. */
-const filesTabIn = (state: PanelState, owner: ScopedThreadRef) =>
-  selectThreadRightPanelState(state.byThreadKey, owner).surfaces.find(
-    ({ kind }) => kind === "files" || kind === "file",
-  )?.id ?? "files";
-
-const filesTabOf = (owner: ScopedThreadRef) => filesTabIn(useRightPanelStore.getState(), owner);
-
-const browserTabIn = (state: PanelState, owner: ScopedThreadRef) =>
-  selectThreadRightPanelState(state.byThreadKey, owner).surfaces.find(
-    ({ kind }) => kind === "preview",
-  )?.id ?? "browser:new";
-
-const browserTabOf = (owner: ScopedThreadRef) => browserTabIn(useRightPanelStore.getState(), owner);
+function openFiles(owner: ScopedThreadRef) {
+  startDropdownFiles(owner);
+  useRightPanelStore.getState().openFile(owner, ".");
+}
 
 function openBrowser(owner: ScopedThreadRef) {
-  const store = useRightPanelStore.getState();
-  const tab = browserTabOf(owner);
-  if (tab !== "browser:new") {
-    store.activateSurface(owner, tab);
-    return;
-  }
   // The tile is there at once, and the tab takes its place when the server has opened it.
+  const store = useRightPanelStore.getState();
   store.openBrowser(owner, null);
   let withoutTile: string | null = null;
   void addBrowserSurface({
@@ -176,18 +154,70 @@ function openBrowser(owner: ScopedThreadRef) {
 
 /** Whether a tile shows the page or still waits for one. */
 const hasBrowserTile = (owner: ScopedThreadRef, tabId: string) =>
-  selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, owner).surfaces.some(
+  surfacesOf(owner).some(
     (surface) =>
       surface.kind === "preview" && (surface.resourceId === null || surface.resourceId === tabId),
   );
 
-function openFiles(owner: ScopedThreadRef) {
-  startDropdownFiles(owner);
-  const store = useRightPanelStore.getState();
-  const tab = filesTabOf(owner);
-  if (tab === "files") store.openFile(owner, ".");
-  else store.activateSurface(owner, tab);
+interface OwnArea {
+  readonly icon: LucideIcon;
+  readonly holds: (surface: RightPanelSurface) => boolean;
+  /** The tab it has before anything is opened in it. */
+  readonly emptyTab: string;
+  readonly start: (owner: ScopedThreadRef) => void;
 }
+
+const OWN_AREAS: Readonly<Record<OwnAreaId, OwnArea>> = {
+  files: {
+    icon: FilesIcon,
+    // An open file stands for Files, since it replaced the tree it was opened from.
+    holds: ({ kind }) => kind === "files" || kind === "file",
+    emptyTab: "files",
+    start: openFiles,
+  },
+  browser: {
+    icon: Globe2Icon,
+    holds: ({ kind }) => kind === "preview",
+    emptyTab: "browser:new",
+    start: openBrowser,
+  },
+  device: {
+    icon: SmartphoneIcon,
+    holds: ({ kind }) => kind === "device",
+    emptyTab: "device",
+    start: (owner) => useRightPanelStore.getState().open(owner, "device"),
+  },
+};
+
+const isOwnArea = (view: DropdownArea["view"]): view is OwnAreaId => view in OWN_AREAS;
+
+const ownTabIn = (surfaces: Surfaces, view: OwnAreaId) =>
+  surfaces.find(OWN_AREAS[view].holds)?.id ?? OWN_AREAS[view].emptyTab;
+
+function openOwnArea(owner: ScopedThreadRef, view: OwnAreaId) {
+  const open = surfacesOf(owner).find(OWN_AREAS[view].holds);
+  // A browser still waiting for its tab is asked for again, in case that failed.
+  if (open && open.id !== "browser:new")
+    useRightPanelStore.getState().activateSurface(owner, open.id);
+  else OWN_AREAS[view].start(owner);
+}
+
+const iconOf = (area: DropdownArea): LucideIcon =>
+  area.icon ?? (isOwnArea(area.view) ? OWN_AREAS[area.view].icon : VIEW_ICONS[area.view]);
+
+/** The tab an area opens as, which is there once at most. */
+const tabIn = (
+  surfaces: Surfaces,
+  owner: ScopedThreadRef,
+  area: DropdownArea,
+  thread: ScopedThreadRef | null,
+) =>
+  isOwnArea(area.view)
+    ? ownTabIn(surfaces, area.view)
+    : viewSurface(area.view, owner, thread, area.tab).id;
+
+const tabOf = (owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) =>
+  tabIn(surfacesOf(owner), owner, area, thread);
 
 const layoutOf = (owner: ScopedThreadRef) =>
   selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, owner);
@@ -195,8 +225,7 @@ const layoutOf = (owner: ScopedThreadRef) =>
 /** Opens an area in the tile that has focus, in place of a chooser there, or goes to where it is. */
 function openArea(owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) {
   const store = useRightPanelStore.getState();
-  if (area.view === "files") openFiles(owner);
-  else if (area.view === "browser") openBrowser(owner);
+  if (isOwnArea(area.view)) openOwnArea(owner, area.view);
   else store.openView(owner, area.view, thread, undefined, area.tab);
   store.applyTileAction(owner, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
 }
@@ -273,12 +302,14 @@ function useUnavailableAreas(owner: ScopedThreadRef) {
   const views = useUnavailableViews(owner);
   const canReadFiles = useEnvironmentScope(owner.environmentId, AuthFilesystemReadScope);
   const canBrowse = useEnvironmentScope(owner.environmentId, AuthPreviewOperateScope);
-  return (area: DropdownArea) =>
-    area.view === "files"
-      ? !canReadFiles
-      : area.view === "browser"
-        ? !canBrowse || !isPreviewSupportedInRuntime()
-        : views.includes(area.view);
+  // Its panel offers to turn device support on, so only the right to open a device counts here.
+  const canUseDevices = useEnvironmentScope(owner.environmentId, AuthOrchestrationOperateScope);
+  const own: Record<OwnAreaId, boolean> = {
+    files: !canReadFiles,
+    browser: !canBrowse || !isPreviewSupportedInRuntime(),
+    device: !canUseDevices,
+  };
+  return ({ view }: DropdownArea) => (isOwnArea(view) ? own[view] : views.includes(view));
 }
 
 /** The areas a drop-down tile's chooser offers, and the question about a thread one of them asks. */
@@ -287,8 +318,9 @@ export function useDropdownAreas(owner: ScopedThreadRef): {
   readonly question: (chooserTabId: string) => ReactNode;
 } {
   const isUnavailable = useUnavailableAreas(owner);
-  const filesTab = useRightPanelStore((state) => filesTabIn(state, owner));
-  const browserTab = useRightPanelStore((state) => browserTabIn(state, owner));
+  const surfaces = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, owner).surfaces,
+  );
   const [asking, setAsking] = useState<{ tabId: string; area: DropdownArea } | null>(null);
   return {
     areas: AREAS.map((area) => ({
@@ -296,13 +328,7 @@ export function useDropdownAreas(owner: ScopedThreadRef): {
       key: area.key,
       icon: iconOf(area),
       unavailable: isUnavailable(area) ? UNAVAILABLE : null,
-      surfaceId: area.ofThread
-        ? null
-        : area.view === "files"
-          ? filesTab
-          : area.view === "browser"
-            ? browserTab
-            : tabOf(owner, area, null),
+      surfaceId: area.ofThread ? null : tabIn(surfaces, owner, area, null),
       open: (tabId) => {
         if (area.ofThread) setAsking({ tabId, area });
         else openArea(owner, area, null);
@@ -348,6 +374,7 @@ export function DropdownAreasButton({
     openAreaBeside(owner, area, thread);
   };
   const choice = (area: DropdownArea) => {
+    const { view } = area;
     const off = isUnavailable(area);
     return (
       <Button
@@ -362,18 +389,17 @@ export function DropdownAreasButton({
           event.dataTransfer.setData(VIEW_DRAG_TYPE, area.view);
           event.dataTransfer.effectAllowed = "move";
           useViewDragStore.setState({
-            drag:
-              area.view === "files" || area.view === "browser"
-                ? {
-                    surfaceId: tabOf(owner, area, null),
-                    open: area.view === "files" ? openFiles : openBrowser,
-                  }
-                : {
-                    viewId: area.view,
-                    thread: null,
-                    fromList: true,
-                    ...(area.tab ? { tab: area.tab } : {}),
-                  },
+            drag: isOwnArea(view)
+              ? {
+                  surfaceId: tabOf(owner, area, null),
+                  open: (target) => openOwnArea(target, view),
+                }
+              : {
+                  viewId: view,
+                  thread: null,
+                  fromList: true,
+                  ...(area.tab ? { tab: area.tab } : {}),
+                },
           });
         }}
         // Not in dragstart: Electron ends a drag whose source is no longer under the pointer by then.

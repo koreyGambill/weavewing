@@ -56,7 +56,7 @@ vi.mock(import("./preview/usePreviewSession"), async (original) => ({
 }));
 
 import { ElectronBrowserHost } from "../browser/ElectronBrowserHost";
-import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
+import { useDropdownCloses } from "../dropdownCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { ensureClientSettingsHydrated } from "../hooks/useSettings";
@@ -146,7 +146,7 @@ async function openDropdown(width: number, open: () => void) {
   stack.defer(() => {
     resetPreviewStateForTests();
     useRightPanelStore.setState({ byThreadKey: {} });
-    useDropdownPageCloses.setState({ pages: [] });
+    useDropdownCloses.setState({ pages: [] });
     useToolSidebarStore.setState({ open: false });
     useDropdownTerminalStore.getState().close();
   });
@@ -260,7 +260,7 @@ it("lets go of a page that arrives after its tile has closed", async () => {
   await act(() => useRightPanelStore.getState().closeSurface(ref, "browser:new"));
   await act(async () => arrive(AsyncResult.success(snapshot)));
   await vi.waitFor(() =>
-    expect(useDropdownPageCloses.getState().pages.map(({ tabId }) => tabId)).toEqual(["tab_1"]),
+    expect(useDropdownCloses.getState().pages.map(({ tabId }) => tabId)).toEqual(["tab_1"]),
   );
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.map(

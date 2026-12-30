@@ -1,7 +1,7 @@
 import { EnvironmentId, PreviewTabId, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
+import { useDropdownCloses } from "../dropdownCloses";
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
@@ -77,7 +77,8 @@ function use(server: "gone" | "kept" | "listed") {
       ],
     },
   ]);
-  useDropdownPageCloses.setState(({ pages }) => ({
+  useDropdownCloses.setState(({ pages, devices }) => ({
+    devices: [...devices, { ...ref, hostId: "local", deviceId: "phone", openedAt: null }],
     pages: [...pages, { ...ref, tabId: "tab", serverEpoch: null }],
   }));
   useDiffPanelStore.getState().selectBranchBaseRef(ref, "main");

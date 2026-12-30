@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@weave/contracts";
 
-import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
+import { useDropdownCloses } from "../dropdownCloses";
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
@@ -107,8 +107,9 @@ export function forgetEnvironmentUse(
         ),
     ),
   }));
-  useDropdownPageCloses.setState(({ pages }) => ({
+  useDropdownCloses.setState(({ pages, devices }) => ({
     pages: pages.filter((page) => page.environmentId !== environmentId),
+    devices: devices.filter((device) => device.environmentId !== environmentId),
   }));
   useBrowserHistoryStore.setState((state) => ({
     byProjectKey: others(state.byProjectKey),

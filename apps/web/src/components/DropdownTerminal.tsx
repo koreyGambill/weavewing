@@ -41,7 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeWithDropdownTile } from "../dropdownCloses";
 import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
@@ -150,6 +150,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const PreviewPanel = lazy(() =>
   import("./preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+);
+
+const DevicePanel = lazy(() =>
+  import("./device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 
 const HEIGHT_STORAGE_KEY = "weave:dropdown-terminal-height";
@@ -719,7 +723,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
     for (const { ref, terminals, areas } of workspaces) {
       for (const area of areas) {
         store.closeSurface(ref, area.id);
-        if (area.kind === "preview" && area.resourceId) closeDropdownPage(ref, area.resourceId);
+        closeWithDropdownTile(ref, area);
       }
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);
@@ -1856,6 +1860,21 @@ function DropdownTerminalWorkspace({
                   layoutVersion={layoutVersion}
                 />
               </Suspense>
+            );
+          if (surface.kind === "device")
+            return (
+              <DropdownAreaFrame area="device" theme={workspaceTheme ?? sessionTheme}>
+                <Suspense fallback={null}>
+                  <DevicePanel
+                    mode="embedded"
+                    threadRef={ref}
+                    surface={surface}
+                    visible={visible}
+                    onDismissSetup={() => close.closeSurface(surface)}
+                    onClose={() => close.closeSurface(surface)}
+                  />
+                </Suspense>
+              </DropdownAreaFrame>
             );
           if (surface.kind === "files" || surface.kind === "file")
             return (
