@@ -4,10 +4,10 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
-import { openFromNotification } from "./ThreadNotificationCoordinator";
-import { useSettingsTile } from "./settings/settingsTile";
+import { openFromNotification } from "./openFromNotification";
+import { useSettingsTile } from "../settings/settingsTile";
 
 async function routerAt(path: string) {
   const root = createRootRoute();
@@ -23,8 +23,6 @@ async function routerAt(path: string) {
   return router;
 }
 
-afterEach(() => useSettingsTile.setState(useSettingsTile.getInitialState()));
-
 it.each(["/settings/general", "/usage"])("closes a modal %s page before opening", async (path) => {
   const router = await routerAt(path);
   const open = vi.fn();
@@ -34,6 +32,8 @@ it.each(["/settings/general", "/usage"])("closes a modal %s page before opening"
 });
 
 it("leaves tiled Settings open", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => useSettingsTile.setState(useSettingsTile.getInitialState()));
   useSettingsTile.setState({ ownerKey: "environment:thread" });
   const router = await routerAt("/settings/general");
   const open = vi.fn();

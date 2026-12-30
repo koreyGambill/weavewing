@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -10,9 +11,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { channelsAtom, incidentWorkersAtom } from "../../state/channels";
-import { useToolSidebarStore } from "../../toolSidebarStore";
 import { bindSideAreaCover } from "../sideAreaCover";
-import { getAppModalReturnThreadTarget, useCloseAppModal } from "../sidebar/mainAppLocation";
 import {
   focusInWindow,
   goBackFromAlert,
@@ -23,6 +22,7 @@ import {
 } from "./alertFocus";
 import { openChannels } from "./channelNavigation";
 import { IncidentAnnouncer, IncidentBanner, IncidentLabel } from "./IncidentBanner";
+import { openFromNotification } from "./openFromNotification";
 import { useIncidentLabelHost } from "./incidentLabelHost";
 import {
   incidentsLeftOut,
@@ -40,8 +40,6 @@ export const useHiddenIncidents = create<{
   /** By incident that is over, when someone was here to see its banner. */
   readonly seenOver: Readonly<Record<string, number>>;
 }>()(persist(() => ({ marks: {}, seenOver: {} }), { name: "weave:hidden-incidents" }));
-
-const COVERING_APP_MODAL = '[data-slot="dialog-backdrop"][data-open] ~ * [data-app-modal]';
 
 /** How long the banner keeps its place under a pointer that no longer moves. */
 const HELD_MS = 5000;
@@ -151,23 +149,13 @@ export function IncidentHost() {
   };
   useSeenElsewhere(shown && `${shown.view.id} ${shown.view.state} ${shown.loudMark}`, shrink);
   const labelHost = useIncidentLabelHost();
-  const closeAppModal = useCloseAppModal();
+  const router = useRouter();
   const openFeed = (postId: number | null) => {
     if (shown === null) return;
     shrink();
-    openChannels(shown.channelKey, null, null, postId);
-    // The feed opens in the page, behind them.
-    if (windowStays()) return;
-    dispatchCommandPalette({ _tag: "SetOpen", open: false });
-    if (!document.querySelector(COVERING_APP_MODAL)) return;
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    // Arriving at another thread closes the panel unless it was opened for that thread.
-    const back = getAppModalReturnThreadTarget();
-    if (back?.kind === "server")
-      useToolSidebarStore
-        .getState()
-        .dispatch({ type: "show", view: "inbox", thread: back.threadRef, arriving: true });
-    void closeAppModal();
+    // Closing a dialog could lose what was typed. Under it, the feed waits.
+    if (!windowStays()) dispatchCommandPalette({ _tag: "SetOpen", open: false });
+    openFromNotification(router, () => openChannels(shown.channelKey, null, null, postId));
   };
   const label = away ? (
     <IncidentLabel
