@@ -222,7 +222,8 @@ function ThreadMenu({ menu }: { menu: OpenMenu }) {
         className="w-60"
         onContextMenu={(event) => event.preventDefault()}
       >
-        <div ref={contentRef} onKeyDown={moveBetweenSymbolsAndLines}>
+        {/* Before the items, as Snooze would open on the right arrow. */}
+        <div ref={contentRef} onKeyDownCapture={moveBetweenSymbolsAndLines}>
           <div
             role="group"
             aria-label="Common actions"

@@ -47,6 +47,7 @@ async function setUp() {
       >
         Thread
       </button>
+      <p className="fixed right-0 bottom-0">Elsewhere</p>
       <ThreadMenuHost />
     </>,
   );
@@ -90,16 +91,22 @@ it("works with the keyboard alone, along the symbols and down the lines", async 
   await userEvent.keyboard("{F10}");
   await expect.element(item("Pin")).toHaveFocus();
   // Rename is not allowed here, so the arrows pass it.
-  await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(item("Snooze")).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
   await expect.element(item("Delete")).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(item("Pin")).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(item("Filter by")).toHaveFocus();
-  await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(item("Pin")).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}");
   await expect.element(item("Archive")).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{ArrowRight}{Enter}");
-  await expect.element(item("In 1 hour")).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{ArrowRight}");
+  await expect.element(item("Snooze")).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(item("In 1 hour, 3 PM")).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(chosen).toHaveBeenCalledOnce());
   expect(chosen.mock.calls[0]![0]).toMatchObject({ id: "snooze:hour" });
@@ -108,7 +115,7 @@ it("works with the keyboard alone, along the symbols and down the lines", async 
 
 it.each([
   ["Escape", () => userEvent.keyboard("{Escape}")],
-  ["a press elsewhere", () => userEvent.click(document.body, { position: { x: 600, y: 5 } })],
+  ["a press elsewhere", () => userEvent.click(page.getByText("Elsewhere"))],
   [
     "scrolling elsewhere",
     async () => void document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true })),
