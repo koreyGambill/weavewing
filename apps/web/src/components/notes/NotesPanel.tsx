@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type RefCallback } from "react";
 import { CircleHelpIcon, EyeIcon, PencilIcon, SendIcon, SettingsIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -35,6 +35,7 @@ import {
   retryNote,
   saveImageLink,
   useNoteDraft,
+  type NoteOwner,
 } from "./noteDraft";
 
 // Keeps the separator for a root (/ or C:\) so relative links still resolve there.
@@ -49,15 +50,17 @@ export function NotesPanel({
   environmentId,
   threadId,
   fileActions,
+  editorRef,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadId: NoteOwner;
   /** Shows the core file actions for the note file; Notes stays bound to that one file. */
   readonly fileActions?: {
     readonly projectName: string | null;
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly availableEditors: ReadonlyArray<EditorId>;
   };
+  readonly editorRef?: RefCallback<HTMLTextAreaElement>;
 }) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
@@ -76,7 +79,6 @@ export function NotesPanel({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const editor = useRef<HTMLTextAreaElement>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Server refreshes reconcile only clean drafts; unsaved edits survive panel navigation.
   useEffect(() => {
     if (query.data) receiveNote(environmentId, query.data);
@@ -100,7 +102,7 @@ export function NotesPanel({
       failures.push("The notes directory changed while the image was saving.");
     if (failures.length > 0) setError(failures.join(" "));
   }
-  async function shareSelection() {
+  async function shareSelection(threadId: ThreadId) {
     const selectedText = draft?.text.slice(selection.start, selection.end);
     setSending(true);
     setError(null);
@@ -144,7 +146,7 @@ export function NotesPanel({
           {draft ? (draft.saving ? "Saving…" : draft.dirty ? "Unsaved" : "Saved") : ""}
         </span>
         <div className="flex items-center gap-0.5">
-          {fileActions && draft ? (
+          {fileActions && draft && threadId !== null ? (
             <>
               <PinnedFileActions
                 environmentId={environmentId}
@@ -189,7 +191,11 @@ export function NotesPanel({
             </Tooltip>
             <PopoverPopup align="end" width="md">
               <div className="space-y-3 text-xs text-muted-foreground">
-                <p>Notes stay private until you add selected text to chat.</p>
+                <p>
+                  {threadId === null
+                    ? "One page for this computer, not for a thread. Weavewing sends it to no agent."
+                    : "Notes stay private until you add selected text to chat."}
+                </p>
                 {draft && (
                   <>
                     <p className="break-all select-text">{draft.note.path}</p>
@@ -198,13 +204,13 @@ export function NotesPanel({
                         {draft.note.resumeCommand}
                       </code>
                     )}
-                    <p>{draft.note.resumeExplanation}</p>
+                    {threadId !== null && <p>{draft.note.resumeExplanation}</p>}
                   </>
                 )}
               </div>
             </PopoverPopup>
           </Popover>
-          {!viewing && (
+          {!viewing && threadId !== null && (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -219,7 +225,7 @@ export function NotesPanel({
                       !draft ||
                       !!draft.error
                     }
-                    onClick={() => void shareSelection()}
+                    onClick={() => void shareSelection(threadId)}
                   >
                     <SendIcon />
                   </Button>
@@ -251,7 +257,7 @@ export function NotesPanel({
       </div>
       {showSettings && (
         <div className="flex shrink-0 flex-col gap-2 border-b p-2">
-          {draft && (
+          {draft && threadId !== null && (
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -344,7 +350,7 @@ export function NotesPanel({
                     text={draft.text}
                     cwd={undefined}
                     environmentId={environmentId}
-                    threadRef={{ environmentId, threadId }}
+                    threadRef={threadId === null ? undefined : { environmentId, threadId }}
                     imageBaseDir={noteDirectory(draft.note.path)}
                   />
                 ) : (
@@ -354,8 +360,8 @@ export function NotesPanel({
             ) : (
               <Textarea
                 size="document"
-                ref={editor}
-                aria-label="Personal thread notes"
+                ref={editorRef}
+                aria-label={threadId === null ? "Notes" : "Personal thread notes"}
                 value={draft.text}
                 disabled={!canWrite || sending}
                 className="min-h-0 flex-1 overflow-auto"

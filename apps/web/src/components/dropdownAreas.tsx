@@ -36,6 +36,7 @@ const AREAS: ReadonlyArray<DropdownArea> = [
   { label: "Scripts", key: "s", view: "scripts" },
   { label: "Usage", key: "u", view: "usage" },
   { label: "Throughput", key: "p", view: "throughput" },
+  { label: "Notes", key: "n", view: "notes" },
   {
     label: "Library of a thread",
     key: "k",

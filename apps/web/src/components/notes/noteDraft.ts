@@ -15,10 +15,13 @@ interface Draft {
 const useDrafts = create<{ entries: Record<string, Draft> }>(() => ({ entries: {} }));
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const pending = new Map<string, Promise<ThreadNote>>();
-const keyFor = (environmentId: EnvironmentId, threadId: ThreadId) => `${environmentId}:${threadId}`;
+/** A thread's note, or with null the environment's own page. */
+export type NoteOwner = ThreadId | null;
+const keyFor = (environmentId: EnvironmentId, threadId: NoteOwner) =>
+  `${environmentId}:${threadId ?? ""}`;
 const set = (key: string, draft: Draft) =>
   useDrafts.setState((state) => ({ entries: { ...state.entries, [key]: draft } }));
-export function useNoteDraft(environmentId: EnvironmentId, threadId: ThreadId) {
+export function useNoteDraft(environmentId: EnvironmentId, threadId: NoteOwner) {
   return useDrafts((state) => state.entries[keyFor(environmentId, threadId)]);
 }
 export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, discard = false) {
@@ -36,7 +39,7 @@ export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, disc
 }
 export async function flushNote(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
 ): Promise<ThreadNote> {
   const key = keyFor(environmentId, threadId);
   clearTimeout(timers.get(key));
@@ -78,7 +81,7 @@ export async function flushNote(
 }
 export function editNote(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   update: { text?: string; includeThreadId?: boolean },
 ) {
   const key = keyFor(environmentId, threadId);
@@ -95,7 +98,7 @@ export function editNote(
     );
 }
 
-export async function retryNote(environmentId: EnvironmentId, threadId: ThreadId) {
+export async function retryNote(environmentId: EnvironmentId, threadId: NoteOwner) {
   const key = keyFor(environmentId, threadId);
   const draft = useDrafts.getState().entries[key];
   if (draft) set(key, { ...draft, error: null });
@@ -108,7 +111,7 @@ export async function retryNote(environmentId: EnvironmentId, threadId: ThreadId
  */
 export function insertNoteText(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   anchor: { readonly notePath: string; readonly prefix: string },
   insertion: string,
 ): boolean {
@@ -150,7 +153,7 @@ export async function appendToThreadNote(
 /** Saves one image for the note at `notePath` and returns its Markdown image link. */
 export async function saveImageLink(
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  threadId: NoteOwner,
   notePath: string,
   file: File,
 ): Promise<string> {
