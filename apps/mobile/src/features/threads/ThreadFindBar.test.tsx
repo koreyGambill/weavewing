@@ -347,17 +347,17 @@ it("goes on from the message a list search opened, without opening it twice", as
   expect(harness.jumps).toEqual(["m4"]);
 });
 
-it("counts and steps inside a message longer than the screen by where each match stands", async () => {
-  // Four lines of the message in twenty hold the word: about 60, 210, 310 and 460 of its 500 pixels.
-  const lines = Array.from({ length: 20 }, (_, line) =>
-    [2, 8, 12, 18].includes(line) ? "the release is out" : "nothing to see",
-  );
-  texts.set("long", lines.join("\n"));
+const paragraph = (text: string) => `${text} ${"It was a calm day. ".repeat(6)}`;
+/** 24 paragraphs, with the word in the 3rd, 10th, 17th and 23rd. */
+const longText = Array.from({ length: 24 }, (_, index) =>
+  paragraph([2, 9, 16, 22].includes(index) ? "The release is out." : "Nothing new."),
+).join("\n\n");
+
+/** A long message with four matches between two short ones; the last one holds a match too. */
+async function renderLong() {
+  texts.set("long", longText);
   const rows = ["before", "long", "after"].map((id) => ({ type: "message", id }));
-  const tops = [0, 100, 600];
-  const heights = [100, 500, 100];
   harness.search = (({ start, offset = 0 }: Request) => {
-    const order = ["before", "long", "after"];
     const from =
       start === undefined || start.entryId === "before"
         ? 0
@@ -365,23 +365,30 @@ it("counts and steps inside a message longer than the screen by where each match
           ? Math.min(start.occurrence, 4)
           : 4;
     const activeIndex = (((from + offset) % 5) + 5) % 5;
+    const last = activeIndex === 4;
     return {
       totalMatches: 5,
       activeIndex,
-      match:
-        activeIndex < 4
-          ? { entryId: "long", runId: null, occurrence: activeIndex }
-          : { entryId: order[2], runId: null, occurrence: 0 },
+      match: {
+        entryId: last ? "after" : "long",
+        runId: null,
+        occurrence: last ? 0 : activeIndex,
+      },
       navigation: [
         { entryId: "long", runId: null, startIndex: 0, count: 4 },
         { entryId: "after", runId: null, startIndex: 4, count: 1 },
       ],
     };
   }) as never;
-  const { container, press, show, place } = await render(rows, "long", { tops, heights });
-  await show(["before", "long", "after"]);
-  // The end of the message is on screen, with its last match and nothing of what follows.
-  await place(430, 150);
+  const view = await render(rows, "long", { tops: [0, 100, 2100], heights: [100, 2000, 100] });
+  await view.show(["before", "long", "after"]);
+  return view;
+}
+
+it("counts and steps inside a message longer than the screen by where each match stands", async () => {
+  const { container, press, place } = await renderLong();
+  // The matches stand about 190, 770, 1360 and 1860 down the message. Its end is on screen.
+  await place(1700, 390);
   await act(async () => openThreadFind("env:chat"));
   await press("type");
   expect(container.textContent).toContain("3 above · 1 here · 1 below");
@@ -393,14 +400,39 @@ it("counts and steps inside a message longer than the screen by where each match
   expect(container.textContent).toContain("2 above · 2 below");
 });
 
-it("places a match in a message by the lines the text wraps to", () => {
-  const long = `${"word ".repeat(27)}\n\nThe lantern was lit.`;
-  const [share] = threadFindShares(long, "Lantern");
-  expect(share).toBeGreaterThan(0.7);
+it("counts a match at the edge of the screen as here, and scrolls when going to it", async () => {
+  const { container, press, place } = await renderLong();
+  // The estimate puts the third match a little above the screen. It can be off by a few lines.
+  await place(1500, 300);
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  expect(container.textContent).toContain("2 above · 1 here · 2 below");
+  await press("Match above");
+  expect(harness.jumps).toEqual(["long"]);
+});
+
+it("places matches by what text, code and tables take", () => {
+  const shares = threadFindShares(longText, "Release");
+  [2, 9, 16, 22].forEach((index, at) => expect(shares[at]).toBeCloseTo((index + 0.15) / 24, 1));
+
+  // Forty lines of code of 19 between two paragraphs of 92: a long line of it does not wrap.
+  const code = ["```ts", ...Array.from({ length: 40 }, () => "x".repeat(200)), "```"].join("\n");
+  const [before, after] = threadFindShares(
+    `${paragraph("A release.")}\n\n${code}\n\n${paragraph("A release.")}`,
+    "release",
+  );
+  expect(before).toBeLessThan(0.05);
+  expect(after).toBeGreaterThan(0.88);
+  expect(after).toBeLessThan(0.95);
+
+  const [inTable] = threadFindShares("| a | b |\n|---|---|\n| c | d |\n| release | e |", "release");
+  expect(inTable).toBeCloseTo(5 / 6, 2);
   expect(threadFindShares("[a lantern](https://example.com/lantern)", "lantern")).toHaveLength(1);
-  // A short message shows from its start, a long one from a little above the match.
-  expect(threadFindRowOffset(100, 0.5)).toBe(THREAD_FIND_CLEARANCE);
-  expect(threadFindRowOffset(2000, 0.5)).toBe(THREAD_FIND_CLEARANCE + 120 - 1000);
+});
+
+it("brings a match to the middle of the screen, and a short message from its start", () => {
+  expect(threadFindRowOffset(100, 0.5, 400)).toBe(THREAD_FIND_CLEARANCE);
+  expect(threadFindRowOffset(2000, 0.5, 400)).toBe(THREAD_FIND_CLEARANCE + 200 - 1000);
 });
 
 it("tells the rest of the chat once that its own search is open, not at each letter", async () => {

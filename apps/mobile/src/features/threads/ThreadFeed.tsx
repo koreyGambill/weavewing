@@ -310,7 +310,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
 import { noteThreadFindScroll, useThreadFound } from "./threadFind";
-import { threadFindRowOffset } from "./threadFindPosition";
+import { THREAD_FIND_CLEARANCE, threadFindRowOffset } from "./threadFindPosition";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -4048,7 +4048,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         list.scrollToIndex({ index, animated: false, viewPosition: 0.2 }),
       ).then(() => list);
     // With a keyboard open a fifth of the way down can lie under the search bar.
-    const matchOffset = () => threadFindRowOffset(list.getState().sizeAtIndex(index), found.share);
+    const matchOffset = () => {
+      const state = list.getState();
+      const room =
+        state.scrollLength -
+        (usesNativeAutomaticInsets ? anchorTopInset : 0) -
+        THREAD_FIND_CLEARANCE -
+        contentInsetEndAdjustment.get();
+      return threadFindRowOffset(state.sizeAtIndex(index), found.share, Math.max(0, room));
+    };
     const land = (viewOffset: number) =>
       Promise.resolve(list.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset }));
     const viewOffset = matchOffset();

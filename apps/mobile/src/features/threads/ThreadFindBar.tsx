@@ -146,7 +146,7 @@ function OpenThreadFind({
     const { entryId } = activeMatch;
     markThreadFound(threadKey, { entryId, share: threadFindShare(feed, query, activeMatch) });
     // What the reader can see already stays where it is.
-    if (readView().sideOf(activeMatch) !== "here")
+    if (!readView().shows(activeMatch))
       requestThreadMessageJump(threadKey, MessageId.make(entryId));
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match a step led to

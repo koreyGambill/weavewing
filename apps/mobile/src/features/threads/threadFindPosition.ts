@@ -10,33 +10,71 @@ type ThreadFindSpot = Pick<ThreadFindMatch, "entryId" | "occurrence">;
 export interface ThreadFindView {
   /** The first place below the screen; undefined at the thread's end. */
   readonly end: ThreadFindSpot | undefined;
+  /** In doubt a match is here, so that one the reader can see never counts as above or below. */
   readonly sideOf: (match: ThreadFindSpot) => "above" | "here" | "below";
+  /** Whether the reader sees it for certain, so that going to it needs no scrolling. */
+  readonly shows: (match: ThreadFindSpot) => boolean;
 }
 
-export const THREAD_END_VIEW: ThreadFindView = { end: undefined, sideOf: () => "above" };
+export const THREAD_END_VIEW: ThreadFindView = {
+  end: undefined,
+  sideOf: () => "above",
+  shows: () => false,
+};
 
-// About what fits in a line of a phone. Only the share of the whole counts, not the lines.
-const LINE_LENGTH = 45;
-const BLANK_LINE = 0.6;
-const HALF_LINE = 12;
+// Heights in the default text size, as the thread draws Markdown. Only their proportions count.
+const TEXT = { length: 45, height: 23 };
+const HEADING = { length: 36, height: 42 };
+// Code keeps to its lines and scrolls sideways.
+const CODE_LINE = 19;
+const CODE_EDGE = 36;
+const TABLE_ROW = 38;
+const GAP = 8;
+
+const FENCE = /^\s*(`{3,}|~{3,})/;
+const TABLE = /^\s*\|.*\|\s*$/;
+const TABLE_RULE = /^[|\-: \t]+$/;
 
 /**
  * How far down its message each match about stands, from 0 to 1. The phone cannot measure where
- * text stands, so this goes by the lines the text would wrap to.
+ * text stands, so this adds up what each line of the Markdown takes.
  */
 export function threadFindShares(text: string, query: string): readonly number[] {
-  // The address of a link takes no room, and the server does not search it.
-  const shown = text.replace(/\]\([^)\n]*\)/g, "]").toLowerCase();
   const word = query.toLowerCase();
   if (word === "") return [];
   const found: number[] = [];
-  let lines = 0;
-  for (const line of shown.split("\n")) {
+  let top = 0;
+  let fence: string | null = null;
+  // The address of a link takes no room, and the server does not search it.
+  for (const line of text
+    .replace(/\]\([^)\n]*\)/g, "]")
+    .toLowerCase()
+    .split("\n")) {
+    const mark: string | undefined = FENCE.exec(line)?.[1];
+    if (mark !== undefined && (fence === null || mark.startsWith(fence))) {
+      fence = fence === null ? mark : null;
+      top += CODE_EDGE;
+      continue;
+    }
+    const wraps =
+      fence === null && !TABLE.test(line) ? (/^#{1,6} /.test(line) ? HEADING : TEXT) : null;
+    const height =
+      fence !== null
+        ? CODE_LINE
+        : line.trim() === ""
+          ? GAP
+          : wraps !== null
+            ? Math.ceil(line.length / wraps.length) * wraps.height
+            : TABLE_RULE.test(line)
+              ? 0
+              : TABLE_ROW;
     for (let at = line.indexOf(word); at !== -1; at = line.indexOf(word, at + word.length))
-      found.push(lines + Math.floor(at / LINE_LENGTH) + 0.5);
-    lines += line.trim() === "" ? BLANK_LINE : Math.ceil(line.length / LINE_LENGTH);
+      found.push(
+        top + (wraps === null ? height / 2 : (Math.floor(at / wraps.length) + 0.5) * wraps.height),
+      );
+    top += height;
   }
-  return found.map((line) => Math.min(1, line / lines));
+  return found.map((place) => Math.min(1, place / top));
 }
 
 function sharesIn(feed: ReadonlyArray<ThreadFeedEntry>, query: string) {
@@ -104,6 +142,9 @@ function rowsOfEntries(feed: ReadonlyArray<ThreadFeedEntry>, rows: ReadonlyArray
   return { standsAt, shownAt };
 }
 
+/** How far off the estimate of a place can be: a few lines, and more in a longer message. */
+const doubtIn = (rowSize: number) => Math.min(140, Math.max(48, rowSize * 0.05));
+
 export function readThreadFindView(
   list: LegendListRef | null,
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -132,9 +173,22 @@ export function readThreadFindView(
     if (row === undefined) return (standsAt.get(entryId) ?? -1) >= endRow ? "below" : "above";
     const start = state.positionAtIndex(row);
     const size = state.sizeAtIndex(row);
+    if (start + size <= top) return "above";
+    if (start >= bottom) return "below";
     if (start >= top - 1 && start + size <= bottom + 1) return "here";
     const at = start + size * shareAt(sharesOf(entryId), occurrence);
-    return at < top ? "above" : at + HALF_LINE > bottom ? "below" : "here";
+    const doubt = doubtIn(size);
+    return at < top - doubt ? "above" : at > bottom + doubt ? "below" : "here";
+  };
+  const shows: ThreadFindView["shows"] = ({ entryId, occurrence }) => {
+    const row = shownAt.get(entryId);
+    if (row === undefined) return false;
+    const start = state.positionAtIndex(row);
+    const size = state.sizeAtIndex(row);
+    if (start >= top - 1 && start + size <= bottom + 1) return true;
+    const at = start + size * shareAt(sharesOf(entryId), occurrence);
+    const doubt = Math.min(doubtIn(size), (bottom - top) / 4);
+    return at >= top + doubt && at <= bottom - doubt;
   };
   const endEntry = feed.find(
     (entry) => entry.type === "message" && standsAt.get(entry.id)! >= endRow,
@@ -147,6 +201,7 @@ export function readThreadFindView(
       ).length,
     },
     sideOf,
+    shows,
   };
 }
 
@@ -157,13 +212,12 @@ export const threadFindShare = (
   { entryId, occurrence }: ThreadFindSpot,
 ) => shareAt(sharesIn(feed, query)(entryId), occurrence);
 
-/** Room above a match in a long message, so that it is read with what leads to it. */
-const MATCH_CONTEXT = 120;
-
-/** Where the top of a row goes, from the top of the list, to show what stands at `share` of it. */
-export function threadFindRowOffset(rowSize: number, share: number): number {
-  const within = rowSize * share;
-  return THREAD_FIND_CLEARANCE + Math.min(MATCH_CONTEXT, within) - within;
+/**
+ * Where the top of a row goes, from the top of the list, for what stands at `share` of it to come to
+ * the middle of the `room` below the search bar. A row that starts further down shows from its start.
+ */
+export function threadFindRowOffset(rowSize: number, share: number, room: number): number {
+  return THREAD_FIND_CLEARANCE + Math.min(0, room / 2 - rowSize * share);
 }
 
 /** How many matches lie each way. `here` runs from the first on screen to the last. */
