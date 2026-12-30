@@ -159,6 +159,18 @@ it("offers nothing standing for a stop that Claude sends as an ordinary type", (
     }
 });
 
+it("offers nothing standing for a command that the Monitor tool runs", () => {
+  const result = claudeStandingApproval({
+    toolName: "Monitor",
+    toolInput: { command: "tail -f build.log > seen.txt", description: "Follows it" },
+    ask: {},
+    threadFolder,
+    folder: undefined,
+  });
+  expect(result.action).toEqual({});
+  expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
+});
+
 it("leaves this command out where the folder is unknown, changes or lies elsewhere", () => {
   expect(bash("npm test", {}, "/tmp").repeat).toBeUndefined();
   expect(

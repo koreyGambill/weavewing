@@ -18,7 +18,8 @@ type ClaudeAsk = Pick<
   readonly decisionReasonCode?: string | undefined;
 };
 
-const SHELLS = new Set(["Bash", "PowerShell"]);
+/** The tools that run a command. */
+const SHELLS = new Set(["Bash", "Monitor", "PowerShell"]);
 /**
  * What Claude Code 2.1.356 sends when none of the user's ask rules is behind a request: "other" for
  * most commands, and no type for file changes, web requests and commands that write to a file. Any
