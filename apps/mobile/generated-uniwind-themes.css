@@ -40,6 +40,7 @@
       --color-secondary: #fafafa;
       --color-secondary-foreground: #27272a;
       --color-secondary-border: #e4e4e7;
+      --color-secondary-edge: #bdbdc0;
       --color-switch-active-track: #1b4ed8;
       --color-switch-active-thumb: #ffffff;
       --color-switch-inactive-track: #fafafa;
@@ -198,6 +199,7 @@
       --color-secondary: #111111;
       --color-secondary-foreground: #f5f5f5;
       --color-secondary-border: #191919;
+      --color-secondary-edge: #424242;
       --color-switch-active-track: #346bf1;
       --color-switch-active-thumb: #ffffff;
       --color-switch-inactive-track: #111111;
@@ -356,6 +358,7 @@
       --color-secondary: #fafafa;
       --color-secondary-foreground: #27272a;
       --color-secondary-border: #e4e4e7;
+      --color-secondary-edge: #bdbdc0;
       --color-switch-active-track: #087b56;
       --color-switch-active-thumb: #ffffff;
       --color-switch-inactive-track: #fafafa;
@@ -514,6 +517,7 @@
       --color-secondary: #1c1c1c;
       --color-secondary-foreground: #f5f5f5;
       --color-secondary-border: #292929;
+      --color-secondary-edge: #434343;
       --color-switch-active-track: #53e5b2;
       --color-switch-active-thumb: #06130f;
       --color-switch-inactive-track: #1c1c1c;
@@ -672,6 +676,7 @@
       --color-secondary: #f1c4e6;
       --color-secondary-foreground: #77347c;
       --color-secondary-border: #eee1ed;
+      --color-secondary-edge: #f1c4e6;
       --color-switch-active-track: #db2777;
       --color-switch-active-thumb: #ffffff;
       --color-switch-inactive-track: #f1c4e6;
@@ -830,6 +835,7 @@
       --color-secondary: #362d3d;
       --color-secondary-foreground: #d4c7e1;
       --color-secondary-border: #27242c;
+      --color-secondary-edge: #545258;
       --color-switch-active-track: #a3004c;
       --color-switch-active-thumb: #fbd0e8;
       --color-switch-inactive-track: #362d3d;
@@ -988,6 +994,7 @@
       --color-secondary: #e2ede7;
       --color-secondary-foreground: #241523;
       --color-secondary-border: #cbd5d1;
+      --color-secondary-edge: #afb7b4;
       --color-switch-active-track: #8f6410;
       --color-switch-active-thumb: #fffaff;
       --color-switch-inactive-track: #e2ede7;
@@ -1146,6 +1153,7 @@
       --color-secondary: #2a4b39;
       --color-secondary-foreground: #fffaff;
       --color-secondary-border: #415f4f;
+      --color-secondary-edge: #516d5e;
       --color-switch-active-track: #e3b34e;
       --color-switch-active-thumb: #241523;
       --color-switch-inactive-track: #2a4b39;
@@ -1304,6 +1312,7 @@
       --color-secondary: #e4ecf2;
       --color-secondary-foreground: #241523;
       --color-secondary-border: #cdd4dc;
+      --color-secondary-edge: #b0b6bd;
       --color-switch-active-track: #0a6f75;
       --color-switch-active-thumb: #fffaff;
       --color-switch-inactive-track: #e4ecf2;
@@ -1462,6 +1471,7 @@
       --color-secondary: #293f52;
       --color-secondary-foreground: #fffaff;
       --color-secondary-border: #405567;
+      --color-secondary-edge: #4e6172;
       --color-switch-active-track: #5bd0d6;
       --color-switch-active-thumb: #241523;
       --color-switch-inactive-track: #293f52;
@@ -1620,6 +1630,7 @@
       --color-secondary: #f3eae5;
       --color-secondary-foreground: #241523;
       --color-secondary-border: #ddd2ce;
+      --color-secondary-edge: #beb4b1;
       --color-switch-active-track: #b23535;
       --color-switch-active-thumb: #fffaff;
       --color-switch-inactive-track: #f3eae5;
@@ -1778,6 +1789,7 @@
       --color-secondary: #513728;
       --color-secondary-foreground: #fffaff;
       --color-secondary-border: #664c3f;
+      --color-secondary-edge: #725a4d;
       --color-switch-active-track: #f78a7a;
       --color-switch-active-thumb: #241523;
       --color-switch-inactive-track: #513728;
@@ -1936,6 +1948,7 @@
       --color-secondary: #edeaf4;
       --color-secondary-foreground: #241523;
       --color-secondary-border: #d6d1de;
+      --color-secondary-edge: #b9b4c0;
       --color-switch-active-track: #a82c87;
       --color-switch-active-thumb: #fffaff;
       --color-switch-inactive-track: #edeaf4;
@@ -2094,6 +2107,7 @@
       --color-secondary: #362d51;
       --color-secondary-foreground: #fffaff;
       --color-secondary-border: #4d4366;
+      --color-secondary-edge: #5d5473;
       --color-switch-active-track: #f099d8;
       --color-switch-active-thumb: #241523;
       --color-switch-inactive-track: #362d51;
