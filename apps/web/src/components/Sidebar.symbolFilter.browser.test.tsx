@@ -252,6 +252,36 @@ it("says that nothing is left, and offers to clear the filters", async () => {
   );
 });
 
+it("shares its filter with the thread's menu, which opens on a symbol too", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using app = await mount();
+  const path = app.router.state.location.pathname;
+  const all = shown();
+  const pressed = of("claudeAgent").toSorted((a, b) => topOf(a) - topOf(b))[2]!;
+  const inMenu = async (name: string) => {
+    await userEvent.click(symbolOf(pressed), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "Filter by" }));
+    return page.getByRole("menuitem", { name, exact: true });
+  };
+
+  await userEvent.click(await inMenu("Provider, Claude"));
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(symbolOf(pressed).ariaPressed).toBe("true");
+  await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(all));
+
+  await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await userEvent.click(await inMenu("Provider, Claude, shown only"));
+  await vi.waitFor(() => expect(shown()).toEqual(all));
+  expect(symbolOf(pressed).ariaPressed).toBe("false");
+
+  await userEvent.click(await inMenu("Provider, Claude"), { modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(shown()).toEqual(of("codex")));
+  expect(app.router.state.location.pathname).toBe(path);
+});
+
 it("leaves a value out with the modifier, and remembers it", async () => {
   await using stack = new AsyncDisposableStack();
   const { mount, of, shown } = await openList(stack);
