@@ -46,12 +46,17 @@ export function openWaitingTool() {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
 }
 
-/** Opens Waiting as a tile beside the thread's chat, on `tab`, by default its questions. */
+/**
+ * Opens Waiting as a tile beside the thread's chat, on `tab`, by default its questions. Where the
+ * side panel shows it already, that one goes there instead.
+ */
 export function openWaitingTile(ref: ScopedThreadRef, tab: WaitingRowTab = "questions") {
   showWaitingTile(ref, { tab });
 }
 
 function showWaitingTile(ref: ScopedThreadRef, target: Parameters<typeof focusWaitingThread>[2]) {
+  const side = useToolSidebarStore.getState();
+  if (side.open && side.view === "questions") return openThreadQuestions(ref, false, target);
   useRightPanelStore.getState().open(ref, "questions", "tile-2");
   // A tile belongs to the thread whose tiles hold it.
   focusWaitingThread(ref, ref, target);
