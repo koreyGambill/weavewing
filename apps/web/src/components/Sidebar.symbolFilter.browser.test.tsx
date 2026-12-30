@@ -108,7 +108,9 @@ async function openList(stack: AsyncDisposableStack) {
     );
     await router.load();
     const screen = await render(<AppRoot router={router} />, { router: false });
-    await vi.waitFor(() => expect(rowOf(threads[1]!)).not.toBeNull());
+    await expect
+      .element(page.getByRole("button", { name: new RegExp(`^${threads[1]!.title}`) }).first())
+      .toBeVisible();
     return { router, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
   };
   const shown = () => threads.filter((thread) => rowOf(thread) !== null);
