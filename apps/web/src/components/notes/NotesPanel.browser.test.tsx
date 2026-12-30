@@ -263,6 +263,13 @@ it("follows another window's change to the computer's page, and keeps its own te
   );
   await page.getByRole("button", { name: "Edit notes", exact: true }).click();
 
+  // Text that arrives above the cursor moves the cursor along with the words it stands in.
+  const editor = field.element() as HTMLTextAreaElement;
+  editor.setSelectionRange("other ".length, "other ".length);
+  fromOtherWindow("Their line\nother window, longer");
+  await expect.element(field).toHaveValue("Their line\nother window, longer");
+  expect(editor.selectionStart).toBe("Their line\nother ".length);
+
   await field.fill("mine");
   fromOtherWindow("theirs");
   await expect.element(page.getByRole("alert")).toMatchTextContent(/changed outside this editor/);

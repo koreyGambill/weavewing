@@ -14,6 +14,17 @@ interface Draft {
   /** The last save got no answer from the server, so it is sent again once the server answers. */
   unsent: boolean;
 }
+/** Where a cursor belongs after the text around it was replaced: beside the text it was beside. */
+export function movedCursor(before: string, after: string, cursor: number) {
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start += 1;
+  if (cursor <= start) return cursor;
+  let end = 0;
+  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end += 1;
+  const fromEnd = before.length - cursor;
+  return fromEnd <= end ? after.length - fromEnd : start;
+}
 /** A server that answered decided about the save; anything else means it was not reached. */
 const answeredByServer = (error: unknown) =>
   typeof error === "object" &&
@@ -32,10 +43,11 @@ const set = (key: string, draft: Draft) =>
 export function useNoteDraft(environmentId: EnvironmentId, threadId: NoteOwner) {
   return useDrafts((state) => state.entries[keyFor(environmentId, threadId)]);
 }
+/** Returns whether the note was taken; unsaved text stays instead, unless it is discarded. */
 export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, discard = false) {
   const key = keyFor(environmentId, note.threadId);
   const current = useDrafts.getState().entries[key];
-  if (!discard && current && (current.dirty || current.saving)) return;
+  if (!discard && current && (current.dirty || current.saving)) return false;
   set(key, {
     note,
     text: note.text,
@@ -45,6 +57,7 @@ export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, disc
     error: null,
     unsent: false,
   });
+  return true;
 }
 export async function flushNote(
   environmentId: EnvironmentId,

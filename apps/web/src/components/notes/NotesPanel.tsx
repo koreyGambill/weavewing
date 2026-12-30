@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { useEffect, useEffectEvent, useState, type RefCallback } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type RefCallback } from "react";
 import { CircleHelpIcon, EyeIcon, PencilIcon, SendIcon, SettingsIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -32,6 +32,7 @@ import {
   editNote,
   flushNote,
   insertNoteText,
+  movedCursor,
   receiveNote,
   resendNote,
   retryNote,
@@ -48,6 +49,18 @@ function noteDirectory(notePath: string) {
 }
 /** How soon a change made on the page in another window or on another computer shows. */
 const PAGE_FOLLOW_MS = 2_000;
+
+/** Shows text from elsewhere in the field without moving the cursor, which React would do. */
+function showKeepingCursor(field: HTMLTextAreaElement, text: string) {
+  if (field.value === text) return;
+  const { value, selectionStart, selectionEnd, scrollTop } = field;
+  field.value = text;
+  field.setSelectionRange(
+    movedCursor(value, text, selectionStart),
+    movedCursor(value, text, selectionEnd),
+  );
+  field.scrollTop = scrollTop;
+}
 
 const imageFiles = (files: FileList) => [...files].filter((file) => file.type.startsWith("image/"));
 
@@ -84,9 +97,19 @@ export function NotesPanel({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const attachField = (editor: HTMLTextAreaElement | null) => {
+    field.current = editor;
+    const detach = editorRef?.(editor);
+    return () => {
+      field.current = null;
+      detach?.();
+    };
+  };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Server refreshes reconcile only clean drafts; unsaved edits survive panel navigation.
   useEffect(() => {
-    if (query.data) receiveNote(environmentId, query.data);
+    if (query.data && receiveNote(environmentId, query.data) && field.current)
+      showKeepingCursor(field.current, query.data.text);
   }, [environmentId, query.data]);
   // An answer with the same text still says that the server can be reached again.
   const answeredAt = query.dataUpdatedAt;
@@ -389,7 +412,7 @@ export function NotesPanel({
             ) : (
               <Textarea
                 size="document"
-                ref={editorRef}
+                ref={attachField}
                 aria-label={threadId === null ? "Notes" : "Personal thread notes"}
                 value={draft.text}
                 disabled={!canWrite || sending}
