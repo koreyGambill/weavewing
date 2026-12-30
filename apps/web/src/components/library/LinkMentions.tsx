@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 export const lineLabel = ({ line, endLine }: LinkLineRange) =>
   `L${line}${endLine ? `–${endLine}` : ""}`;
 
-export function isInvalidCursor(failure: unknown) {
+function isInvalidCursor(failure: unknown) {
   return (
     typeof failure === "object" &&
     failure !== null &&

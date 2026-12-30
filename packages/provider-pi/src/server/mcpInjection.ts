@@ -8,6 +8,7 @@ import {
   PI_WEAVE_MCP_EXTENSION_SOURCE,
   WEAVE_MCP_BEARER_ENV,
   WEAVE_MCP_URL_ENV,
+  WEAVE_PI_QUESTION_INSTRUCTIONS_ENV,
   WEAVE_PI_RUNTIME_MODE_ENV,
   WEAVE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -297,6 +298,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[WEAVE_MCP_URL_ENV];
   delete environment[WEAVE_MCP_BEARER_ENV];
   delete environment[WEAVE_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[WEAVE_PI_QUESTION_INSTRUCTIONS_ENV];
 
   return {
     args,
@@ -317,6 +319,12 @@ export function buildPiRpcLaunch(input: {
             [WEAVE_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),
+            ...(input.mcpSession.promptSections === undefined
+              ? {}
+              : {
+                  [WEAVE_PI_QUESTION_INSTRUCTIONS_ENV]:
+                    input.mcpSession.promptSections.questions ?? "",
+                }),
           }
         : {}),
     },

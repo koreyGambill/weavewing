@@ -1,6 +1,9 @@
-import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
-import { withSessionGrant } from "@weave/shared/waitingApprovals";
-import { describeClaudeSessionGrant } from "./claudeSessionGrant.ts";
+import { approvalChoices } from "@weave/shared/waitingApprovals";
+import {
+  allowedEarlier,
+  makeStandingApprovals,
+} from "@weave/provider-core/server/standingApprovals";
+import { claudeStandingApproval } from "./claudeStandingApproval.ts";
 import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -75,7 +78,6 @@ import {
   type Options as ClaudeQueryOptions,
   type PermissionMode,
   type PermissionResult,
-  type PermissionUpdate,
   type Query as ClaudeQuery,
   type Settings as ClaudeSdkSettings,
   type SpawnOptions as ClaudeSpawnOptions,
@@ -158,6 +160,7 @@ import {
   type ProviderApprovalDecision,
   type ProviderApprovalFullAccessOverride,
   type ProviderApprovalOption,
+  type ProviderApprovalRepeat,
   ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRequestKind,
@@ -261,8 +264,8 @@ import type { ManagedServerProvider } from "@weave/provider-core/server/snapshot
 import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   WEAVE_ORCHESTRATION_INSTRUCTIONS,
-  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
-  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+  type PromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import {
@@ -2396,21 +2399,24 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
-const CLAUDE_KNOWN_APPEND_ENTRIES = [
+const claudeKnownAppendEntries = (sections: PromptSections) => [
   { key: "weave_runtime", text: buildRuntimeInstructions({ harness: "Claude Code" }) },
   { key: "weave_orchestration", text: WEAVE_ORCHESTRATION_INSTRUCTIONS },
   { key: "weave_background", text: CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS },
   { key: "weave_send_to_user", text: CLAUDE_SEND_TO_USER_INSTRUCTIONS },
   { key: "weave_devices", text: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH },
-  { key: "weave_questions", text: WEAVE_QUESTION_TOOL_INSTRUCTIONS },
-  { key: "weave_tracked_answers", text: WEAVE_TRACKED_ANSWER_INSTRUCTIONS },
+  ...(sections.questions === null ? [] : [{ key: "weave_questions", text: sections.questions }]),
+  ...(sections.trackedAnswers === null
+    ? []
+    : [{ key: "weave_tracked_answers", text: sections.trackedAnswers }]),
 ];
 
 /** Partitions the actual SDK append into generated and custom text without changing its total byte count. */
 export function claudePreparedContextEntries(
   append: string,
+  promptSections: PromptSections = SUGGESTED_PROMPT_SECTIONS,
 ): ReadonlyArray<{ readonly key: string; readonly text: string }> {
-  const known = CLAUDE_KNOWN_APPEND_ENTRIES;
+  const known = claudeKnownAppendEntries(promptSections);
   let remainder = append;
   const entries: { key: string; text: string }[] = [];
   for (const entry of known) {
@@ -2427,6 +2433,7 @@ export function claudePreparedContextEntries(
 }
 
 interface ClaudeWeaveAppendInput {
+  readonly promptSections?: PromptSections | undefined;
   readonly hasWeaveMcp: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
@@ -2435,6 +2442,8 @@ interface ClaudeWeaveAppendInput {
 
 function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
   const onRequest = input.onRequestMcpServers ?? [];
+  const { questions, trackedAnswers } = input.promptSections ?? SUGGESTED_PROMPT_SECTIONS;
+  const questionSections = [questions, trackedAnswers].filter((text) => text !== null);
   return (
     buildRuntimeInstructions({ harness: "Claude Code" }) +
     (input.hasWeaveMcp
@@ -2442,8 +2451,8 @@ function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
         CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
         CLAUDE_SEND_TO_USER_INSTRUCTIONS +
         (input.deviceTools ? `\n${WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : "") +
-        (input.questionTools
-          ? `\n${WEAVE_QUESTION_TOOL_INSTRUCTIONS}\n\n${WEAVE_TRACKED_ANSWER_INSTRUCTIONS}\n`
+        (input.questionTools && questionSections.length > 0
+          ? `\n${questionSections.join("\n\n")}\n`
           : "") +
         (onRequest.length === 0 ? "" : `\n${onRequestMcpServerInstructions(onRequest)}\n`)
       : "")
@@ -2461,7 +2470,11 @@ export function claudeSystemPromptAppend(
 export function claudeSystemPromptSections(
   input: ClaudeWeaveAppendInput & { readonly append: string },
 ): ReadonlyArray<ClaudeAppendSection> {
-  return claudeAppendSections(input.append, claudeWeaveAppend(input));
+  return claudeAppendSections(
+    input.append,
+    claudeWeaveAppend(input),
+    Object.values(input.promptSections ?? {}).filter((text) => text !== null),
+  );
 }
 
 /**
@@ -2473,6 +2486,7 @@ function claudeResumedPreparedContext(input: {
   readonly record: ClaudeInstructionRecord | undefined;
   readonly sections: ReadonlyArray<ClaudeAppendSection>;
   readonly notice: string | null;
+  readonly promptSections: PromptSections | undefined;
 }): {
   readonly source: string;
   readonly entries: ReadonlyArray<{ readonly key: string; readonly text: string }>;
@@ -2489,6 +2503,7 @@ function claudeResumedPreparedContext(input: {
     ]),
   );
   const start = input.record?.start ?? null;
+  const knownEntries = claudeKnownAppendEntries(input.promptSections ?? SUGGESTED_PROMPT_SECTIONS);
   // A start section is known when its current copy matches it to the byte.
   const knownText = (section: NonNullable<typeof start>[number]) => {
     const match = current.get(section.name);
@@ -2505,8 +2520,7 @@ function claudeResumedPreparedContext(input: {
     const key =
       section.name === CLAUDE_CUSTOM_APPEND_SECTION
         ? "custom_claude_append"
-        : (CLAUDE_KNOWN_APPEND_ENTRIES.find((entry) => entry.text.includes(body))?.key ??
-          "weave_orchestration");
+        : (knownEntries.find((entry) => entry.text.includes(body))?.key ?? "weave_orchestration");
     return [{ key, text }];
   });
   return {
@@ -2547,6 +2561,7 @@ export function makeClaudeQueryOptions(input: {
   readonly deviceToolsAvailable?: boolean;
   /** The thread's Weave MCP session holds the `questions` capability. */
   readonly questionToolsAvailable?: boolean;
+  readonly promptSections?: PromptSections | undefined;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2566,6 +2581,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onBeforeCommand?: HookCallback;
   readonly onUserPromptSubmit?: HookCallback;
   readonly onCompactedSessionStart?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
@@ -2762,6 +2778,7 @@ export function makeClaudeQueryOptions(input: {
         hasWeaveMcp: input.mcpServers?.["weave"] !== undefined,
         deviceTools: deviceInstructions,
         questionTools,
+        promptSections: input.promptSections,
         ...(input.onRequestMcpServers === undefined
           ? {}
           : { onRequestMcpServers: input.onRequestMcpServers }),
@@ -2770,6 +2787,7 @@ export function makeClaudeQueryOptions(input: {
     },
     ...(deviceInstructions ||
     input.onStop !== undefined ||
+    input.onBeforeCommand !== undefined ||
     input.onUserPromptSubmit !== undefined ||
     input.onCompactedSessionStart !== undefined
       ? {
@@ -2778,6 +2796,11 @@ export function makeClaudeQueryOptions(input: {
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onBeforeCommand === undefined
+              ? {}
+              : {
+                  PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [input.onBeforeCommand] }],
+                }),
             ...(input.onUserPromptSubmit === undefined
               ? {}
               : { UserPromptSubmit: [{ hooks: [input.onUserPromptSubmit] }] }),
@@ -2930,6 +2953,7 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__weave_project_list",
   "mcp__weave__weave_project_read",
   "mcp__weave__weave_thread_search",
+  "mcp__weave__weave_approval_list",
   "mcp__weave__weave_channel_read",
   "mcp__weave__weave_context_read",
   "mcp__weave__weave_preview_list",
@@ -4877,24 +4901,13 @@ function parentToolUseIdFromSdkMessage(message: SDKMessage): string | null {
     : null;
 }
 
-const CLAUDE_NO_STANDING_GRANT_OPTIONS = [
-  { decision: "decline", label: "Decline" },
-  { decision: "accept", label: "Approve" },
-] satisfies ReadonlyArray<ProviderApprovalOption>;
-
 export function claudeApprovalPresentation(input: {
   readonly permissionMode: PermissionMode;
   readonly prompt: string;
-  readonly callbackOptions: Pick<
-    Parameters<CanUseTool>[2],
-    "decisionReason" | "matchedAskRule" | "suppressAlwaysAllowRule"
-  >;
-  /** What "Always allow this session" sends back to Claude. */
-  readonly sessionUpdates: ReadonlyArray<PermissionUpdate>;
+  readonly callbackOptions: Pick<Parameters<CanUseTool>[2], "decisionReason" | "matchedAskRule">;
 }): {
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
-  readonly options: ReadonlyArray<ProviderApprovalOption>;
 } {
   // The reason can carry terminal escapes from the CLI's own prompt renderer.
   const reason = NodeUtil.stripVTControlCharacters(
@@ -4912,13 +4925,6 @@ export function claudeApprovalPresentation(input: {
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    options:
-      input.callbackOptions.suppressAlwaysAllowRule === true
-        ? CLAUDE_NO_STANDING_GRANT_OPTIONS
-        : withSessionGrant({
-            allows: describeClaudeSessionGrant(input.sessionUpdates),
-            lasts: sessionGrantLasts(),
-          }),
   };
 }
 
@@ -4934,27 +4940,18 @@ function claudeApprovalPurpose(
 }
 
 export function permissionResultFromDecision(input: {
-  readonly toolName: string;
   readonly decision: ProviderApprovalDecision;
   readonly toolInput: Record<string, unknown>;
   readonly toolUseID: string;
-  readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
-  readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
     return {
       behavior: "allow",
       updatedInput: input.toolInput,
       toolUseID: input.toolUseID,
-      decisionClassification:
-        input.decision === "acceptForSession" ? "user_permanent" : "user_temporary",
-      ...(input.decision === "acceptForSession"
-        ? {
-            updatedPermissions: claudeSessionUpdates(input),
-          }
-        : {}),
+      // Weavewing remembers what the user allows; Claude's own rules would also reach its helpers.
+      decisionClassification: "user_temporary",
     };
   }
 
@@ -4982,35 +4979,6 @@ export function permissionResultFromDecision(input: {
   };
 }
 
-/** What "Always allow this session" sends back to Claude; the card describes this same list. */
-export function claudeSessionUpdates(input: {
-  readonly toolName: string;
-  readonly suggestions?: ReadonlyArray<PermissionUpdate> | undefined;
-  /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
-  readonly managedCeiling?: boolean;
-}): Array<PermissionUpdate> {
-  const { toolName } = input;
-  const suggestions =
-    input.managedCeiling === true
-      ? input.suggestions?.filter((suggestion) => suggestion.type !== "setMode")
-      : input.suggestions;
-  const updates = (suggestions ?? []).map((suggestion): PermissionUpdate => ({
-    ...suggestion,
-    destination: "session",
-  }));
-  if (updates.length > 0) {
-    return updates;
-  }
-  return [
-    {
-      type: "addRules",
-      rules: [{ toolName }],
-      behavior: "allow",
-      destination: "session",
-    },
-  ];
-}
-
 export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
   decision: Deferred.Deferred<ClaudeApprovalResponse>,
   signal: AbortSignal,
@@ -5025,20 +4993,6 @@ export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecisio
   });
   return yield* Effect.raceFirst(Deferred.await(decision), cancellation);
 });
-
-// MCP servers such as Computer Use ask on every call and expect the client to
-// remember a session grant, as Codex does. The CLI drops a reply's `_meta.persist`.
-const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
-  { decision: "cancel", label: "Cancel" },
-  { decision: "decline", label: "Decline" },
-  {
-    decision: "acceptForSession",
-    label: "Always allow this session",
-    allows: "Approves the same message from this app again without asking you.",
-    lasts: sessionGrantLasts("this session closes"),
-  },
-  { decision: "accept", label: "Approve" },
-];
 
 type ClaudeMcpElicitationContent = NonNullable<ElicitationResult["content"]>;
 
@@ -5906,6 +5860,7 @@ function rememberClaudeSubagentLaunch(
 
 type ClaudeApprovalResponse = {
   readonly decision: ProviderApprovalDecision;
+  readonly repeat?: boolean;
   readonly feedback?: string;
 };
 
@@ -6641,7 +6596,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
-        const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
+        /** What the user allowed the lead and its helpers in the running query; a new one starts empty. */
+        let standingApprovals = makeStandingApprovals();
+        /** The folder of each Bash call about to run, by its id: a permission request leaves it out. */
+        const commandFolders = new Map<string, string>();
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -9609,7 +9567,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
-
+          readonly repeat?: ProviderApprovalRepeat | undefined;
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -9702,6 +9660,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.options === undefined ? {} : { options: input.options }),
+                  ...(input.repeat === undefined ? {} : { repeat: input.repeat }),
                   ...input.presentation,
                 }
               : {
@@ -12994,7 +12953,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           toolName: Parameters<CanUseTool>[0],
           toolInput: Parameters<CanUseTool>[1],
           callbackOptions: Parameters<CanUseTool>[2],
-          options?: { readonly startToolCall?: boolean },
+          options?: {
+            readonly startToolCall?: boolean;
+            /** The memory of the query that asks, which may be an older one than the current. */
+            readonly approvals?: typeof standingApprovals;
+          },
         ) {
           const context = yield* Ref.get(activeTurn);
           if (context === null) {
@@ -13187,13 +13150,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const purpose = claudeApprovalPurpose(nativeToolInput, prompt);
-          const sessionGrant = {
+          const standing = claudeStandingApproval({
             toolName,
-            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
-            ...(callbackOptions.suggestions === undefined
-              ? {}
-              : { suggestions: callbackOptions.suggestions }),
-          };
+            toolInput,
+            ask: callbackOptions,
+            threadFolder: context.input.runtimePolicy.cwd,
+            folder: commandFolders.get(nativeRequestId),
+            version: (yield* Ref.get(queryContext))?.claudeCodeVersion,
+          });
+          const allowance = (options?.approvals ?? standingApprovals).of(
+            callbackOptions.agentID ?? "lead",
+            context.input.runtimePolicy,
+          );
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
@@ -13205,9 +13173,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               permissionMode: context.queryPolicy.permissionMode,
               prompt,
               callbackOptions,
-              sessionUpdates: claudeSessionUpdates(sessionGrant),
             }),
+            options: standing.options,
+            repeat: standing.repeat,
           });
+          const emitArtifacts = ({ node, request, turnItem }: typeof artifacts) =>
+            Effect.all(
+              [
+                emitProviderEvent({ type: "node.updated", driver: CLAUDE_PROVIDER, node }),
+                // An answer is checked against the card's choices, so the card comes first.
+                emitProviderEvent({ type: "turn_item.updated", driver: CLAUDE_PROVIDER, turnItem }),
+                emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CLAUDE_PROVIDER,
+                  runtimeRequest: request,
+                }),
+              ],
+              { concurrency: 1 },
+            );
+          const allowedBy = allowance.allowedBy(standing.action);
+          if (allowedBy !== undefined) {
+            yield* emitArtifacts(allowedEarlier(artifacts, allowedBy, yield* DateTime.now));
+            return permissionResultFromDecision({
+              decision: "accept",
+              toolInput,
+              toolUseID: callbackOptions.toolUseID,
+            });
+          }
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -13218,26 +13210,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             return updated;
           });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
+          yield* emitArtifacts(artifacts);
 
           const resolvedDecision = yield* awaitClaudeApprovalDecision(
             decision,
@@ -13253,16 +13226,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
 
+          if (resolvedDecision.decision === "acceptForSession")
+            allowance.remember(standing.action, "kind", artifacts.request.id);
+          else if (resolvedDecision.decision === "accept" && resolvedDecision.repeat === true)
+            allowance.remember(standing.action, "exact", artifacts.request.id);
+
           return permissionResultFromDecision({
-            ...sessionGrant,
-            ...resolvedDecision,
+            decision: resolvedDecision.decision,
+            ...(resolvedDecision.feedback === undefined
+              ? {}
+              : { feedback: resolvedDecision.feedback }),
             toolInput,
             toolUseID: callbackOptions.toolUseID,
           });
         });
 
-        const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
-          runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+        const canUseTool =
+          (approvals: typeof standingApprovals): CanUseTool =>
+          (toolName, toolInput, callbackOptions) =>
+            runPromise(canUseToolEffect(toolName, toolInput, callbackOptions, { approvals }));
 
         const onElicitationEffect = Effect.fn("ClaudeAdapterV2.onElicitation")(function* (
           request: ElicitationRequest,
@@ -13286,10 +13268,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // request was dismissed and may be asked another way.
             return { action: "cancel" } satisfies ElicitationResult;
           }
-          const grantKey = `${request.serverName}\u0000${request.message}`;
-          if ((yield* Ref.get(mcpElicitationSessionGrants)).has(grantKey)) {
-            return acceptance;
-          }
           // The CLI waits on this answer, so a turn held for its prompt echo
           // must show its output now, as canUseTool does.
           if (context.heldRootFrames.length > 0) {
@@ -13306,7 +13284,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             requestKind: "mcp-elicitation",
             prompt: request.message,
             appName: request.displayName ?? request.title ?? request.serverName,
-            options: CLAUDE_MCP_ELICITATION_OPTIONS,
+            // Claude does not say which agent asks, so nothing here can be allowed in advance.
+            options: approvalChoices(),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -13326,14 +13305,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 node: artifacts.node,
               }),
               emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
+              }),
+              emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CLAUDE_PROVIDER,
+                runtimeRequest: artifacts.request,
               }),
             ],
             { concurrency: 1 },
@@ -13375,12 +13354,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               driver: CLAUDE_PROVIDER,
               runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
             });
-          }
-          if (resolved === "acceptForSession") {
-            yield* Ref.update(mcpElicitationSessionGrants, (current) =>
-              new Set(current).add(grantKey),
-            );
-            return acceptance;
           }
           // Never null: the SDK reads null as answered out of band and leaves
           // the server waiting.
@@ -13731,6 +13704,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const looksOnly = turnInput.runtimePolicy.looksOnly === true;
           // Launch-argument settings can hold hooks and permission rules.
           const launchArgSdkSettings = looksOnly ? undefined : launchArgSettings;
+          standingApprovals = makeStandingApprovals();
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -13772,6 +13746,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             questionToolsAvailable: mcpSession?.capabilities?.has("questions") === true,
+            promptSections: mcpSession?.promptSections,
             ...(launchArgSdkSettings === undefined && mcpOverrides.sdkSettings === undefined
               ? {}
               : {
@@ -13788,10 +13763,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : {
                   allowDangerouslySkipPermissions: queryPolicy.allowDangerouslySkipPermissions,
                 }),
-            canUseTool,
+            canUseTool: canUseTool(standingApprovals),
             onUserDialog,
             onElicitation,
             onStop,
+            // Full access asks only for the user's own rules and Claude's checks, which nothing covers.
+            ...(queryPolicy.permissionMode === "bypassPermissions"
+              ? {}
+              : {
+                  onBeforeCommand: (hookInput) => {
+                    if (hookInput.hook_event_name === "PreToolUse")
+                      commandFolders.set(hookInput.tool_use_id, hookInput.cwd);
+                    return Promise.resolve({});
+                  },
+                }),
             ...(notifications === undefined ||
             isDelegatedAppThread(turnInput.appThread) ||
             mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] === undefined
@@ -13894,6 +13879,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             hasWeaveMcp,
             deviceTools: hasWeaveMcp && mcpSession?.capabilities?.has("device") === true,
             questionTools: hasWeaveMcp && mcpSession?.capabilities?.has("questions") === true,
+            promptSections: mcpSession?.promptSections,
             ...(mcpSession?.tools?.onRequestMcpServers === undefined
               ? {}
               : { onRequestMcpServers: mcpSession.tools.onRequestMcpServers }),
@@ -13925,18 +13911,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     record: instructionUpdate.next,
                     sections: appendSections,
                     notice,
+                    promptSections: mcpSession?.promptSections,
                   }),
                   ...(injectedTools === undefined ? {} : { injectedTools }),
                 }
               : injectedTools === undefined
                 ? {
                     source: "Claude SDK systemPrompt.append; preset harness text unavailable",
-                    entries: claudePreparedContextEntries(append),
+                    entries: claudePreparedContextEntries(append, mcpSession?.promptSections),
                   }
                 : {
                     source:
                       "Claude SDK systemPrompt.append and init.tools; preset harness text unavailable",
-                    entries: claudePreparedContextEntries(append),
+                    entries: claudePreparedContextEntries(append, mcpSession?.promptSections),
                     injectedTools,
                   };
           if (turnInput.onContextPrepared) {
@@ -14428,6 +14415,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             };
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
+              standingApprovals.startTurnForAll(context.input.runtimePolicy);
+              commandFolders.clear();
               yield* Ref.set(activeTurn, context);
               const attached = yield* Ref.modify(queryContext, (current) => {
                 if (current?.query !== querySession.query || querySession.stopping) {
@@ -15705,6 +15694,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               yield* Deferred.succeed(pending.decision, {
                 decision: requestInput.decision,
+                ...(requestInput.repeat === true ? { repeat: true } : {}),
                 ...(requestInput.feedback === undefined ? {} : { feedback: requestInput.feedback }),
               });
             },

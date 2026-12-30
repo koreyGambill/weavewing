@@ -3,6 +3,12 @@ import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
 
 import {
+  type AgentAllowance,
+  allowedEarlier,
+  makeStandingApprovals,
+} from "@weave/provider-core/server/standingApprovals";
+import { openCodeStandingApproval } from "../standingApproval.ts";
+import {
   AbsolutePath,
   Agent,
   Form,
@@ -358,7 +364,6 @@ interface ThreadState {
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
-  readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
   subagent:
     | {
@@ -423,7 +428,9 @@ interface PendingRequest {
         readonly id: string;
         readonly action: string;
         readonly resources: ReadonlyArray<string>;
-        readonly save: ReadonlyArray<string>;
+        readonly standing: ReturnType<typeof openCodeStandingApproval> & {
+          readonly allowance: AgentAllowance;
+        };
       }
     | { readonly type: "form"; readonly id: string; readonly form: NativeForm };
 }
@@ -483,7 +490,6 @@ const mcpRules = (
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
-  grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userMcpPrefix: string | null = null,
   disabledSkills: ReadonlyArray<string> = [],
@@ -495,14 +501,10 @@ const sessionRules = (
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
         rule("external_directory", "ask"),
       ]),
-  ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userMcpPrefix, policy.runtimeMode === "full-access" ? "allow" : "ask"),
-  ...grants.filter(
-    (entry) => userMcpPrefix !== null && entry.action.startsWith(`${userMcpPrefix}-`),
-  ),
   ...disabledSkills.map((name): Rule => ({ action: "skill", resource: name, effect: "deny" })),
 ];
 
@@ -522,11 +524,6 @@ const DISMISSED = "The user dismissed this question. Continue without an answer.
 // Steer before decline; otherwise the model sees only Unable to execute command and retries.
 const declinedNote = (action: string, resources: ReadonlyArray<string>) =>
   `The user declined the ${action} request${resources.length === 0 ? "" : ` (${resources.join(", ")})`}. Do not retry it; continue without it or ask the user how to proceed.`;
-
-const sessionGrantLabel = (action: string, save: ReadonlyArray<string>) =>
-  save.every((pattern) => pattern === "*")
-    ? `Allow every ${action} request this session`
-    : `Allow ${save.join(", ")} this session`;
 
 const text = (value: string | undefined, fallback: string) => value?.trim() || fallback;
 
@@ -918,6 +915,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     const childOwners = new Map<string, ThreadState>();
+    const standingApprovals = makeStandingApprovals();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
@@ -964,7 +962,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
-      grants: [],
       calls: new Map(),
       subagent,
       wakes: [],
@@ -2519,6 +2516,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    /** `gone` when OpenCode no longer waits, so nothing was allowed; `failed` when it may still. */
+    const replyToPermission = (
+      sessionId: string,
+      requestId: string,
+      reply: { readonly decision: "once" | "reject"; readonly message?: string },
+    ) =>
+      client.permission
+        .reply({
+          sessionID: Session.ID.make(sessionId),
+          requestID: Permission.ID.make(requestId),
+          ...reply,
+        })
+        .pipe(
+          Effect.as("accepted" as const),
+          Effect.catchTags({
+            PermissionNotFoundError: () => Effect.succeed("gone" as const),
+            SessionNotFoundError: () => Effect.succeed("gone" as const),
+          }),
+          Effect.retry({ times: 1 }),
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.catchCause(() => Effect.succeed("failed" as const)),
+        );
+
     const showRequest = Effect.fnUntraced(function* (
       sessionId: string,
       native: PendingRequest["native"],
@@ -2532,10 +2552,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             readonly prompt: string;
             /** The native id of the call it asks for, when OpenCode names one. */
             readonly callId: string | undefined;
-            readonly options: Extract<
-              OrchestrationV2TurnItem,
-              { type: "approval_request" }
-            >["options"];
           }
         | {
             readonly type: "user_input_request";
@@ -2607,7 +2623,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               requestId,
               requestKind: body.requestKind,
               prompt: body.prompt,
-              ...(body.options === undefined ? {} : { options: body.options }),
+              ...(native.type === "permission"
+                ? { options: native.standing.options, repeat: native.standing.repeat }
+                : {}),
             }
           : {
               ...base,
@@ -2616,57 +2634,75 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               requestId,
               questions: body.questions,
             };
-      pending.set(requestId, {
-        request,
-        item,
-        node,
-        state,
-        turn,
-        sessionId,
-        answering: false,
-        native,
-      });
-      yield* emit({ type: "node.updated", driver, node });
-      yield* emit({ type: "turn_item.updated", driver, turnItem: item });
+      const allowedBy =
+        native.type === "permission"
+          ? native.standing.allowance.allowedBy(native.standing.action)
+          : undefined;
+      const replied =
+        allowedBy && (yield* replyToPermission(sessionId, native.id, { decision: "once" }));
+      if (replied === "gone") return;
+      // An answer that does not arrive leaves the request to the user.
+      const shown =
+        allowedBy && replied === "accepted"
+          ? allowedEarlier({ node, request, turnItem: item }, allowedBy, now)
+          : { node, request, turnItem: item };
+      const waiting = shown.request.status === "pending";
+      if (waiting)
+        pending.set(requestId, {
+          request,
+          item,
+          node,
+          state,
+          turn,
+          sessionId,
+          answering: false,
+          native,
+        });
+      yield* emit({ type: "node.updated", driver, node: shown.node });
+      yield* emit({ type: "turn_item.updated", driver, turnItem: shown.turnItem });
       // A response can commit as soon as the actionable request is published.
       yield* emit({
         type: "runtime_request.updated",
         driver,
         threadId: turn.input.threadId,
-        runtimeRequest: request,
+        runtimeRequest: shown.request,
       });
-      yield* setSessionStatus("waiting", null);
+      if (waiting) yield* setSessionStatus("waiting", null);
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
-      const save = data.save ?? [];
+      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
+      const owner = threads.get(data.sessionID) ?? requestTurn(data.sessionID)?.state;
+      if (owner === undefined) return;
+      const standing = {
+        ...openCodeStandingApproval({
+          permission: data.action,
+          toolInput: tool?.input,
+          threadFolder: threads.get(data.sessionID)?.directory,
+        }),
+        // OpenCode names the asking session, so a helper keeps its own allowance.
+        allowance: standingApprovals.of(data.sessionID, rootOf(owner).policy),
+      };
       yield* showRequest(
         data.sessionID,
-        { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
+        {
+          type: "permission",
+          id: data.id,
+          action: data.action,
+          resources: data.resources,
+          standing,
+        },
         {
           type: "approval_request",
-          requestKind: openCodePermissionRequestKind(data.action, toolName),
-          prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
+          requestKind: openCodePermissionRequestKind(data.action, tool?.name),
+          prompt:
+            standing.prompt ??
+            (data.resources.length === 0 ? data.action : data.resources.join("\n")),
           callId:
             turn === undefined || data.source === undefined
               ? undefined
               : `${turn.scope}${data.source.id}`,
-          options: [
-            { decision: "cancel", label: "Cancel" },
-            { decision: "decline", label: "Decline" },
-            ...(save.length > 0
-              ? [
-                  {
-                    decision: "acceptForSession" as const,
-                    label: sessionGrantLabel(data.action, save),
-                  },
-                ]
-              : []),
-            { decision: "accept", label: "Approve" },
-          ],
         },
       );
     });
@@ -4011,7 +4047,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+      thread: Pick<ThreadState, "directory" | "agent">,
       policy: RulesPolicy,
       appThreadId: string | null,
     ) {
@@ -4028,7 +4064,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
-        policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         appThreadId !== null && (tools?.servers.length ?? 0) > 0
           ? yield* userMcpPrefixFor(appThreadId)
@@ -4519,6 +4554,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("questions") === true,
+          mcpSession?.promptSections,
         ),
         mcpAvailable
           ? "To wait for a background shell you started (tests, a build), call `weave_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
@@ -4883,7 +4919,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent: "build" },
             policy,
             threadInput.threadId,
           );
@@ -5073,6 +5109,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
+              const children = [...childOwners].flatMap(([id, root]) =>
+                root === state ? [id] : [],
+              );
+              for (const id of [sessionId, ...children])
+                standingApprovals.startTurn(id, turnInput.runtimePolicy);
               yield* writeTitle(state, turnInput.appThread.title).pipe(
                 Effect.timeout(REQUEST_REPLY_TIMEOUT),
                 Effect.ignore({ log: true }),
@@ -5372,9 +5413,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         );
         threads.delete(nativeId);
+        standingApprovals.forget(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
           childOwners.delete(child);
+          standingApprovals.forget(child);
           threads.delete(child);
         }
       }),
@@ -5396,24 +5439,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
           entry.answering = true;
-          // Native always grants persist in the asking subagent's project, not its parent's.
           const asker = threads.get(entry.sessionId) ?? entry.state;
-          if (
-            native.type === "permission" &&
-            (decision === "acceptForSession" || decision === "acceptAlways")
-          ) {
-            const state = asker;
-            for (const resource of native.save) {
-              if (
-                !state.grants.some(
-                  (grant) => grant.action === native.action && grant.resource === resource,
-                )
-              ) {
-                state.grants.push({ action: native.action, resource, effect: "allow" });
-              }
-            }
-            yield* writeRules(state, rootOf(state).policy).pipe(Effect.ignore({ log: true }));
-          }
           const sessionID = Session.ID.make(entry.sessionId);
           if (native.type === "permission" && decision === "decline") {
             yield* client.session
@@ -5425,32 +5451,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               })
               .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true }));
           }
-          const delivered = yield* native.type === "permission"
-            ? deliver(
-                client.permission
-                  .reply({
-                    sessionID,
-                    requestID: Permission.ID.make(native.id),
-                    decision: decision !== undefined && approves(decision) ? "once" : "reject",
-                    ...(decision === "decline" ? { message: DECLINED } : {}),
-                  })
-                  .pipe(Effect.catchTags(permissionGone)),
-              )
-            : deliver(
-                (answers === undefined || decision === "decline" || decision === "cancel"
-                  ? client.session.form.cancel({
-                      sessionID: entry.sessionId,
-                      formID: Form.ID.make(native.id),
-                      // Without a message OpenCode aborts the step, and a background subagent never reports.
-                      ...(asker.subagent === undefined ? {} : { message: DISMISSED }),
-                    })
-                  : client.session.form.reply({
-                      sessionID: entry.sessionId,
-                      formID: Form.ID.make(native.id),
-                      answer: formAnswer(native.form, answers),
-                    })
-                ).pipe(Effect.catchTags(formGone)),
-              );
+          const replied =
+            native.type === "permission"
+              ? yield* replyToPermission(entry.sessionId, native.id, {
+                  decision: decision !== undefined && approves(decision) ? "once" : "reject",
+                  ...(decision === "decline" ? { message: DECLINED } : {}),
+                })
+              : undefined;
+          const delivered =
+            native.type === "permission"
+              ? replied !== "failed"
+              : yield* deliver(
+                  (answers === undefined || decision === "decline" || decision === "cancel"
+                    ? client.session.form.cancel({
+                        sessionID: entry.sessionId,
+                        formID: Form.ID.make(native.id),
+                        // Without a message OpenCode aborts the step, and a background subagent never reports.
+                        ...(asker.subagent === undefined ? {} : { message: DISMISSED }),
+                      })
+                    : client.session.form.reply({
+                        sessionID: entry.sessionId,
+                        formID: Form.ID.make(native.id),
+                        answer: formAnswer(native.form, answers),
+                      })
+                  ).pipe(Effect.catchTags(formGone)),
+                );
+          if (replied === "accepted" && native.type === "permission") {
+            const { allowance, action } = native.standing;
+            if (decision === "acceptForSession")
+              allowance.remember(action, "kind", entry.request.id);
+            if (decision === "accept" && requestInput.repeat === true)
+              allowance.remember(action, "exact", entry.request.id);
+          }
           yield* forgetRequest(entry);
           if (!delivered) yield* abandonRequest(asker, "answer not delivered");
         },

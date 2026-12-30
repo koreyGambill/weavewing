@@ -42,6 +42,7 @@ import { restartContinuationMessageId } from "../orchestration-v2/restartContinu
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -109,6 +110,7 @@ const makeLayer = (root: string, ticketLookups: Array<string>) => {
     threads,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
+    ApprovalHistory.layer.pipe(Layer.provide(base)),
     ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads))),
     ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
     Groups.layer.pipe(

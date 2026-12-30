@@ -88,6 +88,7 @@ import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
+import { AnsweredApprovals } from "./AnsweredApprovals";
 import { addToMessageLabel, openQuestions, useDraftsToAdd } from "./draftsToAdd";
 import { questionStatusLabel, QuestionStatusMark } from "./QuestionStatusBadge";
 import { useRowAnswer } from "./useRowAnswer";
@@ -100,6 +101,7 @@ import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
+import { QuotableDetail } from "./QuotableDetail";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import {
   placeInOrder,
@@ -179,8 +181,20 @@ const THIS_VALUE = "this";
 const ALL_VALUE = "all";
 
 function selectWaitingTab(tab: WaitingTab) {
-  useWaitingToolStore.setState({ tab, openKey: null, openChoice: null, focusThreadKey: null });
+  useWaitingToolStore.setState({
+    tab,
+    openKey: null,
+    openChoice: null,
+    focusThreadKey: null,
+    answeredApprovals: false,
+  });
 }
+
+/** The answered approvals stand where the waiting ones do, in Questions. */
+const setAnsweredApprovals = (answeredApprovals: boolean) => {
+  selectWaitingTab("questions");
+  useWaitingToolStore.setState({ answeredApprovals });
+};
 
 const setShowSnoozed = (showSnoozed: boolean) =>
   useWaitingToolStore.setState({ showSnoozed, openKey: null, openChoice: null });
@@ -262,6 +276,8 @@ export function WaitingTool({
   const showSnoozed = useWaitingToolStore((state) => state.showSnoozed);
   const storedTab = useWaitingToolStore((state) => state.tab);
   const tab = WAITING_TABS.includes(storedTab) ? storedTab : "questions";
+  const answeredApprovals = useWaitingToolStore((state) => state.answeredApprovals);
+  const [approvalQuery, setApprovalQuery] = useState("");
   const scope = usePanelThreadScopes((state) => state.questions);
   const currentKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const scopedRef = scopedThreadRef(scope, threadRef);
@@ -485,9 +501,18 @@ export function WaitingTool({
 
   // With questions listed and none open, a number or N opens one, as the message box would keep the
   // keyboard and take J, K and Enter after it.
-  const answersOnOpen = tab === "questions" && openKey === null && rows.length > 0;
+  const answersOnOpen =
+    !answeredApprovals && tab === "questions" && openKey === null && rows.length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (answeredApprovals) {
+      // What waits is not on screen, so none of its keys may act on it.
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setAnsweredApprovals(false);
+      rootRef.current?.focus({ preventScroll: true });
+      return;
+    }
     // A space presses what has the keyboard, except in "2 weeks" just begun with no question open.
     const letter =
       event.key.length === 1 &&
@@ -556,7 +581,8 @@ export function WaitingTool({
     if (typeIntoOpenNote(letter)) event.preventDefault();
   };
   // A letter without a meaning goes to the open question's note, else to the message box.
-  const typesIntoNote = openKey !== null && (tab === "questions" || tab === "tasks");
+  const typesIntoNote =
+    !answeredApprovals && openKey !== null && (tab === "questions" || tab === "tasks");
 
   const tabs = WAITING_TABS.map((value) => ({
     value,
@@ -599,7 +625,15 @@ export function WaitingTool({
               onChange={(value) => selectWaitingTab(value as WaitingTab)}
             />
           }
-          search={null}
+          search={
+            answeredApprovals
+              ? {
+                  label: "Search threads and kinds of action",
+                  value: approvalQuery,
+                  onChange: setApprovalQuery,
+                }
+              : null
+          }
           filter={
             <Menu>
               <MenuTrigger
@@ -660,6 +694,13 @@ export function WaitingTool({
                 <MenuCheckboxItem checked={showSnoozed} onCheckedChange={setShowSnoozed}>
                   Show snoozed threads
                 </MenuCheckboxItem>
+                <MenuCheckboxItem
+                  checked={answeredApprovals}
+                  onCheckedChange={setAnsweredApprovals}
+                  closeOnClick
+                >
+                  Answered approvals
+                </MenuCheckboxItem>
               </MenuPopup>
             </Menu>
           }
@@ -678,106 +719,120 @@ export function WaitingTool({
             ) : null
           }
         />
-        <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
-          {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
-          {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
-          {rows.length === 0 && undoDismissal ? (
-            <div className="border-b border-border">{undoDismissal.line}</div>
-          ) : null}
-          {rows.length === 0 ? (
-            stopped.length > 0 ? null : (
-              <SideToolEmpty>
-                <span className="block font-medium text-foreground">
-                  {others > 0 ? EMPTY[tab].here : EMPTY[tab].title}
-                </span>
-                {others > 0 ? <span className="block">{EMPTY[tab].elsewhere(others)}</span> : null}
-                {hiddenSnoozed > 0 ? (
-                  <ShowSnoozedButton count={hiddenSnoozed} />
-                ) : questionsOff && others === 0 ? (
-                  "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
-                ) : threadKey === null ? (
-                  EMPTY[tab].hint
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="link"
-                    onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
-                  >
-                    Show all threads
-                  </Button>
+        {answeredApprovals ? (
+          <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
+            <AnsweredApprovals
+              thread={scopedRef}
+              query={approvalQuery}
+              waiting={lists.requests.map((row) => `${row.key}:${row.request.text}`).join("\n")}
+              onOpenThread={goToThread}
+              onClose={() => setAnsweredApprovals(false)}
+            />
+          </Tabs.Panel>
+        ) : (
+          <Tabs.Panel value={tab} data-selection-scroll className="min-h-0 flex-1 overflow-y-auto">
+            {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
+            {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
+            {rows.length === 0 && undoDismissal ? (
+              <div className="border-b border-border">{undoDismissal.line}</div>
+            ) : null}
+            {rows.length === 0 ? (
+              stopped.length > 0 ? null : (
+                <SideToolEmpty>
+                  <span className="block font-medium text-foreground">
+                    {others > 0 ? EMPTY[tab].here : EMPTY[tab].title}
+                  </span>
+                  {others > 0 ? (
+                    <span className="block">{EMPTY[tab].elsewhere(others)}</span>
+                  ) : null}
+                  {hiddenSnoozed > 0 ? (
+                    <ShowSnoozedButton count={hiddenSnoozed} />
+                  ) : questionsOff && others === 0 ? (
+                    "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
+                  ) : threadKey === null ? (
+                    EMPTY[tab].hint
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="link"
+                      onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
+                    >
+                      Show all threads
+                    </Button>
+                  )}
+                </SideToolEmpty>
+              )
+            ) : (
+              <WaitingRows
+                rows={rows}
+                openKey={openKey}
+                places={places}
+                turnAges={turnAges}
+                detailKeys={detailKeys}
+                onDismiss={noteDismissal}
+                undoDismissal={undoDismissal}
+              />
+            )}
+            {tab === "questions" && shown.deferred.length > 0 ? (
+              <DeferredRows
+                expanded={deferredOpen}
+                onExpandedChange={setDeferredOpen}
+                rows={shown.deferred}
+                openKey={openKey}
+                places={places}
+                turnAges={turnAges}
+                detailKeys={detailKeys}
+                onDismiss={noteDismissal}
+              />
+            ) : null}
+            {tab === "flags" && shown.settledFlags.length > 0 ? (
+              <DeferredRows
+                label="Received and dismissed"
+                expanded={settledOpen || settledFlagOpen}
+                onExpandedChange={(expanded) => {
+                  setSettledOpen(expanded);
+                  if (!expanded && settledFlagOpen) {
+                    useWaitingToolStore.setState({ openKey: null, openChoice: null });
+                  }
+                }}
+                rows={shown.settledFlags}
+                openKey={openKey}
+                places={places}
+                turnAges={turnAges}
+                detailKeys={detailKeys}
+              />
+            ) : null}
+            {capped.map((like) => (
+              <EarlierFlags
+                key={like.threadKey}
+                thread={like.thread}
+                title={like.threadTitle}
+                listed={[...shown.flags, ...shown.settledFlags]
+                  .filter((row) => row.threadKey === like.threadKey)
+                  .map((row) => ({ ref: row.itemKey }))}
+                className="border-b border-border px-3 py-1.5"
+              >
+                {(earlier, refresh) => (
+                  <WaitingRows
+                    rows={earlierFlagRows(like, earlier)}
+                    openKey={openKey}
+                    places={places}
+                    turnAges={turnAges}
+                    detailKeys={detailKeys}
+                    onFlagChanged={refresh}
+                  />
                 )}
-              </SideToolEmpty>
-            )
-          ) : (
-            <WaitingRows
-              rows={rows}
-              openKey={openKey}
-              places={places}
-              turnAges={turnAges}
-              detailKeys={detailKeys}
-              onDismiss={noteDismissal}
-              undoDismissal={undoDismissal}
-            />
-          )}
-          {tab === "questions" && shown.deferred.length > 0 ? (
-            <DeferredRows
-              expanded={deferredOpen}
-              onExpandedChange={setDeferredOpen}
-              rows={shown.deferred}
-              openKey={openKey}
-              places={places}
-              turnAges={turnAges}
-              detailKeys={detailKeys}
-              onDismiss={noteDismissal}
-            />
-          ) : null}
-          {tab === "flags" && shown.settledFlags.length > 0 ? (
-            <DeferredRows
-              label="Received and dismissed"
-              expanded={settledOpen || settledFlagOpen}
-              onExpandedChange={(expanded) => {
-                setSettledOpen(expanded);
-                if (!expanded && settledFlagOpen) {
-                  useWaitingToolStore.setState({ openKey: null, openChoice: null });
-                }
-              }}
-              rows={shown.settledFlags}
-              openKey={openKey}
-              places={places}
-              turnAges={turnAges}
-              detailKeys={detailKeys}
-            />
-          ) : null}
-          {capped.map((like) => (
-            <EarlierFlags
-              key={like.threadKey}
-              thread={like.thread}
-              title={like.threadTitle}
-              listed={[...shown.flags, ...shown.settledFlags]
-                .filter((row) => row.threadKey === like.threadKey)
-                .map((row) => ({ ref: row.itemKey }))}
-              className="border-b border-border px-3 py-1.5"
-            >
-              {(earlier, refresh) => (
-                <WaitingRows
-                  rows={earlierFlagRows(like, earlier)}
-                  openKey={openKey}
-                  places={places}
-                  turnAges={turnAges}
-                  detailKeys={detailKeys}
-                  onFlagChanged={refresh}
-                />
-              )}
-            </EarlierFlags>
-          ))}
-          {tab === "answers" && (
-            <AnswerHistory
-              key={threadKey ?? "all"}
-              thread={threadKey === null ? null : footerThread}
-            />
-          )}
-        </Tabs.Panel>
-        {tab === "questions" && threadKey === null ? (
+              </EarlierFlags>
+            ))}
+            {tab === "answers" && (
+              <AnswerHistory
+                key={threadKey ?? "all"}
+                thread={threadKey === null ? null : footerThread}
+              />
+            )}
+          </Tabs.Panel>
+        )}
+        {answeredApprovals ? null : tab === "questions" && threadKey === null ? (
           <UnsentAnswersFooter
             rows={rows}
             openKey={openKey}
@@ -1308,7 +1363,16 @@ function WorkspaceRowDetail({
   const key = scopedThreadKey(row.thread);
   const frame = (children: ReactNode, loaded?: boolean) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
-      {children}
+      <QuotableDetail
+        threadRef={row.thread}
+        threadTitle={row.threadTitle}
+        onShow={() => {
+          useWaitingToolStore.setState({ focusComposerKey: row.threadKey });
+          openInThread(row, () => {});
+        }}
+      >
+        {children}
+      </QuotableDetail>
       {(loaded ?? workspace != null) ? (
         <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />
       ) : null}

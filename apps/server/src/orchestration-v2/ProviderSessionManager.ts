@@ -62,6 +62,10 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@weave/provider-core/server/mcpSession";
+import {
+  resolvePromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
+} from "@weave/provider-core/server/orchestrationInstructions";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -507,6 +511,12 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.waitingCardsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const readPromptSections = Option.isNone(serverSettings)
+        ? Effect.succeed(SUGGESTED_PROMPT_SECTIONS)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => resolvePromptSections(settings.promptSectionEdits)),
+            Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
+          );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -718,6 +728,7 @@ export const layerWithOptions = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
         cwd: string | null,
+        opening: boolean,
       ): Effect.Effect<
         PreparedMcpCredential,
         Effect.Error<ReturnType<typeof agentAccessSettings> | ReturnType<typeof threadToolAccess>>
@@ -765,6 +776,9 @@ export const layerWithOptions = (
                   looksOnly === undefined && (access.tools.onRequestMcpServers?.length ?? 0) > 0;
                 if (onRequestServers) capabilities.add("mcp-on-request");
                 const existing = yield* mcpSessions.read(threadId);
+                // Codex sends this text every turn, so an open session keeps what it started with.
+                const promptSections =
+                  (opening ? undefined : existing?.promptSections) ?? (yield* readPromptSections);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
                   reserveMcpCredential(threadId, existing.providerSessionId);
@@ -799,6 +813,7 @@ export const layerWithOptions = (
                     yield* mcpSessions.set({
                       ...existing,
                       tools,
+                      promptSections,
                       ...(looksOnly === undefined ? {} : { looksOnly }),
                     });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
@@ -818,6 +833,7 @@ export const layerWithOptions = (
                 yield* mcpSessions.set({
                   ...credential.config,
                   tools,
+                  promptSections,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
@@ -2013,6 +2029,7 @@ export const layerWithOptions = (
                 input.threadId,
                 input.providerInstanceId,
                 null,
+                false,
               ).pipe(
                 Effect.mapError(
                   (cause) =>
@@ -2938,6 +2955,8 @@ export const layerWithOptions = (
                                 yield* instructionFootprints.value
                                   .record({
                                     ...prepared,
+                                    promptSections: (yield* mcpSessions.read(input.threadId))
+                                      ?.promptSections,
                                     entries: [
                                       ...prepared.entries,
                                       ...InstructionFootprints.childPreambleEntries(
@@ -3527,6 +3546,7 @@ export const layerWithOptions = (
                 input.threadId,
                 input.modelSelection.instanceId,
                 input.runtimePolicy.cwd,
+                true,
               ).pipe(
                 Effect.mapError(
                   (cause) =>

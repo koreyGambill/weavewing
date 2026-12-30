@@ -1,3 +1,4 @@
+import { approvalChoices, repeatCommand } from "@weave/shared/waitingApprovals";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -500,6 +501,12 @@ describe("approval cards", () => {
     const requests = [
       approvalRequest("waiting"),
       approvalRequest("approved", { ...resolved, decision: "acceptForSession" }),
+      approvalRequest("repeat", { ...resolved, decision: "accept", repeat: true }),
+      approvalRequest("earlier", {
+        ...resolved,
+        decision: "accept",
+        allowedBy: RuntimeRequestId.make("repeat"),
+      }),
       approvalRequest("declined", { ...resolved, decision: "decline" }),
       approvalRequest("cancelled", { ...resolved, decision: "cancel" }),
       approvalRequest("expired", { status: "expired", resolvedAt: v2Now }),
@@ -515,6 +522,8 @@ describe("approval cards", () => {
     expect(statuses(withTurn("running", [...requests, discussed]))).toEqual({
       waiting: "waiting",
       approved: "always-allowed",
+      repeat: "command-allowed",
+      earlier: "allowed-earlier",
       declined: "declined",
       cancelled: "cancelled",
       expired: "cancelled",
@@ -526,7 +535,7 @@ describe("approval cards", () => {
   });
 
   it("makes Approve, Decline and prominent answers buttons and puts the rest in the menu", () => {
-    const labels = (options: ReturnType<typeof approvalAnswers>["menu"]) =>
+    const labels = (options: ReadonlyArray<{ readonly label: string }>) =>
       options.map((option) => option.label);
     const defaults = approvalAnswers({});
     expect([defaults.approve?.label, defaults.decline?.label]).toEqual(["Approve", "Decline"]);
@@ -1093,8 +1102,50 @@ describe("what a standing answer allows", () => {
   it("is on the card before the answer and in the record after it", () => {
     expect(approvalGrantNotes({ options })).toEqual([{ label: "Always allow this session", text }]);
     expect(approvalAnswerHelp(options[1]!)).toBe(text);
-    expect(approvalStatusHelp("always-allowed", options)).toBe(text);
-    expect(approvalStatusHelp("approved", options)).toBe("You approved this.");
+    expect(approvalStatusHelp("always-allowed", { options })).toBe(text);
+    expect(approvalStatusHelp("approved", { options })).toBe("You approved this.");
+  });
+
+  const lasts = "Ends with a restart.";
+  const repeat = repeatCommand("npm test", lasts);
+  const both = { options: approvalChoices({ kind: "command", lasts }), repeat };
+
+  it("tells this command from everything, and says a shared end once", () => {
+    expect(approvalGrantNotes(both)).toEqual([
+      { label: "Always allow this command", text: "Only `npm test` in this folder." },
+      { label: "Allow all commands", text: "Every command from this agent, without asking." },
+      { text: "Both end with a restart." },
+    ]);
+    const more = { ...both, repeat: { ...repeat, lasts: `${lasts} The agent may remember it.` } };
+    expect(approvalGrantNotes(more).map(({ text: note }) => note)).toEqual([
+      "Only `npm test` in this folder. The agent may remember it.",
+      "Every command from this agent, without asking.",
+      "Both end with a restart.",
+    ]);
+    expect(approvalGrantNotes({ ...both, options: approvalChoices() })).toEqual([
+      { label: "Always allow this command", text: `Only \`npm test\` in this folder. ${lasts}` },
+    ]);
+  });
+
+  it("answers this command with a plain approval that also asks to repeat it", () => {
+    const { approve, prominent, menu } = approvalAnswers(both);
+    expect(approve).toEqual({ decision: "accept", label: "Approve once" });
+    expect(
+      prominent.map((answer) => [answer.label, answer.decision, answer.repeat ?? false]),
+    ).toEqual([
+      ["Always allow this command", "accept", true],
+      ["Allow all commands", "acceptForSession", false],
+    ]);
+    expect(menu.map(({ label }) => label)).toEqual(["Cancel"]);
+  });
+
+  it("records which of the two was chosen", () => {
+    expect(approvalStatusHelp("command-allowed", both)).toBe(
+      `Only \`npm test\` in this folder. ${lasts}`,
+    );
+    expect(approvalStatusHelp("always-allowed", both)).toBe(
+      `Every command from this agent, without asking. ${lasts}`,
+    );
   });
 
   it("claims nothing where the provider does not say", () => {

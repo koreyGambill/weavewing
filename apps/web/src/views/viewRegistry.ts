@@ -19,8 +19,9 @@ import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
 import type { ArcSection } from "../components/initiative/arcSection";
-import type { ContextTab, LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
+import type { ContextTab, LibraryTile, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
+import { ScriptsTool } from "../components/scripts/ScriptsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { CalendarTool } from "../components/CalendarTool";
@@ -131,9 +132,10 @@ export interface ViewDefinition {
     readonly onInitiativeChange?: (section: ArcSection | null) => void;
     /** Names the tile, so two of one view keep their own searches; the side panel has none. */
     readonly tileId?: string;
-    /** The Library tab a tile shows; the side panel keeps its own. */
-    readonly libraryTab?: LibraryTab;
-    readonly onLibraryTabChange?: (tab: LibraryTab) => void;
+    /** The tile belongs to no thread, so the Library in it has every thread and nothing of one. */
+    readonly threadless?: boolean;
+    /** Which of a thread's Library tiles it is; the side panel is none. */
+    readonly libraryTile?: LibraryTile;
     /** The Context tab a tile shows; the side panel keeps its own. */
     readonly contextTab?: ContextTab;
     readonly onContextTabChange?: (tab: ContextTab) => void;
@@ -156,23 +158,15 @@ function threadView<Id extends ThreadViewId>(
     ...(CountHint ? { CountHint } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({
-      target,
-      host,
-      tileId,
-      libraryTab,
-      onLibraryTabChange,
-      contextTab,
-      onContextTabChange,
-    }) =>
+    render: ({ target, host, tileId, threadless, libraryTile, contextTab, onContextTabChange }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
         target,
         host: host === "tile" ? "tile" : "panel",
         tileId,
-        libraryTab,
-        onLibraryTabChange,
+        threadless,
+        libraryTile,
         contextTab,
         onContextTabChange,
       }),
@@ -187,7 +181,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   links: threadView(
     "links",
-    "This thread's Library. Links lists what the thread points to: its ticket and pull requests, web links and files from the conversation, and the threads it delegated to, forked, messaged or heard from. Artifacts holds the documents and pages agents publish for it with artifact_write, with any questions they ask you to answer there.",
+    "The Library lists what agents made or pointed to, in this thread or in all of them: documents and pages, with any questions they ask you to answer there, pictures, files, links, pull requests, tickets and related threads. Search it, choose a kind, and pin what you need often.",
     LibraryCount,
     LibraryCountHint,
   ),
@@ -244,6 +238,21 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
         GlobalViewBody,
         { title: VIEW_TITLES.automations, flush: true },
         createElement(AutomationsTool, { threadRef: target.threadRef }),
+      ),
+  },
+  scripts: {
+    id: "scripts",
+    title: VIEW_TITLES.scripts,
+    icon: VIEW_ICONS.scripts,
+    about:
+      "Your own script files, run on their computer without a model. Choose the folders to look in; a file is listed when a line at its top says “Weavewing: Name”, or when you add it. Run and stop a script here, and see what it printed.",
+    scope: "global",
+    minWidthPx: 280,
+    render: ({ target }) =>
+      createElement(
+        GlobalViewBody,
+        { title: VIEW_TITLES.scripts, flush: true },
+        createElement(ScriptsTool, { threadRef: target.threadRef }),
       ),
   },
   calendar: {

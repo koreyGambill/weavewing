@@ -24,6 +24,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
   type ProviderReplayEntry,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
@@ -42,6 +43,7 @@ import { TestClock } from "effect/testing";
 
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import { weaveOrchestrationSystemPrompt } from "@weave/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 import { htmlRenderFromToolItem } from "@weave/shared/toolOutput";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
@@ -160,6 +162,7 @@ const noOpenRequests: ReadonlyArray<ProviderReplayEntry> = [
 
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
+  value = "<any>",
 ): ReadonlyArray<ProviderReplayEntry> => {
   const first = entries.findIndex(
     (entry) =>
@@ -193,7 +196,7 @@ const withInstructions = (
         out("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "weave",
-          value: "<any>",
+          value,
         }),
         reply("session.instructions.entry.put", null),
         ...entries.slice(at),
@@ -341,6 +344,7 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly instructions?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -361,17 +365,20 @@ const resumed = (
                   ? [out("job.list", { kind: "shell" }), reply("job.list", { data: [] })]
                   : emptyShellInventory),
               ])),
-        ...withInstructions([
-          ...(options?.supervised === true
-            ? [
-                out("agent.list", "<any>"),
-                reply("agent.list", agentList),
-                out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-                reply("session.update", null),
-              ]
-            : []),
-          ...entries,
-        ]),
+        ...withInstructions(
+          [
+            ...(options?.supervised === true
+              ? [
+                  out("agent.list", "<any>"),
+                  reply("agent.list", agentList),
+                  out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+                  reply("session.update", null),
+                ]
+              : []),
+            ...entries,
+          ],
+          options?.instructions,
+        ),
       ],
       {
         ...(options?.version === undefined ? {} : { version: options.version }),
@@ -3169,41 +3176,170 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps 'allow this session' in the session's rules, not OpenCode's saved grants", () =>
+  it.effect.each([
+    {
+      name: "this command",
+      answer: { decision: "accept", repeat: true },
+      asks: ["per_one", "per_two"],
+      answersItself: ["per_again"],
+    },
+    // An older client can still send it, and it allows this once.
+    {
+      name: "all commands",
+      answer: { decision: "acceptForSession" },
+      asks: ["per_one", "per_again", "per_two"],
+      answersItself: [],
+    },
+  ] as const)(
+    "answers itself only the repeat of a single command, never with OpenCode's own always ($name)",
+    ({ answer, asks, answersItself }) =>
+      Effect.gen(function* () {
+        const shell = (id: string, command: string) => [
+          event("session.tool.input.started", {
+            sessionID: SESSION,
+            assistantMessageID: shellAsk.data.source.messageID,
+            id,
+            name: "shell",
+          }),
+          event("session.tool.called", {
+            sessionID: SESSION,
+            assistantMessageID: shellAsk.data.source.messageID,
+            id,
+            name: "shell",
+            input: { command },
+            executed: false,
+          }),
+          event("permission.asked", {
+            ...shellAsk.data,
+            id: `per_${id}`,
+            resources: [command],
+            source: { ...shellAsk.data.source, id },
+          }),
+          out("permission.reply", {
+            sessionID: SESSION,
+            requestID: `per_${id}`,
+            decision: "once",
+          }),
+          reply("permission.reply", null),
+        ];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.execution.started", { sessionID: SESSION }),
+            ...shell("one", "echo ONE"),
+            ...shell("again", "echo ONE"),
+            ...shell("two", "echo TWO"),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          { supervised: true },
+        );
+        const requests: Array<OrchestrationV2RuntimeRequest> = [];
+        const asked: Array<string | null | undefined> = [];
+        const done = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              if (event.type !== "runtime_request.updated") return;
+              const request = event.runtimeRequest;
+              requests.push(request);
+              if (request.status !== "pending") return;
+              asked.push(request.nativeRequestRef?.nativeId);
+              yield* runtime.respondToRuntimeRequest({ requestId: request.id, ...answer });
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
+        yield* Fiber.join(done);
+        assert.deepEqual(asked, [...asks]);
+        assert.deepEqual(
+          requests.flatMap(({ allowedBy, nativeRequestRef, status }) =>
+            allowedBy === undefined ? [] : [[nativeRequestRef?.nativeId, status, allowedBy]],
+          ),
+          answersItself.map((id: string) => [id, "resolved", requests[0]!.id]),
+        );
+      }),
+  );
+
+  it.effect("allows nothing from an answer OpenCode no longer waited for", () =>
     Effect.gen(function* () {
+      // The same command each time, so that only the answers decide what is allowed.
+      const ask = (id: string) => {
+        const call = {
+          sessionID: SESSION,
+          assistantMessageID: shellAsk.data.source.messageID,
+          id: `call_${id}`,
+          name: "shell",
+        };
+        return [
+          event("session.tool.input.started", call),
+          event("session.tool.called", {
+            ...call,
+            input: { command: "echo ONE" },
+            executed: false,
+          }),
+          event("permission.asked", {
+            ...shellAsk.data,
+            id,
+            resources: ["echo ONE"],
+            source: { ...shellAsk.data.source, id: call.id },
+          }),
+        ];
+      };
+      const answer = (requestID: string) =>
+        out("permission.reply", { sessionID: SESSION, requestID, decision: "once" });
+      const gone = (requestID: string) =>
+        reply("permission.reply", {
+          status: 404,
+          body: { _tag: "PermissionNotFoundError", requestID, message: "Gone" },
+        });
       const { runtime, thread } = yield* resumed(
         [
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
-          shellAskEvent,
-          out("session.update", {
-            sessionID: SESSION,
-            permissions: [
-              ...supervisedRules.slice(0, 3),
-              { action: "shell", resource: "echo *", effect: "allow" },
-              ...supervisedRules.slice(3),
-            ],
-          }),
-          reply("session.update", null),
-          out("permission.reply", {
-            sessionID: SESSION,
-            requestID: shellAsk.data.id,
-            decision: "once",
-          }),
+          event("session.execution.started", { sessionID: SESSION }),
+          ...ask("per_gone"),
+          answer("per_gone"),
+          gone("per_gone"),
+          ...ask("per_next"),
+          answer("per_next"),
           reply("permission.reply", null),
+          ...ask("per_withdrawn"),
+          answer("per_withdrawn"),
+          gone("per_withdrawn"),
           event("session.execution.succeeded", { sessionID: SESSION }),
         ],
         { supervised: true },
       );
-      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const requests: Array<OrchestrationV2RuntimeRequest> = [];
+      const done = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "runtime_request.updated") return;
+            requests.push(event.runtimeRequest);
+            if (event.runtimeRequest.status === "pending")
+              yield* runtime.respondToRuntimeRequest({
+                requestId: event.runtimeRequest.id,
+                decision: "accept",
+                repeat: true,
+              });
+          }),
+        ),
+        Effect.forkScoped,
+      );
       yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
-      const request = yield* Fiber.join(requested);
-      yield* runtime.respondToRuntimeRequest({
-        requestId: request!.id,
-        decision: "acceptForSession",
-      });
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      yield* Fiber.join(done);
+      // The first choice came too late to count, so the next request asks. The last one was already
+      // allowed, but OpenCode withdrew it, so nothing says it ran.
+      assert.deepEqual(
+        requests.flatMap(({ status, nativeRequestRef }) =>
+          status === "pending" ? [nativeRequestRef?.nativeId] : [],
+        ),
+        ["per_gone", "per_next"],
+      );
+      assert.isFalse(requests.some(({ allowedBy }) => allowedBy !== undefined));
     }),
   );
 
@@ -5441,6 +5577,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   it.effect("re-registers Weave MCP each turn and drops its instructions when adding fails", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const promptSections = {
+        questions: "## Weavewing questions\n\n- Ask me twice.",
+        trackedAnswers: null,
+      };
       yield* mcpSessions.set({
         environmentId: EnvironmentId.make("environment:opencode2-adapter"),
         threadId,
@@ -5449,6 +5589,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer thread-credential",
         browserToolsAvailable: false,
+        capabilities: new Set(["questions"]),
+        promptSections,
       });
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
       const server = "weave-thread_opencode2-adapter";
@@ -5486,7 +5628,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("mcp.remove", { server, "location[directory]": WORK }),
           reply("mcp.remove", null),
         ],
-        { onPrompt: (input) => prompts.push(input) },
+        {
+          onPrompt: (input) => prompts.push(input),
+          instructions: [
+            buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+            weaveOrchestrationSystemPrompt(true, false, true, promptSections),
+            "To wait for a background shell you started (tests, a build), call `weave_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs.",
+          ].join("\n\n"),
+        },
       );
       for (let index = 0; index < 2; index++) {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);

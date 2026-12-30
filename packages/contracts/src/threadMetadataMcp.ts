@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ThreadLinkedPullRequest } from "./threadPullRequest.ts";
+import { ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegeneration } from "./threadTitle.ts";
 
 export function hasOnlyPairedSurrogates(value: string): boolean {
@@ -40,22 +41,40 @@ const ThreadMetadataClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLe
   )
   .annotate({ description: "Stable idempotency key to reuse when retrying this mutation." });
 
-export const ThreadMetadataMcpAction = Schema.Literals(["rename", "regenerate_title"]);
+export const ThreadMetadataMcpAction = Schema.Literals([
+  "rename",
+  "regenerate_title",
+  "add_label",
+  "remove_label",
+]);
 export type ThreadMetadataMcpAction = typeof ThreadMetadataMcpAction.Type;
 
 export const ThreadMetadataMcpUpdateInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   action: ThreadMetadataMcpAction,
   title: Schema.optional(ThreadMetadataTitle),
+  label: Schema.optional(ThreadTag),
+  newLabel: Schema.optional(Schema.Boolean),
   clientRequestId: Schema.optional(ThreadMetadataClientRequestId),
 }).check(
   Schema.makeFilter((input) =>
-    (input.action === "rename") === (input.title !== undefined)
-      ? true
-      : "rename requires title; regenerate_title does not accept one.",
+    (input.action === "rename") !== (input.title !== undefined)
+      ? "rename requires title; the other actions do not accept one."
+      : (input.action === "add_label" || input.action === "remove_label") !==
+          (input.label !== undefined)
+        ? "add_label and remove_label require label; the other actions do not accept one."
+        : true,
   ),
 );
 export type ThreadMetadataMcpUpdateInput = typeof ThreadMetadataMcpUpdateInput.Type;
+
+/** A thread's label as agents see it. */
+export const ThreadMcpLabel = Schema.Struct({
+  label: Schema.String,
+  addedBy: Schema.Literals(["user", "agent"]),
+  /** The thread of the agent that added it. */
+  threadId: Schema.optionalKey(ThreadId),
+});
 
 export const ThreadMetadataMcpUpdateResult = Schema.Struct({
   threadId: ThreadId,
@@ -65,6 +84,7 @@ export const ThreadMetadataMcpUpdateResult = Schema.Struct({
   title: Schema.String,
   titleRegeneration: Schema.NullOr(ThreadTitleRegeneration),
   linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
+  labels: Schema.optional(Schema.Array(ThreadMcpLabel)),
   updatedAt: IsoDateTime,
 });
 export type ThreadMetadataMcpUpdateResult = typeof ThreadMetadataMcpUpdateResult.Type;

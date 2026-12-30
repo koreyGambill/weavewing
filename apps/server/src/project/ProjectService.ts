@@ -127,7 +127,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
 
 /** All an agent learns of a project that another profile uses too. */
 export const PROJECT_USED_ELSEWHERE =
-  "This project is used elsewhere too, so only the user can delete, archive or move it.";
+  "This project is used elsewhere too, so only the user can delete, archive or move it, or change its scripts and defaults.";
 
 export type ProjectServiceError =
   | ProjectNotFoundError
@@ -513,7 +513,15 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
       }
-      if (workspaceRoot !== previousRoot || input.archived === true)
+      // These take effect for every thread in the project; a title and an icon only show.
+      if (
+        workspaceRoot !== previousRoot ||
+        input.archived === true ||
+        input.scripts !== undefined ||
+        input.defaultModelSelection !== undefined ||
+        input.defaultThreadEnvMode !== undefined ||
+        input.autoPull !== undefined
+      )
         yield* readThreadsToChange(input.projectId);
       yield* commit({
         type: "project.meta.update",

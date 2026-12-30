@@ -21,6 +21,7 @@ import {
   ServerSettingsPatch,
   UsageLimitSourceId,
 } from "@weave/contracts";
+import { PROMPT_SECTION_MAX_BYTES } from "@weave/contracts";
 import { createModelSelection } from "@weave/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -826,6 +827,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.strictEqual(settings.waitingCardsEnabled, expected);
         assert.notProperty(settings, "agentQuestionsEnabled");
       }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("replaces and removes one prompt section without touching the other", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const trackedAnswers = { text: "", basedOn: "old" };
+      yield* service.updateSettings({
+        promptSectionEdits: { questions: { text: "mine", keptOver: "r1" }, trackedAnswers },
+      });
+      yield* service.updateSettings({ promptSectionEdits: { questions: { text: "newer" } } });
+      assert.deepStrictEqual((yield* service.getSettings).promptSectionEdits, {
+        questions: { text: "newer" },
+        trackedAnswers,
+      });
+      yield* service.updateSettings({ promptSectionEdits: { questions: null } });
+      assert.deepStrictEqual((yield* service.getSettings).promptSectionEdits, { trackedAnswers });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "keeps every other setting when a prompt section in the file is too long or broken",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const text = "x".repeat(PROMPT_SECTION_MAX_BYTES + 1);
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            disabledGuideTopics: ["pages"],
+            promptSectionEdits: { questions: { text }, trackedAnswers: 7 },
+          }),
+        );
+        const settings = yield* service.getSettings;
+        assert.deepStrictEqual(settings.disabledGuideTopics, ["pages"]);
+        assert.deepStrictEqual(settings.promptSectionEdits, { questions: { text } });
+        const saving = yield* Effect.exit(
+          decodeServerSettingsPatch({ promptSectionEdits: { questions: { text } } }),
+        );
+        assert.equal(saving._tag, "Failure");
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("drops control characters from a prompt section on saving and on loading", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const promptSectionEdits = { questions: { text: "a\u0000b\u001b\u0085\tc\r\nd é" } };
+      const cleaned = { questions: { text: "ab\tc\r\nd é" } };
+      const saving = yield* decodeServerSettingsPatch({ promptSectionEdits });
+      assert.deepStrictEqual(saving.promptSectionEdits, cleaned);
+      yield* fs.writeFileString(config.settingsPath, JSON.stringify({ promptSectionEdits }));
+      assert.deepStrictEqual((yield* service.getSettings).promptSectionEdits, cleaned);
+    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("saves turned-off guide topics and reads them back, defaulting to none", () =>

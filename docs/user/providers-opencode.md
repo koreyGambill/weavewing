@@ -67,10 +67,10 @@ the same rules as **Supervised** because OpenCode has no AI approval reviewer.
 Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.
 
-**Allow for workspace** applies to matching requests in other OpenCode sessions
-using the same workspace. It is broader than the current thread, especially on a
-shared external server. Use **Allow once** for a single request. Denying an action
-does not stop the whole turn.
+**Always allow this command** allows the same command again in the same folder, only
+for the agent that asked. There is no wider choice, because OpenCode does not say
+which requests your own settings ask about. Denying an action does not stop the
+whole turn.
 
 ## Refresh models, commands, and skills
 

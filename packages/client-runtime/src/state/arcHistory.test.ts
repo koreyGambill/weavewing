@@ -128,3 +128,25 @@ it("changes its version only with the arc, its goals and their threads", () => {
   expect(arcVersion(plans as GroupProjection, arc)).not.toBe(start);
   expect(arcVersion(null, arc)).toBe("");
 });
+
+it("counts a report only for who asks for reports", () => {
+  const uuid = (id: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${id}`);
+  const after = (reportedSequence: number) =>
+    ({
+      sequence: 1,
+      groups: [
+        { id: uuid(1), parentId: null, kind: "initiative", order: 1, updatedAt: "a" },
+        {
+          id: uuid(2),
+          parentId: uuid(1),
+          kind: "goal",
+          order: 2,
+          updatedAt: "a",
+          reportedSequence,
+        },
+      ],
+      memberships: [],
+    }) as unknown as GroupProjection;
+  expect(arcVersion(after(6), uuid(1))).toBe(arcVersion(after(5), uuid(1)));
+  expect(arcVersion(after(6), uuid(1), true)).not.toBe(arcVersion(after(5), uuid(1), true));
+});

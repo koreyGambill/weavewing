@@ -1,7 +1,9 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import * as Predicate from "effect/Predicate";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindHighlights } from "./threadFindHighlights";
+import { useThreadFindStore } from "./threadFindStore";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
 
@@ -10,6 +12,8 @@ type FindEntries = readonly { readonly id: string }[];
 interface RevealInputs {
   readonly matchKey: string | null;
   readonly rowIndex: number;
+  /** The list already mounts the match's row, so its range comes before the scroll. */
+  readonly premeasured: boolean;
   readonly entries: FindEntries;
   readonly listReady: boolean;
   readonly historyLoading: boolean;
@@ -120,10 +124,17 @@ function revealThreadFindMatch(
       });
   };
   if (!range) {
-    if (container) materialize();
+    if (container && !inputs.premeasured) materialize();
     return;
   }
 
+  const thought = range.startContainer.parentElement?.closest("[data-work-log-text]");
+  if (thought) {
+    const view = thought.getBoundingClientRect();
+    const { top, bottom } = range.getBoundingClientRect();
+    if (top < view.top || bottom > view.bottom)
+      thought.scrollTop += (top + bottom - view.top - view.bottom) / 2;
+  }
   const codeScroller = range.startContainer.parentElement?.closest("pre");
   if (codeScroller) {
     const rect = range.getBoundingClientRect();
@@ -171,23 +182,36 @@ function revealThreadFindMatch(
   }
 }
 
+function loadFailed(result: unknown): boolean {
+  return (
+    Predicate.isTagged(result, "Failure") ||
+    (Predicate.hasProperty(result, "value") && Predicate.isTagged(result.value, "error"))
+  );
+}
+
 export function useThreadFindNavigation({
+  threadKey,
   container,
   query,
   match,
   navigationId,
   rowIndex,
+  premeasured,
   entries,
   listRef,
   contentInsetEndAdjustment,
   listReady,
   historyControls,
+  deferredWorkItemId,
+  loadDeferredWork,
 }: {
+  threadKey: string;
   container: HTMLElement | null;
   query: string;
   match: ThreadFindMatch | null;
   navigationId: number;
   rowIndex: number;
+  premeasured: boolean;
   entries: FindEntries;
   listRef: RefObject<LegendListRef | null>;
   contentInsetEndAdjustment: number;
@@ -197,9 +221,12 @@ export function useThreadFindNavigation({
         readonly hasMoreHistory: boolean;
         readonly loading: boolean;
         readonly error: string | null;
-        readonly onLoadEarlier: (throughEntryId?: string) => void;
+        readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
       }
     | undefined;
+  /** Folded work that may hold the match; it loads before anything opens or scrolls. */
+  deferredWorkItemId: string | null;
+  loadDeferredWork: (itemId: string) => Promise<unknown>;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -215,6 +242,7 @@ export function useThreadFindNavigation({
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
     rowIndex,
+    premeasured,
     entries,
     listReady,
     historyLoading,
@@ -247,29 +275,46 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
+  // A load outlives the jump that asked for it, so only the jump still showing may report.
+  const reportOpening = useEffectEvent((forKey: string | null, failed: boolean) => {
+    const find = useThreadFindStore.getState();
+    if (forKey === matchKey && find.threadKey === threadKey)
+      useThreadFindStore.setState({ unopenedNavigationId: failed ? navigationId : null });
+  });
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
+    const open = (load: Promise<unknown>) =>
+      void load.then((result) => reportOpening(matchKey, loadFailed(result)));
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
-    if (
-      !match ||
-      !listReady ||
-      rowIndex >= 0 ||
-      entries.some((entry) => entry.id === match.entryId)
-    )
+    if (!match || !listReady) return;
+    if (deferredWorkItemId !== null) {
+      if (requestedPagesRef.current.pages.has(deferredWorkItemId)) return;
+      requestedPagesRef.current.pages.add(deferredWorkItemId);
+      open(loadDeferredWork(deferredWorkItemId));
       return;
-    if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
-      return;
+    }
+    if (rowIndex >= 0 || entries.some((entry) => entry.id === match.entryId)) return;
+    if (!historyControls?.hasMoreHistory || historyControls.loading) return;
     const cursor = entries[0]?.id ?? "first";
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId);
-  }, [entries, historyControls, listReady, match, matchKey, rowIndex]);
+    open(historyControls.onLoadEarlier(match.entryId));
+  }, [
+    deferredWorkItemId,
+    entries,
+    historyControls,
+    listReady,
+    loadDeferredWork,
+    match,
+    matchKey,
+    rowIndex,
+  ]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
   );
@@ -289,6 +334,7 @@ export function useThreadFindNavigation({
     reveal(stateRef.current.activeRange, {
       matchKey,
       rowIndex,
+      premeasured,
       entries,
       listReady,
       historyLoading,
@@ -300,6 +346,7 @@ export function useThreadFindNavigation({
     container,
     matchKey,
     rowIndex,
+    premeasured,
     entries,
     listReady,
     historyLoading,

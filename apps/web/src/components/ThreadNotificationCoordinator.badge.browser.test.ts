@@ -1118,6 +1118,19 @@ it("delivers eligible channel notifications and routes the click to the exact po
   expect(useChannelSelection.getState()).toMatchObject({ key, postId: failed.id });
   publish([failed]);
   expect(TestNotification.sent).toHaveLength(1);
+
+  // What came while the channel was muted is unread afterwards, but no news.
+  const muted = { ...channel, settings: { ...channel.settings, unreadDot: "muted" as const } };
+  registry.set(channelNotifications.channels, [{ environmentId, key, channel: muted }]);
+  registry.set(
+    channelNotifications.page,
+    AsyncResult.waiting(AsyncResult.success({ posts: [failed], nextCursor: null })),
+  );
+  registry.set(channelNotifications.channels, [{ environmentId, key, channel }]);
+  publish([{ ...failed, id: 5 }, failed]);
+  expect(TestNotification.sent).toHaveLength(1);
+  publish([{ ...failed, id: 6 }, { ...failed, id: 5 }, failed]);
+  expect(TestNotification.sent).toHaveLength(2);
 });
 
 it("presents one toast and one desktop notification for an outside alert", async () => {
@@ -1217,6 +1230,30 @@ it("presents one toast and one desktop notification for an outside alert", async
     notificationId: notification.id,
     postId: null,
   });
+
+  // As the server sends the same alert on: only a new need moves its time.
+  const send = (more: Partial<InboxNotification>, popUps: number, quietThrough = "") => {
+    registry.set(
+      channelNotifications.legacyInbox,
+      AsyncResult.success({
+        unreadCount: 1,
+        maxUnreadSeverity: "critical",
+        items: [{ ...notification, ...more }],
+        receivedAt: 2,
+        quietThrough,
+      }),
+    );
+    expect(state.toast).toHaveBeenCalledTimes(popUps);
+    expect(TestNotification.sent).toHaveLength(popUps);
+  };
+  send({ repeatCount: 1, body: "Backup failed again" }, 1);
+  const updatedAt = "2026-01-01T00:05:00.000Z";
+  send({ updatedAt, need: "Store the new password" }, 2);
+  expect(TestNotification.sent[1]?.options.body).toBe("Your turn: Store the new password");
+  send({ updatedAt }, 2);
+  send({ updatedAt, readAt: "2026-01-01T00:06:00.000Z" }, 2);
+  // Raised again while Alerts was muted.
+  send({ updatedAt: "2026-01-01T00:07:00.000Z" }, 2, "2026-01-01T00:08:00.000Z");
 });
 
 it("shows one fight for live cache usage and stays quiet across load and reconnect", async () => {

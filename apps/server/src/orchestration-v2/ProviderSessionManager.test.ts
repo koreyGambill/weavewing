@@ -26,6 +26,7 @@ import {
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -3117,6 +3118,60 @@ it.effect.each([
         ),
       );
     }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps an open session's prompt sections and takes an edit when it next opens",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const settingsContext = yield* Layer.build(ServerSettings.layerTest({}));
+      const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-prompt-sections");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const questions = mcpSessions
+          .read(threadId)
+          .pipe(Effect.map((config) => config?.promptSections?.questions));
+        const save = (text: string) =>
+          settings.updateSettings({ promptSectionEdits: { questions: { text } } });
+
+        yield* save("first");
+        yield* open;
+        assert.equal(yield* questions, "## Weavewing questions\n\nfirst");
+
+        yield* save("second");
+        yield* manager.detach({ providerSessionId, threadId, detail: "Workspace changed." });
+        yield* open;
+        assert.equal(yield* questions, "## Weavewing questions\n\nfirst");
+
+        yield* manager.close(providerSessionId);
+        yield* open;
+        assert.equal(yield* questions, "## Weavewing questions\n\nsecond");
+        yield* manager.close(providerSessionId);
+      });
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            serverSettingsLayer: Layer.succeedContext(settingsContext),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
 );
 
 it.effect(

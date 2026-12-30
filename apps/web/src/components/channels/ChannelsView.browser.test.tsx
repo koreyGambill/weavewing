@@ -40,6 +40,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
+import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
 import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -946,14 +947,18 @@ it("fades the channel list where it scrolls", async () => {
   const mounted = await mountFeed(channels, [post(1)]);
   await using _app = mounted.stack;
   const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
-  await expect.element(list.getByRole("button", { name: "Host 29 backups" })).toBeInTheDocument();
+  await expect
+    .element(list.getByRole("button", { name: "Host 29 backups", exact: true }))
+    .toBeInTheDocument();
   const viewport = list.element().querySelector("[data-slot=scroll-area-viewport]");
   expect(viewport).not.toBeNull();
   expect(viewport!.scrollHeight).toBeGreaterThan(viewport!.clientHeight);
   await vi.waitFor(() => expect(getComputedStyle(viewport!).maskImage).toContain("gradient"));
-  list.getByRole("button", { name: "Host 1 backups" }).element().focus();
+  list.getByRole("button", { name: "Host 1 backups", exact: true }).element().focus();
   await userEvent.keyboard("{Tab}");
-  await expect.element(list.getByRole("button", { name: "Host 2 backups" })).toHaveFocus();
+  await expect
+    .element(list.getByRole("button", { name: "Host 2 backups", exact: true }))
+    .toHaveFocus();
 });
 
 // macOS turns a physical Ctrl-click into a context menu. Exercise Ctrl on the click event itself.
@@ -1138,6 +1143,47 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
   );
 });
 
+it("closes an incident from its post, also one that the channel had no room to send", async () => {
+  const sent = {
+    id: "sent",
+    postId: 2,
+    title: "Deploy failed",
+    summary: "",
+    saidBy: { kind: "program", name: null },
+    need: null,
+    needBy: null,
+    workerThreadId: "feed-host",
+    openedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    loudAt: "2026-01-01T00:00:00.000Z",
+    seenAt: null,
+    endedAt: null,
+    endedBy: null,
+  } as unknown as NonNullable<Channel["incidents"]>[number];
+  const banner = { size: "compact", color: "neutral", priority: "normal" } as const;
+  const crowded = { ...feed, settings: { ...feed.settings, banner }, incidents: [sent] };
+  const mounted = await mountFeed(
+    [crowded],
+    [post(1, { incidentOpen: true }), post(2, { incidentOpen: true }), post(3)],
+  );
+  await using _app = mounted.stack;
+  const card = (id: number) =>
+    mounted.feed
+      .getByRole("article")
+      .filter({ hasText: `Backup report ${id}` })
+      .getByRole("region", { name: "Alert", exact: true });
+  // The threads are loaded, so the card knows that the one on it does not work.
+  await expect.element(card(2).getByText(/stopped, nobody is on it/)).toBeVisible();
+  await expect.element(card(1).getByText("Still open")).toBeVisible();
+  expect(card(3).query()).toBeNull();
+  await card(1).getByRole("button", { name: "Mark as over" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched.filter(({ type }) => type === "channel.post-action")).toMatchObject([
+      { postId: 1, action: { type: "end-incident" } },
+    ]),
+  );
+});
+
 it("names an event post's kind and thread, and narrows the channel to the thread beside it", async () => {
   const goal = post(1, {
     title: "Benchmark baseline recorded",
@@ -1306,6 +1352,7 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
       type: "channel.set-settings",
       channelId: feed.id,
       settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
+      keepUnreadDot: true,
     }),
   );
 });
@@ -1370,6 +1417,130 @@ describe("a post video's original", () => {
     await activate(mounted.original);
     await linkDialog().getByRole("button", { name: "Open" }).click();
     expect(opened).toHaveBeenCalledExactlyOnceWith(src, "_blank", "noopener,noreferrer");
+  });
+});
+
+describe("muting a channel", () => {
+  const other: Channel = {
+    ...feed,
+    id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
+    slug: "reports",
+    name: "Reports",
+  };
+  const muted: Channel = {
+    ...other,
+    mutedUntil: "2099-12-01T10:00:00.000Z",
+    settings: { ...other.settings, unreadDot: "muted" },
+  };
+  const mount = (channels: readonly Channel[], channelMute = true) =>
+    mountFeed(channels, [], undefined, [], { channelMute });
+  const row = (mounted: Awaited<ReturnType<typeof mount>>) =>
+    mounted.feed.getByRole("navigation", { name: "Channel list" }).getByRole("button", {
+      name: /^Reports/,
+    });
+  const muteOf = (dispatched: readonly ChannelDispatchInput[]) =>
+    dispatched.flatMap((input) => (input.type === "channel.mute" ? [input] : []));
+
+  it("mutes from the row at once or for a time, and unmutes with one click", async () => {
+    const mounted = await mount([feed, other]);
+    await using _app = mounted.stack;
+    await row(mounted).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Mute channel" }).click();
+    await vi.waitFor(() =>
+      expect(muteOf(mounted.dispatched)).toEqual([
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
+      ]),
+    );
+    const more = mounted.feed.getByRole("button", { name: "More for Reports" });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Mute for…" }).hover();
+    await page.getByRole("menuitem", { name: "8 hours" }).click();
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched)[1]?.forMinutes).toBe(480));
+
+    await mounted.emitChannels([feed, muted]);
+    await expect.element(row(mounted)).toHaveAccessibleName(/Muted until 12\/1\/2099/);
+    await more.click();
+    expect(page.getByRole("menuitem", { name: "Mute for…" }).query()).toBeNull();
+    await page.getByRole("menuitem", { name: "Unmute channel" }).click();
+    await vi.waitFor(() =>
+      expect(muteOf(mounted.dispatched)[2]).toEqual({
+        type: "channel.mute",
+        channelId: other.id,
+        forMinutes: null,
+      }),
+    );
+  });
+
+  it("offers the same in the open channel's menu, and its end in the settings", async () => {
+    const mounted = await mount([other]);
+    await using _app = mounted.stack;
+    const menu = mounted.feed.getByRole("button", { name: "Channel settings", exact: true });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Mute for…" }).hover();
+    await page.getByRole("menuitem", { name: "Until I turn it back on" }).click();
+    await vi.waitFor(() =>
+      expect(muteOf(mounted.dispatched)).toEqual([
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
+      ]),
+    );
+    await mounted.emitChannels([muted]);
+    await menu.click();
+    await expect.element(page.getByRole("menuitem", { name: "Unmute channel" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText(/^Muted until /)).toBeVisible();
+    // The mute ends while the form is open: saving something else does not bring it back.
+    await mounted.emitChannels([other]);
+    await dialog.getByRole("button", { name: "Save settings" }).click();
+    await vi.waitFor(() =>
+      expect(mounted.dispatched.at(-1)).toMatchObject({
+        type: "channel.set-settings",
+        settings: { unreadDot: "list-only" },
+        keepUnreadDot: true,
+      }),
+    );
+  });
+
+  it("mutes and unmutes from the command palette", async () => {
+    const banner = { size: "large", color: "red", priority: "high" } as const;
+    const loud = { ...other, settings: { ...other.settings, banner } };
+    const mounted = await mount([feed, loud]);
+    await using _app = mounted.stack;
+    const choose = async (query: string, name: RegExp) => {
+      const search = page.getByPlaceholder("Search commands...");
+      // Asked for before its closing animation ends, the palette does not show.
+      await vi.waitFor(() => expect(isCommandPaletteOpen()).toBe(false));
+      await act(() => openCommandPalette({}));
+      await search.fill(query);
+      await page.getByRole("option", { name }).click();
+    };
+    await choose("mute", /^Mute channel: Reports.*Urgent alerts still show at the top/);
+    await vi.waitFor(() =>
+      expect(muteOf(mounted.dispatched)).toEqual([
+        { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
+      ]),
+    );
+    await choose("mute", /^Mute for…: Reports/);
+    await page.getByRole("option", { name: "8 hours" }).click();
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched)[1]?.forMinutes).toBe(480));
+    await mounted.emitChannels([feed, muted]);
+    await choose("mute", /^Unmute channel: Reports/);
+    await vi.waitFor(() => expect(muteOf(mounted.dispatched).at(-1)?.forMinutes).toBeNull());
+  });
+
+  it("changes the setting on a server that keeps no end", async () => {
+    const mounted = await mount([feed, other], false);
+    await using _app = mounted.stack;
+    await row(mounted).click({ button: "right" });
+    expect(page.getByRole("menuitem", { name: "Mute for…" }).query()).toBeNull();
+    await page.getByRole("menuitem", { name: "Mute channel" }).click();
+    await vi.waitFor(() =>
+      expect(mounted.dispatched).toContainEqual({
+        type: "channel.set-settings",
+        channelId: other.id,
+        settings: { ...other.settings, unreadDot: "muted" },
+      }),
+    );
   });
 });
 

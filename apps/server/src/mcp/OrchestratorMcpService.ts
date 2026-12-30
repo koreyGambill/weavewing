@@ -110,6 +110,7 @@ import {
   type ScheduledTaskGrant,
   MAX_GRANT_SUBAGENTS,
   type ScheduledTaskUpsertInput,
+  scriptAutomationOf,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
@@ -227,6 +228,7 @@ import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
 import { summarizeThreadProgress } from "../peer/threadProgress.ts";
+import { threadLabels } from "./ThreadMetadataMcpService.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import {
   questionTargetIsInactive,
@@ -1254,6 +1256,7 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.tags?.length ? { labels: shell.tags } : {}),
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
@@ -1323,6 +1326,7 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
+    ...(shell.tags?.length ? { labels: threadLabels(shell) } : {}),
     ...threadBackgroundWork(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
@@ -3139,7 +3143,8 @@ const make = Effect.gen(function* () {
         ),
       );
     const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
-    if (task === undefined) {
+    // Agents neither see nor change script automations, which run programs on this computer.
+    if (task === undefined || scriptAutomationOf(task) !== null) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
     for (const modes of yield* scheduledTaskRunModes(task)) {
@@ -3659,11 +3664,18 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        const hidden = tasks.filter((task) => scriptAutomationOf(task) !== null).length;
         return {
+          ...(hidden === 0
+            ? {}
+            : {
+                notListed: `${hidden} ${hidden === 1 ? "automation that runs a script is" : "automations that run scripts are"} not listed. Only the user can see those, in Automations. One may already do what you are about to set up, so ask first.`,
+              }),
           tasks: tasks
             .filter(
               (task) =>
                 task.wake !== true &&
+                scriptAutomationOf(task) === null &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )

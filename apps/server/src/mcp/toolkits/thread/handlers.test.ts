@@ -21,6 +21,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ApprovalHistory from "../../../orchestration-v2/ApprovalHistory.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as Sqlite from "../../../persistence/Sqlite.ts";
 import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
@@ -114,6 +115,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ApprovalHistory.ApprovalHistory)({})),
         Layer.provide(Layer.mock(ScheduledTasks.ScheduledTaskService)({})),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -543,6 +545,92 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       author: { kind: "system", id: "Fixture CLI" },
       alert: { importance: "urgent" },
     });
+    // Only this environment's own agents act on an alert, and only one at a time.
+    const { channelId: alertsId, id: alertId } = outsideAlert.structuredContent as {
+      channelId: string;
+      id: number;
+    };
+    const act = (args: Record<string, unknown>, threadId = callerId) =>
+      server
+        .callTool({
+          name: "weave_alert_update",
+          arguments: { channelId: alertsId, postId: alertId, ...args },
+        })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, scope(true, threadId)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    // Others wrote parts of what it returns, so it comes in the frame of a channel's reports.
+    const acted = (args: Record<string, unknown>) =>
+      act(args).pipe(
+        Effect.map(({ structuredContent }): unknown =>
+          JSON.parse(channelReportJson((structuredContent as { alert: string }).alert)!),
+        ),
+      );
+    for (const [thread, reason] of [
+      ["linked-work", "act on this environment's alerts"],
+      ["linked-full", "started from outside this machine"],
+      ["notify-muted", "turn notifications off"],
+    ] as const) {
+      const refused = yield* act({ takeOn: true }, ThreadId.make(thread));
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain(reason);
+    }
+    const byProgram = yield* Effect.flip(
+      outsideCall("full-access", "weave_alert_update", {
+        channelId: alertsId,
+        postId: alertId,
+        takeOn: true,
+      }),
+    );
+    expect(byProgram.message).toContain("not found");
+    expect(JSON.stringify((yield* act({ resolved: true })).content)).toContain("Take it on first");
+    expect(yield* acted({ takeOn: true })).toMatchObject({
+      workerThreadId: callerId,
+      endedAt: null,
+    });
+    expect(
+      JSON.stringify((yield* act({ takeOn: true }, ThreadId.make("notify-target"))).content),
+    ).toContain("still working");
+    expect(yield* acted({ body: "Reading the logs.", need: "Store the password" })).toMatchObject({
+      summary: "Reading the logs.",
+      need: "Store the password",
+    });
+
+    const over = (sessionId: string, postingIdentity?: string) =>
+      server
+        .callTool({
+          name: "weave_channel_alert",
+          arguments: {
+            title: "Automation works again",
+            importance: "urgent",
+            dedupeKey: "automation",
+            resolved: true,
+          },
+        })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, {
+            ...scope(false),
+            client: {
+              sessionId,
+              label: "Fixture CLI",
+              access: "full-access",
+              ...(postingIdentity === undefined ? {} : { postingIdentity }),
+            },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    // An agent's command speaks for this machine, unless its thread came from outside.
+    const byCommand = (threadId: string) => over("cli", Invocation.localCliIdentity(threadId));
+    expect(JSON.stringify((yield* byCommand("linked-full")).content)).toContain(
+      "started from outside this machine",
+    );
+    expect((yield* byCommand(callerId)).structuredContent).toEqual({ ignored: true });
+    expect((yield* over("other-session")).structuredContent).toEqual({ ignored: true });
+    expect((yield* over("private-session")).structuredContent).toMatchObject({ id: alertId });
+    expect((yield* over("private-session")).structuredContent).toEqual({ ignored: true });
+    expect(JSON.stringify((yield* act({ body: "More" })).content)).toContain("no open incident");
+
     const quietReport = yield* server
       .callTool({
         name: "weave_channel_post",
@@ -643,6 +731,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ApprovalHistory.ApprovalHistory)({})),
         Layer.provide(
           Layer.mock(ScheduledTasks.ScheduledTaskService)({
             list: () =>

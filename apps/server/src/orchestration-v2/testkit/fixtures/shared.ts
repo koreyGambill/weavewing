@@ -728,6 +728,7 @@ export function materializeFixtureInput(input: {
                 nativeRequestId: `fixture-placeholder-${messageIndex}`,
               }),
               decision: step.decision ?? "accept",
+              byUser: true,
             },
             { advanceClockAfter: false },
           );

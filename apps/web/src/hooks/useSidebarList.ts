@@ -21,7 +21,8 @@ type SidebarSettingKey =
   | "sidebarThreadOrder"
   | "sidebarArcOrder"
   | "sidebarClosedArcs"
-  | "sidebarArcHomes";
+  | "sidebarArcHomes"
+  | "threadLabelColors";
 
 /** Saves what `change` makes of the stored value, once it is loaded, so a default never replaces it. */
 export function updateSidebarSetting<Key extends SidebarSettingKey>(
@@ -73,6 +74,8 @@ export function useSidebarList() {
         folders: view.folders,
         density: view.density,
         order: view.order,
+        // A view of another grouping has no say in the headings.
+        labelHeadings: view.group === "label" ? view.labelHeadings : current.labelHeadings,
         changes: { ...current.changes, [view.density]: view.fields },
       })),
     isChanged: (id: SidebarFieldId) =>

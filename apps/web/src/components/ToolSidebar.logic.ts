@@ -11,6 +11,7 @@ const GLOBAL_VIEW_IDS = [
   "inbox",
   "questions",
   "automations",
+  "scripts",
   "calendar",
   "throughput",
   "work-map",
@@ -56,7 +57,7 @@ function normalizeGroupMark(mark: string): string {
 const DEFAULT_GROUP_TOOLS: ReadonlyArray<Pick<ToolGroup, "label" | "tools">> = [
   { label: "Attention", tools: ["inbox", "questions", "checklist"] },
   { label: "Workspace", tools: ["work-map", "links", "details"] },
-  { label: "Utilities", tools: ["calendar", "automations", "throughput", "usage"] },
+  { label: "Utilities", tools: ["calendar", "automations", "scripts", "throughput", "usage"] },
 ];
 const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = DEFAULT_GROUP_TOOLS.map(
   ({ label, tools }, index) => ({ id: `g${index + 1}`, label, mark: "", tools }),
@@ -460,6 +461,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   details: "Context",
   inbox: "Feed",
   automations: "Automations",
+  scripts: "Scripts",
   calendar: "Calendar",
   throughput: "Throughput",
   "work-map": "Work",
@@ -515,13 +517,16 @@ export type WorkTab = (typeof WORK_TABS)[number];
 /** The tab Work opens on without a remembered or requested one, as before Workmap joined it. */
 export const DEFAULT_WORK_TAB: WorkTab = "work-map:map";
 
-/** Library's tabs in their order. Library keeps the Links view's id, so Links is `links:links`. */
-export const LIBRARY_TABS = ["links:everything", "links:links", "links:artifacts"] as const;
-export type LibraryTab = (typeof LIBRARY_TABS)[number];
+/**
+ * The tiles a thread's Library can have at once, each with a search of its own. They were its tabs,
+ * and saved tiles are named for them; `links:artifacts` starts on documents.
+ */
+export const LIBRARY_TILES = ["links:everything", "links:links", "links:artifacts"] as const;
+export type LibraryTile = (typeof LIBRARY_TILES)[number];
 
-export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:everything";
-/** What a tile saved without a tab showed, when Library was only its links. */
-export const SAVED_LIBRARY_TILE_TAB: LibraryTab = "links:links";
+export const DEFAULT_LIBRARY_TILE: LibraryTile = "links:everything";
+/** What a tile saved without a name of its own is. */
+export const SAVED_LIBRARY_TILE: LibraryTile = "links:links";
 
 /** Context's tabs in their order, named for the sections they replaced so reveals still land. */
 const CONTEXT_TABS = [
@@ -535,8 +540,8 @@ export type ContextTab = (typeof CONTEXT_TABS)[number];
 
 export const DEFAULT_CONTEXT_TAB: ContextTab = "details:thread";
 
-/** A tab of a view that opens one tile per tab. */
-export type ViewTab = WorkTab | LibraryTab;
+/** What tells the tiles of one view apart: a Work tab, or one of Library's tiles. */
+export type ViewTab = WorkTab | LibraryTile;
 
 const PersistedSideArea = Schema.Struct({
   open: Schema.Boolean,
@@ -550,9 +555,6 @@ const PersistedSideArea = Schema.Struct({
   stripVisible: Schema.optionalKey(Schema.Boolean),
   stripExpanded: Schema.optionalKey(Schema.Boolean),
   workTab: Schema.optionalKey(Schema.String),
-  /** For older builds, whose Library always stored a tab, picked or not. */
-  libraryTab: Schema.optionalKey(Schema.String),
-  libraryView: Schema.optionalKey(Schema.String),
   contextTab: Schema.optionalKey(Schema.String),
   arc: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hidden: Schema.optionalKey(Schema.Unknown),
@@ -566,6 +568,11 @@ const LegacyToolSidebar = Schema.Struct({
   activeTool: Schema.NullOr(Schema.Literals(["calendar", "status"])),
   width: Schema.Finite,
 });
+
+export interface RevealedDocument {
+  readonly thread: ScopedThreadRef | null;
+  readonly id: string;
+}
 
 export interface SideAreaState {
   readonly open: boolean;
@@ -590,12 +597,13 @@ export interface SideAreaState {
   /** A destination the last thread view shortcut should reopen. */
   readonly threadSection: ViewSectionId | null;
   readonly workTab: WorkTab;
-  readonly libraryTab: LibraryTab;
   readonly contextTab: ContextTab;
   /** The arc or goal Work's Arc tab shows, kept while other tabs and views show. */
   readonly arc: ArcSection | null;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
+  /** The document the Library opens with that section; without a thread it is of the one shown. */
+  readonly revealDocument: RevealedDocument | null;
   /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
   readonly arrival: ScopedThreadRef | null;
 }
@@ -616,10 +624,10 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   threadView: "details",
   threadSection: null,
   workTab: DEFAULT_WORK_TAB,
-  libraryTab: DEFAULT_LIBRARY_TAB,
   contextTab: DEFAULT_CONTEXT_TAB,
   arc: null,
   revealSection: null,
+  revealDocument: null,
   arrival: null,
 };
 
@@ -631,7 +639,6 @@ export interface SideAreaContext {
 
 export type SideAreaAction =
   | { type: "selectWorkTab"; tab: WorkTab }
-  | { type: "selectLibraryTab"; tab: LibraryTab }
   | { type: "selectContextTab"; tab: ContextTab }
   /** Shows an arc, a goal or the list alone in the Arc tab, without opening anything. */
   | { type: "selectArc"; arc: ArcSection | null }
@@ -647,6 +654,7 @@ export type SideAreaAction =
       type: "show";
       view: ViewId;
       section?: ViewSectionId;
+      document?: RevealedDocument;
       thread?: ScopedThreadRef;
       /** Set while navigating to `thread`, so arriving there keeps the view open. */
       arriving?: boolean;
@@ -736,10 +744,6 @@ export function restoreSideArea(value: unknown): SideAreaState {
         workTabOfSection(shown?.section) ??
         workTab(current.value.workTab) ??
         INITIAL_SIDE_AREA.workTab,
-      libraryTab:
-        libraryTabOfSection(shown?.section) ??
-        libraryTab(current.value.libraryView) ??
-        INITIAL_SIDE_AREA.libraryTab,
       contextTab:
         contextTab(shown?.section) ??
         contextTab(current.value.contextTab) ??
@@ -747,6 +751,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       arc: arcOfSection(current.value.arc),
       revealSection: shown?.section ?? null,
+      revealDocument: null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
       threadSection: last && isThreadViewId(last.view) ? (last.section ?? null) : null,
     };
@@ -786,9 +791,9 @@ const RETIRED_VIEWS: Partial<
   alerts: { view: "inbox" },
   waiting: { view: "questions" },
   "thread-map": { view: "work-map", section: "work-map:workmap" },
-  // Artifacts became Library's second tab, beside Links.
+  // Artifacts are the Library's documents.
   artifacts: { view: "links", section: "links:artifacts" },
-  // Library's Everything tile, which was never a view of its own.
+  // A tile of the Library, which was never a view of its own.
   "library-everything": { view: "links", section: "links:everything" },
   // Decisions, which had taken in the thread record, became Context's Overrides tab.
   decisions: { view: "details", section: "details:instructions" },
@@ -812,13 +817,8 @@ function workTabOfSection(section: ViewSectionId | null | undefined): WorkTab | 
   return workTab(section);
 }
 
-export function libraryTab(value: unknown): LibraryTab | undefined {
-  return LIBRARY_TABS.find((tab) => tab === value);
-}
-
-/** The Library tab a section belongs to: a tab itself, or Links for its own filters. */
-function libraryTabOfSection(section: ViewSectionId | null | undefined): LibraryTab | undefined {
-  return libraryTab(section) ?? (section?.startsWith("links:") ? "links:links" : undefined);
+export function libraryTile(value: unknown): LibraryTile | undefined {
+  return LIBRARY_TILES.find((tile) => tile === value);
 }
 
 export function contextTab(value: unknown): ContextTab | undefined {
@@ -828,29 +828,28 @@ export function contextTab(value: unknown): ContextTab | undefined {
 /** The tab `section` selects in `view`, for the views that open one tile per tab. */
 export function viewTabOf(view: ViewId, section: ViewSectionId | null | undefined) {
   if (view === "work-map") return workTabOfSection(section);
-  if (view === "links") return libraryTabOfSection(section);
+  if (view === "links") return libraryTile(section);
   return undefined;
 }
 
-/** The tab the side panel shows in `view`, for the views that open one tile per tab. */
-export function sideAreaTab(
-  state: Pick<SideAreaState, "workTab" | "libraryTab">,
-  view: ViewId,
-): ViewTab | undefined {
-  if (view === "work-map") return state.workTab;
-  if (view === "links") return state.libraryTab;
-  return undefined;
-}
+/** What the Library opens on: all it holds, or one kind of it. */
+const LIBRARY_SECTIONS = [
+  ...LIBRARY_TILES,
+  "links:threads",
+  "links:tickets",
+  "links:pull-requests",
+] as const;
+export type LibrarySection = (typeof LIBRARY_SECTIONS)[number];
+
+export const librarySection = (section: ViewSectionId | null) =>
+  LIBRARY_SECTIONS.find((one) => one === section) ?? null;
 
 /** A section of a merged view, named `<view>:<section>`. */
 export type ViewSectionId =
   | `initiative:${string}`
   | `thread-map:${string}`
   | "checklist:answers"
-  | "links:links"
-  | "links:threads"
-  | "links:artifacts"
-  | "links:everything"
+  | LibrarySection
   | WorkTab
   | "details:thread"
   | "details:brief"
@@ -894,7 +893,7 @@ export function storedViewId(view: ViewId, section: ViewSectionId | null = null)
 
 /** Older builds open Inbox for views introduced after their panel IDs. */
 export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) {
-  if (view === "throughput" || view === "work-map") {
+  if (view === "throughput" || view === "work-map" || view === "scripts") {
     return { view: "inbox", selectedView: view };
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
@@ -1023,7 +1022,6 @@ export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelectio
     view: shown.view,
     revealSection: shown.section ?? null,
     workTab: workTabOfSection(shown.section) ?? state.workTab,
-    libraryTab: libraryTabOfSection(shown.section) ?? state.libraryTab,
     contextTab: contextTab(shown.section) ?? state.contextTab,
   };
 }
@@ -1044,18 +1042,21 @@ function withView(
   state: SideAreaState,
   view: ViewId,
   section: ViewSectionId | null = null,
+  document: RevealedDocument | null = null,
 ): SideAreaState {
   return {
     ...state,
     view,
     floating: state.view === view && state.floating,
     revealSection: section,
+    revealDocument: document,
     arc: arcOfSection(section) ?? state.arc,
     workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
-    libraryTab:
-      view === "links" ? (libraryTabOfSection(section) ?? state.libraryTab) : state.libraryTab,
     contextTab: view === "details" ? (contextTab(section) ?? state.contextTab) : state.contextTab,
-    ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
+    // The Library keeps its own place, which opening it again must not lose.
+    ...(isThreadViewId(view)
+      ? { threadView: view, threadSection: view === "links" ? null : section }
+      : {}),
   };
 }
 
@@ -1065,13 +1066,6 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       return { ...state, workTab: action.tab, revealSection: null };
     case "selectArc":
       return { ...state, arc: action.arc, revealSection: null };
-    case "selectLibraryTab":
-      return {
-        ...state,
-        libraryTab: action.tab,
-        revealSection: null,
-        ...(state.threadView === "links" ? { threadSection: null } : {}),
-      };
     case "selectContextTab":
       return {
         ...state,
@@ -1096,7 +1090,10 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
     case "toggle":
       return { ...state, open: !state.open, maximized: false, floating: false };
     case "show": {
-      const opened = { ...withView(state, action.view, action.section), open: true };
+      const opened = {
+        ...withView(state, action.view, action.section, action.document),
+        open: true,
+      };
       const { thread, context } = action;
       if (thread === undefined) return opened;
       // Navigating there: the target is settled on arrival, against the thread followed there.

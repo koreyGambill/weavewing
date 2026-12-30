@@ -90,6 +90,15 @@ export const ChannelSubscription = Schema.Struct({
 export type ChannelSubscription = typeof ChannelSubscription.Type;
 export const MAX_CHANNEL_SUBSCRIPTIONS = 20;
 
+/** How a feed shows an open incident across the app. Amber is no choice: it means "needs you". */
+export const ChannelBanner = Schema.Struct({
+  size: Schema.Literals(["off", "compact", "large"]),
+  color: Schema.Literals(["red", "neutral"]),
+  /** Which incident stands in front when several are open. */
+  priority: Schema.Literals(["high", "normal"]),
+});
+export type ChannelBanner = typeof ChannelBanner.Type;
+
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
@@ -103,6 +112,8 @@ const ChannelSettings = Schema.Struct({
   subscriptions: Schema.optionalKey(
     Schema.Array(ChannelSubscription).check(Schema.isMaxLength(MAX_CHANNEL_SUBSCRIPTIONS)),
   ),
+  /** Always sent by a server that knows banners. Left out of a change, it stays as it is. */
+  banner: Schema.optionalKey(ChannelBanner),
 });
 const ChannelAuthor = Schema.Struct({
   kind: Schema.Literals(["user", "agent", "system"]),
@@ -118,12 +129,61 @@ const SnoozeTimestamp = IsoDateTime.check(
   }),
 );
 const bodyEncoder = new TextEncoder();
-const ChannelBody = Schema.String.check(
+export const ChannelBody = Schema.String.check(
   Schema.isMaxLength(MAX_CHANNEL_BODY_BYTES),
   Schema.makeFilter((body) => bodyEncoder.encode(body).byteLength <= MAX_CHANNEL_BODY_BYTES, {
     expected: "at most 16 KiB of UTF-8 text",
   }),
 );
+
+const MAX_INCIDENT_NEED = 200;
+/** What the user has to do, in one line. */
+export const IncidentNeed = Schema.String.check(SingleParagraph).pipe(
+  Schema.decodeTo(
+    TrimmedNonEmptyString.check(SingleParagraph, Schema.isMaxLength(MAX_INCIDENT_NEED)),
+  ),
+);
+
+/** Who said something about an incident. A program's name is its own claim, so clients call it one. */
+export const IncidentAuthor = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("user") }),
+  Schema.Struct({ kind: Schema.Literal("agent"), threadId: ChannelThreadId }),
+  /** The name is null for a script on this machine. */
+  Schema.Struct({ kind: Schema.Literal("program"), name: Schema.NullOr(Schema.String) }),
+]);
+export type IncidentAuthor = typeof IncidentAuthor.Type;
+
+/** Something that went wrong and is not over until its sender, its worker or the user says so. */
+export const ChannelIncident = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** The post that opened it, or its latest one. It may be gone by now. */
+  postId: ChannelPostId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  summary: Schema.String.check(Schema.isMaxLength(2000)),
+  /** Who wrote the title and summary last. */
+  saidBy: IncidentAuthor,
+  /** Null while nobody said that the user is needed. */
+  need: Schema.NullOr(Schema.String.check(Schema.isMaxLength(MAX_INCIDENT_NEED))),
+  /** Who asked for that. Null when nobody did, and when the app itself did after a failed turn. */
+  needBy: Schema.NullOr(IncidentAuthor),
+  /** The agent that took it on. Whether it still works is for the thread's own state to say. */
+  workerThreadId: Schema.NullOr(ChannelThreadId),
+  openedAt: Timestamp,
+  updatedAt: Timestamp,
+  /** When the user was last newly needed or things got worse; a hidden banner then comes back. */
+  loudAt: Timestamp,
+  /** When the user acknowledged, dismissed or snoozed its alert; null while it waits to be seen. */
+  seenAt: Schema.NullOr(Timestamp),
+  endedAt: Schema.NullOr(Timestamp),
+  /** Who said that it is over, which can be another than who wrote the text. */
+  endedBy: Schema.NullOr(IncidentAuthor),
+});
+export type ChannelIncident = typeof ChannelIncident.Type;
+export const MAX_CHANNEL_INCIDENTS = 20;
+
+/** When a channel's mute ends; `forever` lasts until someone ends it. */
+const ChannelMutedUntil = Schema.Union([Schema.Literal("forever"), SnoozeTimestamp]);
+export type ChannelMutedUntil = typeof ChannelMutedUntil.Type;
 
 /** Channel metadata and the retained unread count for this environment. */
 /** Whose agents read and write a channel. The user sees every channel. */
@@ -141,7 +201,10 @@ export const Channel = Schema.Struct({
   slug: ChannelSlug,
   name: ChannelName,
   kind: Schema.Literals(["feed", "alerts"]),
+  /** While the channel is muted, `unreadDot` reads "muted" and what it was comes back afterwards. */
   settings: ChannelSettings,
+  /** Absent while not muted, and for one that was muted before servers kept an end. */
+  mutedUntil: Schema.optionalKey(ChannelMutedUntil),
   unreadHasIssues: Schema.Boolean,
   pendingOverrideCount: Schema.optionalKey(NonNegativeInt),
   unacknowledgedAlerts: Schema.optionalKey(
@@ -170,6 +233,15 @@ export const Channel = Schema.Struct({
   /** Set when posts by agents of other profiles do not wake the listening threads. */
   ownProfileWakesOnly: Schema.optionalKey(Schema.Literal(true)),
   latestPostAt: Schema.NullOr(Timestamp),
+  /**
+   * Open incidents, those the user has not seen first, then those that ended lately, each newest
+   * first. Absent when there are none.
+   */
+  incidents: Schema.optionalKey(
+    Schema.Array(ChannelIncident).check(Schema.isMaxLength(MAX_CHANNEL_INCIDENTS)),
+  ),
+  /** How many more are open than `incidents` has room for. */
+  incidentsLeftOut: Schema.optionalKey(NonNegativeInt),
 });
 export type Channel = typeof Channel.Type;
 
@@ -283,6 +355,7 @@ export const ChannelPost = Schema.Struct({
       snoozedUntil: Schema.NullOr(Timestamp),
       repeatCount: NonNegativeInt,
       requiresAcknowledgment: Schema.optionalKey(Schema.Literal(true)),
+      need: Schema.optionalKey(Schema.String),
     }),
   ),
   /**
@@ -311,6 +384,22 @@ export const ChannelPost = Schema.Struct({
    * grant. The name is the one the grant was issued under here, never one the poster chose.
    */
   postedThrough: Schema.optionalKey(PostedThrough),
+  /**
+   * Written by the user's own script, which the author names. Its `origin` is still `outside`,
+   * because the script can pass on text from strangers; only what people read differs.
+   */
+  script: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set on a post that an automation keeps up to date in place: when its content is from, and when
+   * and why a later run could not renew it.
+   */
+  kept: Schema.optionalKey(
+    Schema.Struct({
+      at: Timestamp,
+      failedAt: Schema.optionalKey(Timestamp),
+      problem: Schema.optionalKey(Schema.String),
+    }),
+  ),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   /** The first answer the user has not seen: from here on, all but the user's own are new. */
   newAnswersFrom: Schema.optionalKey(ChannelReply.fields.id),
@@ -320,6 +409,8 @@ export const ChannelPost = Schema.Struct({
   origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
   refusedBy: Schema.optionalKey(ChannelThreadId),
+  /** Its incident is open, also where the channel had no room to send that incident. */
+  incidentOpen: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -335,8 +426,24 @@ export const ChannelPostInput = Schema.Struct({
   outcome: Schema.optionalKey(ChannelOutcome),
   importance: Schema.optionalKey(Schema.Literals(["urgent", "important"])),
   dedupeKey: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** What the user has to do about the incident this reports. */
+  need: Schema.optionalKey(IncidentNeed),
 });
 export type ChannelPostInput = typeof ChannelPostInput.Type;
+
+/** What an agent's thread says about the open incident of a post. It names that post. */
+export const ChannelIncidentUpdate = Schema.Struct({
+  channelId: ChannelId,
+  postId: ChannelPostId,
+  /** Puts the calling thread on it. */
+  takeOn: Schema.optionalKey(Schema.Boolean),
+  title: Schema.optionalKey(postFields.title),
+  body: Schema.optionalKey(ChannelBody),
+  /** Null: the user is not needed any more. */
+  need: Schema.optionalKey(Schema.NullOr(IncidentNeed)),
+  resolved: Schema.optionalKey(Schema.Boolean),
+});
+export type ChannelIncidentUpdate = typeof ChannelIncidentUpdate.Type;
 
 /** Names one send, so a repeat of it after a lost connection is not stored a second time. */
 export const ChannelRequestId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID());
@@ -396,6 +503,19 @@ export const ChannelDispatchInput = Schema.Union([
     type: Schema.Literal("channel.set-settings"),
     channelId: ChannelId,
     settings: ChannelSettings,
+    /** The user left "Unread dot" alone, so it and any mute stay whatever `unreadDot` says. */
+    keepUnreadDot: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** Mutes the channel for that long by the server's clock, or ends its mute with null. Needs `channelMute`. */
+  Schema.Struct({
+    type: Schema.Literal("channel.mute"),
+    channelId: ChannelId,
+    forMinutes: Schema.NullOr(
+      Schema.Union([
+        Schema.Literal("forever"),
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 525_600 })),
+      ]),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("channel.post-action"),
@@ -412,6 +532,7 @@ export const ChannelDispatchInput = Schema.Union([
           "dismiss",
           "restore",
           "unsnooze",
+          "end-incident",
         ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
@@ -468,6 +589,9 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "storage",
     "channel-not-allowed",
     "poster-rate-limited",
+    "incident-over",
+    "incident-taken",
+    "not-your-incident",
     "request-mismatch",
   ]),
   // Set on rate-limited, so the message can name the channel and its limit.
@@ -506,6 +630,12 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
         return "The built-in alerts channel cannot be deleted.";
       case "invalid-input":
         return "The channel input is invalid.";
+      case "incident-over":
+        return "This alert has no open incident. It is over, or it never was one.";
+      case "incident-taken":
+        return "Another agent is on this alert and still working.";
+      case "not-your-incident":
+        return "Only its sender and the agent that took it on may do that. Take it on first.";
       case "storage":
         return "The channel data could not be saved or read.";
     }

@@ -751,6 +751,7 @@ export function runOrchestratorV2Scenario(
               threadId: step.threadId,
               requestId: request.id,
               ...(step.decision === undefined ? {} : { decision: step.decision }),
+              byUser: true,
               ...(step.answers === undefined ? {} : { answers: step.answers }),
             });
             storedEventGroups.push(result.storedEvents);

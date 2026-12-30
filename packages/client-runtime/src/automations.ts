@@ -74,6 +74,7 @@ export function automationOffForThread(
 const RUN_OUTCOME_LABELS: Record<string, string> = {
   running: "Running",
   quiet: "Quiet",
+  succeeded: "OK",
   notified: "Notified",
   suppressed: "Suppressed",
   failed: "Failed",

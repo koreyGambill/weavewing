@@ -188,6 +188,7 @@ import {
   retainThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
+import { useQuestionJump } from "./useQuestionJump";
 import { PreviousPromptSheet } from "./previous-prompt-control";
 import { usePreviousPromptNavigation } from "./usePreviousPromptNavigation";
 import {
@@ -914,9 +915,16 @@ function ThreadDetailBody(
     : null;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const askedJumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpsToQuestion = useQuestionJump({
+    threadKey: selectedThreadKey,
+    messageId: askedJumpId,
+    ready: contentPresentationKind === "ready",
+    onOpenQuestion: props.onOpenQuestion,
+  });
+  const jumpMessageId = jumpsToQuestion ? null : askedJumpId;
   const jumpEntryId =
     jumpMessageId === null ? null : jumpTargetEntryId(props.selectedThreadFeed, jumpMessageId);
   const jumpMessageLoaded = jumpEntryId !== null;

@@ -553,6 +553,8 @@ const SidebarListGroup = LiteralsWithLegacy(
 );
 /** Shows the user's folders around whatever the list is grouped by. */
 const SidebarListFolders = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
+/** The labels that act as headings when grouped by label, first match first. Empty takes them all. */
+const SidebarLabelHeadings = Schema.optional(Schema.Array(Schema.String));
 const SidebarListDensity = Schema.Literals(["compact", "detailed"]);
 const SidebarListOrder = Schema.Literals(["recency", "fixed"]);
 /** Fields the user turned on or off, by id, where they differ from the density's defaults. */
@@ -566,6 +568,7 @@ export const SidebarList = Schema.Struct({
   order: SidebarListOrder,
   /** Where Fixed puts a thread the user has not placed. */
   newThreads: Schema.Literals(["top", "bottom"]),
+  labelHeadings: SidebarLabelHeadings,
   changes: Schema.Struct({ compact: SidebarFieldChanges, detailed: SidebarFieldChanges }),
 });
 export type SidebarList = typeof SidebarList.Type;
@@ -591,6 +594,7 @@ export const SidebarViewContent = Schema.Struct({
   folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
+  labelHeadings: SidebarLabelHeadings,
   fields: SidebarFieldChanges,
 });
 export type SidebarViewContent = typeof SidebarViewContent.Type;
@@ -786,6 +790,10 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // Accent color names by environment id, chosen on this device. Unknown names read as none.
   environmentAccents: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  /** Color names by thread label, given once on this device. */
+  threadLabelColors: Schema.Record(Schema.String, Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   glassOpacity: GlassOpacity.pipe(
@@ -1749,6 +1757,54 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
+/** The parts of Weavewing's prompt a person may replace with their own text. */
+export const PromptSectionId = Schema.Literals(["questions", "trackedAnswers"]);
+export type PromptSectionId = typeof PromptSectionId.Type;
+
+/** UTF-8 bytes. Codex silently cuts a prompt entry over 4,000, and Weave adds a heading. */
+export const PROMPT_SECTION_MAX_BYTES = 3_950;
+export const promptSectionBytes = (text: string) => new TextEncoder().encode(text).byteLength;
+
+/** Some providers get the text through a process environment, which cannot hold a NUL. */
+const PromptSectionText = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (text) => text.replace(/[^\P{Cc}\t\n\r]/gu, ""),
+      encode: (text) => text,
+    }),
+  ),
+);
+
+/** No length check here: a check that fails would discard the text, or every setting beside it. */
+export const PromptSectionEdit = Schema.Struct({
+  /** Empty leaves the section out. */
+  text: PromptSectionText,
+  /** Weavewing's suggestion when the text was saved. */
+  basedOn: Schema.optionalKey(Schema.String),
+  /** Revision of the newer suggestion the person decided against. */
+  keptOver: Schema.optionalKey(Schema.String),
+});
+export type PromptSectionEdit = typeof PromptSectionEdit.Type;
+
+export const PromptSectionEdits = Schema.Struct({
+  questions: ForwardCompatibleOptional(PromptSectionEdit),
+  trackedAnswers: ForwardCompatibleOptional(PromptSectionEdit),
+});
+export type PromptSectionEdits = typeof PromptSectionEdits.Type;
+
+const PromptSectionEditPatch = Schema.optional(
+  Schema.NullOr(
+    PromptSectionEdit.check(
+      Schema.makeFilter(
+        ({ text }) =>
+          promptSectionBytes(text) <= PROMPT_SECTION_MAX_BYTES ||
+          `A prompt section holds at most ${PROMPT_SECTION_MAX_BYTES} bytes.`,
+      ),
+    ),
+  ),
+);
+
 export const ProjectProviderInstanceOverride = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -2106,6 +2162,8 @@ export const ServerSettings = Schema.Struct({
   disabledGuideTopics: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** The person's own text for parts of Weavewing's prompt; a missing part follows the suggestion. */
+  promptSectionEdits: PromptSectionEdits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   tailnetConnect: TailnetConnectSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(TailnetConnectSettings)({}))),
   ),
@@ -2635,6 +2693,10 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   waitingCardsEnabled: Schema.optionalKey(Schema.Boolean),
   disabledGuideTopics: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Replaces each named part whole; null goes back to the suggestion. */
+  promptSectionEdits: Schema.optionalKey(
+    Schema.Struct({ questions: PromptSectionEditPatch, trackedAnswers: PromptSectionEditPatch }),
+  ),
   tailcatEnabled: Schema.optionalKey(Schema.Boolean),
   tailcatKeyGeneration: Schema.optionalKey(NonNegativeInt),
   tailnetConnect: Schema.optionalKey(
@@ -2884,6 +2946,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   environmentAccents: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  threadLabelColors: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   preferredEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),

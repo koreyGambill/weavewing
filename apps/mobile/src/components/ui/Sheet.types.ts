@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import type { AppBarAction } from "./AppBar.types";
+import type { AppBarAction, AppBarMenu } from "./AppBar.types";
 
 export interface SheetProps {
   readonly title: string;
@@ -11,6 +11,8 @@ export interface SheetProps {
   readonly backLabel?: string;
   /** A button in the bar, beside the close button on iOS. */
   readonly action?: Pick<AppBarAction, "accessibilityLabel" | "icon" | "onPress"> | undefined;
+  /** A button there that opens a menu. */
+  readonly menu?: Pick<AppBarMenu, "title" | "icon" | "items"> | undefined;
   /** Blocks the close button and the swipe, such as while a submit is in flight. */
   readonly dismissDisabled?: boolean;
   /** False dismisses the sheet with its animation; `onClose` runs once it is gone. */

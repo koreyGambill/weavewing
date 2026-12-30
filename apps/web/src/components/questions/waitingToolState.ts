@@ -104,6 +104,8 @@ interface WaitingToolState {
   readonly focusComposerKey: string | null;
   /** Every-thread lists include snoozed threads' rows; off, they wait until the thread wakes. */
   readonly showSnoozed: boolean;
+  /** Lists the approvals already answered in place of what waits, until a tab is chosen. */
+  readonly answeredApprovals: boolean;
 }
 
 /** Shared by every host of the tool, so the panel and a tile show the same tab and open row. */
@@ -115,6 +117,7 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
   focusCardKey: null,
   focusComposerKey: null,
   showSnoozed: false,
+  answeredApprovals: false,
 }));
 
 // The tool registers the thread of its open row while mounted, since only it knows its rows.
@@ -152,6 +155,7 @@ export function focusWaitingThread(
   const row = target.key === undefined ? null : target;
   useWaitingToolStore.setState({
     tab: target.tab,
+    answeredApprovals: false,
     openKey: row?.key ?? null,
     openChoice:
       row?.questionId === undefined

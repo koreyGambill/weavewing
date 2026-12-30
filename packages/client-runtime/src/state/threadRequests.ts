@@ -10,6 +10,7 @@ import type {
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderApprovalDecision,
+  ProviderApprovalRepeat,
   ProviderRequestKind,
   RuntimeRequestId,
   ServerProvider,
@@ -30,6 +31,8 @@ export type ApprovalResponder = (
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
   feedback?: string,
+  /** With `accept`: allow this same command from now on, as the approval's `repeat` offers. */
+  repeat?: boolean,
 ) => Promise<AtomCommandResult<unknown, unknown> | undefined>;
 
 /**
@@ -103,6 +106,7 @@ export interface ThreadPendingApproval {
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
   readonly appName?: string;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  readonly repeat?: ProviderApprovalRepeat;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
   readonly supportsDiscuss?: boolean;
@@ -113,6 +117,8 @@ export type ThreadApprovalStatus =
   | "waiting"
   | "approved"
   | "always-allowed"
+  | "command-allowed"
+  | "allowed-earlier"
   | "discussion-queued"
   | "discussing"
   | "discussed"
@@ -143,6 +149,7 @@ function threadApproval(
       : {}),
     ...(approvalItem?.appName ? { appName: approvalItem.appName } : {}),
     ...(approvalItem?.options !== undefined ? { options: approvalItem.options } : {}),
+    ...(approvalItem?.repeat ? { repeat: approvalItem.repeat } : {}),
     responseCapability: request.responseCapability.type === "live" ? "live" : "not_resumable",
     ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
       ? { supportsFeedback: true }
@@ -313,6 +320,8 @@ function approvalStatus(
   }
   switch (request.decision) {
     case "accept":
+      if (request.allowedBy !== undefined) return "allowed-earlier";
+      return request.repeat ? "command-allowed" : "approved";
     case "acceptAlways":
       return "approved";
     case "acceptForSession":
@@ -330,6 +339,11 @@ export const APPROVAL_STATUS_COPY = {
   waiting: { label: "Waiting", help: "The agent is paused until you answer." },
   approved: { label: "Approved", help: "You approved this." },
   "always-allowed": { label: "Always allowed", help: "You approved this and more like it." },
+  "command-allowed": { label: "Always allowed", help: "You always allow this command." },
+  "allowed-earlier": {
+    label: "Allowed by your earlier choice",
+    help: "It ran without asking, because you had already allowed it.",
+  },
   "discussion-queued": {
     label: "Discussion queued",
     help: "It did not run. Your question goes to the agent as your next message once its current turn ends.",
@@ -369,7 +383,16 @@ const APPROVAL_ANSWER_HELP: Partial<Record<ProviderApprovalDecision, string>> = 
   decline: "Refuse it. The agent carries on without it.",
 };
 
-const grantText = ({ allows, lasts }: ProviderApprovalOption) =>
+/** What a card offers, as the approval and its row in the conversation both carry it. */
+export interface ApprovalOffers {
+  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  readonly repeat?: ProviderApprovalRepeat | undefined;
+}
+
+/** One answer of a card. `repeat` marks the one that also allows this same command from now on. */
+export type ApprovalAnswer = ProviderApprovalOption & { readonly repeat?: true };
+
+const grantText = ({ allows, lasts }: Pick<ProviderApprovalOption, "allows" | "lasts">) =>
   allows === undefined ? undefined : [allows, lasts].filter(Boolean).join(" ");
 
 /** What an answer does, for its tooltip or spoken hint: a warning first, then what it allows. */
@@ -380,48 +403,78 @@ export function approvalAnswerHelp(option: ProviderApprovalOption): string | und
   );
 }
 
-/** Each standing answer a card offers with what it allows and until when, to read before choosing. */
-export function approvalGrantNotes(approval: Pick<ThreadPendingApproval, "options">) {
-  return (approval.options ?? []).flatMap((option) => {
-    const text = grantText(option);
-    return text === undefined ? [] : [{ label: option.label, text }];
-  });
+/**
+ * Each standing answer a card offers with what it allows and until when, to read before choosing.
+ * An end that two of them share is said once, for both.
+ */
+export function approvalGrantNotes({
+  options = [],
+  repeat,
+}: ApprovalOffers): ReadonlyArray<{ readonly label?: string; readonly text: string }> {
+  const grants = [repeat, ...options].filter((grant) => grant?.allows !== undefined);
+  const ends = grants.map((grant) => grant?.lasts ?? "");
+  const shared = ends.length === 2 && ends.find((end) => ends.every((o) => o.startsWith(end)));
+  const joint = shared && shared.startsWith("Ends ") ? shared : "";
+  return [
+    ...grants.flatMap((grant) =>
+      grant === undefined
+        ? []
+        : [
+            {
+              label: grant.label,
+              text: grantText({ ...grant, lasts: grant.lasts?.slice(joint.length).trim() }) ?? "",
+            },
+          ],
+    ),
+    ...(joint === "" ? [] : [{ text: joint.replace("Ends", "Both end") }]),
+  ];
 }
 
 /** What the user allowed with a standing answer, where the provider says. */
 export function approvalGrantedText(
   status: ThreadApprovalStatus | undefined,
-  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+  offers: ApprovalOffers | undefined,
 ): string | undefined {
-  if (status !== "always-allowed") return undefined;
-  const granted = options?.find((option) => option.decision === "acceptForSession");
+  const granted =
+    status === "command-allowed"
+      ? offers?.repeat
+      : status === "always-allowed"
+        ? offers?.options?.find((option) => option.decision === "acceptForSession")
+        : undefined;
   return granted && grantText(granted);
 }
 
 /** What an approval's status means, for its tooltip or spoken label. */
 export function approvalStatusHelp(
   status: ThreadApprovalStatus,
-  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+  offers: ApprovalOffers | undefined,
 ): string {
-  return approvalGrantedText(status, options) ?? APPROVAL_STATUS_COPY[status].help;
+  return approvalGrantedText(status, offers) ?? APPROVAL_STATUS_COPY[status].help;
 }
 
 /**
  * Splits an approval's answers into its buttons and its overflow menu: Approve and Decline, then
- * any answer the provider marks prominent, are buttons; the rest go in the menu.
+ * allowing this same command and any answer the provider marks prominent, are buttons; the rest go
+ * in the menu.
  */
-export function approvalAnswers(approval: Pick<ThreadPendingApproval, "options">) {
+export function approvalAnswers(approval: ApprovalOffers) {
   const options = approval.options ?? STANDARD_APPROVAL_OPTIONS;
   const approve = options.find((option) => option.decision === "accept");
   const decline = options.find((option) => option.decision === "decline");
   const isButton = (option: ProviderApprovalOption) =>
     option.decision === "accept" || option.decision === "decline" || option.prominent === true;
+  const prominent: ReadonlyArray<ApprovalAnswer> = [
+    ...(approval.repeat
+      ? [{ ...approval.repeat, decision: "accept" as const, repeat: true as const }]
+      : []),
+    ...options.filter(
+      (option) => option.prominent === true && option !== approve && option !== decline,
+    ),
+  ];
   return {
     approve,
     decline,
-    prominent: options.filter(
-      (option) => option.prominent === true && option !== approve && option !== decline,
-    ),
+    prominent,
     menu: options.filter((option) => !isButton(option)),
   };
 }

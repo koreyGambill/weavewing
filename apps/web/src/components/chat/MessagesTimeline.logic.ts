@@ -610,6 +610,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId?: RunId | null;
       groupId: string;
+      approvalRequestIds?: ReadonlyArray<string>;
       hiddenCount: number;
       expanded: boolean;
       summary: string;
@@ -629,6 +630,8 @@ type MessagesTimelineRowContent =
   | {
       kind: "turn-fold";
       deferredWorkItemIds?: ReadonlyArray<string>;
+      /** The approvals inside, so a search finds one while the turn is folded. */
+      approvalRequestIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
       runId: RunId;
@@ -1701,6 +1704,26 @@ export function timelineRowHoldsApproval(row: MessagesTimelineRow, requestId: st
   );
 }
 
+const approvalRequestIds = (entries: ReadonlyArray<WorkLogEntry>) =>
+  entries.flatMap(({ projectedItem }) =>
+    projectedItem?.item.type === "approval_request" ? [projectedItem.item.requestId] : [],
+  );
+
+/** The row that shows an approval, or else the closed row it is in; -1 when neither is loaded. */
+export function locateApproval(rows: ReadonlyArray<MessagesTimelineRow>, requestId: string) {
+  const shown = rows.findIndex(
+    (row) => row.kind === "work" && timelineRowHoldsApproval(row, requestId),
+  );
+  if (shown >= 0) return shown;
+  return rows.findIndex(
+    (row) =>
+      (row.kind === "work-live" && !row.expanded && timelineRowHoldsApproval(row, requestId)) ||
+      ((row.kind === "turn-fold" || row.kind === "work-toggle") &&
+        !row.expanded &&
+        row.approvalRequestIds?.includes(requestId) === true),
+  );
+}
+
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
@@ -1877,6 +1900,8 @@ export function deriveMessagesTimelineRows(input: {
   expandedRunIds?: ReadonlySet<RunId>;
   expandedAttemptIds?: ReadonlySet<RunAttemptId>;
   expandedWorkGroupIds?: ReadonlySet<string>;
+  /** Opens the group that holds this entry, on top of the ones the reader opened. */
+  revealWorkEntryId?: string | undefined;
   isWorking: boolean;
   /** Native subagent work has no app run; runless entries form the live response. */
   runlessWorkActive?: boolean;
@@ -1892,6 +1917,9 @@ export function deriveMessagesTimelineRows(input: {
   wokenQuestionAt?: ReadonlyMap<string, string>;
 }): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
+  const workGroupExpanded = (groupId: string, entries: ReadonlyArray<WorkLogEntry>) =>
+    input.expandedWorkGroupIds?.has(groupId) === true ||
+    entries.some((entry) => entry.id === input.revealWorkEntryId);
   const embeddedResultRunIds = new Set<RunId>();
   const shownAnswerRefs = new Set<string>();
   for (const entry of timelineEntries) {
@@ -2092,7 +2120,10 @@ export function deriveMessagesTimelineRows(input: {
             entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
             groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
             groupId,
-            expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
+            expanded: workGroupExpanded(
+              groupId,
+              visibleActiveToolEntries.map((entry) => entry.entry),
+            ),
             active: latestRunningToolEntry !== undefined,
             ...(latestRunningToolEntry && isAwaitingApproval(latestRunningToolEntry.entry)
               ? { awaitingApproval: true as const }
@@ -2272,6 +2303,12 @@ export function deriveMessagesTimelineRows(input: {
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+        approvalRequestIds: approvalRequestIds(
+          [...turnFold.entryIds].flatMap((entryId) => {
+            const entry = timelineEntryById.get(entryId);
+            return entry?.kind === "work" ? [entry.entry] : [];
+          }),
+        ),
         createdAt: turnFold.createdAt,
         runId: turnFold.runId,
         label: turnFold.label,
@@ -2409,7 +2446,7 @@ export function deriveMessagesTimelineRows(input: {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
         if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
-          const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+          const expanded = workGroupExpanded(groupId, visibleGroupedEntries);
           const latestActiveToolEntry =
             activeInProgressToolEntries.findLast((entry) => !isAwaitingApproval(entry)) ??
             activeInProgressToolEntries.at(-1)!;
@@ -2448,7 +2485,7 @@ export function deriveMessagesTimelineRows(input: {
           });
         } else {
           const groupId = workGroupId(timelineEntry.id);
-          const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+          const expanded = workGroupExpanded(groupId, visibleGroupedEntries);
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
           const primarySourceEntry = visibleGroupedEntries.find(
             (entry) => entry.toolSource !== undefined,
@@ -2475,6 +2512,7 @@ export function deriveMessagesTimelineRows(input: {
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
+            approvalRequestIds: approvalRequestIds(visibleGroupedEntries),
             hiddenCount: visibleGroupedEntries.length,
             expanded,
             summary:
@@ -2765,8 +2803,8 @@ export function deriveMessagesTimelineRows(input: {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
       const groupId = workGroupId(failedGroupAnchor.id);
-      const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
       const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
+      const expanded = workGroupExpanded(groupId, groupedEntries);
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
@@ -2999,6 +3037,33 @@ export type MessagesTimelineRowsInput = Parameters<typeof deriveMessagesTimeline
 interface MessagesTimelineRowsProjection {
   readonly input: MessagesTimelineRowsInput;
   readonly rows: MessagesTimelineRow[];
+}
+
+/**
+ * The loaded stand-in for a run's folded work, while a match may lie in that work. It stays until
+ * every page is in, since a group is known by its first step and pages add earlier ones.
+ */
+export function deferredWorkHolding(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  match: { readonly entryId: string; readonly runId: RunId | null } | null,
+): string | null {
+  if (!match?.runId) return null;
+  const found = timelineEntries.find((entry) => entry.id === match.entryId);
+  if (found && found.kind !== "work") return null;
+  for (const entry of timelineEntries) {
+    const projected = entry.kind === "work" ? entry.entry.projectedItem : undefined;
+    if (projected?.item.deferredWork && projected.item.runId === match.runId)
+      return projected.sourceItemId;
+  }
+  return null;
+}
+
+/** The row that shows an entry: its own, or the open work group around it. */
+export function timelineRowShowsEntry(row: MessagesTimelineRow, entryId: string): boolean {
+  return (
+    row.id === entryId ||
+    (row.kind === "work" && row.groupedEntries.some((entry) => entry.id === entryId))
+  );
 }
 
 /**
@@ -3312,6 +3377,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
+        (a.kind !== "turn-fold" ||
+          a.approvalRequestIds?.length === (bf as typeof a).approvalRequestIds?.length) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );

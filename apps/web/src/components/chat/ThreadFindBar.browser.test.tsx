@@ -29,8 +29,29 @@ it.each([
       />,
     );
     await expect.element(page.getByRole("searchbox", { name: "Find in thread" })).toBeVisible();
-    const note = page.getByText("Searches messages, not tool output");
+    const note = page.getByText("Searches messages and visible steps, not tool output");
     if (says) await expect.element(note).toBeVisible();
     else await expect.element(note).not.toBeInTheDocument();
   },
 );
+
+it("says when a result could not be opened", async () => {
+  const noop = () => {};
+  await using _screen = await render(
+    <ThreadFindBar
+      open
+      openFailed
+      query="marmalade"
+      matchCount={3}
+      status={null}
+      activeIndex={0}
+      focusRequestId={0}
+      onRetry={noop}
+      onQueryChange={noop}
+      onNext={noop}
+      onPrevious={noop}
+      onClose={noop}
+    />,
+  );
+  await expect.element(page.getByText("Couldn't open this result")).toBeVisible();
+});

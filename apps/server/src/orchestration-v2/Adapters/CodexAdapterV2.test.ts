@@ -1,3 +1,7 @@
+import {
+  nativeApprovalLasts,
+  STANDING_APPROVAL_LASTS,
+} from "@weave/provider-core/server/sessionGrant";
 import { renderChannelGuidance } from "../../provider/ChannelGuidance.ts";
 import { NotificationService } from "../../notifications/NotificationService.ts";
 import { historyResponseItems } from "@weave/provider-core/server/handoffBudget";
@@ -31,6 +35,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  type RuntimeMode,
   type RuntimeRequestId,
   RunId,
   ScheduledTaskId,
@@ -2128,6 +2133,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
     settings: CodexSettings = DEFAULT_CODEX_SETTINGS,
+    /** Tells every request handler that its reply never went out. */
+    repliesLost = false,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2172,6 +2179,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                           onNotification(method).pipe(
                             Effect.andThen(handler(payload)),
                             Effect.tap(() => afterNotification(method)),
+                          ),
+                        ),
+                      handleServerRequest: (method, handler) =>
+                        client.handleServerRequest(method, (payload, request) =>
+                          handler(
+                            payload,
+                            repliesLost ? { replySettled: Effect.succeed(false) } : request,
                           ),
                         ),
                       raw: {
@@ -2488,6 +2502,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       yield* harness.firstTerminal;
       assert.isTrue(Option.isNone(yield* Queue.poll(pending)));
+      const repeated = harness.events.flatMap((event) =>
+        event.type === "runtime_request.updated" && event.runtimeRequest.id !== request.id
+          ? [event.runtimeRequest]
+          : [],
+      );
+      assert.lengthOf(repeated, 1);
+      assert.deepInclude(repeated[0], { status: "resolved", allowedBy: request.id });
       assert.deepEqual(
         harness.terminalEvents().map((event) => event.status),
         ["completed"],
@@ -3942,6 +3963,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const notes = yield* Ref.make<ReadonlyArray<{ slug: string; guidance: string }>>([]);
       const reads = yield* Ref.make(0);
       const captured: unknown[] = [];
+      const promptSections = {
+        questions: "## Weavewing questions\n\n- Ask me twice.",
+        trackedAnswers: null,
+      };
       const notesByTurn = ["", "Post builds.", "Post failures.", "Do not publish."];
       const turnEntries = yield* Effect.forEach(notesByTurn, (guidance, i) =>
         Effect.gen(function* () {
@@ -3954,6 +3979,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             hasWeaveMcp: true,
+            questionToolsAvailable: true,
+            promptSections,
             channelGuidance:
               i === 0 || i === 3 ? "" : renderChannelGuidance([{ slug: "builds", guidance }]),
           });
@@ -4008,6 +4035,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer fixture-token",
         browserToolsAvailable: true,
+        capabilities: new Set(["questions"]),
+        promptSections,
       });
       const parent = ThreadId.make("guidance-parent");
       for (const [index, guidance] of [
@@ -4635,6 +4664,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    { decision: "accept", answers: ["Allow"] },
+    { decision: "acceptForSession", answers: ["Allow for this session"] },
+    { decision: "decline", answers: ["Cancel"] },
+  ] as const)("raises a tool approval Codex asks as a question ($decision)", (choice) =>
+    Effect.gen(function* () {
+      const [nativeThreadId, nativeTurnId] = ["tool-question-thread", "tool-question-turn"];
+      const id = "mcp_tool_call_approval_call-1";
+      const options = ["Allow", "Allow for this session", "Allow and don't ask me again", "Cancel"];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-tool-approval-question",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Buy it." }),
+            {
+              type: "emit_inbound",
+              label: "tool approval",
+              frame: {
+                id: 100,
+                method: "item/tool/requestUserInput",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "call-1",
+                  isBlocking: true,
+                  questions: [
+                    {
+                      id,
+                      header: "Approve app tool call?",
+                      question: 'Allow shop to run tool "buy"?',
+                      options: options.map((label) => ({ label, description: label })),
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "answer",
+              frame: { id: 100, result: { answers: { [id]: { answers: choice.answers } } } },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("tool-question-attempt"),
+          text: "Buy it.",
+        }),
+      );
+      const requests = () =>
+        harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
+        );
+      yield* harness.until(() => requests().length > 0);
+      assert.equal(requests()[0]?.kind, "mcp-elicitation");
+      const card = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+          ? [event.turnItem]
+          : [],
+      )[0];
+      assert.equal(card?.prompt, 'Allow shop to run tool "buy"?');
+      assert.deepEqual(
+        card?.options?.map(({ label }) => label),
+        [...options.slice(0, 3), "Decline"],
+      );
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: requests()[0]!.id,
+        decision: choice.decision,
+      });
+      yield* harness.firstTerminal;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("returns a Codex question's answer under its native question id", () =>
     Effect.gen(function* () {
       const nativeThreadId = "question-id-thread";
@@ -4913,6 +5039,215 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  /** One turn in which Codex sends `requests` one by one, each answered as given. */
+  const approvalRequests = Effect.fn("approvalRequests")(function* (
+    requests: ReadonlyArray<{
+      readonly method: string;
+      readonly params: Record<string, unknown>;
+      readonly reply: string | Record<string, unknown>;
+      readonly answer?: ProviderApprovalDecision;
+    }>,
+    repliesLost = false,
+  ) {
+    const [nativeThreadId, nativeTurnId] = ["approval-requests", "approval-requests-turn"];
+    const harness = yield* makeCodexReplayHarness(
+      makeCodexReplayTranscript({
+        scenario: "codex-approval-requests",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Go." }),
+          ...requests.flatMap(({ method, params, reply }, index) => [
+            {
+              type: "emit_inbound" as const,
+              label: `request ${index}`,
+              frame: {
+                id: 100 + index,
+                method,
+                params: {
+                  ...(method === "execCommandApproval"
+                    ? { conversationId: nativeThreadId, callId: `item-${index}`, parsedCmd: [] }
+                    : {
+                        threadId: nativeThreadId,
+                        turnId: nativeTurnId,
+                        itemId: `item-${index}`,
+                        startedAtMs: 1782622441000,
+                      }),
+                  ...params,
+                },
+              },
+            },
+            {
+              type: "expect_outbound" as const,
+              label: `reply ${index}`,
+              frame: { id: 100 + index, result: { decision: reply } },
+            },
+          ]),
+          {
+            type: "emit_inbound",
+            label: "complete",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      repliesLost,
+    );
+    const input = makeCodexTestTurnInput({
+      threadId: harness.threadId,
+      providerThread: harness.providerThread,
+      now: yield* DateTime.now,
+      attemptId: RunAttemptId.make("approval-requests-attempt"),
+      text: "Go.",
+    });
+    yield* harness.runtime.startTurn(input);
+    const cards = () =>
+      harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "approval_request" &&
+        event.turnItem.status === "waiting"
+          ? [event.turnItem]
+          : [],
+      );
+    const answers = requests.flatMap(({ answer }) => (answer === undefined ? [] : [answer]));
+    for (const [index, decision] of answers.entries()) {
+      yield* harness.until(() => cards().length > index);
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: cards()[index]!.requestId,
+        decision,
+      });
+    }
+    yield* harness.firstTerminal;
+    return { cards: cards(), events: harness.events };
+  });
+  const layerApprovalRequests = Layer.mergeAll(
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+    NodeServices.layer,
+    NodeCrypto.layer,
+  );
+  const askCommand = "item/commandExecution/requestApproval";
+  /** What Codex proposes with a request that none of the user's own rules caused. */
+  const ordinary = { proposedExecpolicyAmendment: ["npm", "test"] };
+
+  it.effect(
+    "offers this command only in the thread's folder, and never on Codex's older route",
+    () =>
+      Effect.gen(function* () {
+        const places = [
+          { command: "npm test", cwd: "/workspace", offered: true },
+          { command: "npm test", cwd: "/workspace/api", offered: true },
+          { command: "npm test", cwd: "/etc", offered: false },
+          { command: "npm test", cwd: "/workspace2", offered: false },
+          { command: "cd api && npm test", cwd: "/workspace", offered: false },
+        ];
+        const { cards } = yield* approvalRequests(
+          places.flatMap(({ command, cwd }) => [
+            {
+              method: askCommand,
+              params: { command, cwd, ...ordinary },
+              reply: "decline",
+              answer: "decline",
+            },
+            {
+              method: "execCommandApproval",
+              params: { command: ["bash", "-lc", command], cwd },
+              reply: { denied: { rejection: "User declined the request." } },
+              answer: "decline",
+            },
+          ]),
+        );
+        assert.deepEqual(
+          cards.map(({ repeat }) => repeat !== undefined),
+          places.flatMap(({ offered }) => [offered, false]),
+        );
+      }).pipe(Effect.provide(layerApprovalRequests)),
+  );
+
+  it.effect("asks each time before Codex types into a running program", () =>
+    Effect.gen(function* () {
+      const params = { command: "yes", cwd: "/workspace", ...ordinary };
+      const input = { ...params, kind: "writeStdin" };
+      const { cards, events } = yield* approvalRequests([
+        { method: askCommand, params, reply: "accept", answer: "acceptForSession" },
+        { method: askCommand, params: input, reply: "accept", answer: "acceptForSession" },
+        { method: askCommand, params: input, reply: "decline", answer: "decline" },
+      ]);
+      assert.lengthOf(cards, 3);
+      for (const card of cards.slice(1)) {
+        assert.equal(card.requestKind, "permission");
+        assert.equal(card.prompt, "Type into a running program:\nyes");
+        assert.isUndefined(card.repeat);
+        assert.deepEqual(
+          card.options?.map(({ label }) => label),
+          ["Approve once", "Decline", "Cancel"],
+        );
+      }
+      assert.isFalse(
+        events.some(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.allowedBy !== undefined,
+        ),
+      );
+    }).pipe(Effect.provide(layerApprovalRequests)),
+  );
+
+  // Codex 0.179.0 with `prefix_rule(pattern=["git", "push"], decision="prompt")`.
+  it.effect("asks each time where one of the user's own rules may have made Codex ask", () =>
+    Effect.gen(function* () {
+      const push = { command: "git push", cwd: "/workspace", reason: "requires approval" };
+      const npm = { command: "npm test", cwd: "/workspace", ...ordinary };
+      const { cards } = yield* approvalRequests([
+        { method: askCommand, params: npm, reply: "accept", answer: "acceptForSession" },
+        { method: askCommand, params: push, reply: "decline", answer: "decline" },
+      ]);
+      assert.lengthOf(cards, 2);
+      assert.equal(cards[1]!.requestKind, "command");
+      assert.isUndefined(cards[1]!.repeat);
+      assert.deepEqual(
+        cards[1]!.options?.map(({ label }) => label),
+        ["Approve once", "Decline", "Cancel"],
+      );
+    }).pipe(Effect.provide(layerApprovalRequests)),
+  );
+
+  it.effect.each([false, true])(
+    "says a command was allowed earlier only once Codex has the answer (lost: %s)",
+    (lost) =>
+      Effect.gen(function* () {
+        const params = { command: "npm test", cwd: "/workspace", ...ordinary };
+        const { events } = yield* approvalRequests(
+          [
+            { method: askCommand, params, reply: "accept", answer: "acceptForSession" },
+            { method: askCommand, params, reply: "accept" },
+          ],
+          lost,
+        );
+        assert.equal(
+          events.some(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.allowedBy !== undefined,
+          ),
+          !lost,
+        );
+      }).pipe(Effect.provide(layerApprovalRequests)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const nativeThreadId = "session-approval-thread";
@@ -4969,6 +5304,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         readonly kind: "commandExecution" | "fileChange";
         readonly itemId: string;
         readonly decision: string;
+        readonly threadId?: string;
       }): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
         {
           type: "emit_inbound",
@@ -4977,11 +5313,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             id: input.id,
             method: `item/${input.kind}/requestApproval`,
             params: {
-              threadId: nativeThreadId,
+              threadId: input.threadId ?? nativeThreadId,
               turnId: input.turnId,
               itemId: input.itemId,
               startedAtMs: 1782622441000,
-              ...(input.kind === "commandExecution" ? { command: `cat ${input.itemId}` } : {}),
+              ...(input.kind === "commandExecution"
+                ? {
+                    command: `cat ${input.itemId}`,
+                    cwd: "/workspace",
+                    proposedExecpolicyAmendment: ["cat", input.itemId],
+                  }
+                : {}),
             },
           },
         },
@@ -5013,7 +5355,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         turnId: turnIds[0]!,
         kind: "fileChange",
         itemId: "first-patch",
-        decision: "acceptForSession",
+        decision: "accept",
       });
       const transcript = makeCodexReplayTranscript({
         scenario: "codex-session-approvals",
@@ -5029,7 +5371,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             turnId: turnIds[0]!,
             kind: "commandExecution",
             itemId: "first-command",
-            decision: "acceptForSession",
+            decision: "accept",
           }),
           patchRequest!,
           ...approval({
@@ -5037,7 +5379,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             turnId: turnIds[0]!,
             kind: "commandExecution",
             itemId: "second-command",
-            decision: "acceptForSession",
+            decision: "accept",
+          }),
+          // A helper asks under its own thread, so the lead's allowance does not answer it.
+          ...approval({
+            id: 105,
+            turnId: turnIds[0]!,
+            kind: "commandExecution",
+            itemId: "helper-command",
+            decision: "decline",
+            threadId: "session-approval-helper",
           }),
           turnEvent("turn/completed", turnIds[0]!),
           ...startTurn(1),
@@ -5049,7 +5400,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             turnId: turnIds[2]!,
             kind: "commandExecution",
             itemId: "third-command",
-            decision: "accept",
+            // Only "this command" goes to Codex, which repeats it by itself.
+            decision: "acceptForSession",
           }),
           ...approval({
             id: 104,
@@ -5072,38 +5424,40 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ).values(),
       ];
       const answer = (
-        count: number,
+        index: number,
         kind: "command" | "file-change",
         decision: ProviderApprovalDecision,
+        repeat?: true,
       ) =>
         Effect.gen(function* () {
-          yield* harness.until(() => requests().length === count);
-          const request = requests()[count - 1]!;
+          yield* harness.until(() => requests().length >= index);
+          const request = requests()[index - 1]!;
           assert.equal(request.kind, kind);
           const item = harness.events
             .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
             .findLast(
               (entry) => entry.type === "approval_request" && entry.requestId === request.id,
             );
-          // Weavewing answers every later request of this kind, so the card must not promise less.
-          const grant =
+          const everything =
             item?.type === "approval_request"
               ? item.options?.find((option) => option.decision === "acceptForSession")
               : undefined;
           assert.equal(
-            grant?.allows,
+            everything?.allows,
             kind === "command"
-              ? "Allows every command and network request Codex asks about in this thread."
-              : "Allows every file change Codex asks about in this thread.",
+              ? "Every command from this agent, without asking."
+              : "Every file change from this agent, without asking.",
           );
-          // Codex got acceptForSession too, and Weavewing cannot take that back.
-          assert.include(
-            grant?.lasts,
-            kind === "command"
-              ? "Codex may still repeat exactly the same command or network request without asking."
-              : "Codex may still change the same files again without asking.",
+          assert.equal(everything?.lasts, STANDING_APPROVAL_LASTS);
+          assert.equal(
+            item?.type === "approval_request" ? item.repeat?.lasts : undefined,
+            kind === "command" ? nativeApprovalLasts("Codex") : undefined,
           );
-          yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: request.id,
+            decision,
+            ...(repeat ? { repeat } : {}),
+          });
         });
 
       const runTurn = (index: number) =>
@@ -5124,16 +5478,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       yield* runTurn(0);
       yield* answer(1, "command", "acceptForSession");
-      yield* harness.until(() => requests().length === 2);
+      // The second command needs no card: its request is recorded as already allowed.
+      yield* harness.until(() => requests().length === 3);
+      assert.deepInclude(requests()[2], { status: "resolved", allowedBy: requests()[0]!.id });
+      yield* harness.until(() => requests().length === 4);
+      assert.deepInclude(requests()[3], { status: "pending" });
+      yield* answer(4, "command", "decline");
       yield* harness.awaitTerminal(1);
       yield* runTurn(1);
       yield* answer(2, "file-change", "acceptForSession");
       yield* harness.awaitTerminal(2);
       yield* runTurn(2);
-      yield* answer(3, "command", "accept");
-      yield* answer(4, "file-change", "accept");
+      yield* answer(5, "command", "accept", true);
+      yield* answer(6, "file-change", "accept");
       yield* harness.awaitTerminal(3);
-      assert.lengthOf(requests(), 4);
+      assert.lengthOf(requests(), 6);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -10954,6 +11313,169 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       rootFinished: entries.slice(rootCompleted - 1, rootCompleted + 1),
     };
   };
+
+  it.effect.each(["starts a turn with other permissions", "is unloaded"] as const)(
+    "ends a helper's allowance when its lead %s",
+    (ending) =>
+      Effect.gen(function* () {
+        const childAsks = (
+          id: number,
+          decision: string,
+        ): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
+          {
+            type: "emit_inbound",
+            label: `helper asks ${id}`,
+            frame: {
+              id,
+              method: "item/commandExecution/requestApproval",
+              params: {
+                threadId: RESUME_CHILD_THREAD,
+                turnId: RESUME_CHILD_TURN_1,
+                itemId: `helper-command-${id}`,
+                startedAtMs: 1782622441000,
+                command: "make",
+                cwd: "/workspace",
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: `helper reply ${id}`,
+            frame: { id, result: { decision } },
+          },
+        ];
+        const secondTurn = "native-lead-turn-2";
+        const leadsSecondTurn: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> = [
+          {
+            type: "expect_outbound",
+            label: "lead's second turn",
+            frame: {
+              id: 4,
+              method: "turn/start",
+              params: {
+                threadId: RESUME_NATIVE_THREAD,
+                input: [{ type: "text", text: "Go on." }],
+                cwd: "/workspace",
+                model: "gpt-5.4",
+                approvalPolicy: "untrusted",
+                approvalsReviewer: "user",
+                sandboxPolicy: { type: "readOnly" },
+                summary: "auto",
+                collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "lead's second turn",
+            frame: {
+              id: 4,
+              result: { turn: makeCodexReplayTurn({ id: secondTurn, status: "inProgress" }) },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "lead's second turn started",
+            frame: {
+              method: "turn/started",
+              params: {
+                threadId: RESUME_NATIVE_THREAD,
+                turn: makeCodexReplayTurn({ id: secondTurn, status: "inProgress" }),
+              },
+            },
+          },
+        ];
+        const leadsSecondTurnCompleted: CodexReplay.CodexAppServerReplayEntry = {
+          type: "emit_inbound",
+          label: "lead's second turn completed",
+          frame: {
+            method: "turn/completed",
+            params: {
+              threadId: RESUME_NATIVE_THREAD,
+              turn: makeCodexReplayTurn({ id: secondTurn, status: "completed" }),
+            },
+          },
+        };
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-helper-allowance",
+            entries: [
+              ...lateChildPrefix().spawned,
+              ...childAsks(200, "accept"),
+              ...lateChildPrefix().rootFinished,
+              ...(ending === "is unloaded"
+                ? [
+                    {
+                      type: "expect_outbound" as const,
+                      label: "unsubscribe",
+                      frame: {
+                        id: 4,
+                        method: "thread/unsubscribe",
+                        params: { threadId: RESUME_NATIVE_THREAD },
+                      },
+                    },
+                    {
+                      type: "emit_inbound" as const,
+                      label: "unsubscribe result",
+                      frame: { id: 4, result: { status: "unsubscribed" } },
+                    },
+                  ]
+                : leadsSecondTurn),
+              ...childAsks(201, "decline"),
+              childTurnCompleted(RESUME_CHILD_TURN_1),
+              ...(ending === "is unloaded" ? [] : [leadsSecondTurnCompleted]),
+            ],
+          }),
+        );
+        const requests = () =>
+          harness.events.flatMap((event) =>
+            event.type === "runtime_request.updated" ? [event.runtimeRequest] : [],
+          );
+        const start = (text: string, ordinal: number, runtimeMode: RuntimeMode) =>
+          Effect.gen(function* () {
+            yield* harness.runtime.startTurn({
+              ...makeCodexTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`helper-allowance-${ordinal}`),
+                text,
+              }),
+              runOrdinal: ordinal,
+              providerTurnOrdinal: ordinal,
+              runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode },
+            });
+          });
+        yield* start(RESUME_PROMPT, 1, "full-access");
+        yield* harness.until(() => requests().length === 1);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requests()[0]!.id,
+          decision: "acceptForSession",
+        });
+        yield* harness.awaitTerminal(1);
+        if (ending === "is unloaded")
+          yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+        else yield* start("Go on.", 2, "approval-required");
+        yield* harness.until(() => requests().length === 2);
+        assert.equal(requests()[1]?.status, "pending");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requests()[1]!.id,
+          decision: "decline",
+        });
+        yield* harness.until(
+          () => harness.subagentUpdates().at(-1)?.subagent.status === "completed",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect.each(["completed", "failed", "interrupted", "starting", "replied-last"] as const)(
     "handles a late native child after the capacity retry %s",

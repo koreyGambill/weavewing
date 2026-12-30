@@ -21,7 +21,6 @@ import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { ArtifactSort, LinkSort } from "./threadToolFilters.logic";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Button } from "./ui/button";
@@ -30,25 +29,17 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
-/** Time zone shared by side tools, with the saved Links and Artifacts sorting preferences. */
+/** The time zone side tools share. */
 export const useSideToolPreferences = create(
   persist<{
     utc: boolean;
-    sort: LinkSort;
-    artifactSort: ArtifactSort;
     setUtc: (utc: boolean) => void;
-    setSort: (sort: LinkSort) => void;
-    setArtifactSort: (artifactSort: ArtifactSort) => void;
   }>(
     (set) => ({
       utc: false,
-      sort: "newest",
-      artifactSort: "attention",
       setUtc: (utc) => set({ utc }),
-      setSort: (sort) => set({ sort }),
-      setArtifactSort: (artifactSort) => set({ artifactSort }),
     }),
-    // Preserve the time zone and sort choices from the Marks panel.
+    // Preserve the time zone chosen in the Marks panel.
     { name: "weave-workspace-mark-columns" },
   ),
 );
@@ -444,6 +435,21 @@ const dayFormatters = {
 /** Formats a date divider in the same day and month style as a post timestamp. */
 export function formatSideToolDay(date: Date, utc: boolean): string {
   return Number.isNaN(date.getTime()) ? "" : dayFormatters[utc ? "utc" : "local"].format(date);
+}
+
+/** The heading of a day in a list, with a key that is equal for two times of one day. */
+export function sideToolDayHeading(at: string, now: number, utc: boolean) {
+  const date = new Date(at);
+  const dayKey = (value: Date) => (utc ? value.toISOString().slice(0, 10) : value.toDateString());
+  const day = formatSideToolDay(date, utc);
+  const key = day ? dayKey(date) : "";
+  const near =
+    key === dayKey(new Date(now))
+      ? "Today"
+      : key === dayKey(new Date(now - 24 * 60 * 60_000))
+        ? "Yesterday"
+        : null;
+  return { label: near ? `${near}, ${day}` : day, key };
 }
 
 /** The same date and clock format in either time zone. */

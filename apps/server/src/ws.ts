@@ -2,6 +2,9 @@ import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
 import * as LibraryPins from "./threadWorkspace/LibraryPins.ts";
+import * as ApprovalHistory from "./orchestration-v2/ApprovalHistory.ts";
+import * as ScriptCatalog from "./scripts/ScriptCatalog.ts";
+import * as ScriptRunner from "./scripts/ScriptRunner.ts";
 import * as LibrarySearch from "./threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
@@ -822,6 +825,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "orchestration",
   "threadWorkspace",
   "threadRecord",
+  "scripts",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1652,7 +1656,12 @@ export const layerWsRpc = (
       const threadMarks = yield* ThreadMarks.ThreadMarks;
       const linkIndex = yield* LinkIndex.LinkIndex;
       const library = yield* LibrarySearch.LibrarySearch;
+      const approvalHistory = yield* ApprovalHistory.ApprovalHistory;
       const libraryPins = yield* LibraryPins.LibraryPins;
+      const scriptCatalog = yield* ScriptCatalog.ScriptCatalog;
+      const scriptRunner = yield* ScriptRunner.ScriptRunner;
+      // A script automation is one more way to run a program on this computer.
+      const mayRunScripts = currentSession.scopes.includes(AuthTerminalOperateScope);
       const contextRecords = yield* ContextRecords.ContextRecords;
       const threadInsights = yield* ThreadInsights.ThreadInsights;
       const defaultContext = yield* DefaultContext.DefaultContext;
@@ -2226,7 +2235,10 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.asClientCommand(command),
+                            ThreadManagementService.asClientCommand(
+                              command,
+                              EnvironmentAuth.isPersonalSession(currentSession),
+                            ),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )
@@ -2662,10 +2674,10 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksSubscribeSummaries]: (_input) =>
           scheduledTasks.subscribeSummaries(),
         [WS_METHODS.scheduledTasksUpsert]: (input) =>
-          ThreadMessageIntake.upsertScheduledTask(input),
+          ThreadMessageIntake.upsertScheduledTask(input, { mayRunScripts }),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(scheduledTasks.setEnabled(input)),
+            Effect.andThen(scheduledTasks.setEnabled(input, { mayRunScripts })),
           ),
         [WS_METHODS.scheduledTasksSetThreadEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -2677,7 +2689,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(scheduledTasks.runNow(input)),
+            Effect.andThen(scheduledTasks.runNow(input, { mayRunScripts })),
           ),
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -3438,8 +3450,14 @@ export const layerWsRpc = (
         [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
         [WS_METHODS.librarySearch]: (input) => library.search(input),
         [WS_METHODS.libraryCounts]: (input) => library.counts(input),
+        [WS_METHODS.approvalHistory]: (input) => approvalHistory.list(input),
         [WS_METHODS.libraryPinsList]: (input) => libraryPins.list(input),
         [WS_METHODS.libraryPinsUpdate]: (input) => libraryPins.update(input),
+        [WS_METHODS.scriptsSubscribe]: () => scriptCatalog.subscribe(),
+        [WS_METHODS.scriptsUpdate]: (input) => scriptCatalog.update(input),
+        [WS_METHODS.scriptsRun]: ({ path }) => scriptRunner.start(path).pipe(Effect.asVoid),
+        [WS_METHODS.scriptsStop]: ({ path }) => scriptRunner.stop(path),
+        [WS_METHODS.scriptsOutput]: ({ path }) => scriptRunner.output(path),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),

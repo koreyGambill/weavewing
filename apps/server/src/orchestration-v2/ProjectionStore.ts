@@ -926,6 +926,11 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
+  /** The labels on threads that are not archived, the most used first. */
+  readonly listThreadLabels: () => Effect.Effect<
+    ReadonlyArray<{ readonly label: string; readonly threadIds: ReadonlyArray<ThreadId> }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
     readonly includeProjectRoots?: boolean;
@@ -2542,6 +2547,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.agentTags?.length ? { agentTags: projection.thread.agentTags } : {}),
     ...(projection.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: projection.thread.sidebarGroup }),
@@ -2914,6 +2920,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.agentTags?.length ? { agentTags: input.state.thread.agentTags } : {}),
     ...(input.state.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: input.state.thread.sidebarGroup }),
@@ -11716,6 +11723,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listThreadLabels = Effect.fn("ProjectionStore.listThreadLabels")(function* () {
+      const rows = yield* sql<{ readonly label: string; readonly thread_id: ThreadId }>`
+      SELECT tag.value AS label, t.thread_id
+      FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.tags') tag
+      WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND tag.type = 'text'
+      ORDER BY tag.value
+    `;
+      return [...Map.groupBy(rows, ({ label }) => label)].map(([label, uses]) => ({
+        label,
+        threadIds: uses.map(({ thread_id }) => thread_id),
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -11888,6 +11908,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getSettlementCandidates: forServer(readOnReader(getSettlementCandidates)),
       getThreadsWithPullRequests: ofThreads(readOnReader(getThreadsWithPullRequests), keepKnown),
       getThreadTitles: ofThreads(readOnReader(getThreadTitles), keepKnownKeys),
+      listThreadLabels: ofThreads(readOnReader(listThreadLabels), (labels, isKnown) =>
+        labels.flatMap(({ label, threadIds }) => {
+          const known = threadIds.filter(isKnown);
+          return known.length === 0 ? [] : [{ label, threadIds: known }];
+        }),
+      ),
       getThreadLinkMetadata: ofThreads(readOnReader(getThreadLinkMetadata), keepKnownKeys),
       getThreadWorktreePaths: forServer(readOnReader(getThreadWorktreePaths)),
       getOpenRemoteDelegatedTasks: forServer(

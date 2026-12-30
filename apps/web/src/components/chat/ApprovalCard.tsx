@@ -9,10 +9,12 @@ import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   isOpenDiscussion,
+  type ApprovalAnswer,
+  type ApprovalOffers,
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@weave/contracts";
+import type { ProviderApprovalDecision } from "@weave/contracts";
 import {
   EyeIcon,
   HammerIcon,
@@ -49,6 +51,8 @@ const STATUS_VARIANTS = {
   waiting: "warning-outline",
   approved: "success-outline",
   "always-allowed": "success-outline",
+  "command-allowed": "success-outline",
+  "allowed-earlier": "success-outline",
   "discussion-queued": "info-outline",
   discussing: "info-outline",
   discussed: "outline",
@@ -59,16 +63,16 @@ const STATUS_VARIANTS = {
 /** An approval's status chip, with what it means on hover; the same hue everywhere it shows. */
 export function ApprovalStatusBadge({
   status,
-  options,
+  offers,
 }: {
   readonly status: ThreadApprovalStatus;
-  /** The answers the card offered, which say what a standing one allowed. */
-  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  /** What the card offered, which says what a standing answer allowed. */
+  readonly offers?: ApprovalOffers | undefined;
 }) {
   return (
     <CardStatusBadge
       label={APPROVAL_STATUS_COPY[status].label}
-      help={approvalStatusHelp(status, options)}
+      help={approvalStatusHelp(status, offers)}
       variant={STATUS_VARIANTS[status]}
     />
   );
@@ -98,6 +102,7 @@ export function ApprovalCard({
     | ((
         decision: ProviderApprovalDecision,
         feedback?: string,
+        repeat?: boolean,
       ) => Promise<AtomCommandResult<unknown, unknown> | undefined>)
     | undefined;
 }) {
@@ -126,16 +131,18 @@ export function ApprovalCard({
     refocusDiscuss.current = true;
     setDiscussNote(null);
   };
-  const optionButton = (option: ProviderApprovalOption, primary = false) => (
+  const optionButton = (option: ApprovalAnswer, primary = false) => (
     <HelpButton
-      key={option.decision}
+      key={option.label}
       hintBelow={buttonsRef}
       help={approvalAnswerHelp(option) ?? option.label}
       aria-description={option.warning || option.allows ? approvalAnswerHelp(option) : undefined}
       size="sm-multiline"
       variant={primary && !blocked ? "default" : "contrast-outline"}
       disabled={blocked}
-      onClick={() => respond(option.decision)}
+      onClick={() =>
+        option.repeat ? respond(option.decision, undefined, true) : respond(option.decision)
+      }
     >
       {option.warning ? <TriangleAlertIcon aria-hidden className="size-3 text-warning" /> : null}
       <span className="min-w-0 wrap-anywhere">{option.label}</span>
@@ -183,10 +190,11 @@ export function ApprovalCard({
       {answerable
         ? approvalGrantNotes(approval).map(({ label, text }) => (
             <p
-              key={label}
+              key={text}
               className="max-h-38 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
             >
-              <span className="font-medium">{label}:</span> {text}
+              {label ? <span className="font-medium">{label}: </span> : null}
+              {text}
             </p>
           ))
         : null}

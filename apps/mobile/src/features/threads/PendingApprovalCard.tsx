@@ -1,8 +1,4 @@
-import type {
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-  RuntimeRequestId,
-} from "@weave/contracts";
+import type { ProviderApprovalDecision, RuntimeRequestId } from "@weave/contracts";
 import {
   approvalAnswerHelp,
   approvalGrantNotes,
@@ -11,11 +7,17 @@ import {
   APPROVAL_KIND_COPY,
   APPROVAL_STATUS_COPY,
   approvalAnswers,
+  type ApprovalAnswer,
+  type ApprovalOffers,
   type ApprovalResponder,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { useState } from "react";
 import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
@@ -61,6 +63,14 @@ const STATUS_TONES = {
     pill: "bg-adaptive-emerald-500-a12-a16",
     text: "text-adaptive-emerald-700-300",
   },
+  "command-allowed": {
+    pill: "bg-adaptive-emerald-500-a12-a16",
+    text: "text-adaptive-emerald-700-300",
+  },
+  "allowed-earlier": {
+    pill: "bg-adaptive-emerald-500-a12-a16",
+    text: "text-adaptive-emerald-700-300",
+  },
   "discussion-queued": { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussing: { pill: "bg-adaptive-sky-500-a12-a16", text: "text-adaptive-sky-700-300" },
   discussed: { pill: "bg-subtle", text: "text-foreground-secondary" },
@@ -71,18 +81,18 @@ const STATUS_TONES = {
 /** An approval's status chip, which reads out what the status means. */
 export function ApprovalStatusChip({
   status,
-  options,
+  offers,
 }: {
   readonly status: ThreadApprovalStatus;
-  /** The answers the card offered, which say what a standing one allowed. */
-  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  /** What the card offered, which says what a standing answer allowed. */
+  readonly offers?: ApprovalOffers | undefined;
 }) {
   const tone = STATUS_TONES[status];
   const copy = APPROVAL_STATUS_COPY[status];
   return (
     <View
       accessible
-      accessibilityLabel={`${copy.label}. ${approvalStatusHelp(status, options)}`}
+      accessibilityLabel={`${copy.label}. ${approvalStatusHelp(status, offers)}`}
       className={cn("shrink-0 rounded-full px-2.5 py-1", tone.pill)}
     >
       <Text className={cn("font-weave-bold text-2xs", tone.text)}>{copy.label}</Text>
@@ -112,19 +122,35 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const form = useChatFormField(answerable && discussNote !== null);
   const measureAnswers = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
     props.onAnswersLayout?.(layout.y + layout.height);
-  const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
-    if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const respond = async (
+    decision: ProviderApprovalDecision,
+    feedback?: string,
+    repeat?: boolean,
+  ) => {
+    if (blocked) return;
+    setRefusal(null);
+    const result = repeat
+      ? await props.onRespond(approval.requestId, decision, feedback, true)
+      : await props.onRespond(approval.requestId, decision, feedback);
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setRefusal(
+        failure instanceof Error ? failure.message : "Failed to submit approval decision.",
+      );
+    }
+    return result;
   };
-  const optionButton = (option: ProviderApprovalOption, primary = false) => (
+  const optionButton = (option: ApprovalAnswer, primary = false) => (
     <Button
-      key={option.decision}
+      key={option.label}
       label={option.label}
       accessibilityHint={approvalAnswerHelp(option)}
       icon={option.warning ? { ios: "exclamationmark.triangle", android: "error" } : undefined}
-      tone={primary ? "primary" : "secondary"}
+      tone={primary ? "primary" : "outline"}
       size="compact"
       disabled={blocked}
-      onPress={() => respond(option.decision)}
+      onPress={() => void respond(option.decision, undefined, option.repeat)}
     />
   );
 
@@ -165,11 +191,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {answerable
         ? approvalGrantNotes(approval).map(({ label, text }) => (
             <Text
-              key={label}
+              key={text}
               selectable
               className="font-sans text-xs leading-normal text-foreground-muted"
             >
-              <Text className="font-weave-medium">{label}:</Text> {text}
+              {label ? <Text className="font-weave-medium">{label}: </Text> : null}
+              {text}
             </Text>
           ))
         : null}
@@ -238,16 +265,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               onPress={async () => {
                 if (blocked) return;
                 const note = discussNote.trim();
-                const result = await props.onRespond(
-                  approval.requestId,
-                  "discuss",
-                  note === "" ? undefined : note,
-                );
+                const result = await respond("discuss", note === "" ? undefined : note);
                 if (result?._tag !== "Failure") setDiscussNote(null);
               }}
             />
             <Button
               label="Cancel"
+              tone="outline"
               size="compact"
               disabled={blocked}
               onPress={() => setDiscussNote(null)}
@@ -261,6 +285,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             <Button
               label="Discuss"
               accessibilityHint={APPROVAL_DISCUSS_HELP}
+              tone="outline"
               size="compact"
               disabled={blocked}
               onPress={() => setDiscussNote("")}
@@ -280,17 +305,27 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               }))}
               onPressAction={({ nativeEvent }) => {
                 const option = menu.find((candidate) => candidate.decision === nativeEvent.event);
-                if (option) respond(option.decision);
+                if (option) void respond(option.decision);
               }}
             >
               <ControlPill
                 icon="ellipsis"
+                className="border border-foreground/20"
                 accessibilityLabel="More approval options"
                 disabled={blocked}
               />
             </Menu>
           ) : null}
         </View>
+      ) : null}
+      {refusal !== null ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="font-sans text-sm text-danger-foreground"
+        >
+          {refusal}
+        </Text>
       ) : null}
       {waiting && !props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

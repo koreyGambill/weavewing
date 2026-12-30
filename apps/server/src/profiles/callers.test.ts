@@ -89,6 +89,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   "git/GitManager.ts": ["a checkout is changed only while no thread works in it"],
   "mcp/OrchestratorMcpService.ts": ["builds rows for a list that holds only the caller's profile"],
+  "mcp/toolkits/thread/handlers.ts": ["sees whether the agent on an alert still works"],
   "notifications/DeletedPostPages.ts": ["removes the files of deleted posts, whoever wrote them"],
   "orchestration-v2/CheckpointRestoreSafety.ts": [
     "files are restored only while no other thread shares them",
@@ -152,6 +153,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "a start repairs the runs and helpers of every profile",
     "counts what waits in each thread, for the user's lists",
     "every thread's environment is kept from cleanup",
+    "tells alerts whether the agent on them goes on",
   ],
   "storageCleanup.ts": ["a folder is removed only when no thread uses it"],
   "telemetry/DelegatedTaskAnalytics.ts": ["counts helpers, without their words"],
@@ -173,8 +175,12 @@ const CHECKS_ITSELF: Readonly<Record<string, Readonly<Record<string, ReadonlyArr
     "posts only to channels of the caller": ["postChannel", "answerPost"],
     "picks the readers by the profile of the news": ["postEvent", "raise"],
     "answers yes or no to an id": ["hasPage"],
+    "acts only on incidents the caller may know": ["updateIncident"],
+    "ends an alert by the key of its own sender": ["resolveAlert"],
+    "posts only where the automation's profile reads": ["keepPost"],
     "reads for the thread it names, whoever starts its turn": ["channelGuidance"],
   },
+  "orchestration-v2/ApprovalHistory.ts": { "leaves out hidden threads": ["list"] },
   "orchestration-v2/ThreadReplies.ts": {
     "hands nothing over between profiles": ["sendRemote", "followCommitted", "followCollection"],
     "answers yes or no to an id": ["collects"],
@@ -248,13 +254,14 @@ const OWN_QUERIES: Readonly<Record<string, readonly [number, string]>> = {
   "monitoring/MonitoringRunner.ts": [1, "the project of a thread the task's own review names"],
   "notifications/ChannelWakes.ts": [4, "wakes of listeners, each then read for its automation"],
   "notifications/DeletedPostPages.ts": [2, "files of deleted posts"],
+  "notifications/Incidents.ts": [21, "behind NotificationService, which asks the wall"],
   "orchestration-v2/CompactionReplacement.ts": [1, "only the user's app"],
   "orchestration-v2/EffectOutbox.ts": [1, "stored work, each run for its own thread"],
   "orchestration-v2/EventSink.ts": [16, "the writer; it checks homes in its transaction"],
   "orchestration-v2/MessageSummaryService.ts": [2, "counts attempts"],
   "orchestration-v2/PendingProviderSwitch.ts": [5, "a thread's own pending switch"],
   "orchestration-v2/ProjectionMaintenance.ts": [2, "rebuilds and trims, for nobody"],
-  "orchestration-v2/ThreadFind.ts": [4, "behind searchThread of the thread store"],
+  "orchestration-v2/ThreadFind.ts": [5, "behind searchThread of the thread store"],
   "orchestration-v2/TurnItemPositionStore.ts": [1, "positions"],
   "orchestration-v2/currentUserMessage.ts": [8, "a part of its callers' queries"],
   "orchestration-v2/groups/GoalLookRunner.ts": [3, "each look runs for its goal's profile"],
@@ -263,7 +270,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [number, string]>> = {
     "whom news is owed; the words are read for that thread",
   ],
   "orchestration-v2/groups/GoalUpdates.ts": [4, "leaves out goals and threads of another profile"],
-  "orchestration-v2/groups/GroupStore.ts": [73, "behind the group services, which ask the wall"],
+  "orchestration-v2/groups/GroupStore.ts": [74, "behind the group services, which ask the wall"],
   "orchestration-v2/groups/goalReviews.ts": [2, "behind GroupService.reviews and goal news"],
   "orchestration-v2/legacy/LegacyV1ThreadImporter.ts": [
     1,
@@ -300,7 +307,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [number, string]>> = {
 
 it("names every file with queries of its own over what belongs to a profile", () => {
   const homed =
-    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context)/g;
+    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context|incidents\b|script_runs)/g;
   const found: Record<string, number> = {};
   for (const [file, source] of serverSources()) {
     if (/^(persistence\/Migrations|profiles\/)|testkit\/|\/ProjectionStore\.ts$/.test(file))

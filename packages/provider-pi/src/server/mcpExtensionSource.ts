@@ -8,6 +8,7 @@ export const PI_WEAVE_MCP_EXTENSION_FILENAME = "pi-weave-mcp-extension.ts";
 
 export const WEAVE_MCP_URL_ENV = "WEAVE_MCP_URL";
 export const WEAVE_MCP_BEARER_ENV = "WEAVE_MCP_BEARER_TOKEN";
+export const WEAVE_PI_QUESTION_INSTRUCTIONS_ENV = "WEAVE_PI_QUESTION_INSTRUCTIONS";
 export const WEAVE_PI_RUNTIME_MODE_ENV = "WEAVE_PI_RUNTIME_MODE";
 export const WEAVE_PI_MCP_EXTENSION_PATH_ENV = "WEAVE_PI_MCP_EXTENSION_PATH";
 export const PI_WEAVE_SERVICE_TIER_COMMAND = "weave-service-tier";
@@ -27,7 +28,8 @@ const TOKEN_ENV = ${JSON.stringify(WEAVE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(WEAVE_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(WEAVE_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(WEAVE_ORCHESTRATION_INSTRUCTIONS.trim())};
-const QUESTION_INSTRUCTIONS = ${JSON.stringify(WEAVE_QUESTION_TOOL_INSTRUCTIONS)};
+// Set but empty means the user left this section out.
+const QUESTION_INSTRUCTIONS = process.env[${JSON.stringify(WEAVE_PI_QUESTION_INSTRUCTIONS_ENV)}] ?? ${JSON.stringify(WEAVE_QUESTION_TOOL_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_WEAVE_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -66,7 +68,7 @@ function runtimeMode(): RuntimeMode {
     : "full-access";
 }
 
-// Weave keys "Always allow this session" on this text, so a cut summary ends with the
+// Weave keys "Always allow this request" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
 function toolInputSummary(input: unknown): string {
   let text: string;
@@ -502,7 +504,7 @@ export default async function weaveMcpExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     // Weave lists the question tools only to sessions it grants them.
-    const instructions = catalog.some((tool) => tool.name === "question_ask")
+    const instructions = QUESTION_INSTRUCTIONS !== "" && catalog.some((tool) => tool.name === "question_ask")
       ? ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + QUESTION_INSTRUCTIONS
       : ORCHESTRATION_INSTRUCTIONS;
     const sections = event.systemPromptOptions?.sections;

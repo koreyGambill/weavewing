@@ -33,7 +33,7 @@ export function assertAcpTitledMultiSelectOutput(
     {
       id: "fixture_areas",
       header: "Areas",
-      question: "Which areas should this fixture cover?",
+      question: "Choose the fixture areas.\n\nWhich areas should this fixture cover?",
       options: [
         { label: "Strict schemas", description: "Typed wire shapes", value: "schemas" },
         { label: "UI flexibility", description: "UI flexibility", value: "ui" },

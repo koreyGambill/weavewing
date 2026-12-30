@@ -1146,6 +1146,56 @@ it.effect(
       assert.deepEqual(original.entries[0]?.changes, []);
       assert.deepEqual(original.entries[0]?.evidence, { ...evidenceFor, report: evidence.report });
       assert.equal(original.nextBeforeSequence, null);
+      const since = "1969-12-01T00:00:00.000Z";
+      const reports = (reportsSince = since) =>
+        groups.history({ initiativeId: first, reportsSince, limit: 1 });
+      const correcting = latest.entries[0]!;
+      const say = (id: string, result: "passed" | "failed", summary: string, subject = "Cards") =>
+        groups.dispatch(
+          {
+            commandId: CommandId.make(id),
+            commands: [
+              {
+                type: "group.add-evidence",
+                groupId: goalId,
+                report: { kind: "review", result, summary, subject, revision: "abc" },
+              },
+            ],
+          },
+          owner,
+        );
+      yield* say("review-1", "failed", "Cards leak");
+      const failedAgain = yield* say("review-2", "failed", "Cards still leak");
+      const passed = yield* say("review-3", "passed", "No card leaks");
+      const other = yield* say("review-4", "passed", "The layout holds", "Layout");
+      const newest = yield* reports();
+      // The newest that holds of every kind, result and subject, whatever the limit.
+      assert.deepEqual(
+        newest.entries.map(({ sequence }) => sequence),
+        [other.sequence, passed.sequence, failedAgain.sequence, correcting.sequence],
+      );
+      assert.deepEqual(newest.entries[2]?.evidence?.report, {
+        kind: "review",
+        result: "failed",
+        summary: "Cards still leak",
+        subject: "Cards",
+      });
+      assert.equal(newest.reportsSince, since);
+      assert.equal(newest.nextBeforeSequence, null);
+      assert.equal(
+        (yield* reports("1960-01-01T00:00:00.000Z")).reportsSince,
+        "1969-10-03T00:00:00.000Z",
+      );
+      yield* Effect.forEach(Array.from({ length: 100 }), (_, index) =>
+        say(`many-${index}`, "passed", "Fine", `Part ${index}`),
+      );
+      const many = yield* reports();
+      assert.equal(many.entries.length, 100);
+      assert.isNotNull(many.nextBeforeSequence);
+      assert.deepEqual((yield* reports("2999-01-01T00:00:00.000Z")).entries, []);
+      assert.isFalse(
+        isGroupHistoryInput({ initiativeId: first, evidenceFor, reportsSince: since }),
+      );
       const recompletion = yield* groups.dispatch({
         commandId: CommandId.make("complete-again"),
         commands: [

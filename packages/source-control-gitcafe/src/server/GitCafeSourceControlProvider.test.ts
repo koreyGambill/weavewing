@@ -276,6 +276,33 @@ describe("GitCafeSourceControlProvider", () => {
     );
   });
 
+  it.effect.each(["..", "fork?x=", "fork/nested"])(
+    "asks for no source repository whose owner is %s",
+    (owner) => {
+      const sent: Array<string> = [];
+      const client = HttpClient.make((request) => {
+        sent.push(request.url);
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}")));
+      });
+      return Effect.gen(function* () {
+        const provider = yield* GitCafeSourceControlProvider.make;
+        const exit = yield* Effect.exit(
+          provider.createChangeRequest({
+            cwd: "/repo",
+            target: { repository: "team/project", refName: "main" },
+            source: { owner, refName: "feature" },
+            baseRefName: "main",
+            headSelector: "feature",
+            title: "Add a thing",
+            bodyFile: "/tmp/body.md",
+          }),
+        );
+        assert.strictEqual(exit._tag, "Failure");
+        assert.deepStrictEqual(sent, []);
+      }).pipe(Effect.provide(layerFor(client)));
+    },
+  );
+
   it.effect("opens a pull request from a fork over REST with the body file's text", () => {
     const sent: Array<{ method: string; url: string; body: unknown }> = [];
     const client = HttpClient.make((request) => {

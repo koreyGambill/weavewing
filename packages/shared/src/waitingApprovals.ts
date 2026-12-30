@@ -2,6 +2,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2TurnCapabilities,
   ProviderApprovalOption,
+  ProviderApprovalRepeat,
   ProviderRequestKind,
 } from "@weave/contracts";
 
@@ -12,6 +13,42 @@ export const STANDARD_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = 
   { decision: "acceptForSession", label: "Always allow this session" },
   { decision: "cancel", label: "Cancel" },
 ];
+
+/** What the wider choice allows, by the kind of action a provider asks about. */
+const EVERYTHING = {
+  command: ["Allow all commands", "Every command from this agent, without asking."],
+  "file-change": ["Allow all file changes", "Every file change from this agent, without asking."],
+  network: ["Allow all network requests", "Every network request from this agent, without asking."],
+  tool: ["Allow every use of this tool", "This tool, whenever this agent uses it, without asking."],
+} as const;
+
+/** A card's answers with the choice to allow everything of `kind`, or without one. */
+export function approvalChoices(
+  everything?: { readonly kind: keyof typeof EVERYTHING; readonly lasts: string } | undefined,
+): ReadonlyArray<ProviderApprovalOption> {
+  return [
+    { decision: "accept", label: "Approve once" },
+    { decision: "decline", label: "Decline" },
+    ...(everything === undefined
+      ? []
+      : [
+          {
+            decision: "acceptForSession" as const,
+            label: EVERYTHING[everything.kind][0],
+            allows: EVERYTHING[everything.kind][1],
+            lasts: everything.lasts,
+            prominent: true,
+          },
+        ]),
+    { decision: "cancel", label: "Cancel" },
+  ];
+}
+
+/** The offer to allow this same command again. A long or odd one is above on the card already. */
+export function repeatCommand(command: string, lasts: string): ProviderApprovalRepeat {
+  const shown = /^[\x20-\x5f\x61-\x7e]{1,60}$/.test(command) ? `\`${command}\`` : "this exact text";
+  return { label: "Always allow this command", allows: `Only ${shown} in this folder.`, lasts };
+}
 
 /** The same answers, with what the session-wide one allows and when that ends. */
 export function withSessionGrant(

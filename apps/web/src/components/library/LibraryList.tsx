@@ -25,7 +25,7 @@ import {
   MoreHorizontalIcon,
   SearchIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -35,12 +35,14 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { PictureViewer } from "../initiative/GoalPictureGallery";
 import { ArtifactsPanel } from "../reviews/ThreadWorkspacePanel";
 import { SideToolEmpty, useSideToolCopy, useSideToolPreferences } from "../SideToolFrame";
 import { type LinkRow, pullRequestKey, useThreadLinkRows } from "../ThreadToolViews";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
+import { librarySection, type LibraryTile } from "../ToolSidebar.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -189,7 +191,7 @@ function ThreadRows({
   readonly copy: (value: string, key?: string) => void;
   readonly children: (own: OwnRows) => ReactNode;
 }) {
-  const { rows, marks, workspace, threadWorkMap } = useThreadLinkRows(threadRef, false, copy);
+  const { rows, marks, workspace, threadWorkMap } = useThreadLinkRows(threadRef, copy);
   return children({
     rows,
     failed: marks.error !== null || workspace.error !== null,
@@ -208,19 +210,49 @@ function ThreadRows({
 export function LibraryList({
   threadRef,
   tile,
+  startsAt,
+  everyThread = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   /** The tile it is in, or null in the side panel; each keeps a search of its own. */
   readonly tile: string | null;
+  readonly startsAt?: LibraryTile | undefined;
+  /** No thread is beside it, so it looks in every thread and offers no choice. */
+  readonly everyThread?: boolean;
 }) {
-  const search = librarySearchOf(tile);
-  const scope = useStore(search.store, (state) => state.scope);
+  const search = librarySearchOf(tile, startsAt);
+  const chosenScope = useStore(search.store, (state) => state.scope);
+  const scope = everyThread ? "all" : chosenScope;
   const { copy } = useSideToolCopy();
   const here = scopedThreadKey(threadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the search outlives this view, so it learns here that another thread is shown
-  useEffect(() => search.visit(here), [search, here]);
+  useLayoutEffect(() => search.visit(here), [search, here]);
+  // Held while the app is still on its way to the thread it was asked for.
+  const requested = useToolSidebarStore((state) =>
+    tile === null && state.view === "links" && state.arrival === null
+      ? librarySection(state.revealSection)
+      : null,
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link or button elsewhere asked for a kind or a document, answered once
+  useLayoutEffect(() => {
+    if (requested === null) return;
+    const { revealDocument } = useToolSidebarStore.getState();
+    search.openAt(
+      requested,
+      revealDocument
+        ? { ...(revealDocument.thread ?? threadRef), artifactId: revealDocument.id }
+        : null,
+    );
+    useToolSidebarStore.getState().consumeRevealSection(requested);
+  }, [requested, search, threadRef]);
   const body = (own: OwnRows) => (
-    <LibraryBody search={search} threadRef={threadRef} ownRows={own} copy={copy} />
+    <LibraryBody
+      search={search}
+      threadRef={threadRef}
+      everyThread={everyThread}
+      ownRows={own}
+      copy={copy}
+    />
   );
   return scope === "thread" ? (
     <ThreadRows threadRef={threadRef} copy={copy}>
@@ -234,18 +266,20 @@ export function LibraryList({
 function LibraryBody({
   search,
   threadRef,
+  everyThread,
   ownRows,
   copy,
 }: {
   readonly search: ReturnType<typeof librarySearchOf>;
   readonly threadRef: ScopedThreadRef;
+  readonly everyThread: boolean;
   readonly ownRows: OwnRows;
   readonly copy: (value: string) => void;
 }) {
   const { store } = search;
   const { rows: own } = ownRows;
   const {
-    scope,
+    scope: chosenScope,
     text,
     focusField,
     kinds,
@@ -271,6 +305,7 @@ function LibraryBody({
     store.setState({ focusField: false });
   }, [focusField, store]);
   const query = useDebouncedValue(text.trim(), 120);
+  const scope = everyThread ? "all" : chosenScope;
   const inThread = scope === "thread";
   // Custom days follow the time zone shown, so they are read again whenever it changes.
   const range: ChosenRange =
@@ -561,19 +596,21 @@ function LibraryBody({
           </Menu>
         </div>
         <div className="flex min-w-0 items-center gap-1">
-          <div role="group" aria-label="Where to look" className="flex shrink-0 gap-0.5">
-            {(["thread", "all"] as const).map((value) => (
-              <Toggle
-                key={value}
-                size="segmented"
-                variant="segmented"
-                pressed={scope === value}
-                onPressedChange={() => setScope(value)}
-              >
-                {value === "thread" ? "This thread" : "All threads"}
-              </Toggle>
-            ))}
-          </div>
+          {everyThread ? null : (
+            <div role="group" aria-label="Where to look" className="flex shrink-0 gap-0.5">
+              {(["thread", "all"] as const).map((value) => (
+                <Toggle
+                  key={value}
+                  size="segmented"
+                  variant="segmented"
+                  pressed={scope === value}
+                  onPressedChange={() => setScope(value)}
+                >
+                  {value === "thread" ? "This thread" : "All threads"}
+                </Toggle>
+              ))}
+            </div>
+          )}
           <KindsMenu
             kinds={kinds}
             unanswered={unanswered}
@@ -1069,8 +1106,9 @@ function MoreResults({ onMore }: { readonly onMore: () => void }) {
       ref={(row) => {
         if (!row) return;
         const observer = new IntersectionObserver(
-          ([entry]) => {
-            if (entry?.isIntersecting) requestMore();
+          // A busy browser reports several places at once, the latest last.
+          (places) => {
+            if (places.at(-1)?.isIntersecting) requestMore();
           },
           { root: row.parentElement, rootMargin: "600px 0px" },
         );

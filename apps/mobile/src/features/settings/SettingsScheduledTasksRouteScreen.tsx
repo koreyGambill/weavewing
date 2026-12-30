@@ -8,6 +8,7 @@ import {
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
   ScheduledTaskEventKind,
+  scriptAutomationOf,
 } from "@weave/contracts";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -2594,7 +2595,10 @@ function EnvironmentTasks({
   const [deliveriesTaskId, setDeliveriesTaskId] = useState<ScheduledTask["id"] | null>(null);
   const visibleTasks = tasks.data?.tasks.filter(
     (task) =>
-      listsAsAutomation(task) && (projectIds === null || projectIds.includes(task.projectId)),
+      listsAsAutomation(task) &&
+      // The phone cannot show or edit these yet.
+      scriptAutomationOf(task) === null &&
+      (projectIds === null || projectIds.includes(task.projectId)),
   );
   const deliveriesTask = visibleTasks?.find(
     (task) => task.id === deliveriesTaskId && task.schedule.type === "webhook",

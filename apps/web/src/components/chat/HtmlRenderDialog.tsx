@@ -69,6 +69,7 @@ export function HtmlRenderDialog(props: {
                   className="block size-full"
                   onContentHeight={setContentHeight}
                   onAnswer={stageAnswer}
+                  quotedAs={{ kind: "page", id: props.htmlRender.attachmentId, title }}
                 />
               </div>
             </div>

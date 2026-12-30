@@ -18,6 +18,7 @@ import { useOpenThread } from "./useAutomations";
 const RUN_ICONS: Record<string, { icon: ReactNode; tone: string }> = {
   running: { icon: <CircleDotIcon />, tone: "text-info" },
   quiet: { icon: <CheckIcon />, tone: "text-success" },
+  succeeded: { icon: <CheckIcon />, tone: "text-success" },
   notified: { icon: <TriangleAlertIcon />, tone: "text-warning" },
   suppressed: { icon: <BanIcon />, tone: "text-muted-foreground" },
   skipped: { icon: <SkipForwardIcon />, tone: "text-muted-foreground" },

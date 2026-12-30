@@ -63,7 +63,7 @@ export default Effect.gen(function* () {
     WHERE json_extract(task.schedule_json, '$.listen') IS NOT NULL AND task.thread_id IS NOT NULL
   `;
   // The profile of the day, because the author can move later. Null for the first.
-  for (const table of ["notifications", "channel_replies"] as const) {
+  for (const table of ["notifications", "channel_replies", "incidents"] as const) {
     const known = yield* sql<{ name: string }>`PRAGMA table_info(${sql.literal(table)})`;
     if (!known.some(({ name }) => name === "author_profile_id"))
       yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN author_profile_id TEXT`;

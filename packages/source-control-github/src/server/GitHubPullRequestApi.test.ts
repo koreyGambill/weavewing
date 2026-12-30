@@ -3184,6 +3184,18 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each(["acme/../user?x=", "../user", "acme/web#part", "acme/%2e%2e"])(
+    "keeps the repository name %s out of a request's address",
+    (repository) =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValue(Effect.fail(diffRefused));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const ref = { cwd: "/w", repository, host: "github.com", number: 7 };
+        yield* Effect.exit(cli.getPullRequestDiff(ref));
+        expect(pathAt(0)).toBe("repos///pulls/7");
+      }),
+  );
+
   it.effect("refuses a cursor it never handed out rather than reading it into a request", () =>
     Effect.gen(function* () {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;

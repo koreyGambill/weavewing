@@ -5,7 +5,7 @@ import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 type Author = ChannelPost["author"];
 type ChannelSender = {
   /** Outside: a program that signed in here. Unknown: a program whose origin was not recorded. */
-  kind: "Agent" | "Automation" | "User" | "System" | "Outside" | "Unknown";
+  kind: "Agent" | "Automation" | "Script" | "User" | "System" | "Outside" | "Unknown";
   name: string;
   id: string | null;
   /** Written outside this machine, also by the thread of a linked one. */
@@ -24,8 +24,10 @@ export function channelSender(
   environmentId: EnvironmentId,
   threadTitles: ReadonlyMap<string, string>,
   taskTitles: ReadonlyMap<EnvironmentId, ReadonlyMap<string, string>>,
-  { origin, postedThrough }: Pick<ChannelPost, "origin" | "postedThrough">,
+  { origin, postedThrough, script }: Pick<ChannelPost, "origin" | "postedThrough" | "script">,
 ): ChannelSender {
+  if (script === true)
+    return { kind: "Script", name: cleanSenderName(author.id), id: null, outside: false };
   const outside = origin === "outside" || postedThrough !== undefined;
   if (author.kind === "agent") {
     const thread = channelSenderThread(author, environmentId);

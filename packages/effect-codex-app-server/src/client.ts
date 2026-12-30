@@ -83,10 +83,11 @@ export class CodexAppServerClient extends Context.Service<
 /** What a server-request handler can wait on beyond its own answer. */
 export interface CodexServerRequestContext {
   /**
-   * Completes once the handler's reply is queued for Codex, or once the handler ends without one.
+   * Completes with true once the handler's reply is queued for Codex, or with false once the
+   * handler ends without one, or the reply could not be queued.
    * A client request sent after it reaches Codex after the reply.
    */
-  readonly replySettled: Effect.Effect<void>;
+  readonly replySettled: Effect.Effect<boolean>;
 }
 
 type ServerRequestHandler = (
@@ -218,7 +219,7 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
 
   const dispatchRequest = (
     request: CodexProtocol.CodexAppServerIncomingRequest,
-    replySettled: Effect.Effect<void>,
+    replySettled: Effect.Effect<boolean>,
   ): Effect.Effect<unknown, CodexError.CodexAppServerError> => {
     if (request.method in CodexRpc.SERVER_REQUEST_PARAMS) {
       const method = request.method as CodexRpc.ServerRequestMethod;

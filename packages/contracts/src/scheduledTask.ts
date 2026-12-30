@@ -446,10 +446,26 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/** Runs one of the user's scripts, without a model. Clients that predate it leave the task out. */
+export const ScheduledTaskScriptAgent = Schema.Struct({
+  type: Schema.Literal("script"),
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  /** What happens with the result, and when. An empty list only keeps the run's history. */
+  afterwards: Schema.Array(
+    Schema.Struct({
+      do: Schema.Literal("post"),
+      channelId: ChannelId,
+      when: Schema.Struct({ type: Schema.Literal("always") }),
+    }),
+  ).check(Schema.isMaxLength(1)),
+});
+export type ScheduledTaskScriptAgent = typeof ScheduledTaskScriptAgent.Type;
+
 /** What a run does. Absent means `turn`: send the prompt to an agent. */
 export const ScheduledTaskAgent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("turn") }),
   ScheduledTaskReviewAgent,
+  ScheduledTaskScriptAgent,
 ]);
 export type ScheduledTaskAgent = typeof ScheduledTaskAgent.Type;
 export const ScheduledTaskModelRef = Schema.Struct({
@@ -486,6 +502,30 @@ export const ScheduledTaskGrant = Schema.Struct({
   maxRunsPerHour: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120 }))),
 });
 export type ScheduledTaskGrant = typeof ScheduledTaskGrant.Type;
+
+/** The script an automation runs, or null when it runs an agent. */
+export function scriptAutomationOf(
+  task: { readonly agent?: ScheduledTaskAgent | undefined } | null | undefined,
+): ScheduledTaskScriptAgent | null {
+  return task?.agent?.type === "script" ? task.agent : null;
+}
+
+/**
+ * What a script automation holds where a task must have a prompt, a project and a model. Nothing
+ * reads them: ask `scriptAutomationOf` first.
+ */
+export function scriptAutomationPlaceholders(script: ScheduledTaskScriptAgent) {
+  return {
+    prompt: script.path,
+    projectId: ProjectId.make("script"),
+    threadId: null,
+    threadMode: "new_thread" as const,
+    workspaceStrategy: { type: "root" as const },
+    modelSelection: { instanceId: ProviderInstanceId.make("script"), model: "none" },
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+  };
+}
 
 /** Why the automation's cost limit can't be checked for certain, or null when it can. */
 export function costLimitNotice(
@@ -762,6 +802,8 @@ export type ScheduledTaskRunId = typeof ScheduledTaskRunId.Type;
 export const ScheduledTaskRunOutcome = Schema.Literals([
   "running",
   "quiet",
+  /** A script's good run. */
+  "succeeded",
   "notified",
   "suppressed",
   "failed",

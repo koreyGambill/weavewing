@@ -16,7 +16,15 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  use,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -143,6 +151,8 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
 }
 
 const compactWorkEntryHeight = 24;
+/** Keeps a found entry clear of the list's faded edge. */
+const FOUND_ENTRY_MARGIN = 3 * compactWorkEntryHeight;
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
 // entry opens is built from the same entries rather than from the strip's mounted images.
@@ -202,12 +212,18 @@ function ExpandedWorkGroupEntries({
 }) {
   const {
     workGroupViewState: viewState,
+    foundWorkEntry,
     onToggleWorkEntry,
     onWorkEntryContentReady,
   } = use(TimelineRowCtx);
+  const foundAnchor =
+    foundWorkEntry && entries.some((entry) => entry.id === foundWorkEntry.entryId)
+      ? { entryId: foundWorkEntry.entryId, offset: -FOUND_ENTRY_MARGIN }
+      : undefined;
   const [initialScrollIndex] = useState(() =>
-    resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
+    resolveWorkGroupScrollIndex(entries, foundAnchor ?? viewState.scrollPositions.get(anchorKey)),
   );
+  const [openedForNavigation] = useState(foundAnchor && foundWorkEntry?.navigationId);
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
@@ -285,6 +301,16 @@ function ExpandedWorkGroupEntries({
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateScrollFades);
   }, [updateScrollFades]);
+
+  const scrollToFound = useEffectEvent(() => {
+    const target = resolveWorkGroupScrollIndex(entries, foundAnchor);
+    if (target) void listRef.current?.scrollToIndex({ ...target, animated: false });
+  });
+  const foundNavigation = foundAnchor && foundWorkEntry?.navigationId;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls an already open list to the entry find went to
+  useLayoutEffect(() => {
+    if (foundNavigation !== undefined && foundNavigation !== openedForNavigation) scrollToFound();
+  }, [foundNavigation, openedForNavigation]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />

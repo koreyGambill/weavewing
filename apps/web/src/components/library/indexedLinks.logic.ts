@@ -1,4 +1,4 @@
-import type { LinkEntry, LinksSearchInput } from "@weave/contracts";
+import type { LinksSearchInput } from "@weave/contracts";
 
 export type RangeChoice = "1d" | "7d" | "30d" | "all" | "custom";
 
@@ -37,7 +37,7 @@ export function customRange(from: string, until: string, utc = false): ChosenRan
 }
 
 /** Whether a range limits anything; a custom range with no day picked does not. */
-export function hasBounds(range: ChosenRange): boolean {
+function hasBounds(range: ChosenRange): boolean {
   return range.bounds.since !== undefined || range.bounds.until !== undefined;
 }
 
@@ -57,13 +57,4 @@ export function withinRange(added: string | undefined, range: ChosenRange): bool
     (since === undefined || time >= Date.parse(since)) &&
     (until === undefined || time < Date.parse(until))
   );
-}
-
-/** A checklist ticket keeps its tracked state in place of an indexed duplicate on any page. */
-export function pinnedTicketFilter(
-  rows: ReadonlyArray<{ readonly kind: string; readonly label: string }>,
-) {
-  const tickets = new Set(rows.filter((row) => row.kind === "ticket").map((row) => row.label));
-  return (entry: Pick<LinkEntry, "kind" | "target">) =>
-    entry.kind === "ticket" && tickets.has(entry.target);
 }

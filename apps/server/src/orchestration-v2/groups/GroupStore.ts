@@ -293,15 +293,51 @@ const readCheckHistoryRows = (
     ORDER BY versions.sequence DESC
   `.pipe(NodeSqliteClient.readOnly);
 
+const REPORTS_LIMIT = 100;
+const REPORTS_DAYS = 90;
+const readNewestReports = (sql: SqlClient.SqlClient, arcId: GroupId, since: string) =>
+  sql`
+    WITH reports AS MATERIALIZED (
+      SELECT event.sequence, event.occurred_at, event.actor_json,
+        json_extract(event.payload_json, '$.evidence') AS evidence
+      FROM orchestration_initiative_history AS history
+      JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+      WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
+        AND event.occurred_at > ${since}
+        AND json_type(event.payload_json, '$.evidence.report') = 'object'
+    )
+    SELECT max(sequence) AS sequence, occurred_at AS "occurredAt", actor_json AS actor,
+      NULL AS "recordingTurn", '[]' AS changes,
+      json_remove(
+        json_set(evidence, '$.report.summary',
+          rtrim(substr(evidence ->> '$.report.summary', 1, 1000), ' ' || char(9, 10, 13))),
+        '$.report.name', '$.report.revision', '$.report.destination', '$.report.url',
+        '$.report.findings', '$.report.fixes', '$.report.rechecked', '$.report.files',
+        '$.report.correctsSequence') AS evidence
+    FROM reports
+    WHERE sequence NOT IN (
+      SELECT evidence ->> '$.report.correctsSequence' FROM reports
+      WHERE evidence ->> '$.report.correctsSequence' IS NOT NULL
+    )
+    GROUP BY evidence ->> '$.goalId', evidence ->> '$.report.kind',
+      evidence ->> '$.report.result', lower(evidence ->> '$.report.subject')
+    ORDER BY sequence DESC LIMIT ${REPORTS_LIMIT + 1}
+  `.pipe(NodeSqliteClient.readOnly);
+
 /** Read the newest changes first, including after the initiative itself has been deleted. */
 export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   sql: SqlClient.SqlClient,
   input: GroupHistoryInput,
 ) {
-  const limit = input.limit ?? 30;
-  const rows = yield* input.checkFor !== undefined && input.evidenceFor === undefined
-    ? readCheckHistoryRows(sql, input, input.checkFor, limit + 1)
-    : sql`
+  const oldest = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: REPORTS_DAYS }));
+  const reportsSince =
+    input.reportsSince && (input.reportsSince > oldest ? input.reportsSince : oldest);
+  const limit = reportsSince === undefined ? (input.limit ?? 30) : REPORTS_LIMIT;
+  const rows = yield* reportsSince !== undefined
+    ? readNewestReports(sql, input.initiativeId, reportsSince)
+    : input.checkFor !== undefined && input.evidenceFor === undefined
+      ? readCheckHistoryRows(sql, input, input.checkFor, limit + 1)
+      : sql`
     SELECT event.sequence, event.occurred_at AS "occurredAt", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn') AS "recordingTurn",
       history.changes_json AS changes
@@ -322,6 +358,7 @@ export const readGroupHistory = Effect.fn("GroupStore.readHistory")(function* (
   );
   return {
     ...(input.evidenceFor === undefined ? {} : { evidenceFor: input.evidenceFor }),
+    ...(reportsSince === undefined ? {} : { reportsSince }),
     entries,
     nextBeforeSequence: rows.length > limit ? (entries.at(-1)?.sequence ?? null) : null,
   };

@@ -296,11 +296,16 @@ export function ThreadFollowUpsSheet(
                 <View className="flex-row items-center gap-2">
                   <Pressable
                     accessibilityRole="button"
-                    disabled={leavingTo !== null}
+                    disabled={leavingTo !== null || item.sourceGone === true}
                     className="min-h-11 flex-1 justify-center py-2 active:opacity-60"
                     onPress={() => openMessage(item.messageId)}
                   >
                     <AppText numberOfLines={3}>{item.excerpt || "Message without text"}</AppText>
+                    {item.sourceGone ? (
+                      <AppText className="text-sm text-foreground-muted">
+                        No longer available
+                      </AppText>
+                    ) : null}
                     {item.note ? (
                       <AppText className="text-sm text-foreground-muted">{item.note}</AppText>
                     ) : null}

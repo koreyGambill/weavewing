@@ -105,6 +105,7 @@ import { claudeMcpServerRule } from "@weave/shared/mcpApp";
 import { hasUnattachedComposerFileReference } from "@weave/shared/composerContextReferences";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { modelSelectionsEqual } from "@weave/shared/model";
+import { approvalAnswerRefusal, questionAnswerRefusal } from "./approvalAnswer.ts";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -851,6 +852,8 @@ export interface OrchestratorV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
+  /** The labels on threads that are not archived, the most used first. */
+  readonly listThreadLabels: Effect.Effect<ReadonlyArray<string>, OrchestratorV2Error>;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
@@ -5616,6 +5619,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (
+      command.type === "thread.tag.set" &&
+      command.byAgent !== undefined &&
+      !command.tagged &&
+      thread.tags?.includes(command.tag) === true &&
+      thread.agentTags?.some(({ tag }) => tag === command.tag) !== true
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        detail: `The user set the label "${command.tag}", so only the user removes it.`,
+      });
+    }
     const projectChanged =
       command.type === "thread.workspace.select" &&
       command.projectId !== undefined &&
@@ -5988,6 +6004,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           events,
           effects,
+          true,
         );
       }
       for (const run of automaticQueuedRuns) {
@@ -6375,8 +6392,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
+          const agentTags = thread.agentTags ?? [];
+          const others = agentTags.filter(({ tag }) => tag !== command.tag);
           return {
             ...thread,
+            // The user setting a tag makes it theirs; an agent repeating one leaves it as it was.
+            agentTags:
+              command.byAgent === undefined || !command.tagged
+                ? others
+                : current.includes(command.tag)
+                  ? agentTags
+                  : [
+                      ...others,
+                      { ...command.byAgent, tag: command.tag, at: DateTime.formatIso(now) },
+                    ],
             tags: command.tagged
               ? current.includes(command.tag)
                 ? current
@@ -14078,6 +14107,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      /** The server closes requests itself, as when a thread is settled. */
+      byServer = false,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -14112,6 +14143,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeRequest.responseCapability.type === "live" && runtimeRequest.kind !== "user_input"
           ? runtimeRequest.responseCapability
           : undefined;
+      if (!byServer) {
+        const refusal =
+          runtimeRequest.kind === "user_input"
+            ? questionAnswerRefusal(command, runtimeRequest)
+            : approvalAnswerRefusal(command, context.item);
+        if (refusal !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: refusal,
+          });
+        }
+      }
       if (command.decision === "discuss" && liveCapability?.supportsDiscuss !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14246,6 +14290,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : command.decision === "discuss"
             ? { decision: "decline" as const, discussed: true }
             : { decision: command.decision }),
+        ...(command.repeat === true ? { repeat: true } : {}),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
       };
@@ -14470,6 +14515,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { decision: "discuss" as const }
               : {
                   ...(command.decision === undefined ? {} : { decision: command.decision }),
+                  ...(command.repeat === true ? { repeat: true } : {}),
                   ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
                 }),
             ...(answers === undefined ? {} : { answers }),
@@ -14626,6 +14672,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        true,
       );
     },
   );
@@ -21685,6 +21732,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
+    listThreadLabels: Effect.suspend(projectionStore.listThreadLabels).pipe(
+      Effect.map((labels) =>
+        labels
+          .toSorted((a, b) => b.threadIds.length - a.threadIds.length)
+          .map(({ label }) => label),
+      ),
+      Effect.mapError(shellProjectionError),
+    ),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })

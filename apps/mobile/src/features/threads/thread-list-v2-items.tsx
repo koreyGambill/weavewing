@@ -1,7 +1,7 @@
-import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
+import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
+import { useThreadLabelColors } from "../../state/thread-label-colors";
+import { handleThreadLabelAction } from "./threadLabelActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { ThreadTag } from "@weave/contracts";
-import * as Schema from "effect/Schema";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -318,8 +318,6 @@ function ThreadListV2ShelfHeader(
   );
 }
 
-const isThreadLabel = Schema.is(ThreadTag);
-
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
 ) {
@@ -338,13 +336,16 @@ export function ThreadListV2GroupHeader(props: {
   readonly actions: readonly AppBarMenuItem[];
 }) {
   const { themeAppearance } = useAppearancePreferences();
+  const labelColors = useThreadLabelColors();
   const header = (
     <ThreadListV2Section
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
       selected={props.holdsSelectedThread}
       needsUserCount={props.needsUserCount}
-      labelColor={props.labelAccent ? threadLabelAccent(props.label)[themeAppearance] : undefined}
+      labelColor={
+        props.labelAccent ? threadLabelAccent(props.label, labelColors)[themeAppearance] : undefined
+      }
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
@@ -1071,6 +1072,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ...(thread.tags ?? []).map((label) => ({
                   id: `thread-label:remove:${label}`,
                   title: `Remove ${label}`,
+                  ...(thread.agentTags?.some(({ tag }) => tag === label)
+                    ? { subtitle: "Added by an agent" }
+                    : {}),
                   image: "minus",
                 })),
               ],
@@ -1153,6 +1157,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozePresetActions,
     snoozedRow,
     swipeActions.secondary,
+    thread.agentTags,
     thread.branch,
     thread.tags,
     titleMenuItems,
@@ -1160,29 +1165,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (canOperateThread && nativeEvent.event.startsWith("thread-label:")) {
-        const change = (tag: string, tagged: boolean) =>
-          void setTag({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, tag, tagged },
-          });
-        if (nativeEvent.event === "thread-label:add") {
-          Dialog.prompt({
-            title: "Add label",
-            initialValue: "",
-            confirmText: "Add",
-            onConfirm: (value) => {
-              const tag = value.trim();
-              if (!isThreadLabel(tag)) {
-                Dialog.alert("Invalid label", "Use one line of text with 1 to 64 characters.");
-              } else if (!thread.tags?.includes(tag)) {
-                change(tag, true);
-              }
-            },
-          });
-        } else {
-          const tag = nativeEvent.event.slice("thread-label:remove:".length);
-          if (thread.tags?.includes(tag)) change(tag, false);
-        }
+        handleThreadLabelAction(
+          nativeEvent.event,
+          thread,
+          (tag, tagged) =>
+            void setTag({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, tag, tagged },
+            }),
+        );
         return;
       }
       if (
@@ -1410,6 +1401,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <ThreadRowMetadata {...metadataProps} items={rowLayout.title} line="title" />
   );
 
+  const labelColors = useThreadLabelColors();
   const labelsLine = thread.tags?.length ? (
     <View className="mt-1 flex-row flex-wrap gap-1">
       {thread.tags.map((label) => (
@@ -1417,7 +1409,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           key={label}
           className="max-w-full flex-row items-center gap-1.5 rounded-sm bg-secondary px-1.5 py-0.5"
         >
-          <ThreadLabelDot color={threadLabelAccent(label)[themeAppearance]} />
+          <ThreadLabelDot color={threadLabelAccent(label, labelColors)[themeAppearance]} />
           <Text className="shrink text-xs text-secondary-foreground">{label}</Text>
         </View>
       ))}

@@ -6,6 +6,7 @@ import {
   type ScheduledTaskSchedule,
   type ScopedThreadRef,
   scheduledTaskEventProjectIds,
+  scriptAutomationOf,
 } from "@weave/contracts";
 
 import { formatRelativeElapsed, untilLabel } from "@weave/client-runtime/relative-time";
@@ -195,12 +196,13 @@ export function pendingScheduledMessages(entries: ReadonlyArray<AutomationEntry>
 
 /** Which threads a rule reaches, in words: a thread, a project, or every project. */
 export function automationScopeLabel(
-  task: Pick<ScheduledTask, "schedule" | "threadId" | "projectId">,
+  task: Pick<ScheduledTask, "schedule" | "threadId" | "projectId" | "agent">,
   context: {
     readonly contextThreadId: string | undefined;
     readonly projectTitles: ReadonlyMap<ProjectId, string>;
   },
 ): string {
+  if (scriptAutomationOf(task) !== null) return "A script";
   const event = task.schedule.type === "event" ? task.schedule : null;
   const threads = event?.threadIds ?? [];
   if (threads.length > 0) {

@@ -11,6 +11,7 @@ import {
   ProfileId,
   ProjectId,
   ProviderDriverKind,
+  ScheduledTaskId,
   ProviderInstanceId,
   ThreadId,
   type GroupCommand,
@@ -41,7 +42,9 @@ import * as NotificationService from "../notifications/NotificationService.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import { ALERTS_ID } from "./channels.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -204,6 +207,8 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
   artifact_read: [{ id: "A1" }],
   weave_project_read: [{ projectId }],
+  weave_approval_list: [{}, { allThreads: true }],
+  weave_alert_update: [{ channelId: ALERTS_ID, postId: 1, takeOn: true }],
   weave_project_update: [
     { projectId, archived: true },
     { projectId, workspaceRoot: "/elsewhere" },
@@ -469,6 +474,7 @@ const makeLayer = (root: string) => {
     ),
     records,
     QuestionTargets.layer.pipe(Layer.provide(base)),
+    ApprovalHistory.layer.pipe(Layer.provide(base)),
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
     ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
     Groups.layer.pipe(
@@ -953,11 +959,25 @@ it.live("a refusal for the sake of another profile tells only that there is one"
         ["weave_project_delete", { projectId, force: true }],
         ["weave_project_update", { projectId, archived: true }],
         ["weave_project_update", { projectId, workspaceRoot: "/elsewhere" }],
+        ["weave_project_update", { projectId, scripts: [] }],
+        ["weave_project_update", { projectId, defaultModelSelection: null }],
+        ["weave_project_update", { projectId, defaultThreadEnvMode: null }],
+        ["weave_project_update", { projectId, autoPull: false }],
       ] as const) {
         const answer = yield* callAs(caller, name, args);
         assert.include(answer, PROJECT_USED_ELSEWHERE, name);
         refusals.push(answer);
       }
+
+      // How the project shows is no refusal, and the user may change the rest.
+      const renamed = yield* callAs(caller, "weave_project_update", {
+        projectId,
+        title: "Harbour",
+      });
+      assert.include(renamed, "Harbour");
+      yield* (yield* ProjectService)
+        .update({ commandId: CommandId.make("defaults"), projectId, autoPull: false })
+        .pipe(actingFor(theUser));
 
       // The calendars are the first profile's until each can have its own.
       assert.include(yield* callAs(caller, "calendar_agenda", {}), "Office visit");
@@ -1009,6 +1029,108 @@ it.live("a refusal for the sake of another profile tells only that there is one"
       const deletion = { commandId: CommandId.make("delete-project"), projectId, force: true };
       yield* (yield* ProjectService).delete(deletion).pipe(actingFor(theUser));
       assert.lengthOf((yield* projections.getShellSnapshot().pipe(actingFor(theUser))).threads, 0);
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("alerts, labels, approvals and kept posts stay in their profile", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-incidents-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const { callAs } = yield* toolCaller;
+      const sql = yield* SqlClient.SqlClient;
+      const notifications = yield* NotificationService.NotificationService;
+
+      // An urgent alert opens an incident with its own copy of the text.
+      const alert = { importance: "urgent", dedupeKey: "boiler" };
+      yield* callAs(hidden, "weave_notify", { ...alert, title: SECRET, body: SECRET });
+      const [incident] = yield* sql<{ channel_sequence: number }>`SELECT * FROM incidents`;
+      const step = { channelId: ALERTS_ID, postId: incident!.channel_sequence };
+      const asAgent = (threadId: ThreadId) =>
+        Effect.map(notifications.listChannels().pipe(actingFor({ threadId })), (channels) =>
+          JSON.stringify(channels),
+        );
+      assert.notInclude(yield* asAgent(caller), SECRET);
+      assert.include(yield* asAgent(peer), SECRET);
+      const refused = yield* callAs(caller, "weave_alert_update", { ...step, takeOn: true });
+      const missing = yield* callAs(caller, "weave_alert_update", {
+        ...step,
+        postId: 999,
+        takeOn: true,
+      });
+      assert.equal(refused, missing, "a hidden incident answers like none");
+      assert.include(yield* callAs(peer, "weave_alert_update", { ...step, takeOn: true }), SECRET);
+
+      // The agent on it still works, also where another one may not see its thread.
+      yield* sql`UPDATE incidents SET worker_thread_id = ${caller}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running',
+        payload_json = json_set(payload_json, '$.status', 'running') WHERE thread_id = ${caller}`;
+      const taken = yield* callAs(peer, "weave_alert_update", { ...step, takeOn: true });
+      assert.include(taken, "Another agent is on this alert and still working.");
+
+      // A sender that moved brings the new words into its new profile, also while they are quiet.
+      const move = (home: string | null) => sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = CASE WHEN ${home} IS NULL THEN json_remove(payload_json, '$.homeProfileId')
+          ELSE json_set(payload_json, '$.homeProfileId', ${home}) END WHERE thread_id = ${hidden}`;
+      yield* move(null);
+      yield* callAs(hidden, "weave_notify", { ...alert, title: "Harbour closed", body: "Office" });
+      assert.notInclude(yield* asAgent(peer), "Harbour closed");
+      assert.include(yield* asAgent(caller), "Harbour closed");
+      yield* move("personal");
+
+      // Labels are words of the threads that have them.
+      const label = (threadId: ThreadId, more: object) =>
+        callAs(threadId, "weave_thread_update", { action: "add_label", threadId, ...more });
+      yield* label(hidden, { label: SECRET, newLabel: true });
+      const [own, theirs] = [
+        yield* label(caller, { label: "tides" }),
+        yield* label(peer, { label: "tides" }),
+      ];
+      assert.include(own, "There are no labels so far.");
+      assert.notInclude(own, SECRET);
+      assert.include(theirs, SECRET);
+
+      // More approvals than one page: neither rows nor a cursor tell of them.
+      const at = (n: number) => `2026-12-01T10:${String(n).padStart(2, "0")}:00.000Z`;
+      for (let n = 0; n < 55; n += 1)
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests ${sql.insert({
+          runtime_request_id: `approval:${n}`,
+          thread_id: hidden,
+          node_id: `node:approval:${n}`,
+          provider_turn_id: null,
+          kind: "command",
+          status: "resolved",
+          created_at: at(n),
+          resolved_at: at(n),
+          payload_json: JSON.stringify({ decision: "accept" }),
+        })}`;
+      const approvals = (threadId: ThreadId) =>
+        callAs(threadId, "weave_approval_list", { allThreads: true });
+      const listed = yield* approvals(caller);
+      assert.include(listed, "nextCursor");
+      assert.notInclude(listed, "approval:");
+      assert.include(yield* approvals(peer), "approval:");
+
+      // What a script keeps goes only to a channel of its automation's profile.
+      yield* callAs(caller, "weave_channel_post", {
+        name: "office-feed",
+        title: "Hello",
+        body: "B",
+      });
+      const [office] = yield* sql<{
+        id: string;
+      }>`SELECT id FROM channels WHERE slug = 'office-feed'`;
+      const kept = { taskId: ScheduledTaskId.make(hiddenTask), title: "T", body: SECRET };
+      const keep = (channelId: string) =>
+        notifications.keepPost({ ...kept, channelId, scriptName: "tide-table" });
+      assert.equal((yield* Effect.flip(keep(office!.id))).reason, "channel-not-found");
+      assert.isTrue(yield* keep(hiddenChannel));
+      const [stored] = yield* sql<{ home: string }>`
+        SELECT author_profile_id AS home FROM notifications WHERE kept_by = ${hiddenTask}`;
+      assert.equal(stored!.home, "personal");
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

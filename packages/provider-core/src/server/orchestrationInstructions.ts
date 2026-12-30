@@ -1,7 +1,15 @@
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { withTurnOriginPrefix } from "./turnOriginText.ts";
-import type { TurnOrigin, ProviderInteractionMode, ThreadQuestionSnooze } from "@weave/contracts";
+import {
+  PROMPT_SECTION_MAX_BYTES,
+  promptSectionBytes,
+  type PromptSectionEdits,
+  type PromptSectionId,
+  type ProviderInteractionMode,
+  type ThreadQuestionSnooze,
+  type TurnOrigin,
+} from "@weave/contracts";
 
 export const WEAVE_REACTION_RULE = `- When numbered \`<weave_origin>\` messages give you no work and need nothing from the user, put one first line \`[react 1:ack 3:ack]\`. Only \`ack\` exists. Write a body for news, decisions or requested replies. Answer another thread with \`weave_thread_send\` and \`replyTo: n\`. A delegated child's final report must contain its result, never only an ack.`;
 
@@ -88,6 +96,43 @@ export const WEAVE_TRACKED_ANSWER_INSTRUCTIONS = `## Weavewing tracked answers
 - Never call answer_give for a question that is not tracked.
 - Only the user closes a tracked question. Never say it is closed or settled. When the user follows up on your answer, it is owed again: answer again with answer_give once you know.
 - When you write something the user will act on later, such as a reply or message for them to send, write it with flag_for_user as \`passage\` instead of in your reply, so it waits in their Collaboration view. To flag an earlier message, \`quote\` it. A flag is not a task or a tracked answer, so never also file it as one.`;
+
+/** The replaceable parts as a session gets them, heading included; null leaves a part out. */
+export type PromptSections = Readonly<Record<PromptSectionId, string | null>>;
+
+export const SUGGESTED_PROMPT_SECTIONS = {
+  questions: WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  trackedAnswers: WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+} satisfies PromptSections;
+
+/** Weavewing's heading stays, so a session's sections keep their names whatever the text says. */
+const splitHeading = (section: string) => {
+  const end = section.indexOf("\n\n") + 2;
+  return { heading: section.slice(0, end), body: section.slice(end) };
+};
+
+export const suggestedPromptSectionBody = (id: PromptSectionId) =>
+  splitHeading(SUGGESTED_PROMPT_SECTIONS[id]).body;
+
+/** The tags Weavewing wraps instructions and messages in, which a person's text must not end. */
+const WRAPPER_TAG =
+  /<(?=\s*\/?\s*(?:section|system-reminder|user_request|runtime_info|pull_request_linking|weave_\w+)\b)/gi;
+
+export function resolvePromptSections(edits: PromptSectionEdits): PromptSections {
+  const resolve = (id: PromptSectionId) => {
+    const suggestion = SUGGESTED_PROMPT_SECTIONS[id];
+    const text = edits[id]?.text.trim();
+    // Only a hand-edited settings file gets past the size check on saving.
+    if (text === undefined || promptSectionBytes(text) > PROMPT_SECTION_MAX_BYTES)
+      return suggestion;
+    // One byte for one byte, so a text that fits the limit still does.
+    return text === "" ? null : splitHeading(suggestion).heading + text.replace(WRAPPER_TAG, "[");
+  };
+  return { questions: resolve("questions"), trackedAnswers: resolve("trackedAnswers") };
+}
+
+const presentSections = (sections: PromptSections) =>
+  [sections.questions, sections.trackedAnswers].filter((text) => text !== null);
 
 export function trackedAskAboutLine(ref: string, about?: string): string {
   return `Tracked as ${ref}${about ? `, a follow-up on ${about}` : ""}: the user wants a findable answer to this message. Call answer_give with ${ref} once you know it.`;
@@ -260,6 +305,7 @@ export function weaveAcpPromptWithInstructions(input: {
   readonly origin?: TurnOrigin | undefined;
   readonly state: WeaveAcpInstructionState;
   readonly previousState?: WeaveAcpInstructionState;
+  readonly promptSections?: PromptSections | undefined;
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
@@ -280,7 +326,7 @@ export function weaveAcpPromptWithInstructions(input: {
           WEAVE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [WEAVE_DEVICE_TOOL_INSTRUCTIONS] : []),
           ...(input.state.hasQuestionTools
-            ? [WEAVE_QUESTION_TOOL_INSTRUCTIONS, WEAVE_TRACKED_ANSWER_INSTRUCTIONS]
+            ? presentSections(input.promptSections ?? SUGGESTED_PROMPT_SECTIONS)
             : []),
           WEAVE_ORCHESTRATION_INSTRUCTIONS.trim(),
           WEAVE_ACP_MCP_FALLBACK_INSTRUCTIONS,
@@ -295,13 +341,15 @@ export function weaveAcpPromptWithInstructions(input: {
   );
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasQuestionTools: boolean) =>
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasQuestionTools: boolean,
+  promptSections: PromptSections = SUGGESTED_PROMPT_SECTIONS,
+) =>
   [
     WEAVE_ORCHESTRATION_INSTRUCTIONS,
     ...(hasDeviceTools ? [`${WEAVE_DEVICE_TOOL_INSTRUCTIONS}\n`] : []),
-    ...(hasQuestionTools
-      ? [`${WEAVE_QUESTION_TOOL_INSTRUCTIONS}\n`, `${WEAVE_TRACKED_ANSWER_INSTRUCTIONS}\n`]
-      : []),
+    ...(hasQuestionTools ? presentSections(promptSections).map((text) => `${text}\n`) : []),
   ].join("\n");
 
 function prependWeaveOrchestrationInstructions(
@@ -326,12 +374,17 @@ export function weaveOrchestrationPrompt(input: {
   readonly hasQuestionTools?: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly promptSections?: PromptSections | undefined;
 }): string {
   if (!input.hasWeaveMcp) return input.prompt;
   if (!input.orchestrationDelivered) {
     return prependWeaveOrchestrationInstructions(
       input.prompt,
-      orchestrationInstructions(input.hasDeviceTools, input.hasQuestionTools === true),
+      orchestrationInstructions(
+        input.hasDeviceTools,
+        input.hasQuestionTools === true,
+        input.promptSections,
+      ),
       input.origin,
     );
   }
@@ -348,6 +401,9 @@ export function weaveOrchestrationSystemPrompt(
   hasWeaveMcp: boolean,
   hasDeviceTools: boolean,
   hasQuestionTools = false,
+  promptSections?: PromptSections,
 ): string | undefined {
-  return hasWeaveMcp ? orchestrationInstructions(hasDeviceTools, hasQuestionTools) : undefined;
+  return hasWeaveMcp
+    ? orchestrationInstructions(hasDeviceTools, hasQuestionTools, promptSections)
+    : undefined;
 }

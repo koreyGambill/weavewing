@@ -168,6 +168,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   messageBookmarkNotes: Schema.optionalKey(Schema.Boolean),
   /** Bookmarks carry `remindAt`, set by the `remind` update action, and raise an inbox reminder. */
   messageBookmarkReminders: Schema.optionalKey(Schema.Boolean),
+  /** A thread's question can be bookmarked, named in `messageId` as `markSource` reads it. */
+  questionBookmarks: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
   /** Supports taking a one-shot side-chat context snapshot on send. */
@@ -202,8 +204,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * fields they do not know, so a search of one thread would answer with all of them.
    */
   libraryFilters: Schema.optionalKey(Schema.Boolean),
+  /** Serves `approvals.history`. */
+  approvalHistory: Schema.optionalKey(Schema.Boolean),
   /** Serves `libraryPins.list` and `libraryPins.update`. */
   libraryPins: Schema.optionalKey(Schema.Boolean),
+  /** Serves `scripts.*`. */
+  scripts: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
@@ -223,6 +229,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * listening thread for the user's answer under a post it wrote.
    */
   feedWriting: Schema.optionalKey(Schema.Boolean),
+  /** Mutes a channel for a time and remembers what "Unread dot" was. */
+  channelMute: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   /** Sent by servers that honor the gitStarter setting. */

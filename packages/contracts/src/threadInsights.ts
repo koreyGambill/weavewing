@@ -14,7 +14,7 @@ import {
 } from "./baseSchemas.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { OrchestrationV2RunStatus } from "./orchestrationV2.ts";
-import { ChatReplayPriority, ChatReplayTokens } from "./settings.ts";
+import { ChatReplayPriority, ChatReplayTokens, PromptSectionId } from "./settings.ts";
 
 export const InstructionFootprintPart = Schema.Struct({
   key: Schema.String,
@@ -168,6 +168,8 @@ export const DefaultContextItem = Schema.Struct({
   depth: Schema.optional(NonNegativeInt),
   /** The file whose markdown link lists this one, read on demand rather than loaded. */
   parentId: Schema.optional(Schema.String),
+  /** Set on a part of Weavewing's prompt that a person may replace. */
+  promptSection: Schema.optional(PromptSectionId),
   /** For an instruction file: whether it lies inside the thread's repository. */
   repository: Schema.optional(Schema.Boolean),
   status: Schema.optional(
@@ -195,6 +197,12 @@ export const DefaultContextPreview = Schema.Struct({
   notes: Schema.Array(Schema.String),
   items: Schema.Array(DefaultContextItem),
   notVisible: Schema.Array(Schema.Struct({ label: Schema.String, why: Schema.String })),
+  /** This server's suggestion for each replaceable part. Absent from servers that cannot replace any. */
+  promptSections: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ id: PromptSectionId, suggestion: Schema.String, revision: Schema.String }),
+    ),
+  ),
   lastTurn: Schema.NullOr(
     Schema.Struct({
       capturedAt: IsoDateTime,

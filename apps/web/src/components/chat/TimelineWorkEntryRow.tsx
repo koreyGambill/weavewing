@@ -135,19 +135,22 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <div key={entry.id} data-work-entry-id={entry.id}>
+          <div data-thread-find-text>
+            <ChatMarkdown
+              className="text-foreground"
+              text={entry.detail ?? ""}
+              cwd={ctx.markdownCwd}
+              threadRef={ctx.threadRef ?? undefined}
+              skills={ctx.skills}
+              isStreaming={isStreaming(entry)}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onImageExpand={ctx.onImageExpand}
+              lineBreaks
+            />
+          </div>
+        </div>
       ))}
     </WorkLogDetails>
   );
@@ -311,7 +314,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : undefined;
   const granted =
     failureItem?.type === "approval_request"
-      ? approvalGrantedText(approvalStatus, failureItem.options)
+      ? approvalGrantedText(approvalStatus, failureItem)
       : undefined;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -544,6 +547,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         <div className="min-w-0 flex-1 overflow-hidden">
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
+              data-thread-find-text
               className={cn(answerPreview ? "min-w-0" : "min-w-0 flex-1", "truncate", headingClass)}
             >
               {isReasoning && !expanded ? (
@@ -610,7 +614,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       trailing={
         <>
           {approvalStatus && failureItem?.type === "approval_request" ? (
-            <ApprovalStatusBadge status={approvalStatus} options={failureItem.options} />
+            <ApprovalStatusBadge status={approvalStatus} offers={failureItem} />
           ) : null}
           {createdThread ? (
             <button

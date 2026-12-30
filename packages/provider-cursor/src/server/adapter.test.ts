@@ -770,7 +770,11 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device"] : []),
+          capabilities: new Set(device ? ["device", "questions"] : ["questions"]),
+          promptSections: {
+            questions: "## Weavewing questions\n\n- Ask me twice.",
+            trackedAnswers: null,
+          },
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -892,6 +896,8 @@ describe("CursorAdapterV2", () => {
         told(true, true),
         "compaction drops what the conversation was told",
       );
+      assert.include(sentMessages.at(-1), "- Ask me twice.");
+      assert.notInclude(sentMessages.at(-1), "## Weavewing tracked answers");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false));
       yield* setDeviceAccess(true);

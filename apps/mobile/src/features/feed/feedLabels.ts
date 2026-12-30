@@ -41,7 +41,10 @@ export function offlineFeedText({ label, lastKnown }: OfflineFeed) {
 }
 
 /** Who a post is from. What came from outside says so first, so no name can hide or imitate it. */
-export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough" | "origin">) {
+export function feedPostSender(
+  post: Pick<ChannelPost, "author" | "postedThrough" | "origin" | "script">,
+) {
+  if (post.script === true) return cleanSenderName(post.author.id);
   if (post.postedThrough !== undefined)
     return `Outside · ${cleanSenderName(post.postedThrough.name)} · feed grant`;
   const name = recordedSenderName(post);
@@ -94,6 +97,16 @@ export function feedAnswerTime(createdAt: string, now: Date) {
   const time = new Date(createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const day = feedDayLabel(createdAt, now);
   return day === "Today" ? time : `${day}, ${time}`;
+}
+
+/** When something ends: "14:30", "tomorrow at 14:30" or a date with its time. */
+export function feedUpcomingTime(iso: string, now: Date) {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (at.toDateString() === now.toDateString()) return time;
+  if (at.toDateString() === tomorrow.toDateString()) return `tomorrow at ${time}`;
+  return `${feedDayLabel(iso, now)}, ${time}`;
 }
 
 /** Who a post reached. A null title is a thread that was deleted since; no receiver, not passed on. */

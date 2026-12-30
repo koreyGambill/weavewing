@@ -115,7 +115,7 @@ const AppliedEnvironmentDefaultsRecord = Schema.Record(
   }),
 );
 const isAppliedEnvironmentDefaultsRecord = Schema.is(AppliedEnvironmentDefaultsRecord);
-const isEnvironmentAccents = Schema.is(Schema.Record(Schema.String, Schema.String));
+const isColorNames = Schema.is(Schema.Record(Schema.String, Schema.String));
 const isOverrideReceiptsSeenThrough = Schema.is(
   Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 );
@@ -137,6 +137,10 @@ export interface Preferences {
   readonly environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
   /** Accent color names by environment id, chosen on this device. */
   readonly environmentAccents?: Readonly<Record<string, string>>;
+  /** Color names by thread label, given once on this device. */
+  readonly threadLabelColors?: Readonly<Record<string, string>>;
+  /** The labels that act as headings when grouped by label, in order. Empty takes them all. */
+  readonly sidebarLabelHeadings?: readonly string[];
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -249,6 +253,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     environmentThemeCache?: EnvironmentThemeCache;
     environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
     environmentAccents?: Readonly<Record<string, string>>;
+    threadLabelColors?: Readonly<Record<string, string>>;
+    sidebarLabelHeadings?: readonly string[];
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -329,8 +335,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isAppliedEnvironmentDefaultsRecord(parsed.environmentDefaultsApplied)) {
     preferences.environmentDefaultsApplied = parsed.environmentDefaultsApplied;
   }
-  if (isEnvironmentAccents(parsed.environmentAccents)) {
+  if (isColorNames(parsed.environmentAccents)) {
     preferences.environmentAccents = parsed.environmentAccents;
+  }
+  if (isColorNames(parsed.threadLabelColors)) {
+    preferences.threadLabelColors = parsed.threadLabelColors;
+  }
+  if (Array.isArray(parsed.sidebarLabelHeadings)) {
+    preferences.sidebarLabelHeadings = parsed.sidebarLabelHeadings.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;

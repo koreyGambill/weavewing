@@ -54,6 +54,7 @@ import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/wo
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
 import {
+  requestQuestionReveal,
   revealAnswerInChat,
   revealQuestionInChat,
   revealTaskInChat,
@@ -4906,6 +4907,54 @@ describe("question cards of a turn", () => {
       await vi.waitFor(() => expect(top() - landed).toBeGreaterThan(50));
     },
   );
+
+  it("shows the asked card, not only its row, for a jump made before the chat opened", async () => {
+    const tall = {
+      ...askedQuestion,
+      details: Array.from({ length: 40 }, (_, index) => `Reason ${index}`).join("\n\n"),
+    };
+    const second = { ...askedQuestion, id: "Q2", prompt: "How old may it be?" };
+    setup({ questions: [tall, second] });
+    const props = baseProps();
+    const asked = entries("").flatMap((entry) =>
+      entry.kind === "thread-questions" ? [{ ...entry, questionIds: ["Q1", "Q2"] }] : [],
+    );
+    const filler = (prefix: string) =>
+      Array.from({ length: 30 }, (_, index) =>
+        message(`${prefix} ${index}`, {}, `${prefix}-${index}`),
+      );
+    const elsewhere = vi.fn();
+    expect(requestQuestionReveal(props.routeThreadKey, "Q2", elsewhere, false)).toBe("pending");
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        liveFollowEnabled={false}
+        timelineEntries={[...filler("before"), ...asked, ...filler("after")]}
+      />,
+    );
+    const card = screen.getByRole("region", { name: "Q2: How old may it be?" });
+    // The test window is narrower than the card, so only its height can be in view.
+    await vi.waitFor(() => {
+      const view = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const { top, bottom } = card.element().getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(view.top);
+      expect(bottom).toBeLessThanOrEqual(view.bottom);
+    });
+    expect(elsewhere).not.toHaveBeenCalled();
+
+    // A card above that fills in late must not push it away again.
+    const top = () => card.element().getBoundingClientRect().top;
+    const landed = top();
+    const list = props.listRef.current!;
+    const above = screen.container.querySelector<HTMLElement>(
+      '[data-timeline-row-id="entry-before-29"]',
+    )!;
+    above.style.minHeight = `${above.offsetHeight + 500}px`;
+    const measured = () =>
+      list.getState().sizeAtIndex(list.getState().indexByKey("entry-before-29")!);
+    await vi.waitFor(() => expect(measured()).toBeGreaterThan(500));
+    await vi.waitFor(() => expect(Math.abs(top() - landed)).toBeLessThanOrEqual(1));
+  });
 
   it("keeps submitted corrections on the original card across separate timeline calls", async () => {
     const submitted = (notes: string) => ({

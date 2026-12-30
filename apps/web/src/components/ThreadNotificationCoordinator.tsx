@@ -637,10 +637,16 @@ export function startThreadNotifications(
                     !item.id.startsWith(OVERRIDE_NOTIFICATION_PREFIX),
                 ),
                 Date.now(),
+                inbox.quietThrough,
               )) {
                 presentChannelNotification({
                   title: item.title,
-                  ...(item.body ? { body: item.body } : {}),
+                  // What the user has to do matters more than what happened.
+                  ...(item.need
+                    ? { body: `Your turn: ${item.need}` }
+                    : item.body
+                      ? { body: item.body }
+                      : {}),
                   severity: item.severity,
                   source: "alert",
                   tag: `inbox:${environmentId}:${item.id}`,
@@ -720,6 +726,8 @@ export function startThreadNotifications(
       const stop = registry.subscribe(
         channelPosts({ environmentId, input: { channelId: channel.id, limit: 10 } }),
         (result) => {
+          // An old page being read again would make what came in between look new.
+          if (result.waiting) return;
           const snapshot = AsyncResult.getOrElse(result, () => null);
           const current = registry.get(channelsAtom).find((entry) => entry.key === key)?.channel;
           if (!snapshot || !current) return;

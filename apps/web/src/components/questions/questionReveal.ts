@@ -1,4 +1,5 @@
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import type { AnsweredApproval } from "@weave/contracts";
 
 import { bringChatForward } from "../../lib/sideChatPane";
 import { toastManager } from "../ui/toast";
@@ -151,6 +152,31 @@ export const pendingApprovalElementId = (requestId: string) => `pending-approval
 export function revealApprovalInChat(threadKey: string, requestId: string) {
   requestQuestionReveal(threadKey, `${APPROVAL_REVEAL_PREFIX}${requestId}`, () =>
     toastManager.add({ type: "info", title: "This approval is no longer waiting" }),
+  );
+}
+
+const ANSWERED_APPROVAL_REVEAL_PREFIX = "answered-approval:";
+
+type AnsweredApprovalPlace = Pick<AnsweredApproval, "requestId" | "itemId">;
+
+/** The answered approval a reveal asks for, or null for another kind. */
+export const answeredApprovalReveal = (target: string) =>
+  target.startsWith(ANSWERED_APPROVAL_REVEAL_PREFIX)
+    ? (JSON.parse(target.slice(ANSWERED_APPROVAL_REVEAL_PREFIX.length)) as AnsweredApprovalPlace)
+    : null;
+
+/** Scrolls the thread's chat to an approval that no longer waits, opening its turn when folded. */
+export function revealAnsweredApprovalInChat(
+  threadKey: string,
+  { requestId, itemId }: AnsweredApprovalPlace,
+) {
+  const target = JSON.stringify({ requestId, itemId });
+  requestQuestionReveal(threadKey, `${ANSWERED_APPROVAL_REVEAL_PREFIX}${target}`, () =>
+    toastManager.add({
+      type: "info",
+      title: "The chat does not show this approval",
+      description: "Its turn may have been rewound, or tool calls are hidden in Settings.",
+    }),
   );
 }
 

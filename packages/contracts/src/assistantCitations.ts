@@ -30,6 +30,44 @@ export function citedTrackedAnswer(
   return id.length <= TRACKED_ANSWER_ID_MAX_LENGTH && Number.isSafeInteger(n) ? { id, n } : null;
 }
 
+/** A quote of a question's card names the question in the same slot, for the same reason. */
+const THREAD_QUESTION_SOURCE = /^thread-question:(Q[1-9]\d{0,14})$/;
+
+export const threadQuestionCitationSource = (questionId: string): MessageId =>
+  MessageId.make(`thread-question:${questionId}`);
+
+/** The question whose card a quote is from, or null for a quote of anything else. */
+export const citedThreadQuestion = (messageId: string): string | null =>
+  THREAD_QUESTION_SOURCE.exec(messageId)?.[1] ?? null;
+
+/**
+ * A quote of an HTML page names the page in the same slot: one shown with `html_render` by its
+ * attachment, or an artifact by its ID. The title travels along, as the page may be gone later.
+ * `htmlPageCitationSource` in `@weave/shared/assistantCitations` makes it.
+ */
+const HTML_PAGE_SOURCE = /^html-(page|artifact):([^:]+):([^:]+)$/;
+
+export interface CitedHtmlPage {
+  readonly kind: "page" | "artifact";
+  readonly id: string;
+  readonly title: string;
+}
+
+/** The HTML page a quote is from, or null for a quote of anything else. */
+export function citedHtmlPage(messageId: string): CitedHtmlPage | null {
+  const match = HTML_PAGE_SOURCE.exec(messageId);
+  if (!match) return null;
+  try {
+    return {
+      kind: match[1] === "artifact" ? "artifact" : "page",
+      id: decodeURIComponent(match[2]!),
+      title: decodeURIComponent(match[3]!),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Positions are UTF-16 offsets, not Markdown offsets. */
 export const AssistantCitation = Schema.Struct({
   version: Schema.Literal(1),

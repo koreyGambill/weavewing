@@ -94,6 +94,18 @@ export const ProviderApprovalOption = Schema.Struct({
 });
 export type ProviderApprovalOption = typeof ProviderApprovalOption.Type;
 
+/**
+ * The offer to allow exactly this action again, such as the same command in the same folder. It is
+ * no option of its own, which older clients would refuse with the whole request: its answer is an
+ * `accept` with `repeat`, so whatever drops the field approves once.
+ */
+export const ProviderApprovalRepeat = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  allows: TrimmedNonEmptyString,
+  lasts: TrimmedNonEmptyString,
+});
+export type ProviderApprovalRepeat = typeof ProviderApprovalRepeat.Type;
+
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;
 

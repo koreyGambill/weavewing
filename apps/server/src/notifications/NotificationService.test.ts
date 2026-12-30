@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  type Channel,
   ChannelDispatchInput,
   type ChannelError,
   type ChannelPost,
@@ -643,7 +644,11 @@ it.effect(
         (channel) => channel.slug === "build-reports",
       );
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
-      assert.deepStrictEqual(created.settings, { ...settings, postsPerHour: 100 });
+      assert.deepStrictEqual(created.settings, {
+        ...settings,
+        postsPerHour: 100,
+        banner: { size: "off", color: "neutral", priority: "normal" },
+      });
       assert.strictEqual(created.latestPostAt, null);
       assert.strictEqual(created.readThroughPostId, null);
       assert.strictEqual(created.postsRevision, 0);
@@ -763,18 +768,43 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
     );
     yield* service.markAllRead();
     assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    // Its incident goes on, so a repeat stays read until the incident is over.
+    yield* service.raise(input);
+    assert.strictEqual((yield* service.listChannels())[0]?.unreadCount, 0);
+    yield* service.dispatchChannel({ ...target, action: { type: "end-incident" } }, author);
     yield* service.raise(input);
     const [repeated] = yield* service.listChannels();
     assert.strictEqual(repeated?.readThroughPostId, post.id);
     assert.strictEqual(repeated?.unreadCount, 1);
-    // Clients read past a dismissed alert, so its repeat has to wait for the user by itself.
-    yield* service.dispatchChannel({ ...target, action: { type: "dismiss" } }, author);
-    assert.strictEqual((yield* service.listChannels())[0]?.unacknowledgedAlerts?.urgent, 0);
+    // Clients read past a dismissed alert, so one that calls again has to wait for the user by itself.
+    const important = {
+      ...raiseInput(agent("other"), "Important issue"),
+      severity: "warning" as const,
+    };
+    yield* service.raise(important);
+    const { posts } = yield* service.pageChannel({ channelId });
+    const newest = posts[0]!.id;
+    for (const { id: postId } of posts)
+      yield* service.dispatchChannel(
+        { ...target, postId, action: { type: postId === post.id ? "acknowledge" : "dismiss" } },
+        author,
+      );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId, postId: newest },
+      author,
+    );
+    const waiting = Effect.map(service.listChannels(), ([channel]) => {
+      assert.strictEqual(channel?.readThroughPostId, newest);
+      return [channel?.unacknowledgedAlerts, channel?.unreadCount];
+    });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 0 }, 0]);
+    yield* service.raise(important);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    // The open incident of the urgent one calls only when the user is newly needed.
     yield* service.raise(input);
-    const [again] = yield* service.listChannels();
-    assert.strictEqual(again?.readThroughPostId, post.id);
-    assert.strictEqual(again?.unacknowledgedAlerts?.urgent, 1);
-    assert.strictEqual(again?.unreadCount, 1);
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 0, important: 1 }, 1]);
+    yield* service.raise({ ...input, need: "Restart it" });
+    assert.deepStrictEqual(yield* waiting, [{ urgent: 1, important: 1 }, 2]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -913,9 +943,16 @@ it.effect("limits channel creation and every sender's posts per feed and per Ale
         .pipe(Effect.flip)).reason,
       "channel-limit",
     );
-    assert.strictEqual(
-      (yield* service.listChannels()).find((item) => item.slug === "feed")?.settings.unreadDot,
-      "list-only",
+    // Made by its first post or by hand, a channel shows at the Feed button and stays silent.
+    const made = (yield* service.listChannels()).filter(
+      ({ slug }) => slug === "feed" || slug === "fixture-3",
+    );
+    assert.deepStrictEqual(
+      made.map(({ settings }) => [settings.unreadDot, settings.notify]),
+      [
+        ["bell-and-list", "never"],
+        ["bell-and-list", "never"],
+      ],
     );
     yield* TestClock.adjust("1 hour");
     yield* service.postChannel(feed, author);
@@ -946,7 +983,10 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
     assert.notStrictEqual(other.id, first.id);
     yield* TestClock.adjust("24 hours");
     const later = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
-    assert.notStrictEqual(later.id, first.id);
+    assert.strictEqual(later.id, first.id);
+    yield* service.resolveAlert({ dedupeKey: "build", title: "Build works" }, "mcp:client-a");
+    const next = yield* service.postChannel(input, author, { sourceIdentity: "mcp:client-a" });
+    assert.notStrictEqual(next.id, first.id);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -1753,6 +1793,123 @@ const goalFinished = (thread: string, title = "Benchmark baseline recorded") => 
   groupIds: [goalId, initiativeId],
 });
 
+it.effect("mutes a channel for a time, and brings back what showed before", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    const tracker = { kind: "agent", id: "tracker" } as const;
+    const made = yield* service.postChannel({ name: "Reports", title: "First" }, tracker);
+    const { channelId } = made;
+    const channel = service
+      .listChannels()
+      .pipe(Effect.map((channels) => channels.find(({ id }) => id === channelId)!));
+    const shows = channel.pipe(
+      Effect.map(({ settings, mutedUntil }) => [settings.unreadDot, mutedUntil]),
+    );
+    const mute = (forMinutes: number | "forever" | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId, forMinutes }, owner);
+    const save = (unreadDot: "bell-and-list" | "list-only" | "muted", keepUnreadDot = false) =>
+      channel.pipe(
+        Effect.flatMap(({ settings }) =>
+          service.dispatchChannel(
+            {
+              type: "channel.set-settings",
+              channelId,
+              settings: { ...settings, unreadDot },
+              keepUnreadDot,
+            },
+            owner,
+          ),
+        ),
+      );
+    yield* save("list-only");
+    const lists = yield* Queue.unbounded<ReadonlyArray<Channel>>();
+    yield* Stream.runForEach(service.subscribeChannels(), (channels) =>
+      Queue.offer(lists, channels),
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Queue.take(lists);
+
+    const hour = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    yield* mute(60);
+    assert.deepStrictEqual(yield* shows, ["muted", hour]);
+    yield* Queue.take(lists);
+    // An older app saves the settings it was shown, and must not lose what comes back.
+    yield* save("muted");
+    yield* Queue.take(lists);
+    yield* service.postChannel({ name: "Reports", title: "Quiet" }, tracker);
+    yield* Queue.take(lists);
+    yield* TestClock.adjust("59 minutes");
+    assert.deepStrictEqual(yield* shows, ["muted", hour]);
+    yield* TestClock.adjust("1 minute");
+    const ended = (yield* Queue.take(lists)).find(({ id }) => id === channelId)!;
+    assert.deepStrictEqual(
+      [ended.settings.unreadDot, ended.mutedUntil, ended.unreadCount],
+      ["list-only", undefined, 2],
+    );
+
+    yield* mute("forever");
+    yield* TestClock.adjust("400 days");
+    assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    // A form that left "Unread dot" alone may have seen it before another device changed it.
+    yield* save("muted", true);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    yield* mute(60);
+    const { mutedUntil } = yield* channel;
+    yield* save("list-only", true);
+    assert.deepStrictEqual(yield* shows, ["muted", mutedUntil]);
+    yield* mute(null);
+    // Muted in the settings, it can be unmuted the same way; another choice there ends the mute.
+    yield* save("muted");
+    assert.deepStrictEqual(yield* shows, ["muted", "forever"]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["list-only", undefined]);
+    yield* mute("forever");
+    yield* save("bell-and-list");
+    assert.deepStrictEqual(yield* shows, ["bell-and-list", undefined]);
+
+    // One muted before there was an end only knows that it was muted.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE channels SET unread_dot = 'muted' WHERE id = ${channelId}`;
+    assert.deepStrictEqual(yield* shows, ["muted", undefined]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* shows, ["bell-and-list", undefined]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("says until when Alerts was muted, so what came in then does not pop up", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    yield* service.raise(raiseInput(agent("t1"), "Before"));
+    const [alerts] = yield* service.listChannels();
+    if (!alerts) return yield* Effect.die("Expected Alerts");
+    const mute = (forMinutes: number | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId: alerts.id, forMinutes }, owner);
+    const events = yield* subscribe;
+    assert.notProperty(yield* Queue.take(events), "quietThrough");
+    const end = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    yield* mute(60);
+    yield* Queue.take(events);
+    yield* TestClock.adjust("30 minutes");
+    yield* service.raise(raiseInput(agent("t1"), "During"));
+    yield* TestClock.adjust("30 minutes");
+    let shown = yield* Queue.take(events);
+    // The bell's counts may be sent again in between.
+    while (shown.type !== "snapshot") shown = yield* Queue.take(events);
+    assert.deepInclude(shown, { unreadCount: 2, quietThrough: end });
+    // An app that was away meanwhile is told as well.
+    assert.deepInclude(yield* Queue.take(yield* subscribe), { quietThrough: end });
+
+    yield* mute(60);
+    yield* TestClock.adjust("10 minutes");
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* mute(null);
+    assert.deepInclude(yield* Queue.take(yield* subscribe), { quietThrough: now });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.effect("creates Progress once on the first finished goal and posts it about the thread", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -1765,8 +1922,10 @@ it.effect("creates Progress once on the first finished goal and posts it about t
     assert.deepInclude(progress, { name: "Progress", unreadCount: 1 });
     assert.deepStrictEqual(progress.settings, {
       ...eventSettings,
+      unreadDot: "bell-and-list",
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
+      banner: { size: "off", color: "neutral", priority: "normal" },
     });
     const [post] = (yield* service.pageChannel({ channelId: progress.id })).posts;
     assert.deepInclude(post, {
@@ -2206,7 +2365,7 @@ it.effect("counts an answer as new only when it is for the user", () =>
     // They are news beside the posts, which older apps keep counting as before.
     assert.strictEqual((yield* channel).unreadCount, 2);
     const { settings } = yield* channel;
-    assert.strictEqual(settings.unreadDot, "list-only");
+    assert.strictEqual(settings.unreadDot, "bell-and-list");
     yield* service.dispatchChannel(
       {
         type: "channel.set-settings",
@@ -2592,6 +2751,8 @@ it.effect("a repeated send of the same request stores one post and one answer", 
         Effect.flip,
         Effect.map(({ reason }) => assert.strictEqual(reason, "request-mismatch")),
       );
+    const task = { ...input, need: "Pay it today" };
+    yield* refused(service.postChannel(task, owner, { requestId }));
     const other = yield* service.postChannel({ ...input, name: "garden" }, owner);
     const second = yield* service.postChannel({ ...input, title: "Rent" }, owner);
     yield* refused(service.postChannel({ ...input, body: "For food" }, owner, { requestId }));

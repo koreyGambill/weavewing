@@ -143,12 +143,19 @@ export const clientMessageAuthor = (
   creationSource: OrchestrationV2CreationSource,
 ) => messageAuthor(origin, { createdBy: "user", creationSource: outsideSource(creationSource) });
 
-/** A client's command as the server accepts it. */
-export const asClientCommand = (command: OrchestrationV2Command) =>
-  withCreationProvenance(command, {
+/**
+ * A client's command as the server accepts it. `personal` is false for a session a program holds,
+ * whose answers are not the user's.
+ */
+export const asClientCommand = (command: OrchestrationV2Command, personal: boolean) => {
+  const admitted = withCreationProvenance(command, {
     createdBy: "user",
     creationSource: outsideSource("creationSource" in command ? command.creationSource : "web"),
   });
+  return admitted.type === "runtime-request.respond" && !personal
+    ? { ...admitted, byUser: false }
+    : admitted;
+};
 
 export function withCreationProvenance(
   command: OrchestrationV2Command,
@@ -168,6 +175,10 @@ export function withCreationProvenance(
     }
     case "thread.metadata.update": {
       const { workspaceChange: _workspaceChange, ...rest } = command;
+      return rest;
+    }
+    case "thread.tag.set": {
+      const { byAgent: _byAgent, ...rest } = command;
       return rest;
     }
     case "message.dispatch": {
@@ -610,6 +621,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getRemovableAttachmentIds: Orchestrator.OrchestratorV2["Service"]["getRemovableAttachmentIds"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly listThreadLabels: Orchestrator.OrchestratorV2["Service"]["listThreadLabels"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
@@ -2544,6 +2556,7 @@ const make = Effect.gen(function* () {
     ),
     getRemovableAttachmentIds: orchestrator.getRemovableAttachmentIds,
     getThreadTitles: orchestrator.getThreadTitles,
+    listThreadLabels: orchestrator.listThreadLabels,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,

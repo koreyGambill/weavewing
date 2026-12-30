@@ -830,8 +830,6 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerResourceDiagnostics),
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
-  // Bookmark reminders raise into this inbox, so it sits beneath them.
-  Layer.provideMerge(MessageFollowUpService.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(NotificationService.layer.pipe(Layer.provide(layerPersistence))),
   // Worktree removers read this while they are built, so it sits beneath every one of them.
   Layer.provideMerge(
@@ -1210,7 +1208,13 @@ const layerMakeServer = Layer.unwrap(
       ).pipe(Effect.asVoid),
     }).pipe(
       Layer.provideMerge(
-        Layer.mergeAll(WaitingItems.layer, ThreadRecordDrafts.layer, PendingDecisionCounts.layer),
+        Layer.mergeAll(
+          WaitingItems.layer,
+          ThreadRecordDrafts.layer,
+          PendingDecisionCounts.layer,
+          // Reads the questions it marks and raises reminders into the inbox, both beneath it.
+          MessageFollowUpService.layer.pipe(Layer.provide(layerPersistence)),
+        ),
       ),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),

@@ -361,7 +361,10 @@ const tryResolveLiveProjectExecutionMode = Effect.fn("tryResolveLiveProjectExecu
     config: ServerConfig.ServerConfig["Service"],
   ) {
     const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
+    if (
+      Option.isNone(runtimeState) ||
+      (yield* ServerOwnership.serverOwnershipLockState(config.serverRuntimeStatePath)) !== "held"
+    ) {
       return Option.none<{ readonly origin: string }>();
     }
 

@@ -36,6 +36,7 @@ import {
   WS_METHODS,
   WorktreeMcpFailure,
   ThreadWorkspaceError,
+  threadQuestionCitationSource,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -53,6 +54,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { openChangeThreadFolder } from "~/components/chat/changeThreadFolderDialogState";
+import { htmlPageCitationSource } from "@weave/shared/assistantCitations";
 import { messageRevealNavigation } from "~/lib/assistantCitationNavigation";
 import { AppRoot } from "~/AppRoot";
 import appCss from "~/index.css?inline";
@@ -69,6 +71,8 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
+import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
+import { useWaitingToolStore } from "./questions/waitingToolState";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { ALL_THREADS_SCOPE, setPanelThreadScope } from "../panelThreadScope";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -2542,6 +2546,7 @@ it.each([0, 1, 2, 3])(
   },
 );
 
+// oxlint-disable-next-line weave/no-test-timeout-or-unreasoned-skip -- drawing seven chats before the check is work, not a hidden wait, and takes two seconds each on a busy machine
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
   const history = threadWithHistory("updated", 3);
@@ -2608,7 +2613,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     },
     { timeout: 5_000 },
   );
-});
+}, 60_000);
 
 const REWIND_REASONS = {
   busy: "Finish the current turn and queued work before rewinding.",
@@ -2784,6 +2789,47 @@ it("unfolding a long message at the end moves nothing, and folding it follows ne
   await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);
+});
+
+it("follows a quote or Mark of another thread's question to its card, not to a message", async () => {
+  const first = threadWithHistory("question-link-from", 6);
+  const second = threadWithHistory("question-link-to", 6);
+  using _environment = installFakeEnvironment([first, second]);
+  await using app = await openTimelineAtEnd([first]);
+  useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
+  const source = threadQuestionCitationSource("Q7");
+  await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, second.id, source)));
+  await expect.element(page.getByText(`Answer 5 for ${second.id}.`)).toBeVisible();
+  // The chat does not hold this card, so it opens in Collaboration once the chat is laid out,
+  // which takes a while on a busy computer.
+  await vi.waitFor(
+    () =>
+      expect(useWaitingToolStore.getState().openChoice).toMatchObject({
+        questionId: "Q7",
+        thread: { threadId: second.id },
+      }),
+    { timeout: 10_000 },
+  );
+});
+
+it("follows a quote of an artifact's page to the artifact", async () => {
+  const thread = threadWithHistory("page-link", 6);
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openTimelineAtEnd([thread]);
+  const show = vi.spyOn(useThreadContextSidebarStore.getState(), "show");
+  using _show = { [Symbol.dispose]: () => show.mockRestore() };
+  const source = htmlPageCitationSource({ kind: "artifact", id: "plan", title: "Plan" });
+  await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, source)));
+  await vi.waitFor(() =>
+    expect(show).toHaveBeenCalledWith(
+      "links",
+      expect.objectContaining({
+        section: "links:artifacts",
+        artifactId: "plan",
+        thread: expect.objectContaining({ threadId: thread.id }),
+      }),
+    ),
+  );
 });
 
 it.each([

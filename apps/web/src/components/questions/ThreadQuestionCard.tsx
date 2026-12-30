@@ -14,6 +14,7 @@ import {
   ThreadQuestionSentNote,
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
+  threadQuestionCitationSource,
   threadQuestionRefLabel,
   type GroupId,
   type ScopedThreadRef,
@@ -33,6 +34,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
+import { QuestionBookmarkButton } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
@@ -339,7 +341,10 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const toComposer = async (keep = keepOpen) => {
     setBusy(true);
     // Notes still waiting or in flight are part of what the user means to queue.
-    const flushed = await writer().flush(question.id, saveDraft);
+    let flushed = await writer().flush(question.id, saveDraft);
+    // So is an edit made meanwhile, such as the second click of a double click taking back the pick.
+    while (flushed !== null && writer().pending(question.id) !== null)
+      flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
     return addQuestionResponseToComposer(threadRef, question, flushed, {
       keepOpen: keep,
@@ -388,6 +393,14 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       Reopen
     </HelpButton>
   ) : null;
+  // On a closed card the toggles end at the right edge, so the note button goes to their left.
+  const keep = (
+    <QuestionBookmarkButton
+      threadRef={threadRef}
+      questionId={original.id}
+      noteSpace={closed ? "start" : "end"}
+    />
+  );
   const reveal = onReveal ?? ((id: string) => openQuestionCard(threadRef, id));
   const nextReference = (
     <NextReferenceButton
@@ -454,6 +467,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         {replacesLink}
         {statusControl(false)}
         {nextReference}
+        {keep}
         {actions}
         {reopenButton}
       </ThreadCardClosedLine>
@@ -467,6 +481,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   return (
     <ThreadCard
       id={inTimeline ? threadQuestionElementId(original.id) : undefined}
+      quotedAs={{ source: threadQuestionCitationSource(original.id), threadRef }}
       attentionCard={question.state === "open" ? `question:${original.id}` : undefined}
       label={`${original.id}: ${question.prompt}`}
       waiting={editable && question.state === "open"}
@@ -507,6 +522,8 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
             disabled={!canRetag || (question.state !== "open" && question.state !== "deferred")}
             onChange={(targetGroupId) => void retag(targetGroupId)}
           />
+          {/* A closed card has no age here, so its marks sit beside Reopen, not on a line alone. */}
+          {closed ? null : keep}
           {actions}
           {/* The chat shows descriptions in full; the Waiting view can cut them to one line. */}
           {!inTimeline &&
@@ -581,30 +598,38 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         </p>
       ) : null}
       {closed ? (
-        <QuestionNoteBox
-          text={
-            [shown.notes, shown.unsentNote && `Unsent note: ${shown.unsentNote}`]
-              .filter(Boolean)
-              .join("\n") || "No note"
-          }
-          note={
-            <p
-              className={cn(
-                "w-full px-2.5 py-1 text-sm whitespace-pre-wrap wrap-anywhere",
-                !shown.notes && !shown.unsentNote && "text-muted-foreground",
-              )}
-            >
-              {shown.notes || (shown.unsentNote ? null : "No note")}
-              {shown.unsentNote ? (
-                <span className={cn(shown.notes && "block")}>
-                  <span className="text-muted-foreground">Unsent note: </span>
-                  {shown.unsentNote}
-                </span>
-              ) : null}
-            </p>
-          }
-          actions={reopenButton}
-        />
+        // The box measures its note in its own text size, and a sent note is smaller than the field.
+        <div className="text-sm">
+          <QuestionNoteBox
+            text={
+              [shown.notes, shown.unsentNote && `Unsent note: ${shown.unsentNote}`]
+                .filter(Boolean)
+                .join("\n") || "No note"
+            }
+            note={
+              <p
+                className={cn(
+                  "w-full px-2.5 py-1 text-sm whitespace-pre-wrap wrap-anywhere",
+                  !shown.notes && !shown.unsentNote && "text-muted-foreground",
+                )}
+              >
+                {shown.notes || (shown.unsentNote ? null : "No note")}
+                {shown.unsentNote ? (
+                  <span className={cn(shown.notes && "block")}>
+                    <span className="text-muted-foreground">Unsent note: </span>
+                    {shown.unsentNote}
+                  </span>
+                ) : null}
+              </p>
+            }
+            actions={
+              <>
+                {keep}
+                {reopenButton}
+              </>
+            }
+          />
+        </div>
       ) : (
         <QuestionNoteBox
           text={notes || (question.options.length > 0 ? "Add a note…" : "Your answer…")}

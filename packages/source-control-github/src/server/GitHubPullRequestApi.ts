@@ -843,7 +843,10 @@ function parseRepositorySelector(value: string): {
   readonly name: string;
 } {
   const parts = value.trim().split("/").filter(Boolean);
-  return { name: parts.at(-1) ?? "", owner: parts.at(-2) ?? "" };
+  const [owner = "", name = ""] = parts.slice(-2);
+  // Both become part of a request's address, so anything GitHub does not allow in them names nothing.
+  const valid = [owner, name].every((part) => /^(?!\.{1,2}$)[\w.-]+$/.test(part));
+  return valid ? { owner, name } : { owner: "", name: "" };
 }
 
 /** Bound decimal length to prevent exponential notation in request paths. */

@@ -13,7 +13,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("134_ChannelSubscript
         sql<{ name: string }>`SELECT name FROM sqlite_master
           WHERE type = 'index' AND tbl_name = 'notifications' ORDER BY name`;
       const before = (yield* indexes()).map((row) => row.name);
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 134 });
       assert.deepStrictEqual(
         (yield* indexes()).map((row) => row.name),
         before,

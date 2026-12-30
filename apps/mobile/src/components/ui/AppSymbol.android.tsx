@@ -25,6 +25,7 @@ import IconArrowsMinimize from "@tabler/icons-react-native/IconArrowsMinimize";
 import IconBan from "@tabler/icons-react-native/IconBan";
 import IconRss from "@tabler/icons-react-native/IconRss";
 import IconBell from "@tabler/icons-react-native/IconBell";
+import IconBellOff from "@tabler/icons-react-native/IconBellOff";
 import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
 import IconBookmark from "@tabler/icons-react-native/IconBookmark";
@@ -182,6 +183,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "archivebox.fill": IconArchive,
   "dot.radiowaves.up.forward": IconRss,
   bell: IconBell,
+  "bell.slash": IconBellOff,
   "bell.badge": IconBellRinging,
   bookmark: IconBookmark,
   "bookmark.fill": IconBookmarkFilled,

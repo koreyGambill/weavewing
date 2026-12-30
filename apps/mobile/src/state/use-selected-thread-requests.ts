@@ -304,6 +304,7 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
     feedback?: string,
+    repeat?: boolean,
   ) => {
     if (
       !threadRef ||
@@ -326,6 +327,7 @@ export function useThreadRequests(threadRef: ScopedThreadRef | null) {
         requestId,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(repeat ? { repeat } : {}),
       },
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));

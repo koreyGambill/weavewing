@@ -6,21 +6,23 @@ export function feedAttention(channels: Iterable<Channel>) {
   let important = 0;
   let unread = 0;
   for (const channel of channels) {
-    // An answer to the user is news to them, also where posts show only in the list.
-    if (channel.settings.unreadDot !== "muted") unread += channel.unreadAnswers?.count ?? 0;
-    if (!channel.settings.raiseBell || channel.settings.unreadDot === "muted") {
-      if (channel.kind === "alerts") important += channel.pendingOverrideCount ?? 0;
-      continue;
-    }
+    const { raiseBell, mustAcknowledge, unreadDot } = channel.settings;
+    const muted = unreadDot === "muted";
     const attention = channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
     if (channel.kind === "alerts") {
-      urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
-      important += channel.unacknowledgedAlerts?.important ?? attention;
-    } else if (channel.settings.mustAcknowledge) {
-      important += attention;
-    } else {
-      unread += channel.unreadCount;
+      if (raiseBell && !muted) {
+        urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
+        important += channel.unacknowledgedAlerts?.important ?? attention;
+      } else {
+        important += channel.pendingOverrideCount ?? 0;
+      }
+      continue;
     }
+    if (muted) continue;
+    // An answer to the user is news to them, also where posts show only in the list.
+    unread += channel.unreadAnswers?.count ?? 0;
+    if (raiseBell && mustAcknowledge) important += attention;
+    if (unreadDot === "bell-and-list") unread += channel.unreadCount;
   }
   return { urgent, important, unread };
 }

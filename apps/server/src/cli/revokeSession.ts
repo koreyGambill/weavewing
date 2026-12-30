@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { holdServerOwnershipLock } from "../serverOwnership.ts";
+import { serverOwnershipLockState } from "../serverOwnership.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 
 /** The running server closes the session's open connections itself, once it is told. */
@@ -44,15 +44,7 @@ export const revokeSession = Effect.fn("cli.revokeSession")(function* (
   sessionId: AuthSessionId,
 ) {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  // Asked before anything is sent: a process id can be reused, and another program may listen on
-  // the old port. Only a server that holds this home's lock gets a token; a lock that cannot be
-  // read proves no server.
-  const lock = yield* holdServerOwnershipLock(statePath).pipe(
-    Effect.as("free" as const),
-    Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed("held" as const) }),
-    Effect.orElseSucceed(() => "unreadable" as const),
-    Effect.scoped,
-  );
+  const lock = yield* serverOwnershipLockState(statePath);
   const live = yield* readLiveServerRuntimeState(statePath);
   if (lock === "held" && Option.isSome(live)) {
     const answer = yield* revokeOnServer(live.value.origin, sessionId).pipe(

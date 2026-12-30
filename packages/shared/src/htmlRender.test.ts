@@ -7,6 +7,7 @@ import {
   readHtmlRenderContentWidth,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderSelection,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -320,5 +321,42 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("readHtmlRenderSelection", () => {
+  const place = { left: 1, top: 2, right: 30, bottom: 20, width: 300 };
+  const message = (params: unknown) => ({
+    jsonrpc: "2.0",
+    method: "weave/notifications/selection",
+    params,
+  });
+
+  it("reads the cleaned text and its place", () => {
+    expect(
+      readHtmlRenderSelection(message({ text: " Twelve\u202e \u200bqueries ", ...place })),
+    ).toEqual({
+      text: "Twelve queries",
+      box: { left: 1, top: 2, right: 30, bottom: 20 },
+      width: 300,
+    });
+  });
+
+  it.each([
+    { text: "" },
+    { text: "\u200b \u202e", ...place },
+    { text: 7, ...place },
+    { text: "a".repeat(32_001), ...place },
+    { text: "a", ...place, left: Number.NaN },
+    { text: "a", ...place, top: "2" },
+    { text: "a", ...place, width: 0 },
+    null,
+  ])("takes a message without a usable selection as none (%#)", (params) => {
+    expect(readHtmlRenderSelection(message(params))).toBe("cleared");
+  });
+
+  it("leaves other messages alone", () => {
+    expect(readHtmlRenderSelection({ jsonrpc: "2.0", method: "weave/answer" })).toBeUndefined();
+    expect(readHtmlRenderSelection("text")).toBeUndefined();
   });
 });

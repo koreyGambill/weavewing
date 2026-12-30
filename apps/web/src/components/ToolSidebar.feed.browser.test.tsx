@@ -314,6 +314,7 @@ it("shows feed attention marks and saves channel settings to the owning environm
       raiseBell: true,
       unreadDot: "list-only",
     },
+    keepUnreadDot: false,
   });
 });
 

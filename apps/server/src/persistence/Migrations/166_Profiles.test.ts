@@ -3,13 +3,13 @@ import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
-import Profiles from "./163_Profiles.ts";
+import Profiles from "./166_Profiles.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("166_Profiles", (it) => {
   it.effect("starts without profiles, allows one first, and can run again", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* runMigrations({ toMigrationInclusive: 166 });
       assert.deepEqual(yield* sql`SELECT * FROM profiles`, []);
       const insert = (id: string) =>
         sql`INSERT INTO profiles ${sql.insert({
@@ -30,11 +30,11 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles", (it) 
   );
 });
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles with a listener", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("166_Profiles with a listener", (it) => {
   it.effect("keeps a listening thread's count and permission", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 161 });
+      yield* runMigrations({ toMigrationInclusive: 165 });
       yield* sql`INSERT INTO channels (id, slug, name, listener_messages,
           listener_thread_messages, listener_outside_thread_id)
         VALUES ('reports', 'reports', 'Reports', 4, 7, 'desk'), ('quiet', 'quiet', 'Quiet', 0, 0, NULL)`;
@@ -57,7 +57,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("163_Profiles with a 
         created_at: "2026-01-01",
         updated_at: "2026-01-01",
       })}`;
-      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* runMigrations({ toMigrationInclusive: 166 });
       const kept = [
         {
           channel_id: "reports",

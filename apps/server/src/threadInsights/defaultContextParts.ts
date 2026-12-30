@@ -1,5 +1,7 @@
 import type { DefaultContextItem, ProviderInteractionMode } from "@weave/contracts";
 import {
+  type PromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
   WEAVE_ORCHESTRATION_INSTRUCTIONS,
   weaveAcpPromptWithInstructions,
   weaveOrchestrationPrompt,
@@ -23,6 +25,7 @@ export interface WeavePartInputs {
   readonly browserTools: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
+  readonly promptSections?: PromptSections | undefined;
 }
 
 export interface WeavePartGroup {
@@ -67,8 +70,9 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
         hasWeaveMcp: input.hasWeaveMcp,
         deviceTools: input.hasWeaveMcp && input.deviceTools,
         questionTools: input.hasWeaveMcp && input.questionTools === true,
+        promptSections: input.promptSections,
       });
-      const entries = claudePreparedContextEntries(append);
+      const entries = claudePreparedContextEntries(append, input.promptSections);
       return {
         support: "exact",
         groups: [{ delivery: "every-turn", source: "Claude SDK systemPrompt.append", entries }],
@@ -82,6 +86,8 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
           device: input.deviceTools,
           questions: input.questionTools === true,
         },
+        false,
+        input.promptSections,
       );
       const entries = Object.entries(context).map(([key, entry]) => ({ key, text: entry.value }));
       return {
@@ -96,6 +102,7 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
         input.hasWeaveMcp,
         input.deviceTools,
         input.questionTools,
+        input.promptSections,
       );
       const text = [runtime("OpenCode"), ...(orchestration ? [orchestration] : [])].join("\n\n");
       return {
@@ -109,6 +116,7 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
         hasWeaveMcp: input.hasWeaveMcp,
         hasDeviceTools: input.deviceTools,
         hasQuestionTools: input.questionTools === true,
+        promptSections: input.promptSections,
         orchestrationDelivered: false,
         deviceInstructionsDelivered: false,
       });
@@ -121,7 +129,11 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
       };
     }
     case "pi": {
-      const text = WEAVE_ORCHESTRATION_INSTRUCTIONS.trim();
+      const { questions } = input.promptSections ?? SUGGESTED_PROMPT_SECTIONS;
+      const text = [
+        WEAVE_ORCHESTRATION_INSTRUCTIONS.trim(),
+        ...(input.questionTools === true && questions !== null ? [questions] : []),
+      ].join("\n\n");
       return {
         support: "estimate",
         groups: [group("every-turn", "Weave Pi extension", ["weave_orchestration", text])],
@@ -142,6 +154,7 @@ export function weaveContextParts(input: WeavePartInputs): WeaveParts {
   if (harness === undefined) return { support: "unsupported", groups: [] };
   const prompt = weaveAcpPromptWithInstructions({
     prompt: "",
+    promptSections: input.promptSections,
     state: {
       interactionMode: input.interactionMode,
       hasWeaveMcp: input.hasWeaveMcp,

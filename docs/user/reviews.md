@@ -198,6 +198,23 @@ in every list of threads waiting on you. It adds one to the count, beside any op
 questions and tasks, and a helper's or side chat's request counts on the thread it
 works for. In Collaboration these threads sit above **Questions**.
 
+To look back at approvals, open the thread filter in Collaboration and turn on
+**Answered approvals**. The list covers this thread with its helpers, or every thread, newest
+first by day. Each row says what was asked, how it ended, when and how long it waited, which
+helper asked for which lead, and why. Without a **Why** line, no reason was given.
+**Cancelled** means the request was withdrawn, for example because you stopped the turn;
+**Expired** means nobody answered before the agent's session ended.
+**Allowed by your earlier choice** means you were not asked, because you had already allowed it.
+Behind the thread's name,
+newer requests show the permission mode it was set to when it asked. Select a row to see the
+whole request in its chat.
+
+A row shows only the first 80 characters of a command, and ends sooner where something that
+looks like a password, token or key begins. Not every kind is recognized. **and more** says that
+the command goes on after it. The search covers thread names and kinds of action, not commands.
+Agents can read the same short rows for threads they may read, but they cannot approve anything
+there. Programs outside this computer get nothing.
+
 Snoozed threads leave both the count and the other-threads list until they wake; choose
 **Show snoozed threads** to list them, and the entry stays, without a number,
 while only snoozed threads hold something.
@@ -278,10 +295,8 @@ to set it.
 
 ## Links and related threads
 
-Links in **Library** collects links from chat, keeping each URL's first appearance. Search,
-filter, sort, and choose columns before copying. **Copy all** produces plain-text
-rows using your visible columns and current results. The agent can add a link
-description when useful.
+**Library** collects links from chat beside everything else agents made or pointed to. The agent can name
+a link and describe it when useful. See [Library](thread-sidebar.md#library).
 
 Threads shows related conversations and why they matter. The clock in the chat
 header opens **Recent Threads**. Back and Forward follow your navigation path.
@@ -353,6 +368,14 @@ changed since you opened it, the save stops and asks you to reload. Text between
 `<!-- overwing standards` markers is generated and read-only here. Plugin and
 `npx skills` copies, and project skills that link outside the project, open
 read-only with **View**.
+
+**Weavewing prompt** shows the text Weavewing adds for every agent. You can replace
+two parts of it, **Questions** and **Tracked answers**, on each computer, or save
+one empty to leave it out. Your version applies to new sessions, and a thread that
+is already open takes it when its session next opens; in Cursor, only once its
+conversation has been compacted. When Weavewing's suggestion changes after your
+edit, the part says so and shows what changed. **Keep mine** hides that until the
+next change, and **Back to the suggestion** removes your version.
 
 **Uncommitted edits** lists each repository with changes, its branch, and any
 untracked files that look like secrets, such as `.env`. **Ask an agent to

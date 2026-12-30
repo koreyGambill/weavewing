@@ -1,6 +1,7 @@
 import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
+  AgentThreadTag,
   ThreadLinkedPullRequest,
   EnvironmentId,
   MessageId,
@@ -238,6 +239,8 @@ export interface EnvironmentThreadShell {
   readonly activeOrderKey: string | null;
   /** Absent when the server never recorded one, so the client's local grouping still applies. */
   readonly tags?: readonly string[];
+  /** Which of the tags agents applied, and who. */
+  readonly agentTags?: readonly AgentThreadTag[];
   readonly sidebarGroup?: string | null;
   /** Claude only: tools switched on, and MCP servers left out, for this thread. */
   readonly toolOverrides?: import("@weave/contracts").ThreadToolOverrides;
@@ -447,6 +450,7 @@ export function presentThreadShell(
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
+    ...(thread.agentTags === undefined ? {} : { agentTags: thread.agentTags }),
     ...(thread.sidebarGroup === undefined ? {} : { sidebarGroup: thread.sidebarGroup }),
     ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
     ...(thread.compactionOverrides === undefined

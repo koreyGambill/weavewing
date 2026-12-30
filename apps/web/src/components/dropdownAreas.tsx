@@ -1,0 +1,295 @@
+import type { ScopedThreadRef } from "@weave/contracts";
+import { ChevronLeftIcon, GripVerticalIcon, LayoutGridIcon } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+
+import { randomUUID } from "../lib/utils";
+import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
+import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayout";
+import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
+import { VIEW_ICONS } from "../views/viewIcons";
+import { useUnavailableViews } from "../views/viewRegistry";
+import { viewSurface } from "../views/viewTiles.logic";
+import type { TileWorkspaceArea } from "./chat/ThreadTileWorkspace";
+import { focusActiveTile, focusTileContent } from "./chat/viewTileActions";
+import { ThreadPicker } from "./ThreadPicker";
+import type { ViewId, ViewTab } from "./ToolSidebar.logic";
+import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
+import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
+
+interface DropdownArea {
+  readonly label: string;
+  readonly key: string;
+  readonly view: ViewId;
+  readonly tab?: ViewTab;
+  /** It shows one thread, so it asks which one. */
+  readonly ofThread?: string;
+}
+
+const AREAS: ReadonlyArray<DropdownArea> = [
+  { label: "Calendar", key: "c", view: "calendar" },
+  { label: "Library", key: "l", view: "links", tab: "links:everything" },
+  { label: "Feed", key: "f", view: "inbox" },
+  { label: "Collaboration", key: "q", view: "questions" },
+  { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
+  { label: "Automations", key: "a", view: "automations" },
+  { label: "Scripts", key: "s", view: "scripts" },
+  { label: "Usage", key: "u", view: "usage" },
+  { label: "Throughput", key: "p", view: "throughput" },
+  {
+    label: "Library of a thread",
+    key: "k",
+    view: "links",
+    tab: "links:everything",
+    ofThread: "Library of which thread?",
+  },
+  { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
+  { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
+];
+
+const UNAVAILABLE = "Not available on this computer";
+
+/** The tab an area opens as, which is there once at most. */
+const tabOf = (owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) =>
+  viewSurface(area.view, owner, thread, area.tab).id;
+
+const layoutOf = (owner: ScopedThreadRef) =>
+  selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, owner);
+
+/** Opens an area in the tile that has focus, in place of a chooser there, or goes to where it is. */
+function openArea(owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) {
+  const store = useRightPanelStore.getState();
+  store.openView(owner, area.view, thread, undefined, area.tab);
+  store.applyTileAction(owner, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+}
+
+/** Opens an area in a tile of its own beside the one that has focus. */
+function openAreaBeside(
+  owner: ScopedThreadRef,
+  area: DropdownArea,
+  thread: ScopedThreadRef | null,
+) {
+  const layout = layoutOf(owner);
+  const groups = getTileGroups(layout);
+  const tab = tabOf(owner, area, thread);
+  const focused = groups.find((group) => group.id === layout.focusedGroupId);
+  if (
+    !groups.some((group) => group.tabs.includes(tab)) &&
+    focused &&
+    !isNewTab(focused.activeTabId)
+  )
+    useRightPanelStore.getState().applyTileAction(owner, {
+      type: "new-group",
+      targetGroupId: focused.id,
+      axis: "horizontal",
+      side: "after",
+      groupId: randomUUID(),
+      splitId: randomUUID(),
+    });
+  openArea(owner, area, thread);
+  focusTileContent(owner, tab);
+}
+
+const focusFirstField = (node: HTMLElement | null) => node?.querySelector("input")?.focus();
+
+/** Asks which thread an area shows. Only threads of the session's computer are offered. */
+function ThreadQuestion({
+  owner,
+  area,
+  onPick,
+  onBack,
+}: {
+  readonly owner: ScopedThreadRef;
+  readonly area: DropdownArea;
+  readonly onPick: (thread: ScopedThreadRef) => void;
+  readonly onBack: () => void;
+}) {
+  return (
+    <div
+      ref={focusFirstField}
+      role="group"
+      aria-label={area.ofThread}
+      className="mx-auto flex min-h-0 w-full max-w-sm flex-col gap-1"
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onBack();
+      }}
+    >
+      <div className="flex shrink-0 items-center gap-1">
+        <Button size="icon-xs" variant="ghost" aria-label="Back to the areas" onClick={onBack}>
+          <ChevronLeftIcon />
+        </Button>
+        <p className="text-sm font-medium">{area.ofThread}</p>
+      </div>
+      <ThreadPicker
+        environmentId={owner.environmentId}
+        onSelect={(threadId) => onPick({ environmentId: owner.environmentId, threadId })}
+      />
+    </div>
+  );
+}
+
+/** The areas a drop-down tile's chooser offers, and the question about a thread one of them asks. */
+export function useDropdownAreas(owner: ScopedThreadRef): {
+  readonly areas: ReadonlyArray<TileWorkspaceArea>;
+  readonly question: (chooserTabId: string) => ReactNode;
+} {
+  const unavailable = useUnavailableViews(owner);
+  const [asking, setAsking] = useState<{ tabId: string; area: DropdownArea } | null>(null);
+  return {
+    areas: AREAS.map((area) => ({
+      label: area.ofThread ? `${area.label}…` : area.label,
+      key: area.key,
+      icon: VIEW_ICONS[area.view],
+      unavailable: unavailable.includes(area.view) ? UNAVAILABLE : null,
+      surfaceId: area.ofThread ? null : tabOf(owner, area, null),
+      open: (tabId) => {
+        if (area.ofThread) setAsking({ tabId, area });
+        else openArea(owner, area, null);
+      },
+    })),
+    question: (tabId) =>
+      asking?.tabId === tabId ? (
+        <ThreadQuestion
+          owner={owner}
+          area={asking.area}
+          onBack={() => {
+            setAsking(null);
+            focusActiveTile(owner);
+          }}
+          onPick={(thread) => {
+            setAsking(null);
+            openArea(owner, asking.area, thread);
+            // It was open in another tile, so the chooser has nothing left to do.
+            useRightPanelStore.getState().applyTileAction(owner, { type: "close-tab", tabId });
+            focusTileContent(owner, tabOf(owner, asking.area, thread));
+          }}
+        />
+      ) : null,
+  };
+}
+
+/** The same areas as a menu in the panel's header: a click opens one beside, a drag places it. */
+export function DropdownAreasButton({
+  owner,
+  keys,
+}: {
+  readonly owner: ScopedThreadRef;
+  readonly keys: string | null;
+}) {
+  const unavailable = useUnavailableViews(owner);
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState<DropdownArea | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const opened = useRef(false);
+  const openBeside = (area: DropdownArea, thread: ScopedThreadRef | null) => {
+    opened.current = true;
+    setOpen(false);
+    openAreaBeside(owner, area, thread);
+  };
+  const choice = (area: DropdownArea) => {
+    const off = unavailable.includes(area.view);
+    return (
+      <Button
+        key={area.label}
+        variant="ghost"
+        size="sm"
+        className="w-full min-w-0 justify-start"
+        disabled={off}
+        title={off ? UNAVAILABLE : undefined}
+        draggable={!off && !area.ofThread}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(VIEW_DRAG_TYPE, area.view);
+          event.dataTransfer.effectAllowed = "move";
+          setDragging(true);
+          useViewDragStore.setState({
+            drag: {
+              viewId: area.view,
+              thread: null,
+              fromList: true,
+              ...(area.tab ? { tab: area.tab } : {}),
+            },
+          });
+        }}
+        onDragEnd={(event) => {
+          // A tile that took the drop takes the focus too.
+          opened.current = event.dataTransfer.dropEffect !== "none";
+          useViewDragStore.setState({ drag: null });
+          setDragging(false);
+          setOpen(false);
+        }}
+        onClick={() => (area.ofThread ? setAsking(area) : openBeside(area, null))}
+      >
+        <AreaIcon area={area} />
+        <span className="min-w-0 flex-1 truncate text-start">
+          {area.ofThread ? `${area.label}…` : area.label}
+        </span>
+        {off || area.ofThread ? null : <GripVerticalIcon aria-hidden className="opacity-50" />}
+      </Button>
+    );
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        opened.current = false;
+        setOpen(next);
+        setAsking(null);
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button size="xs" variant="ghost" aria-label="Areas">
+            <LayoutGridIcon />
+            <span className="max-sm:hidden">Areas</span>
+          </Button>
+        }
+      />
+      <PopoverPopup
+        align="end"
+        width="lg"
+        padding="compact"
+        aria-label="Areas"
+        data-dropdown-session-menu
+        // The tiles under it take the drop, while the dragged row has to stay mounted.
+        style={dragging ? { opacity: 0, pointerEvents: "none" } : undefined}
+        // An area that opened keeps the focus it took.
+        finalFocus={() => !opened.current}
+      >
+        {asking ? (
+          <ThreadQuestion
+            owner={owner}
+            area={asking}
+            onBack={() => setAsking(null)}
+            onPick={(thread) => openBeside(asking, thread)}
+          />
+        ) : (
+          <div className="flex flex-col gap-1">
+            <p className="px-2 text-xs text-muted-foreground">
+              Click to open beside, or drag into a tile
+            </p>
+            <div className="grid grid-cols-2 gap-x-2">
+              {AREAS.filter((area) => !area.ofThread).map(choice)}
+            </div>
+            <p className="px-2 pt-1 text-xs text-muted-foreground">Of one thread</p>
+            <div className="grid grid-cols-2 gap-x-2">
+              {AREAS.filter((area) => area.ofThread).map(choice)}
+            </div>
+            {keys ? (
+              <p className="px-2 pt-1 text-xs text-muted-foreground">
+                <Kbd>{keys}</Kbd> chooses one for a new tile
+              </p>
+            ) : null}
+          </div>
+        )}
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function AreaIcon({ area }: { readonly area: DropdownArea }) {
+  const Icon = VIEW_ICONS[area.view];
+  return <Icon aria-hidden />;
+}

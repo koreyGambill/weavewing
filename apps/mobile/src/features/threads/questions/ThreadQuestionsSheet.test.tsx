@@ -338,3 +338,25 @@ it("shows the read restriction when the connection loses access", async () => {
     await unmount();
   }
 });
+
+it("opens on the card alone for a question that no longer waits, with the rest behind it", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  harness.workspace = {
+    questions: [
+      { id: "Q1", state: "answered", closedAt: "2026-01-01T00:00:00.000Z" },
+      { id: "Q2", state: "open", closedAt: null },
+    ],
+  };
+  const { container, unmount } = await renderSheet(undefined, "Q1");
+  const cards = () =>
+    [...container.querySelectorAll("[data-card]")].map((card) => card.getAttribute("data-card"));
+  try {
+    expect(cards()).toEqual(["Q1"]);
+    expect(container.querySelector("[data-queue]")).toBeNull();
+    await pressButton(container, "All questions");
+    expect(cards()).toEqual(["Q2", "Q1"]);
+  } finally {
+    await unmount();
+  }
+});

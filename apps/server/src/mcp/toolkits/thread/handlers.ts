@@ -1,3 +1,5 @@
+import { actingFor, theServer } from "../../../profiles/callerHome.ts";
+import { ONLY_USER_ANSWERS } from "../../../orchestration-v2/approvalAnswer.ts";
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -6,6 +8,7 @@ import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  ChannelIncident,
   type ChannelPost,
   type ChannelPostInput,
   type ChannelPostPage,
@@ -15,6 +18,7 @@ import {
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2LinkOrigin,
@@ -41,6 +45,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ApprovalHistory from "../../../orchestration-v2/ApprovalHistory.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -199,10 +204,22 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
     ).pipe(Effect.andThen(handle(params))),
   );
 
+/** Whether a thread's agent is at work now, by its own runs and never by what it says. */
+const isWorkingShell = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "deletedAt" | "activeRunId" | "pendingBackgroundTasks"
+  >,
+) =>
+  shell.archivedAt === null &&
+  shell.deletedAt === null &&
+  (shell.activeRunId !== null || (shell.pendingBackgroundTasks?.length ?? 0) > 0);
+
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
   `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
 const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
+const encodeIncident = Schema.encodeEffect(Schema.fromJsonString(ChannelIncident));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
 
 const channelFailure = (error: ChannelError) =>
@@ -262,6 +279,12 @@ const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function
   const { runtimeMode, interactionMode } = context.limits;
   return { runtimeMode, interactionMode, ...(limited ? { limited: true as const } : {}) };
 });
+
+const outsideCannotAct = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: "Work that was started from outside this machine cannot act on its alerts.",
+  });
 
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
   html,
@@ -441,7 +464,38 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
     }),
   ),
-  weave_channel_alert: McpToolAccess.writes((post) =>
+  // Only this environment's own agents: not an outside sign-in, a linked machine or its work here.
+  weave_alert_update: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      const { thread } = yield* McpInvocationContext.requireThreadScope(context.scope, "This tool");
+      yield* assertNotLinked(context, "act on this environment's alerts");
+      if ((yield* feedMessageOrigin()) === "outside") return yield* outsideCannotAct();
+      const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+      if (Option.isSome(limits) && !(yield* limits.value.allowsNotify(thread.threadId)))
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "This automation's limits turn notifications off.",
+        });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const notifications = yield* NotificationService.NotificationService;
+      const random = yield* SecureRandom.SecureRandom;
+      const incident = yield* notifications
+        .updateIncident(input, thread.threadId, (worker) =>
+          threads.getThreadShell(worker).pipe(
+            Effect.map((shell) => shell !== null && isWorkingShell(shell)),
+            // Unreadable is no proof that the other agent stopped, so it keeps the alert.
+            Effect.orElseSucceed(() => true),
+            actingFor(theServer("sees whether the agent on an alert still works")),
+          ),
+        )
+        .pipe(Effect.mapError(channelFailure));
+      // Its title, summary and need can be another author's words.
+      const json = yield* encodeIncident(incident).pipe(Effect.mapError(unavailable));
+      return { alert: frameChannelReports(json, yield* random.uuidV4()) };
+    }),
+  ),
+  weave_channel_alert: McpToolAccess.writes(({ resolved, ...post }) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;
       if (caller.thread !== undefined || caller.client === undefined) {
@@ -451,6 +505,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         });
       }
       const notifications = yield* NotificationService.NotificationService;
+      if (resolved === true) {
+        if (post.dedupeKey === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass the dedupeKey of the alert that is over.",
+          });
+        // A program ends its own alerts from outside. A command of an agent here speaks for this
+        // machine, so work that came from outside may not end this machine's alerts with it.
+        if (
+          McpInvocationContext.isLocalCli(caller.client) &&
+          (yield* feedMessageOrigin()) === "outside"
+        )
+          return yield* outsideCannotAct();
+        const ended = yield* notifications
+          .resolveAlert(
+            { dedupeKey: post.dedupeKey, title: post.title, body: post.body },
+            clientPostingIdentity(caller.client),
+          )
+          .pipe(Effect.mapError(channelFailure));
+        return ended ?? { ignored: true as const };
+      }
       return yield* notifications
         .postChannel(
           { ...post, name: "alerts" },
@@ -837,10 +912,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, request } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+        if (request.onlyUser === true)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: ONLY_USER_ANSWERS,
+          });
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
@@ -853,6 +933,44 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { sequence: result.sequence };
       }),
     ),
+  ),
+  weave_approval_list: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { projection, threads, ...caller } = yield* readThread(input.threadId);
+      if (callerLinkOrigin(caller) !== undefined)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Work started from another computer cannot read this one's approvals.",
+        });
+      const history = yield* ApprovalHistory.ApprovalHistory;
+      const page = yield* history
+        .list({
+          ...(input.allThreads === true ? {} : { threadId: projection.thread.id }),
+          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        })
+        .pipe(Effect.mapError(unavailable));
+      // Each thread a row names goes through the read every thread tool uses, so a thread this
+      // agent may not read stays out, by its rows and by its title as a lead.
+      const named = new Set(
+        page.approvals.flatMap(({ threadId, lead }) => [threadId, lead?.threadId ?? threadId]),
+      );
+      const readable = new Set(
+        yield* Effect.filter(named, (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.mapError(unavailable),
+            Effect.map((shell) => shell !== null && shell.deletedAt === null),
+          ),
+        ),
+      );
+      return {
+        approvals: page.approvals.flatMap(({ lead, ...row }) =>
+          readable.has(row.threadId)
+            ? [lead !== undefined && readable.has(lead.threadId) ? { ...row, lead } : row]
+            : [],
+        ),
+        nextCursor: page.nextCursor,
+      };
+    }),
   ),
   weave_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",

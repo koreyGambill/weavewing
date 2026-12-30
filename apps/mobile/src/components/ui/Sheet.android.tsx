@@ -30,6 +30,7 @@ export function Sheet(props: SheetProps) {
               sheet
               title={props.title}
               {...(props.action === undefined ? {} : { actions: [props.action] })}
+              {...(props.menu === undefined ? {} : { menus: [props.menu] })}
               onBack={
                 props.dismissDisabled ? undefined : (props.onBack ?? (() => setIsOpen(false)))
               }

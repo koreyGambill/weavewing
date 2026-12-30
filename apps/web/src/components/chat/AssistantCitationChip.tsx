@@ -1,5 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  citedHtmlPage,
+  citedThreadQuestion,
   citedTrackedAnswer,
   type AssistantCitation,
   type ResponseContextRecord,
@@ -154,13 +156,16 @@ export function AssistantCitationEmbed({
 }) {
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
+  const questionId = citedThreadQuestion(citation.messageId);
+  const page = citedHtmlPage(citation.messageId);
+  const kind = questionId !== null ? "question" : page !== null ? "page" : "response";
   return (
     <ResponseCard
       citation={citation}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
-      label={`Go to quoted response: ${assistantCitationLabel(quoted)}`}
-      title={citedTrackedAnswer(citation.messageId)?.id}
+      label={`Go to quoted ${kind}: ${assistantCitationLabel(quoted)}`}
+      title={citedTrackedAnswer(citation.messageId)?.id ?? questionId ?? page?.title}
       comment={comment}
       leading={leading}
       trailing={trailing}

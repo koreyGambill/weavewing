@@ -1,3 +1,5 @@
+import { savedUnreadDot } from "@weave/shared/channelMute";
+import { useMutedText } from "./ChannelMute";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MAX_CHANNEL_BODY_BYTES } from "@weave/contracts";
@@ -6,7 +8,7 @@ import {
   type AtomCommandResult,
 } from "@weave/client-runtime/state/runtime";
 import { Textarea } from "../ui/textarea";
-import type { Channel, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
+import type { Channel, ChannelBanner, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
 import { ChannelSubscriptions } from "./ChannelSubscriptions";
 import { useChannelListener } from "./useChannelListener";
 import { useId, useState } from "react";
@@ -95,6 +97,61 @@ function invalidGuidance(value: string): string | null {
   return null;
 }
 
+const BANNER_CHOICES = {
+  size: [
+    { value: "off", label: "Off" },
+    { value: "compact", label: "Compact" },
+    { value: "large", label: "Large" },
+  ],
+  color: [
+    { value: "red", label: "Red" },
+    { value: "neutral", label: "Neutral, amber when you're needed" },
+  ],
+  priority: [
+    { value: "high", label: "Before other feeds" },
+    { value: "normal", label: "Normal" },
+  ],
+} as const;
+const BANNER_LABELS = { size: "Banner", color: "Banner color", priority: "Banner priority" };
+
+/** How this feed's open incidents show across the app; color and priority need a banner. */
+function BannerSettings({
+  banner,
+  disabled,
+  onChange,
+}: {
+  banner: ChannelBanner;
+  disabled: boolean;
+  onChange: (banner: ChannelBanner) => void;
+}) {
+  const fields =
+    banner.size === "off" ? (["size"] as const) : (["size", "color", "priority"] as const);
+  return fields.map((field) => (
+    <div key={field} className="flex items-center justify-between gap-2">
+      <span className="shrink-0">{BANNER_LABELS[field]}</span>
+      <Select
+        items={BANNER_CHOICES[field]}
+        value={banner[field]}
+        disabled={disabled}
+        onValueChange={(value) => {
+          if (value) onChange({ ...banner, [field]: value });
+        }}
+      >
+        <SelectTrigger aria-label={BANNER_LABELS[field]}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup>
+          {BANNER_CHOICES[field].map(({ value, label }) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </div>
+  ));
+}
+
 /** Edits the metadata and attention settings of a channel. */
 export function ChannelSettings({
   environmentId,
@@ -109,7 +166,9 @@ export function ChannelSettings({
 }) {
   const [name, setName] = useState(channel.name);
   const [historyDays, setHistoryDays] = useState(String(channel.settings.historyDays));
-  const [settings, setSettings] = useState(channel.settings);
+  const [opened] = useState(channel.settings);
+  const [settings, setSettings] = useState(opened);
+  const mutedText = useMutedText(channel);
   const defaultPostsPerHour = channel.kind === "alerts" ? 20 : 100;
   const configuredPostsPerHour = channel.settings.postsPerHour;
   const [postsPerHour, setPostsPerHour] = useState(
@@ -182,6 +241,11 @@ export function ChannelSettings({
               const trimmed = draft?.trim();
               const next = {
                 ...attention,
+                unreadDot: savedUnreadDot(
+                  opened.unreadDot,
+                  settings.unreadDot,
+                  channel.settings.unreadDot,
+                ),
                 historyDays: Number(historyDays),
                 mustAcknowledge: channel.kind === "alerts" || settings.mustAcknowledge,
                 ...(trimmed ? { guidance: trimmed } : {}),
@@ -194,6 +258,7 @@ export function ChannelSettings({
                   type: "channel.set-settings",
                   channelId: channel.id,
                   settings: next,
+                  keepUnreadDot: settings.unreadDot === opened.unreadDot,
                 })) &&
                 (await listener.save())
               )
@@ -296,6 +361,16 @@ export function ChannelSettings({
                 </SelectPopup>
               </Select>
             </div>
+            {settings.unreadDot === "muted" && mutedText !== null ? (
+              <p className="-mt-2 text-xs text-muted-foreground">{mutedText}</p>
+            ) : null}
+            {settings.banner ? (
+              <BannerSettings
+                banner={settings.banner}
+                disabled={saving}
+                onChange={(banner) => setSettings({ ...settings, banner })}
+              />
+            ) : null}
             <div className="flex items-center justify-between gap-2">
               <span className="shrink-0">Notify</span>
               <Select

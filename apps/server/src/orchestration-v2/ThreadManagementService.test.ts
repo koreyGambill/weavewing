@@ -150,6 +150,19 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(
     ThreadManagementService.withCreationProvenance(
       {
+        type: "thread.tag.set",
+        commandId: CommandId.make("command:thread-management:tag"),
+        threadId: ThreadId.make("thread:thread-management:create"),
+        tag: "bug",
+        tagged: true,
+        byAgent: {},
+      },
+      { createdBy: "user", creationSource: "web" },
+    ),
+  ).not.toHaveProperty("byAgent");
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      {
         type: "runtime-request.respond",
         commandId: CommandId.make("command:thread-management:decline"),
         threadId: ThreadId.make("thread:thread-management:create"),
@@ -160,6 +173,17 @@ it("stamps authoritative provenance on commands that create threads or messages"
       { createdBy: "agent", creationSource: "mcp" },
     ),
   ).toMatchObject({ byUser: false });
+  const approve = {
+    type: "runtime-request.respond" as const,
+    commandId: CommandId.make("command:thread-management:approve"),
+    threadId: ThreadId.make("thread:thread-management:create"),
+    requestId: RuntimeRequestId.make("request:thread-management"),
+    decision: "accept" as const,
+    byUser: true,
+  };
+  expect(ThreadManagementService.asClientCommand(approve, true)).toMatchObject({ byUser: true });
+  // A program's token does not make its answer the user's, whatever the command claims.
+  expect(ThreadManagementService.asClientCommand(approve, false)).toMatchObject({ byUser: false });
   expect(
     ThreadManagementService.withCreationProvenance(
       {

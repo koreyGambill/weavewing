@@ -446,7 +446,7 @@ it("opens scoped sources without questions and clears them when the environment 
   await expect.element(screen.getByText("v1, v2")).toBeVisible();
   await expect.element(screen.getByText("DEMO-12 · Verify export")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: artifactVersion.title }));
-  expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
+  expect(useToolSidebarStore.getState().revealDocument).toEqual({
     id: "design",
     thread: threadRef,
   });

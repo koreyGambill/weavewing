@@ -1,8 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { legacyViewTarget } from "./legacyToolLinks";
+import { legacyViewTarget, redirectLegacyViewLink } from "./legacyToolLinks";
 import { getRouter } from "./router";
+import { useThreadContextSidebarStore } from "./threadContextSidebarStore";
+import { useToolSidebarStore } from "./toolSidebarStore";
 
 describe("legacy tool links", () => {
   it("opens a retired view page's tool in the side panel, with its tab or initiative", () => {
@@ -34,6 +36,28 @@ describe("legacy tool links", () => {
     expect(legacyViewTarget("bitwing", {})).toEqual({
       view: "work-map",
       section: "work-map:bitwing",
+    });
+  });
+
+  it.each([
+    ["artifacts", "links:artifacts"],
+    ["links", "links:everything"],
+  ])("opens the Library at a %s link without a document asked for earlier", (link, section) => {
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("HTMLElement", Object);
+    using _state = {
+      [Symbol.dispose]: () => {
+        useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+        vi.unstubAllGlobals();
+      },
+    };
+    useThreadContextSidebarStore
+      .getState()
+      .show("links", { section: "links:artifacts", artifactId: "another-threads-plan" });
+    expect(() => redirectLegacyViewLink(link, {}, false)).toThrow();
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      revealSection: section,
+      revealDocument: null,
     });
   });
 

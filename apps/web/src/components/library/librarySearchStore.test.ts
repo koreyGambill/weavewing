@@ -40,7 +40,13 @@ vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: { librarySearch: (target: unknown) => target },
 }));
 
-import { createLibrarySearch, type LibraryQuestion, olderInput } from "./librarySearchStore";
+import {
+  createLibrarySearch,
+  type LibraryQuestion,
+  librarySearchOf,
+  olderInput,
+  resetLibrarySearchForTests,
+} from "./librarySearchStore";
 
 const library = createLibrarySearch();
 const { store } = library;
@@ -315,4 +321,19 @@ it("asks for the oldest again when told to, and drops what is gone in place", as
   expect(requests).toHaveLength(1);
   await answer(desk, [10, 30]);
   expect(shown()).toEqual({ rows: ["10", "30"], late: 0 });
+});
+
+it("keeps the kinds a tile shows over a reload, and starts its text anew", () => {
+  const kindsOf = (tile: string) => {
+    const { kinds, text } = librarySearchOf(tile, "links:artifacts").store.getState();
+    return { kinds, text };
+  };
+  expect(kindsOf("tile a")).toEqual({ kinds: ["document"], text: "" });
+  librarySearchOf("tile a").store.setState({ kinds: ["file"], text: "orders" });
+  librarySearchOf("tile b", "links:artifacts").store.setState({ kinds: [] });
+  resetLibrarySearchForTests(true);
+  expect(kindsOf("tile a")).toEqual({ kinds: ["file"], text: "" });
+  expect(kindsOf("tile b")).toEqual({ kinds: [], text: "" });
+  expect(kindsOf("tile c")).toEqual({ kinds: ["document"], text: "" });
+  resetLibrarySearchForTests();
 });

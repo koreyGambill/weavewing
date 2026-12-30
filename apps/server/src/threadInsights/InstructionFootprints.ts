@@ -13,8 +13,8 @@ import {
   WEAVE_BROWSER_TOOL_INSTRUCTIONS,
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
-  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+  type PromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@weave/provider-core/server/runtimeInstructions";
 import * as Context from "effect/Context";
@@ -27,6 +27,8 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 
 export interface PreparedContext {
+  /** The replaceable parts as this session got them; absent means the suggestions. */
+  readonly promptSections?: PromptSections | undefined;
   readonly source: string;
   readonly injectedTools?: ReadonlyArray<string> | undefined;
   readonly instructionSources?: ReadonlyArray<string> | undefined;
@@ -100,18 +102,24 @@ const knownParts = [
     text: WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   },
   { key: "weave:devices", label: "Device tools", text: WEAVE_DEVICE_TOOL_INSTRUCTIONS },
-  { key: "weave:questions", label: "Thread questions", text: WEAVE_QUESTION_TOOL_INSTRUCTIONS },
-  {
-    key: "weave:tracked-answers",
-    label: "Tracked answers",
-    text: WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
-  },
   {
     key: "weave:pull-requests",
     label: "Pull request links and watches",
     text: PULL_REQUEST_LINKING_INSTRUCTIONS,
   },
-].toSorted((left, right) => right.text.length - left.text.length);
+];
+export const PROMPT_SECTION_PARTS = {
+  questions: { key: "weave:questions", label: "Thread questions" },
+  trackedAnswers: { key: "weave:tracked-answers", label: "Tracked answers" },
+} as const;
+const partsWith = ({ questions, trackedAnswers }: PromptSections) =>
+  [
+    ...knownParts,
+    ...(questions === null ? [] : [{ ...PROMPT_SECTION_PARTS.questions, text: questions }]),
+    ...(trackedAnswers === null
+      ? []
+      : [{ ...PROMPT_SECTION_PARTS.trackedAnswers, text: trackedAnswers }]),
+  ].toSorted((left, right) => right.text.length - left.text.length);
 
 export interface PreparedContextPart extends InstructionFootprintPart {
   readonly text: string;
@@ -120,7 +128,9 @@ export interface PreparedContextPart extends InstructionFootprintPart {
 /** Splits adapter-supplied payload into labelled parts, without estimating hidden harness instructions. */
 export function splitPreparedContext(
   entries: PreparedContext["entries"],
+  promptSections: PromptSections = SUGGESTED_PROMPT_SECTIONS,
 ): ReadonlyArray<PreparedContextPart> {
+  const candidates = partsWith(promptSections);
   const parts: {
     key: string;
     label: string;
@@ -162,7 +172,7 @@ export function splitPreparedContext(
       continue;
     }
     const ranges: { start: number; end: number; key: string; label: string }[] = [];
-    for (const part of knownParts) {
+    for (const part of candidates) {
       const start = entry.text.indexOf(part.text);
       const end = start + part.text.length;
       if (start >= 0 && !ranges.some((range) => start < range.end && end > range.start))
@@ -208,9 +218,11 @@ export function splitPreparedContext(
 }
 
 const measurePreparedContext = (
-  context: Pick<PreparedContext, "entries" | "sizedEntries">,
+  context: Pick<PreparedContext, "entries" | "sizedEntries" | "promptSections">,
 ): ReadonlyArray<InstructionFootprintPart> => [
-  ...splitPreparedContext(context.entries).map(({ text: _text, ...part }) => part),
+  ...splitPreparedContext(context.entries, context.promptSections).map(
+    ({ text: _text, ...part }) => part,
+  ),
   ...(context.sizedEntries ?? []).map((entry) => ({
     key: entry.key,
     label: entry.label,

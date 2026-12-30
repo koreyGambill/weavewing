@@ -215,6 +215,7 @@ const LEADER_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "leader 0", command: "workspace.tile.swap" },
   { key: "leader space", command: "workspace.tile.rotate" },
   { key: "leader t", command: "workspace.tile.newTab" },
+  { key: "leader a", command: "workspace.tile.chooseArea", when: "dropdownTerminalFocus" },
   { key: "leader n", command: "workspace.tile.nextTab" },
   { key: "leader p", command: "workspace.tile.previousTab" },
   { key: "leader f", command: "workspace.tile.float" },

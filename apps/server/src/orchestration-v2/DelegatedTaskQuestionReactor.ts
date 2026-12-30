@@ -63,13 +63,17 @@ const make = Effect.gen(function* () {
       request.responseCapability.type === "message"
         ? `Delegated task ${task.id} asked a question and is still working.`
         : `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`;
+    const answering =
+      request.onlyUser === true
+        ? "Only the user can answer it, in their own app: tell them it is waiting."
+        : "Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it.";
     yield* engine.dispatch({
       type: "message.dispatch",
       origin: { kind: "system", event: "subagent question" },
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with weave_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with weave_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. ${answering} If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",

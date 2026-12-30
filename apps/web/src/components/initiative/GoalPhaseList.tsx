@@ -23,7 +23,7 @@ import {
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode, useEffect, useEffectEvent } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "../../lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -55,6 +55,7 @@ import {
   phaseWorkedMs,
   unfixedWords,
   workedLabel,
+  phaseOfReport,
   type PhaseFile,
   type PhaseTone,
 } from "./goalPhases.logic";
@@ -878,6 +879,7 @@ export function GoalPhaseList({
   goalDone,
   environmentId,
   goalId,
+  report,
 }: {
   phases: readonly GoalPhase[];
   planned: readonly GoalPlannedPhase[];
@@ -885,6 +887,8 @@ export function GoalPhaseList({
   goalDone: boolean;
   environmentId: EnvironmentId;
   goalId: GroupId;
+  /** The report to open the list at. */
+  report: number | undefined;
 }) {
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const list = useRef<HTMLOListElement>(null);
@@ -894,6 +898,18 @@ export function GoalPhaseList({
     row?.scrollIntoView({ block: "center" });
     row?.focus({ preventScroll: true });
   }
+  const opened = useRef(false);
+  const showReport = useEffectEvent((loaded: readonly GoalPhase[]) => {
+    const phase = report === undefined ? undefined : phaseOfReport(loaded, report);
+    if (!phase || opened.current) return;
+    opened.current = true;
+    showPhase(phase.id);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls to the report that a link from the arc named, once its row is there
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => showReport(phases));
+    return () => cancelAnimationFrame(frame);
+  }, [phases]);
   return (
     <ol ref={list} aria-label="Phases">
       {(next || planned.length > 0) && (

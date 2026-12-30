@@ -31,12 +31,24 @@ When two servers have the same name, mobile puts what tells them apart in front,
 the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
-or **Labels** on mobile. The labels appear at the bottom of its row, each with
-a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
+or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
+on **Labels** under Fields to see them there. A new label gets a color that your
+other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
-**Group → More → Label** (**Group by → Label** on mobile), an active thread appears under every
-label it has.
+**Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
+first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
+at the thread's title to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
+**Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
+touch and hold a heading in the list. A saved view remembers its headings.
+
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
+robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
+off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+To make an agent's label yours, type its name and choose **Add**.
+
+Labels do not travel along when a thread moves to another computer.
 
 ## Arrange the thread list
 
@@ -248,14 +260,13 @@ folder with the conversation carried over. Finish or stop any work before moving
 
 The thread's views open in the side panel on the right:
 
-- **Marks** holds your bookmark to-dos and personal to-dos.
+- **Marks** holds your bookmark to-dos, personal to-dos and saved bookmarks.
 - **Collaboration**: questions, answers, tasks and passages agents flagged for you
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** opens on **Everything**: all that agents made or pointed to in one list, for this
-  thread or for every thread. **Links** and **Artifacts** beside it show only the thread's links, and only
-  the documents agents publish with the questions attached to them.
+- **Library** holds all that agents made or pointed to in one list, for this thread or for every
+  thread: documents with the questions attached to them, files, links, tickets and more.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -387,10 +398,19 @@ alert. A post or answer you wrote that was not sent stays on the phone. Its chan
 **Not sent**, and while the computer is offline the text has its own row in **Feed**. It is never
 sent by itself.
 
-Use the channel picker in a narrow panel or the channel list in a wider one.
-Choose **Create channel** to add a channel where you have permission. Channels
-with the same name on different machines stay separate. **Filter posts** narrows
-the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
+Use the channel picker in a narrow panel or the channel list in a wider one. Choose **Create
+channel** to add a channel where you have permission. New posts in a new channel show at the Feed
+button; its settings change that. Channels with the same name on different machines stay separate.
+**Filter posts** narrows the current channel. Choose **Display** and then **Show UTC** to compare
+timestamps.
+
+To silence a channel, choose **Mute channel**, or **Mute for…** and 1, 8 or 24 hours. Right-click
+the channel in the list or use its **…** button, open the channel's settings menu, or search the
+command palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A
+muted channel shows no number at the Feed button, for new answers either. An urgent alert that is
+still open stays in the banner on the desktop; the channel's own banner setting turns that off. Its
+entry says until when it is muted. **Unmute channel** stands where muting was. Afterwards the
+channel shows what it showed before, and posts from the muted time are unread without notifying you.
 
 Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
 post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
@@ -450,9 +470,40 @@ Android app show. A page in a post runs no script and loads nothing from the int
 they open, and parts that unfold still do. An interactive page belongs in a thread.
 
 Automations alert after two consecutive failed runs. Each failure episode
-raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
-the headline takes you to the alert. Dismissing the headline leaves the alert
-unacknowledged. The headline returns if the number awaiting acknowledgment rises.
+raises one alert.
+
+An urgent alert comes up as a large banner that floats over the app and moves nothing. The banner
+says what happened, for how long, who wrote it, which agent is on it and what you have to do. A
+repeat from the same sender updates the banner instead of adding another. When several alerts are
+open, the one that needs you stands in front, and **1 more** opens the list.
+
+Once you have seen the banner, it shrinks to a small label in the title bar, such as **A deploy
+failed · 6 min**. That happens when you close or open it, acknowledge the alert, or click or type
+elsewhere after the banner has been in view for two seconds. It never shrinks by itself. The label
+stays until the problem is over; click it to see the banner again. In a narrow window it shows only
+a siren, and several open alerts share one label with their number. A new alert comes up large,
+and so does an old one when you are newly needed or the agent on it stops. A pop-up and a desktop
+notification come only when the alert opens, when somebody says that you have to do something, or
+when the agent on it fails, and only within the feed's hourly limit.
+
+Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
+hours, the next report counts as a new failure: it gets its own post and calls you again. The same
+goes for a failure that comes back after the last one was over. After a week without news such an
+alert ends by itself, without a green banner.
+
+A green banner says that it is over; it goes once you have seen it, in the same way, or an hour
+after you were first there.
+
+Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
+**Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
+from what it says. One sender can have ten alerts open that you have not acknowledged; its
+further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
+keeps the post of an alert until it is over.
+
+Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
+before other feeds. Alerts starts with a large red one and every other feed with none. In another
+feed with a banner, a post with the outcome `fail` opens an alert, and the next `ok` post from the
+same sender about the same link, or with the same title, ends it.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
@@ -837,7 +888,7 @@ feature branches when Xwing is not installed). Stages (**Briefed**, **Implementi
 derived deterministically on each server from Xwing state and events, Git status, command
 executions, and active or finished delegates, and refresh every 30 seconds while visible.
 Pull requests and tickets attached to touched Xwing environments also appear on each
-piece and in the **Links** tab of the thread's **Library**.
+piece and in the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
 delegated to, forked from or opened as side chats. While Arc, Environments, Activity or
@@ -888,20 +939,7 @@ alarm…**. Start, change and stop the check on web or desktop.
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
-You can open **Everything**, **Links** and **Artifacts** in separate tiles and search each one. **Open as
-tile** takes the search of **Everything** along, and **Move to side panel** brings it back.
-In **Artifacts**, choose **With questions to answer** to find documents awaiting
-your input. In **Links**, copy one link, ticket ID or thread link, or copy all
-the results that match your filters. Select **Thread** in the service filter
-to find related threads, or use the **UTC** toggle to switch the list's time zone.
-A web or desktop link's **Copy with details** uses the selected time zone.
-On mobile, **Tickets** in the service menu shows only checklist tickets.
-An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
-to navigate its versions. Answer the questions in a Markdown artifact's latest
-version, tap **Save answers**, then **Add to composer** and send your message.
-Earlier versions are read only.
-
-**Everything** is all of it in one list, newest first: documents, pictures, files, links, pull requests,
+It is one list, newest first: documents, pictures, files, links, pull requests,
 tickets and related threads. It opens on **This thread**. **All threads** searches every thread on every
 connected computer, and **Find something an agent made** in the command palette opens it that way. When
 nothing in this thread matches your words, the list offers what the other threads have. When something does, a
@@ -927,6 +965,19 @@ moves it between the two or unpins it. A globe marks what is pinned everywhere, 
 only those. Four pins show at first, and **Show all** opens the rest. A pin stays when its file is gone, its
 thread was deleted or its computer is offline, and says so. Pins are kept on the computer the thing is on, so
 your other devices show them too. Agents cannot see or change them.
+
+**Open as tile** gives the Library a tile of its own, and a second one while the panel shows only
+**Documents**. The tile takes the panel's search along, and **Move to side panel** brings it back. Each
+keeps its own search. Tiles saved from the earlier **Links** and **Artifacts** tabs still
+open, the latter on documents.
+
+A document opens on its latest version, and its version menu shows the others, which are read only. Answer
+the questions in a Markdown document's latest version, choose **Queue answers**, send them to the composer
+and then send your message.
+
+On mobile, the Library still has separate lists for links and artifacts. **Tickets** in the service menu there
+shows only checklist tickets. Use **Older**, **Newer** and **Latest** to go through an artifact's versions,
+and **Save answers**, then **Add to composer**, to answer its questions.
 
 A result opens over the list, which keeps your search and your place in it. A file opens as a tile: the
 Library closes for it, and Back brings it up again. A pinned Library stays beside the file instead, where the
@@ -963,16 +1014,19 @@ step through them, and you can bind keys to them, and to **Chat: Bookmark
 Selection**, in Settings > Keybindings. To remove a bookmark, use its mark beside
 the message, hover its bar, or select its text again.
 
+A question card has the same two buttons, whether the question is open or answered. Its bookmark
+leads back to the card, and bookmarking a question doesn't answer or reopen it.
+
 In Marks, **Your to-dos** at the top lists this thread's open bookmark
-to-dos, not its plain bookmarks. Click one to jump to it, or tick it once you're
+to-dos, and **Saved** below the to-dos lists its plain bookmarks. Click one to jump to it, or tick it once you're
 finished. Its menu snoozes it until a time you choose, like a thread snooze; a snoozed
 to-do shows when it comes back, and **Unsnooze** or another time changes it. The snooze
 is the bookmark's reminder, so it holds across devices. Open to-dos that are not
 snoozed also show under **Marks** above the composer (see
 [Waiting on you](reviews.md#waiting-on-you)). **All** at the top of Marks lists
 bookmark to-dos across the environment. Its filter shows both open and finished to-dos under **All**, open
-ones under **To-do**, and finished ones under **Done**. Find plain bookmarks on the
-bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
+ones under **To-do**, and finished ones under **Done**. **Saved** below it holds the plain
+bookmarks of every thread; they also show on the bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
 In the mobile app, the clock beside a bookmark in **Bookmarks** sets a reminder, and the same
 clock changes or removes it. Your server keeps the reminder, so it holds across devices and
 restarts. When it is due, the inbox on every connected app shows it without the message's text, and
@@ -1276,7 +1330,7 @@ thread, select it to expand its notes.
 **Related** lists the parent, forks and side chats. Each opens in a
 tile beside the chat. Only agents count toward the badge.
 A subagent started with a role, such as `review` or `implementation`, shows it as
-a small label in its parent's rows, in **Links**, and in its own header.
+a small label in its parent's rows, in **Library** under **Related threads**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.

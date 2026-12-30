@@ -5,7 +5,7 @@ import {
 } from "@weave/client-runtime/design-groups";
 import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2Icon } from "lucide-react";
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
@@ -23,6 +23,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { useOptionTextClick } from "./optionClicks";
 import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
 
 // A mock reports its own height once loaded; this is what it takes until then.
@@ -108,6 +109,7 @@ export function VisualQuestionOptions({
     tileWidth > 0 && tallestMock > 0 ? tallestMock + Number(measured) : LEGACY_TILE_HEIGHT;
   const pick = (optionId: string) =>
     onChoose(designToggledPick(chosenOptionIds, optionId, question.multiSelect));
+  const endedSelection = useOptionTextClick(chosenOptionIds, onChoose);
   const reasoned = options.filter((option) => option.cost !== null || option.why !== null);
   return (
     <div className="min-w-0 space-y-2">
@@ -124,7 +126,9 @@ export function VisualQuestionOptions({
             multiSelect={question.multiSelect}
             picked={chosenOptionIds.includes(option.id)}
             disabled={disabled}
-            onPick={() => pick(option.id)}
+            onPick={(click) => {
+              if (click === undefined || !endedSelection(click)) pick(option.id);
+            }}
             onExpand={(button) => {
               opener.current = button;
               setExpanded(index);
@@ -250,7 +254,8 @@ function VisualOptionTile({
   readonly multiSelect: boolean;
   readonly picked: boolean;
   readonly disabled: boolean;
-  readonly onPick: () => void;
+  /** Takes the click on the option's text; absent for the keyboard. */
+  readonly onPick: (click?: MouseEvent<HTMLElement>) => void;
   readonly onExpand: (button: HTMLButtonElement) => void;
   /** The mock page's own background, so one shorter than its row ends without a band. */
   readonly pageBackground: string | undefined;
@@ -346,14 +351,23 @@ function VisualOptionTile({
           </button>
         ) : null}
       </div>
-      <button
-        type="button"
+      {/* Not a button: browsers let no text in one be selected, and this text can be quoted. */}
+      <div
         role={multiSelect ? "checkbox" : "radio"}
         aria-checked={picked}
         aria-label={option.title}
-        disabled={disabled}
-        onClick={onPick}
-        className="flex min-w-0 flex-1 flex-col text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:cursor-pointer enabled:[&:hover]:bg-foreground/10"
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : 0}
+        onClick={disabled ? undefined : onPick}
+        onKeyDown={(event) => {
+          if (disabled || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          if (!event.repeat) onPick();
+        }}
+        className={cn(
+          "flex min-w-0 flex-1 flex-col text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          !disabled && "cursor-pointer [&:hover]:bg-foreground/10",
+        )}
       >
         <span className="block min-w-0 space-y-0.5 px-2.5 pt-2 pb-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
@@ -380,7 +394,7 @@ function VisualOptionTile({
             </span>
           ) : null}
         </span>
-      </button>
+      </div>
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import "~/index.css";
 
 import { expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { captureAssistantTextSelection } from "../../lib/assistantTextSelection";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { QuestionNoteBox } from "./QuestionNoteBox";
@@ -64,4 +66,23 @@ it("keeps every button inside the box on a narrow card", async () => {
     expect(rect.right).toBeLessThanOrEqual(frame.right);
     expect(rect.left).toBeGreaterThanOrEqual(frame.left);
   }
+});
+
+it("lets a triple click on the text above it be quoted", async () => {
+  // router: false because the box never navigates.
+  await using screen = await render(
+    <div data-assistant-citation-viewport>
+      <section data-assistant-citation-source="thread-question:Q1">
+        <p>Always exact, and as slow as today.</p>
+        {box("")}
+      </section>
+    </div>,
+    { router: false },
+  );
+  await userEvent.tripleClick(screen.getByText("Always exact, and as slow as today."));
+  const viewport = screen.container.querySelector<HTMLElement>(
+    "[data-assistant-citation-viewport]",
+  )!;
+  const quoted = captureAssistantTextSelection(viewport, window.getSelection());
+  expect(quoted?.selector.text).toBe("Always exact, and as slow as today.");
 });

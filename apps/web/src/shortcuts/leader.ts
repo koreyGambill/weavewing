@@ -26,6 +26,9 @@ export function createLeaderHandler(input: {
 }) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: KeybindingShortcut | undefined;
+  let pendingSince = 0;
+  // A prefix whose timer ran out. While the app is busy, the timer can beat a key pressed in time.
+  let expired: KeybindingShortcut | undefined;
   let controlPressedAt: number | undefined;
   const readShortcut = () => {
     const config = input.keybindings();
@@ -43,6 +46,7 @@ export function createLeaderHandler(input: {
   return {
     cancel() {
       controlPressedAt = undefined;
+      expired = undefined;
       cancel();
     },
     releaseControl() {
@@ -52,6 +56,12 @@ export function createLeaderHandler(input: {
       event: ShortcutEventLike & Pick<KeyboardEvent, "timeStamp">,
     ): "prefix" | "sequence" | "cancel" | "passthrough" | null {
       const shortcut = readShortcut();
+      if (!["Control", "Shift", "Alt", "Meta"].includes(event.key)) {
+        const inTime = event.timeStamp - pendingSince < LEADER_TIMEOUT_MS;
+        if (!inTime) cancel();
+        else if (expired && !event.repeat) pending = expired;
+        expired = undefined;
+      }
       if (pending && !sameShortcut(pending, shortcut)) cancel();
       if (!shortcut) return null;
       if (event.key === "Control") {
@@ -79,7 +89,11 @@ export function createLeaderHandler(input: {
       if (!event.repeat) {
         pending = shortcut;
         input.changed(true);
-        timer = setTimeout(cancel, LEADER_TIMEOUT_MS);
+        pendingSince = event.timeStamp;
+        timer = setTimeout(() => {
+          expired = pending;
+          cancel();
+        }, LEADER_TIMEOUT_MS);
       }
       return "prefix";
     },

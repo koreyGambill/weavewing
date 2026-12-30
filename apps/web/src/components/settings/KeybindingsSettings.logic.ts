@@ -492,6 +492,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (command === "workspace.tile.swap") return "Swap Tiles";
   if (command === "workspace.tile.float") return "Float or Dock Tile";
   if (command === "workspace.tile.newTab") return "New Tab in Tile";
+  if (command === "workspace.tile.chooseArea") return "Drop-down: Choose an Area for a New Tile";
   if (command === "workspace.tile.closeAllTabs") return "Close All Tabs in Tile";
   if (command === "workspace.tile.closeTab") return "Close Tab in Tile";
   if (command === "workspace.tile.actions") return "Tile Actions Menu";

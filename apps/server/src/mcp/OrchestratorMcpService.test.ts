@@ -4463,6 +4463,28 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
+    it.effect("says how many script automations it leaves out, and nothing else about them", () =>
+      Effect.gen(function* () {
+        const upserted = yield* Ref.make(0);
+        const script = task({
+          id: ScheduledTaskId.make("scheduled-task:script"),
+          title: "Private title",
+          agent: { type: "script", path: "/private/backup.sh", afterwards: [] },
+        });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([task({}), script], null, upserted)),
+        );
+        const listed = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
+        assert.lengthOf(listed.tasks, 1);
+        assert.match(listed.notListed ?? "", /^1 automation that runs a script is not listed/);
+        assert.notMatch(JSON.stringify(listed), /rivate/);
+        const refused = yield* mcp
+          .updateScheduledTask(supervisedClient, { scheduledTaskId: script.id, prompt: "Mine" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "task_not_found");
+      }),
+    );
+
     it.effect("checks a bound task against its thread's current modes", () =>
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);

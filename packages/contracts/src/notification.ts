@@ -54,6 +54,8 @@ export const NotificationSource = Schema.Union([
     authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
     /** A Post-to-feeds grant posted it; `authorId` is the name the grant was issued under. */
     postedThrough: Schema.optionalKey(Schema.Literal("feed-grant")),
+    /** A script on this machine wrote it, named by `authorId`; what it says can be anyone's text. */
+    script: Schema.optionalKey(Schema.Literal(true)),
     origin: Schema.optionalKey(FeedMessageOrigin),
   }),
   Schema.Struct({
@@ -110,6 +112,8 @@ export const Notification = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   verification: Schema.optional(NotificationVerification),
   repeatCount: NonNegativeInt,
+  /** What the user has to do about it, said by its sender or by the agent that took it on. */
+  need: Schema.optional(Schema.String),
 });
 export type Notification = typeof Notification.Type;
 
@@ -125,6 +129,8 @@ export const NotificationStreamEvent = Schema.Union([
     type: Schema.Literal("snapshot"),
     ...NotificationCounts,
     items: Schema.Array(Notification),
+    /** The last mute of Alerts ended then. What came in before it is shown without a pop-up. */
+    quietThrough: Schema.optionalKey(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("upsert"),

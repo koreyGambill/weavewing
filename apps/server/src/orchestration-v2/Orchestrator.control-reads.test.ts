@@ -349,6 +349,7 @@ it.effect(
             type: "runtime-request.respond",
             commandId: rejectedId,
             threadId,
+            byUser: true,
             ...invalid,
           })
           .pipe(Effect.result);
@@ -361,6 +362,7 @@ it.effect(
         threadId,
         requestId: RuntimeRequestId.make("child"),
         decision: "decline",
+        byUser: true,
         feedback,
       });
       const projection = yield* projections.getThreadProjection(threadId);
@@ -559,13 +561,17 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
         },
       });
       yield* projections.apply(card(name, index + 1, "waiting"));
-      yield* orchestrator.dispatch({
-        type: "runtime-request.respond",
-        commandId: CommandId.make(`respond:${name}`),
-        threadId,
-        requestId: RuntimeRequestId.make(name),
-        ...answer,
-      });
+      const answered = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`respond:${name}`),
+          threadId,
+          requestId: RuntimeRequestId.make(name),
+          ...answer,
+        })
+        .pipe(Effect.result);
+      // An agent cannot answer, not even with a refusal.
+      assert.equal(Result.isSuccess(answered), answer.byUser, name);
     }
     const histories = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
       items.flatMap((item) => {
@@ -676,6 +682,7 @@ it.effect(
           threadId,
           requestId: RuntimeRequestId.make("plain"),
           decision: "discuss",
+          byUser: true,
         })
         .pipe(Effect.result);
       assert.isTrue(Result.isFailure(refused));
@@ -689,6 +696,7 @@ it.effect(
         threadId,
         requestId: RuntimeRequestId.make("native"),
         decision: "discuss",
+        byUser: true,
         feedback: question,
       });
       // Even a provider that takes feedback gets no note: the note travels in the message.
@@ -2805,6 +2813,7 @@ it.effect("keeps a snooze when a live question is cancelled or an approval is an
         threadId,
         requestId,
         decision: kind === "user_input" ? "cancel" : "accept",
+        byUser: true,
       });
       const after = yield* projections.getThread(threadId);
       assert.deepEqual(after.snoozedUntil, before.snoozedUntil);

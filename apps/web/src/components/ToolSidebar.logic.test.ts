@@ -139,7 +139,7 @@ describe("side area", () => {
     expect(run(floated, { type: "show", view: "checklist" }).floating).toBe(false);
   });
 
-  it.each(["throughput", "work-map"] as const)(
+  it.each(["throughput", "work-map", "scripts"] as const)(
     "downgrades %s to Inbox while preserving the base panel settings",
     (selected) => {
       const stored = { ...basePanel, ...storedSideAreaView(selected, null), stripVisible: false };
@@ -268,6 +268,7 @@ describe("side area", () => {
       "inbox",
       "questions",
       "automations",
+      "scripts",
       "calendar",
       "throughput",
       "work-map",
@@ -369,7 +370,7 @@ describe("side area", () => {
     expect(arrived).toMatchObject({
       open: true,
       view: "links",
-      libraryTab: "links:artifacts",
+      revealSection: "links:artifacts",
       arrival: null,
       locked: null,
     });
@@ -462,9 +463,9 @@ describe("side area", () => {
       threadSection: null,
       hidden: [],
       revealSection: null,
+      revealDocument: null,
       arrival: null,
       workTab: "work-map:map",
-      libraryTab: "links:everything",
       contextTab: "details:thread",
       arc: null,
     });
@@ -599,7 +600,6 @@ describe("side area", () => {
         view: "links",
         threadView: "links",
         threadSection: "links:threads",
-        libraryTab: "links:links",
         revealSection: "links:threads",
       },
     ],
@@ -758,7 +758,7 @@ describe("Workmap inside Work", () => {
 describe("Artifacts inside Library", () => {
   const stored = { open: true, width: 300, pinned: true, locked: threadA };
 
-  it("opens a stored Artifacts panel as Library on its Artifacts tab, keeping the lock", () => {
+  it("opens a stored Artifacts panel as Library on its documents, keeping the lock", () => {
     const panel = restoreSideArea({
       ...stored,
       view: "artifacts",
@@ -768,39 +768,34 @@ describe("Artifacts inside Library", () => {
     expect(panel).toMatchObject({
       open: true,
       view: "links",
-      libraryTab: "links:artifacts",
+      revealSection: "links:artifacts",
       threadView: "links",
       locked: threadA,
     });
     expect(toolOrderOf(panel.toolGroups).slice(0, 3)).toEqual(["calendar", "links", "usage"]);
   });
 
-  it("opens Links on its tab, and keeps the remembered tab through other views", () => {
+  it("asks the Library for a kind once, and leaves its place alone after", () => {
     const artifacts = run(INITIAL_SIDE_AREA, {
       type: "show",
       view: "links",
       section: "links:artifacts",
     });
-    expect(artifacts).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
-    const elsewhere = run(
+    expect(artifacts).toMatchObject({
+      view: "links",
+      revealSection: "links:artifacts",
+      threadSection: null,
+    });
+    const back = run(
       artifacts,
       { type: "show", view: "calendar" },
       { type: "show", view: "links" },
     );
-    expect(elsewhere.libraryTab).toBe("links:artifacts");
-    expect(
-      run(elsewhere, { type: "show", view: "links", section: "links:threads" }).libraryTab,
-    ).toBe("links:links");
-    const picked = run(artifacts, { type: "selectLibraryTab", tab: "links:links" });
-    expect(picked).toMatchObject({ libraryTab: "links:links", revealSection: null });
-    expect(
-      restoreSideArea({ ...stored, view: "links", libraryView: "links:artifacts" }),
-    ).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
-    // An older build stored Links whether or not anyone had picked it.
-    expect(restoreSideArea({ ...stored, view: "links", libraryTab: "links:links" })).toMatchObject({
-      view: "links",
-      libraryTab: "links:everything",
-    });
+    expect(back.revealSection).toBeNull();
+    // Older builds stored the tab beside the view.
+    expect(restoreSideArea({ ...stored, view: "links", libraryView: "links:links" })).toMatchObject(
+      { view: "links", revealSection: null },
+    );
   });
 
   it("opens Context on a revealed tab, keeps a picked tab, and reopens on the remembered one", () => {
@@ -1050,7 +1045,7 @@ describe("tool groups", () => {
   const grouped = [
     group("g1", ["inbox", "questions", "checklist"], "Attention"),
     group("g2", ["work-map", "links", "details"], "Workspace"),
-    group("g3", ["calendar", "automations", "throughput", "usage"], "Utilities"),
+    group("g3", ["calendar", "automations", "scripts", "throughput", "usage"], "Utilities"),
   ];
 
   it("starts new rails with Attention, Workspace and Utilities, each tool once", () => {
@@ -1058,7 +1053,7 @@ describe("tool groups", () => {
     expect(groups).toEqual(grouped);
     expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
     expect(restoreToolGroups(undefined, undefined)).toEqual(groups);
-    expect(toolOrderOf(groups)).toHaveLength(10);
+    expect(toolOrderOf(groups)).toHaveLength(11);
     expect(new Set(toolOrderOf(groups))).toEqual(
       new Set(toolOrderOf(restoreToolGroups([stored("g1", [])], undefined))),
     );
@@ -1079,7 +1074,7 @@ describe("tool groups", () => {
       oldDefaults["the two-group rail from before Initiative and Bitwing became Work tabs"];
     const settled = [
       group("g1", ["inbox", "questions", "work-map", "checklist", "links", "details"]),
-      group("g2", ["calendar", "automations", "throughput", "usage"]),
+      group("g2", ["calendar", "automations", "throughput", "usage", "scripts"]),
     ];
     const named = [{ ...current[0]!, label: "Mine" }, current[1]!];
     expect(restoreToolGroups(named, undefined)).toEqual([
@@ -1114,7 +1109,11 @@ describe("tool groups", () => {
     ];
     expect(restoreToolGroups(preFoldReordered, undefined)).toEqual(settled);
     const extraGroup = [...current, stored("g3", [])];
-    expect(restoreToolGroups(extraGroup, undefined)).toEqual([...settled, group("g3", [])]);
+    expect(restoreToolGroups(extraGroup, undefined)).toEqual([
+      settled[0],
+      group("g2", ["calendar", "automations", "throughput", "usage"]),
+      group("g3", ["scripts"]),
+    ]);
     const renumbered = [stored("g2", current[0]!.tools), stored("g1", current[1]!.tools)];
     expect(restoreToolGroups(renumbered, undefined)).toEqual([
       { ...settled[0]!, id: "g2" },
@@ -1162,7 +1161,7 @@ describe("tool groups", () => {
     expect(ids(restored)).toEqual([
       ["inbox"],
       ["checklist", "work-map", "links", "details"],
-      ["questions", "automations", "calendar", "throughput", "usage"],
+      ["questions", "automations", "calendar", "throughput", "usage", "scripts"],
     ]);
     expect(restored[0]).toMatchObject({ label: "Mine", mark: "MY" });
   });

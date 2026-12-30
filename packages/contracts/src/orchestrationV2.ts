@@ -73,7 +73,7 @@ import {
 } from "./groups.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredAgentThreadTags, StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { WaitingCounts, WaitingItemSummary } from "./waitingItems.ts";
 import { ThreadFlagWaitingRow } from "./threadFlags.ts";
 import { TrackedAnswerWaitingRow, TrackedAsk } from "./trackedAnswers.ts";
@@ -110,6 +110,7 @@ import {
   ProviderApprovalOptionDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
+  ProviderApprovalRepeat,
   ProviderInteractionMode,
   ProviderRequestKind,
   ProviderUserInputAnswers,
@@ -893,6 +894,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Which of the tags agents applied, and who. */
+  agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
@@ -1957,8 +1960,19 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
   decision: Schema.optional(ProviderApprovalOptionDecision),
+  /** The user also allowed exactly this action again. */
+  repeat: Schema.optional(Schema.Boolean),
+  /** Nobody was asked: the user had already allowed it in this earlier approval. */
+  allowedBy: Schema.optional(RuntimeRequestId),
+  /**
+   * A question only the user may answer, because its answer can allow something. The adapter sets it
+   * from where the question came from, never from what it says.
+   */
+  onlyUser: Schema.optional(Schema.Boolean),
   /** Declined so the user can discuss it with the agent before approving. */
   discussed: Schema.optional(Schema.Boolean),
+  /** The mode an approval's thread was set to when it asked. Absent on older requests. */
+  runtimeMode: Schema.optional(RuntimeMode),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
 });
@@ -2572,6 +2586,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    repeat: Schema.optional(ProviderApprovalRepeat),
     /**
      * Equal for two requests only when they run the same command, argument for argument, in the same
      * folder. Absent when the provider does not say both; `prompt` alone can look the same for two.
@@ -3183,6 +3198,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Which of the tags agents applied, and who. */
+  agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** The profile the thread belongs to. Absent means the first one. Only the server's commit sets it. */
@@ -3662,6 +3679,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    repeat: Schema.optional(ProviderApprovalRepeat),
     exactAction: Schema.optional(Schema.String),
     declinedByUser: Schema.optional(Schema.Boolean),
     declineNote: Schema.optional(Schema.String),
@@ -4325,6 +4343,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     tag: ThreadTag,
     tagged: Schema.Boolean,
+    /** Set by the server when an agent asks, which cannot remove a tag of the user's. */
+    byAgent: Schema.optional(Schema.Struct({ threadId: Schema.optionalKey(ThreadId) })),
   }),
   /** Replaces the thread's tool overrides and reloads its Claude session, even when unchanged. */
   Schema.Struct({
@@ -4599,6 +4619,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
+    /** With `accept`: take the request's `repeat` offer too. */
+    repeat: Schema.optional(Schema.Boolean),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
@@ -6542,6 +6564,11 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
     ).check(Schema.isMaxLength(1_000)),
   ),
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /**
+   * Also match what the agent's work rows stand for, one match per row, among the rows this tool
+   * call visibility shows. Tool output is never searched.
+   */
+  work: Schema.optionalKey(Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"])),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(
@@ -6560,6 +6587,8 @@ export const OrchestrationV2ThreadFindMatch = Schema.Struct({
 });
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
   complete: Schema.optionalKey(Schema.Boolean),
+  /** Every message is counted and can be stepped through; work rows are still being read. */
+  searchingWork: Schema.optionalKey(Schema.Boolean),
   snapshotSequence: NonNegativeInt,
   totalMatches: NonNegativeInt,
   activeIndex: NonNegativeInt,

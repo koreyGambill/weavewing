@@ -282,6 +282,7 @@ export function GoalRow({
   move,
   line,
   heading,
+  report,
   context = false,
 }: {
   row: InitiativeGoalRow;
@@ -300,6 +301,8 @@ export function GoalRow({
   };
   /** Without a line, the goal has a panel of its own under this heading. */
   heading?: ReactNode;
+  /** The report to open its phases at. */
+  report?: number | undefined;
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
@@ -592,6 +595,7 @@ export function GoalRow({
   const opened = brief && (
     <GoalPage
       everyAsk={!line}
+      report={report}
       {...{ row, brief, initiative, environmentId, threads, mutation, menu, confirmation, reason }}
     >
       {details}

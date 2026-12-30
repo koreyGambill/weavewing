@@ -5,6 +5,12 @@
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
+/* A view in a tile too low for its usual spacing, as in the drop-down at its first height. */
+@custom-variant short-tile {
+  @container view-tile (height < 22rem) {
+    @slot;
+  }
+}
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
@@ -133,7 +139,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
-  /* Room the page leaves below its top bar while the urgent alert banner stands there. */
+  /* Height of the floating urgent alert banner, which pop-ups stay clear of. */
   --urgent-alert-row: 0px;
   --workspace-overlay-radius: 10px;
   --workspace-overlay-surface: color-mix(
@@ -2762,6 +2768,19 @@ code {
       --thread-header-controls-inset: calc(var(--spacing) * 32);
     }
   }
+  /* A long thread title is cut before the label of an open incident. */
+  [data-tool-sidebar-layout]:has(> [data-workspace-global-controls] [data-incident-label])
+    .thread-header-controls-clearance {
+    --thread-header-controls-inset: calc(var(--spacing) * 21);
+    @variant md {
+      --thread-header-controls-inset: calc(var(--spacing) * 72);
+    }
+  }
+  [data-tool-sidebar-layout]:has(> [data-incident-label-beside] [data-incident-label])
+    .thread-header-controls-clearance {
+    --thread-header-controls-inset: calc(var(--spacing) * 62);
+    --docked-tool-gap: calc(var(--spacing) * 62);
+  }
   /* The overlap the composer must clear: the panel's cover plus a gap, or zero when it covers nothing. */
   .docked-tool-composer-clearance {
     --docked-tool-composer-overlap: min(
@@ -2895,7 +2914,6 @@ code {
   border-start-end-radius: inherit;
 }
 .workspace-tools-titlebar {
-  margin-bottom: var(--urgent-alert-row);
   padding-top: var(--workspace-controls-top);
   padding-inline-start: calc(var(--side-area-header-left, 0px) + 0.375rem);
   padding-inline-end: calc(var(--side-area-header-right, 0px) + 0.5rem);
@@ -2905,9 +2923,6 @@ code {
   border-start-start-radius: var(--workspace-overlay-radius);
   border-end-start-radius: var(--workspace-overlay-radius);
   background: var(--workspace-canvas-base);
-}
-.wco .workspace-tools-titlebar {
-  margin-bottom: 0;
 }
 .wco .workspace-tools-rail {
   top: var(--workspace-topbar-height);
@@ -3249,7 +3264,6 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 }
 
 [data-thread-tiling][data-shared-tile-titlebar] [data-top-edge-tile] {
-  --tile-titlebar-gap: var(--urgent-alert-row);
   --tile-titlebar-height: var(--workspace-topbar-height);
 }
 [data-sidebar-state="expanded"] .workspace-tile-frame[data-overlapping-window-chrome] {

@@ -73,7 +73,7 @@ const descriptor = {
   // A matching version, since a mismatch adds an update banner a typical user never sees.
   serverVersion: APP_VERSION,
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-  capabilities: { repositoryIdentity: true, sidebarGroups: true },
+  capabilities: { repositoryIdentity: true, sidebarGroups: true, scripts: true },
 };
 const auth = {
   policy: "loopback-browser",
@@ -251,6 +251,7 @@ export interface FakeThread {
       | "waitingCounts"
       | "waitingAnswers"
       | "waitingFlags"
+      | "agentTags"
       | "pinnedAt"
       | "pendingRuntimeRequest"
       | "tags"
@@ -764,7 +765,10 @@ export function installFakeEnvironment(
     readonly linksIndex?: boolean;
     /** Advertise `library.search`, or only what a server from before its filters knows. */
     readonly librarySearch?: boolean | "older";
+    /** Advertise the list of answered approvals. */
+    readonly approvalHistory?: boolean;
     readonly goalKeepChecking?: boolean;
+    channelMute?: boolean;
     /** Advertise messages that the server sends later. */
     readonly scheduledMessages?: boolean;
     readonly xwingEnvironments?: boolean;
@@ -806,7 +810,9 @@ export function installFakeEnvironment(
     options?.comments ||
     options?.linksIndex ||
     options?.librarySearch ||
+    options?.approvalHistory ||
     options?.goalKeepChecking ||
+    options?.channelMute ||
     options?.scheduledMessages ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
@@ -823,6 +829,7 @@ export function installFakeEnvironment(
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
+          ...(options.approvalHistory ? { approvalHistory: true } : {}),
           ...(options.sideChats ? { sideChats: true } : {}),
           ...(options.summaryHandoff ? { summaryHandoff: true } : {}),
           ...(options.summaryHandoffOptions ? { summaryHandoffOptions: true } : {}),
@@ -838,11 +845,13 @@ export function installFakeEnvironment(
           ...(options.librarySearch
             ? {
                 librarySearch: true,
+                workspaceVersion: 2 as const,
                 libraryFilters: options.librarySearch !== "older",
                 libraryPins: options.librarySearch !== "older",
               }
             : {}),
           ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
+          ...(options.channelMute ? { channelMute: true } : {}),
           ...(options.scheduledMessages ? { scheduledMessages: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),

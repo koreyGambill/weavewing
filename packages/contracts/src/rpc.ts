@@ -61,6 +61,11 @@ import {
   LinksSearchResult,
 } from "./links.ts";
 import {
+  ApprovalHistoryError,
+  ApprovalHistoryInput,
+  ApprovalHistoryPage,
+} from "./approvalHistory.ts";
+import {
   LibraryCounts,
   LibraryCountsInput,
   LibraryError,
@@ -73,6 +78,14 @@ import {
   LibraryPinsListInput,
   LibraryPinsUpdateInput,
 } from "./libraryPins.ts";
+import {
+  ScriptError,
+  ScriptInput,
+  ScriptOutputEvent,
+  ScriptsSnapshot,
+  ScriptsSubscribeInput,
+  ScriptsUpdateInput,
+} from "./scripts.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -720,8 +733,14 @@ export const WS_METHODS = {
   linksOccurrences: "links.occurrences",
   librarySearch: "library.search",
   libraryCounts: "library.counts",
+  approvalHistory: "approvals.history",
   libraryPinsList: "libraryPins.list",
   libraryPinsUpdate: "libraryPins.update",
+  scriptsSubscribe: "scripts.subscribe",
+  scriptsUpdate: "scripts.update",
+  scriptsRun: "scripts.run",
+  scriptsStop: "scripts.stop",
+  scriptsOutput: "scripts.output",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -1975,6 +1994,12 @@ const WsLibraryCountsRpc = Rpc.make(WS_METHODS.libraryCounts, {
   error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
 });
 
+const WsApprovalHistoryRpc = Rpc.make(WS_METHODS.approvalHistory, {
+  payload: ApprovalHistoryInput,
+  success: ApprovalHistoryPage,
+  error: Schema.Union([ApprovalHistoryError, EnvironmentAuthorizationError]),
+});
+
 const WsLibraryPinsListRpc = Rpc.make(WS_METHODS.libraryPinsList, {
   payload: LibraryPinsListInput,
   success: Schema.Array(LibraryPin),
@@ -1985,6 +2010,38 @@ const WsLibraryPinsUpdateRpc = Rpc.make(WS_METHODS.libraryPinsUpdate, {
   payload: LibraryPinsUpdateInput,
   success: Schema.Void,
   error: Schema.Union([LibraryPinError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsSubscribeRpc = Rpc.make(WS_METHODS.scriptsSubscribe, {
+  payload: ScriptsSubscribeInput,
+  success: ScriptsSnapshot,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsScriptsUpdateRpc = Rpc.make(WS_METHODS.scriptsUpdate, {
+  payload: ScriptsUpdateInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsRunRpc = Rpc.make(WS_METHODS.scriptsRun, {
+  payload: ScriptInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsStopRpc = Rpc.make(WS_METHODS.scriptsStop, {
+  payload: ScriptInput,
+  success: Schema.Void,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+});
+
+const WsScriptsOutputRpc = Rpc.make(WS_METHODS.scriptsOutput, {
+  payload: ScriptInput,
+  success: ScriptOutputEvent,
+  error: Schema.Union([ScriptError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
@@ -3528,8 +3585,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinksOccurrencesRpc,
   WsLibrarySearchRpc,
   WsLibraryCountsRpc,
+  WsApprovalHistoryRpc,
   WsLibraryPinsListRpc,
   WsLibraryPinsUpdateRpc,
+  WsScriptsSubscribeRpc,
+  WsScriptsUpdateRpc,
+  WsScriptsRunRpc,
+  WsScriptsStopRpc,
+  WsScriptsOutputRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

@@ -16,14 +16,18 @@ import type {
   LibrarySearchInput,
   ScopedThreadRef,
 } from "@weave/contracts";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 
+import { resolveStorage } from "../../lib/storage";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSidebarStore";
+import type { LibrarySection, LibraryTile } from "../ToolSidebar.logic";
 import { ALL_TIME, type ChosenRange } from "./indexedLinks.logic";
-import type { ShownKind } from "./libraryItems.logic";
+import { SHOWN_KINDS, type ShownKind } from "./libraryItems.logic";
 
 /** What a search asks every computer for. */
 export interface LibraryQuestion {
@@ -179,8 +183,9 @@ export const searchInput = ({
 /** One view's search. It outlives the view, so coming back finds the same text, rows and place. */
 export type LibrarySearch = ReturnType<typeof createLibrarySearch>;
 
-export function createLibrarySearch() {
-  const store = createStore<LibrarySearchState>(() => EMPTY);
+export function createLibrarySearch(startKinds: ReadonlyArray<ShownKind> = []) {
+  const start = { ...NO_FILTERS, kinds: startKinds };
+  const store = createStore<LibrarySearchState>(() => ({ ...EMPTY, ...start }));
   let run: Run | null = null;
 
   const setSource = (environmentId: EnvironmentId, change: Partial<LibrarySource>) =>
@@ -429,7 +434,12 @@ export function createLibrarySearch() {
   function visit(thread: string) {
     const state = store.getState();
     if (state.thread === thread) return;
-    store.setState(state.scope === "thread" ? { ...NO_FILTERS, thread, opened: null } : { thread });
+    store.setState(state.scope === "thread" ? { ...start, thread, opened: null } : { thread });
+  }
+
+  /** Shows this thread's things of a kind, or a document of any thread over them. */
+  function openAt(section: LibrarySection, opened: OpenedArtifact | null) {
+    store.setState({ ...NO_FILTERS, scope: "thread", kinds: SECTION_KINDS[section], opened });
   }
 
   return {
@@ -443,6 +453,7 @@ export function createLibrarySearch() {
     hold,
     showLate,
     visit,
+    openAt,
     clear: () => store.setState(NO_FILTERS),
     reset: () => {
       stop();
@@ -457,30 +468,87 @@ function chosenIn({ store }: LibrarySearch) {
   return { thread, scope, text, kinds, unanswered, oldest, range, days, opened };
 }
 
+/** Whether a tile already shows what the side panel does. */
+export function tileShowsPanelSearch(tile: string, startsAt: LibraryTile): boolean {
+  const shown = (search: LibrarySearch) => JSON.stringify({ ...chosenIn(search), thread: null });
+  return shown(librarySearchOf(tile, startsAt)) === shown(librarySearchOf(null));
+}
+
 /** Gives one view's search to another, which asks for it anew. Null is the side panel's. */
 export const carryLibrarySearch = (from: string | null, to: string | null) =>
   librarySearchOf(to).store.setState(chosenIn(librarySearchOf(from)));
 
+const SECTION_KINDS: { readonly [Section in LibrarySection]: ReadonlyArray<ShownKind> } = {
+  "links:everything": [],
+  "links:links": [],
+  "links:artifacts": ["document"],
+  "links:threads": ["thread"],
+  "links:tickets": ["ticket"],
+  "links:pull-requests": ["pull-request"],
+};
+
 const PANEL = "panel";
 const searches = new Map<string, LibrarySearch>();
 
+/** Tiles whose kinds are remembered; the ones changed longest ago are forgotten first. */
+const REMEMBERED_TILES = 200;
+
+/** The kinds each tile shows, so that a reload keeps them. Its text and place start fresh. */
+const useTileKinds = create(
+  persist<{ readonly byTile: Readonly<Record<string, ReadonlyArray<ShownKind>>> }>(
+    () => ({ byTile: {} }),
+    {
+      name: "weave:library-tile-kinds",
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),
+      ),
+    },
+  ),
+);
+
+function rememberKinds(tile: string, kinds: ReadonlyArray<ShownKind>) {
+  const { [tile]: _earlier, ...others } = useTileKinds.getState().byTile;
+  const kept = Object.entries(others).slice(1 - REMEMBERED_TILES);
+  useTileKinds.setState({ byTile: { ...Object.fromEntries(kept), [tile]: kinds } });
+}
+
 /** The search of a view, by the tile it is in, or of the side panel. */
-export function librarySearchOf(tile: string | null): LibrarySearch {
-  const key = tile ?? PANEL;
-  const search = searches.get(key) ?? createLibrarySearch();
-  searches.set(key, search);
+export function librarySearchOf(tile: string | null, startsAt?: LibraryTile): LibrarySearch {
+  const known = searches.get(tile ?? PANEL);
+  if (known) return known;
+  const remembered = tile === null ? undefined : useTileKinds.getState().byTile[tile];
+  const search = createLibrarySearch(
+    remembered?.filter((kind) => SHOWN_KINDS.includes(kind)) ??
+      (startsAt ? SECTION_KINDS[startsAt] : undefined),
+  );
+  if (tile !== null)
+    search.store.subscribe(({ kinds }, before) => {
+      if (kinds !== before.kinds) rememberKinds(tile, kinds);
+    });
+  searches.set(tile ?? PANEL, search);
   return search;
 }
 
-export const resetLibrarySearchForTests = () => {
+/** Forgets every search, as a reload does, and what tiles remember over one unless `reloads`. */
+export const resetLibrarySearchForTests = (reloads = false) => {
+  const { byTile } = useTileKinds.getState();
   for (const search of searches.values()) search.reset();
   searches.clear();
+  useTileKinds.setState({ byTile: reloads ? byTile : {} });
 };
+
+/** The tile the side panel's Library opens as, which starts on documents where the panel shows only those. */
+export function libraryTileOfPanel(): LibraryTile {
+  const { kinds, opened } = librarySearchOf(null).store.getState();
+  return opened !== null || (kinds.length === 1 && kinds[0] === "document")
+    ? "links:artifacts"
+    : "links:everything";
+}
 
 /** Opens the search of every thread in the side panel with the cursor in its field, over an opened artifact too. */
 export function openLibrarySearch() {
   librarySearchOf(null).store.setState({ scope: "all", focusField: true, opened: null });
-  useThreadContextSidebarStore.getState().show("links", { section: "links:everything" });
+  useThreadContextSidebarStore.getState().show("links");
   // The panel's own heading would take focus otherwise.
   takeSideAreaFocusRequest(sideAreaOpenRequests());
 }

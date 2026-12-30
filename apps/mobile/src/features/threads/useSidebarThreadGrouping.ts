@@ -7,6 +7,7 @@ import {
   SidebarThreadOrder,
   SIDEBAR_GROUP_BY_LABEL,
   SIDEBAR_THREAD_ORDER_LABEL,
+  sidebarThreadLabels,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
@@ -19,10 +20,14 @@ import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/
 import { environmentServerConfigsAtom } from "../../state/server";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { useKeepThreadLabelColors } from "../../state/thread-label-colors";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { HomeListFilterMenuEnvironment } from "../home/home-list-filter-menu";
+import { labelHeadingMenu } from "./labelHeadingMenu";
+
+const NO_HEADINGS: readonly string[] = [];
 
 const sameGroupNames = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((name, index) => name === right[index]);
@@ -43,8 +48,11 @@ export function useSidebarThreadGrouping(input: {
   const collapsed = preferences?.sidebarCollapsedSections;
   const namedOrder = preferences?.sidebarNamedOrder;
   const localGroups = preferences?.sidebarNamedGroups;
+  const labelHeadings = preferences?.sidebarLabelHeadings ?? NO_HEADINGS;
   const ungroupedHeader = preferences?.sidebarUngroupedHeader === true;
   const { scopes, environments, providers, threads, showEmptyGroups } = input;
+  const labels = useMemo(() => sidebarThreadLabels(threads), [threads]);
+  useKeepThreadLabelColors(labels);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const canOperate = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const setGroup = useAtomCommand(threadEnvironment.setSidebarGroup);
@@ -71,7 +79,7 @@ export function useSidebarThreadGrouping(input: {
     );
     return {
       collapsed,
-      byLabel: groupBy === "label",
+      labelHeadings: groupBy === "label" ? labelHeadings : undefined,
       namedOrder: groupBy === "named" ? namedOrder : undefined,
       emptyNamedGroups: groupBy === "named" && showEmptyGroups ? localGroups : undefined,
       sectionOf: (thread: EnvironmentThreadShell) => {
@@ -127,6 +135,7 @@ export function useSidebarThreadGrouping(input: {
   }, [
     collapsed,
     groupBy,
+    labelHeadings,
     localGroups,
     namedOrder,
     scopes,
@@ -153,6 +162,12 @@ export function useSidebarThreadGrouping(input: {
         sidebarNamedGroups: [...new Set([...(current.sidebarNamedGroups ?? []), name])],
       }),
     });
+  const setHeadings = (change: (current: readonly string[]) => readonly string[]) =>
+    update({
+      transform: (current) => ({
+        sidebarLabelHeadings: change(current.sidebarLabelHeadings ?? NO_HEADINGS),
+      }),
+    });
   const menu: AppBarMenuItem[] = [
     {
       id: "group-by",
@@ -174,6 +189,7 @@ export function useSidebarThreadGrouping(input: {
         onPress: () => update({ sidebarThreadOrder: value }),
       })),
     },
+    ...(groupBy === "label" ? labelHeadingMenu(labelHeadings, labels, setHeadings) : []),
     ...(groupBy === "named"
       ? [
           {
@@ -200,7 +216,39 @@ export function useSidebarThreadGrouping(input: {
         ]
       : []),
   ];
+  const headingActions = (key: string, displayedKeys: readonly string[]): AppBarMenuItem[] => {
+    const shown = displayedKeys.filter((entry) => entry.startsWith("label:"));
+    const nameOf = (entry: string) => entry.slice("label:".length);
+    const name = nameOf(key);
+    const index = shown.indexOf(key);
+    // Moves past the neighbor on screen, over headings without a thread.
+    const move = (neighbor: string, after: boolean) =>
+      setHeadings((current) => {
+        const names = (current.length > 0 ? current : labels).filter((entry) => entry !== name);
+        names.splice(names.indexOf(nameOf(neighbor)) + (after ? 1 : 0), 0, name);
+        return names;
+      });
+    const [above, below] = [shown[index - 1], shown[index + 1]];
+    return [
+      ...(above
+        ? [{ id: "heading-up", title: "Move heading up", onPress: () => move(above, false) }]
+        : []),
+      ...(below
+        ? [{ id: "heading-down", title: "Move heading down", onPress: () => move(below, true) }]
+        : []),
+      ...(labelHeadings.includes(name)
+        ? [
+            {
+              id: "heading-remove",
+              title: "Remove heading",
+              onPress: () => setHeadings((current) => current.filter((entry) => entry !== name)),
+            },
+          ]
+        : []),
+    ];
+  };
   const groupActions = (key: string, displayedKeys: readonly string[]): AppBarMenuItem[] => {
+    if (key.startsWith("label:")) return headingActions(key, displayedKeys);
     if (!key.startsWith("named:")) return [];
     const name = key.slice("named:".length);
     const index = displayedKeys.indexOf(key);

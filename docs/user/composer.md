@@ -154,6 +154,16 @@ delete it like other inline context. Copying, reloading, and restoring a
 with its quote, and sending tells the agent which words were quoted and which comment you wrote.
 The quoted text and comment count toward the message limit.
 
+You can quote a question card the same way: its question, details and options, or the answer you
+gave. The chip names the question, such as **Q3**. A quote alone doesn't answer the question, but a
+comment that clearly decides it can. From **Collaboration**, the quote goes to the message box of the
+question's own thread, and a notice offers to take you there.
+
+In an HTML page an agent shows in the chat, or in an HTML artifact, select text and choose **Cite**
+on the button beside it. The button shows the text it would quote, and only your click adds it. The
+agent is told that the text is from that page and not your words. Pages shown before this version,
+HTML files and feed posts can't be quoted this way.
+
 Mobile displays saved quotes and comments, but does not create citations or
 navigate to their sources.
 

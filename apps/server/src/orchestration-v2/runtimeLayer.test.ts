@@ -2549,11 +2549,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         );
         yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
 
-        yield* orchestrator.dispatch({
-          type: "runtime-request.respond",
-          commandId: CommandId.make(`${threadId}:discuss`),
+        const answer = {
+          type: "runtime-request.respond" as const,
           threadId,
           requestId,
+          byUser: true,
+        };
+        // Only the user's own client answers, and only with a choice this card offered.
+        for (const [index, refused] of [
+          { ...answer, decision: "accept" as const, byUser: false },
+          { ...answer, decision: "decline" as const, byUser: undefined },
+          { ...answer, decision: "acceptAlways" as const },
+          answer,
+        ].entries()) {
+          const result = yield* orchestrator
+            .dispatch({ ...refused, commandId: CommandId.make(`${threadId}:refused-${index}`) })
+            .pipe(Effect.result);
+          assert.equal(result._tag, "Failure", JSON.stringify(refused));
+        }
+        yield* worker.drain();
+        assert.deepEqual(calls, []);
+
+        yield* orchestrator.dispatch({
+          ...answer,
+          commandId: CommandId.make(`${threadId}:discuss`),
           decision: "discuss",
         });
         yield* worker.drain();
@@ -3409,6 +3428,124 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const request = failed.runtimeRequests.find((row) => row.id === requestId);
       assert.equal(request?.status, "resolved");
       assert.deepEqual(request?.answers, answers);
+    }),
+  );
+
+  it.effect("takes the answer to an only-user question from the user, and from nobody else", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("only-user-thread");
+      const requestId = RuntimeRequestId.make("only-user-request");
+      const nodeId = NodeId.make("only-user-node");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("only-user-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("only-user-project"),
+        title: "Guarded tool",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("only-user-node-event"),
+            type: "node.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId,
+              runId: null,
+              parentNodeId: null,
+              rootNodeId: nodeId,
+              kind: "user_input_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("only-user-request-event"),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              onlyUser: true,
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+          {
+            id: EventId.make("only-user-item-event"),
+            type: "turn-item.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("only-user-item"),
+              type: "user_input_request",
+              threadId,
+              runId: null,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              requestId,
+              responseMode: "message",
+              questions: [{ id: "gate", header: "Gate", question: "Run it?", options: [] }],
+            },
+          },
+        ],
+      });
+      const respond = (name: string, byUser?: boolean, standing: { repeat?: true } = {}) =>
+        orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`only-user-${name}`),
+          threadId,
+          requestId,
+          answers: { gate: "Run" },
+          ...standing,
+          ...(byUser === undefined ? {} : { byUser }),
+        });
+      const status = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ runtimeRequests }) => runtimeRequests[0]?.status));
+      yield* Effect.flip(respond("agent"));
+      yield* Effect.flip(respond("program", false));
+      yield* Effect.flip(respond("standing", true, { repeat: true }));
+      assert.equal(yield* status, "pending");
+      yield* respond("user", true);
+      assert.equal(yield* status, "resolved");
     }),
   );
 

@@ -42,7 +42,7 @@ export function useThreadMessageFollowUps(
     supported
       ? followUpsList({
           environmentId,
-          input: modern ? { threadId, bookmarks: true } : { threadId },
+          input: modern ? { threadId, bookmarks: true, sources: ["question"] } : { threadId },
         })
       : null,
   );

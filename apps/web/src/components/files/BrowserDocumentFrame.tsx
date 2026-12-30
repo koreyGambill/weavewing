@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type CitedHtmlPage,
   type KeybindingCommand,
   type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
@@ -20,6 +21,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderSelection,
 } from "@weave/shared/htmlRender";
 import {
   isMacPlatform,
@@ -37,6 +39,7 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { usePageQuote } from "./pageQuote";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -208,7 +211,13 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /** Takes the page's `weave.answer` text; only a frame that knows its thread passes it. */
   readonly onAnswer?: StagePageAnswer | undefined;
+  /** Lets the reader quote the page's text in its thread, as this page. */
+  readonly quotedAs?: CitedHtmlPage | undefined;
 }) {
+  const { onSelection, quoteButton } = usePageQuote({
+    threadRef: props.threadRef,
+    page: props.quotedAs,
+  });
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [src] = useState(() => `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}`);
@@ -316,7 +325,7 @@ export function HtmlRenderDocument(props: {
     lastAnswerAt.current = now;
     return props.onAnswer("rejected" in answer ? answer : { text: answer.text });
   };
-  // Links, keys and images require frame focus and recent reader activity: a page can take
+  // Links, keys, images and selections require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
@@ -352,6 +361,11 @@ export function HtmlRenderDocument(props: {
       }
       return;
     }
+    const selection = readHtmlRenderSelection(event.data);
+    if (selection !== undefined) {
+      onSelection(frame, selection === "cleared" ? null : selection);
+      return;
+    }
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
@@ -379,8 +393,10 @@ export function HtmlRenderDocument(props: {
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
         loading="lazy"
-        onLoad={() => {
+        onLoad={(event) => {
           setLoaded(true);
+          // Another page in the frame, whose text nobody has selected yet.
+          onSelection(event.currentTarget, null);
           // Covers a theme change that landed while the page was loading.
           postTheme();
           void postFont();
@@ -394,6 +410,7 @@ export function HtmlRenderDocument(props: {
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}
+      {quoteButton}
     </>
   );
 }

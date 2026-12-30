@@ -65,6 +65,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.mcpSignInSubscribe
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.scheduledTasksSubscribeSummaries
+  | typeof WS_METHODS.scriptsSubscribe
+  | typeof WS_METHODS.scriptsOutput
   | typeof WS_METHODS.notificationsSubscribe
   | typeof WS_METHODS.serverGetStorageCleanupReport
   | typeof WS_METHODS.serverGetDatabaseStorage

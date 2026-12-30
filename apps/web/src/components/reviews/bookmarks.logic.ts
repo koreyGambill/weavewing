@@ -10,6 +10,7 @@ import {
   messageRevealNavigation,
 } from "../../lib/assistantCitationNavigation";
 import { findAssistantCitationText } from "../../lib/assistantTextSelection";
+import { markdownPlainText } from "../chat/timelineMinimapItems";
 
 /** Servers before bookmarks send no id: their one bookmark per message is the whole message. */
 export const bookmarkKey = (bookmark: MessageFollowUp) => bookmark.id ?? bookmark.messageId;
@@ -200,8 +201,9 @@ export function bookmarkMenuActions(bookmark: MessageFollowUp): ReadonlyArray<{
   ];
 }
 
+/** The marked text as it reads, without its Markdown signs. */
 export const bookmarkText = (bookmark: MessageFollowUp) =>
-  bookmark.excerpt || "Message without text";
+  markdownPlainText(bookmark.excerpt) || "Message without text";
 
 /**
  * What a bookmark or to-do flag toggle sends. Both share one record, so a message or passage is
@@ -228,7 +230,8 @@ export function bookmarkToggle(
 
 /** The bookmark as a thread-notes block: its text quoted and labelled, then the note on the next line. */
 export function bookmarkNoteBlock(bookmark: MessageFollowUp, note: string): string {
-  const quote = `[from bookmark] ${bookmarkText(bookmark)}`
+  // Notes are Markdown, so the text keeps its signs.
+  const quote = `[from bookmark] ${bookmark.excerpt || bookmarkText(bookmark)}`
     .split("\n")
     .map((line) => `> ${line}`.trimEnd())
     .join("\n");

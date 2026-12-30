@@ -2,12 +2,12 @@ import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app
 import { buildRuntimeInstructions } from "@weave/provider-core/server/runtimeInstructions";
 
 import {
+  type PromptSections,
+  SUGGESTED_PROMPT_SECTIONS,
   WEAVE_BROWSER_TOOL_INSTRUCTIONS,
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_ORCHESTRATION_SECTIONS,
-  WEAVE_QUESTION_TOOL_INSTRUCTIONS,
   WEAVE_REACTION_RULE,
-  WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
@@ -49,6 +49,7 @@ export function buildCodexAdditionalContext(
   toolsAvailable: boolean | WeaveToolAvailability = true,
   /** The turn opens a helper's task. Small models copy the rule's example instead of starting. */
   opensTask = false,
+  promptSections: PromptSections = SUGGESTED_PROMPT_SECTIONS,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
@@ -70,15 +71,14 @@ export function buildCodexAdditionalContext(
     },
     ...(tools ? { weave_tools: { kind: "application", value: tools } } : {}),
     // Its own entry: beside the browser and device blocks it outgrows the per-entry cap.
-    ...(availability.questions
+    ...(availability.questions && promptSections.questions !== null
+      ? { weave_tools_questions: { kind: "application", value: promptSections.questions } }
+      : {}),
+    ...(availability.questions && promptSections.trackedAnswers !== null
       ? {
-          weave_tools_questions: {
-            kind: "application",
-            value: WEAVE_QUESTION_TOOL_INSTRUCTIONS,
-          },
           weave_tools_tracked_answers: {
             kind: "application",
-            value: WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
+            value: promptSections.trackedAnswers,
           },
         }
       : {}),

@@ -59,7 +59,7 @@ import { Textarea } from "../ui/textarea";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Toggle } from "../ui/toggle";
-import { FollowUpSection, useThreadFollowUpList } from "./FollowUps";
+import { FollowUpSection, SavedSection, useThreadFollowUpList } from "./FollowUps";
 import { shownThreadMarks } from "./bookmarks.logic";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "../../views/viewTabs";
@@ -346,6 +346,7 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
           </Button>
         </div>
       </form>
+      <SavedSection environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
     </div>
   );
 }
@@ -738,7 +739,10 @@ export function ThreadTodosView({ threadRef }: { threadRef: ScopedThreadRef }) {
         {scope === "thread" ? (
           <ThreadListView threadRef={threadRef} />
         ) : (
-          <FollowUpSection environmentId={threadRef.environmentId} showDone={false} />
+          <>
+            <FollowUpSection environmentId={threadRef.environmentId} showDone={false} />
+            <SavedSection environmentId={threadRef.environmentId} />
+          </>
         )}
       </Tabs.Panel>
     </Tabs.Root>

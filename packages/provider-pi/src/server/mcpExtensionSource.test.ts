@@ -84,6 +84,17 @@ describe("Pi orchestration prompt section", () => {
       assert.include(result!.systemPrompt, "orchestrator_capabilities");
     }
   });
+
+  it("sends the question section it was launched with, or none when that is empty", async () => {
+    const promptWith = async (questionInstructions: string) => {
+      const bridge = await loadMcpBridge({ questionInstructions });
+      const start = bridge.handlers.get("before_agent_start")!;
+      return (await start({ systemPrompt: "base" }, { ui: { notify: assert.fail } }))!.systemPrompt;
+    };
+    const mine = await promptWith("## Weavewing questions\n\n- Ask me twice.");
+    assert.isTrue(mine.endsWith("\n\n## Weavewing questions\n\n- Ask me twice."));
+    assert.notInclude(await promptWith(""), "## Weavewing questions");
+  });
 });
 
 describe("Pi project trust", () => {

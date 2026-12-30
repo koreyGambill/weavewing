@@ -53,11 +53,13 @@ export function assertOpenCode2PermissionOutput(
       ["cancelled", "echo THIRD_PROBE"],
     ],
   );
-  const options = approvals[0]?.type === "approval_request" ? (approvals[0].options ?? []) : [];
-  assert.deepInclude(options, {
-    decision: "acceptForSession",
-    label: "Allow echo * this session",
-  });
+  const [first] = approvals;
+  // Nothing for all commands: OpenCode never says which requests the user's own settings asked for.
+  assert.deepEqual(
+    first?.options?.map((option) => option.label),
+    ["Approve once", "Decline", "Cancel"],
+  );
+  assert.equal(first?.repeat?.label, "Always allow this command");
 
   const shells = projection.turnItems.filter((item) => item.type === "command_execution");
   assert.deepEqual(

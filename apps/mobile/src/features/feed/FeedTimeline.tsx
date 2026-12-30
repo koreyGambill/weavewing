@@ -914,30 +914,41 @@ function PostMetadata({
   );
   const outcome = OUTCOMES[post.outcome];
   return (
-    <Text className="min-w-0 flex-1 text-sm text-foreground-secondary">
-      {outcome === null ? null : (
-        <Text className={cn("font-weave-bold", outcome.color)}>{outcome.label} · </Text>
-      )}
-      {[
-        override ? shell?.title.trim() || "Agent" : feedAuthorName(post, shell?.title),
-        new Date(post.createdAt).toLocaleTimeString([], {
-          hour: "numeric",
-          minute: "2-digit",
-        }),
-        feedPostRepeatLabel(post),
-        post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
-        post.flagged ? "Flagged" : null,
-        post.acknowledgedAt
-          ? "Acknowledged"
-          : channel.kind === "alerts" || channel.settings.mustAcknowledge
-            ? "Needs acknowledgment"
-            : null,
-        post.alert?.dismissedAt ? "Dismissed" : null,
-        post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now ? "Snoozed" : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")}
-    </Text>
+    <>
+      {/* A script can have any name, also yours or the app's. */}
+      {post.script === true ? (
+        <SymbolView
+          name="doc.text"
+          size={15}
+          tintColorClassName="accent-foreground-muted"
+          accessibilityLabel="Written by your script"
+        />
+      ) : null}
+      <Text className="min-w-0 flex-1 text-sm text-foreground-secondary">
+        {outcome === null ? null : (
+          <Text className={cn("font-weave-bold", outcome.color)}>{outcome.label} · </Text>
+        )}
+        {[
+          override ? shell?.title.trim() || "Agent" : feedAuthorName(post, shell?.title),
+          new Date(post.kept?.at ?? post.createdAt).toLocaleTimeString([], {
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+          feedPostRepeatLabel(post),
+          post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
+          post.flagged ? "Flagged" : null,
+          post.acknowledgedAt
+            ? "Acknowledged"
+            : channel.kind === "alerts" || channel.settings.mustAcknowledge
+              ? "Needs acknowledgment"
+              : null,
+          post.alert?.dismissedAt ? "Dismissed" : null,
+          post.alert?.snoozedUntil && Date.parse(post.alert.snoozedUntil) > now ? "Snoozed" : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </Text>
+    </>
   );
 }
 

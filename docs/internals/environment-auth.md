@@ -15,6 +15,17 @@ every scope being delegated. The
 [auth handlers](../../apps/server/src/auth/http.ts) enforce this at issuance;
 client labels and device metadata have no authorization role.
 
+An approval is answered only by a person's paired client, and so is a question
+whose answer can allow something (`onlyUser`): the dialogs of Pi extensions and
+the forms that reach Weavewing through an ACP agent. A token from
+`weavewing auth session issue` belongs to a program, so the server refuses its
+answer, as it refuses an agent's. This keeps programs apart from people by the
+session's subject and is not a boundary against a program with a shell:
+`--subject` with any other value makes the token count as a person's client, and
+so does pairing. A token with `orchestration:operate` can also raise a thread to
+full access, which closes its waiting approval and lets the turn continue
+without asking.
+
 The access read model contains pairing metadata, never recoverable pairing
 secrets. Only the creation response returns the raw credential. Otherwise read
 access to the connections list would become a way to acquire another client's

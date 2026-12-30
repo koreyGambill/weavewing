@@ -1,5 +1,10 @@
-import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
-import { withSessionGrant } from "@weave/shared/waitingApprovals";
+import { STANDING_APPROVAL_LASTS } from "@weave/provider-core/server/sessionGrant";
+import {
+  type AgentAllowance,
+  allowedEarlier,
+  makeStandingApprovals,
+} from "@weave/provider-core/server/standingApprovals";
+import { approvalChoices } from "@weave/shared/waitingApprovals";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@weave/shared/AgentScope";
@@ -407,6 +412,7 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  readonly allowance: AgentAllowance;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -609,7 +615,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ProviderAdapter.ProviderAdapterV2Error | Cause.Done
       >();
       const pendingPrompts = new Map<string, PendingPiPrompt>();
-      const sessionApprovals = new Set<string>();
+      const standingApprovals = makeStandingApprovals();
+      let standingPolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = input.runtimePolicy;
       // Async pi-subagents runs launched in this session, by async id, until they settle.
       const piAsyncRuns = new Map<
         string,
@@ -1790,14 +1797,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (nativeRequestId === undefined) return;
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
-          yield* connection.send({
-            type: "extension_ui_response",
-            id: nativeRequestId,
-            confirmed: true,
-          });
-          return;
-        }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
         const createdAt = yield* DateTime.now;
@@ -1825,6 +1824,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestRef: providerRef(nativeRequestId),
           kind: method === "confirm" ? "command" : "user_input",
           status: "pending",
+          // An extension's dialog is for the user, and often guards a tool call.
+          ...(method === "confirm" ? {} : { onlyUser: true }),
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
           resolvedAt: null,
@@ -1870,10 +1871,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
-                options: withSessionGrant({
-                  allows: "Allows exactly this request again without asking.",
-                  lasts: sessionGrantLasts(),
-                }),
+                options: approvalChoices(),
+                repeat: {
+                  label: "Always allow this request",
+                  allows: "Only this exact request.",
+                  lasts: STANDING_APPROVAL_LASTS,
+                },
               }
             : {
                 ...itemBase,
@@ -1881,27 +1884,42 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 questions: [piQuestion(nativeRequestId, method, title, event)],
               };
+        const allowance = standingApprovals.of(PI_PROVIDER, standingPolicy);
+        const allowedBy =
+          method === "confirm" ? allowance.allowedBy({ exact: approvalKey }) : undefined;
+        const shown =
+          allowedBy === undefined
+            ? { node, request: runtimeRequest, turnItem }
+            : allowedEarlier({ node, request: runtimeRequest, turnItem }, allowedBy, createdAt);
         const pending: PendingPiPrompt = {
           nativeRequestId,
           method,
           questionId: nativeRequestId,
           approvalKey,
+          allowance,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
           node,
           turnItem,
         };
-        pendingPrompts.set(String(requestId), pending);
+        if (allowedBy === undefined) pendingPrompts.set(String(requestId), pending);
+        else
+          yield* connection.send({
+            type: "extension_ui_response",
+            id: nativeRequestId,
+            confirmed: true,
+          });
+        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node: shown.node });
+        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem: shown.turnItem });
+        // An answer is checked against the card's choices, so the request comes after the card.
         yield* emit({
           type: "runtime_request.updated",
           driver: PI_PROVIDER,
           threadId,
-          runtimeRequest,
+          runtimeRequest: shown.request,
         });
-        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
-        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
-        if (expiresAt !== null) {
+        if (allowedBy === undefined && expiresAt !== null) {
           const now = yield* DateTime.now;
           pending.expirationFiber = yield* Effect.sleep(
             Duration.millis(Math.max(0, expiresAt - DateTime.toEpochMillis(now))),
@@ -3381,6 +3399,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   ...turnInput.providerThread,
                   nativeThreadRef: state.providerThread.nativeThreadRef,
                 };
+                standingPolicy = turnInput.runtimePolicy;
+                standingApprovals.startTurnForAll(standingPolicy);
                 state.activeTurn = activeTurn;
                 activeTurn.adoptedWake = wake !== null && !continuation;
                 if (compactCommand !== null) {
@@ -3598,36 +3618,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
-              sessionApprovals.add(pending.approvalKey);
+            if (
+              pending.method === "confirm" &&
+              requestInput.decision === "accept" &&
+              requestInput.repeat === true
+            ) {
+              pending.allowance.remember(
+                { exact: pending.approvalKey },
+                "exact",
+                pending.runtimeRequest.id,
+              );
             }
+            // Weavewing recorded the answer already, with what the user allowed.
             const resolvedAt = yield* DateTime.now;
-            pending.runtimeRequest = {
-              ...pending.runtimeRequest,
-              status: "resolved",
-              resolvedAt,
-            };
-            yield* emit({
-              type: "runtime_request.updated",
-              driver: PI_PROVIDER,
-              threadId: pending.node.threadId,
-              runtimeRequest: pending.runtimeRequest,
-            });
-            yield* emit({
-              type: "node.updated",
-              driver: PI_PROVIDER,
-              node: { ...pending.node, status: "completed", completedAt: resolvedAt },
-            });
-            yield* emit({
-              type: "turn_item.updated",
-              driver: PI_PROVIDER,
-              turnItem: {
-                ...pending.turnItem,
-                status: "completed",
-                completedAt: resolvedAt,
-                updatedAt: resolvedAt,
-              },
-            });
+            pending.runtimeRequest = { ...pending.runtimeRequest, status: "resolved", resolvedAt };
           },
           (effect, requestInput) =>
             effect.pipe(

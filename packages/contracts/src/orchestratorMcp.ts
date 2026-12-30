@@ -1,3 +1,4 @@
+import { ThreadMcpLabel } from "./threadMetadataMcp.ts";
 import {
   GoalCheckId,
   GoalCheckRecordInput,
@@ -17,7 +18,7 @@ import {
   LocalGroupDocumentSource,
   GroupHistoryChange,
   GroupHistoryEntry,
-  GroupHistoryInput,
+  AgentGroupHistoryInput,
   GroupHistoryPage,
   GroupId,
   GroupMembership,
@@ -530,6 +531,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozedIndefinitely: Schema.optionalKey(Schema.Literal(true)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
+  labels: Schema.optional(Schema.Array(Schema.String)),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
@@ -613,6 +615,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozedIndefinitely: Schema.optionalKey(Schema.Literal(true)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
+  labels: Schema.optional(Schema.Array(ThreadMcpLabel)),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
@@ -713,7 +716,7 @@ const McpGroupHistoryChange = Schema.Union([
 export const OrchestratorMcpGroupListInput = Schema.Struct({
   groupId: Schema.optionalKey(GroupId),
   goalId: Schema.optionalKey(GroupId),
-  history: Schema.optionalKey(GroupHistoryInput),
+  history: Schema.optionalKey(AgentGroupHistoryInput),
   leadThreadId: Schema.optionalKey(ThreadId),
 });
 export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput.Type;
@@ -1372,6 +1375,8 @@ export type OrchestratorMcpListScheduledTasksInput =
 
 export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   tasks: Schema.Array(OrchestratorMcpScheduledTask),
+  /** Says how many automations are missing here, so that nobody takes the list for complete. */
+  notListed: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;

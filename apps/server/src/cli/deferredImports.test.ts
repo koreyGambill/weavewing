@@ -15,6 +15,9 @@ import { FetchHttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -105,8 +108,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
       const baseDir = NodePath.join(root, "state");
       const workspaceRoot = NodePath.join(root, "workspace");
       yield* fs.makeDirectory(workspaceRoot);
+      const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+      // A running server has migrated its database, and nobody else may migrate it.
+      yield* Layer.build(
+        SqlitePersistence.layerConfig.pipe(Layer.provide(ServerConfig.layerTest(root, baseDir))),
+      ).pipe(Effect.scoped);
+      yield* holdServerOwnershipLock(statePath);
       yield* persistServerRuntimeState({
-        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        path: statePath,
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3_773,

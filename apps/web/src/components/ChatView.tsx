@@ -27,6 +27,9 @@ import {
   WorkspaceFileDropOverlay,
 } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
+import { openQuestionCard } from "./questions/openThreadQuestions";
+import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
+import { revealPageInChat } from "./questions/questionReveal";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -82,6 +85,8 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import type { ThreadHeaderRelationship } from "./chat/ThreadHeaderRelationship";
 import * as Schema from "effect/Schema";
 import {
+  citedHtmlPage,
+  citedThreadQuestion,
   isListedThreadLineage,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -184,6 +189,7 @@ import {
   use,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -733,7 +739,7 @@ export default function ChatView(props: ChatViewProps) {
     setOpen: setLocalInlineChildOpen,
   };
   const locationReveal = revealHref === null ? null : messageRevealFromLocation(revealHref);
-  const citationRequest = (
+  const revealRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
     locationCitation.threadId === threadId
@@ -750,11 +756,38 @@ export default function ChatView(props: ChatViewProps) {
     select: ({ search, state, href }) =>
       "focusGoal" in search && search.focusGoal !== undefined ? (state.__TSR_key ?? href) : null,
   });
-  const linkInChat = embedded ? null : (citationRequest?.key ?? goalLinkKey);
+  // A quote or a Mark of a question leads to its card, which no message holds.
+  const revealedQuestion =
+    revealRequest === null ? null : citedThreadQuestion(revealRequest.citation.messageId);
+  const revealedPage =
+    revealRequest === null ? null : citedHtmlPage(revealRequest.citation.messageId);
+  const citationRequest = revealedQuestion === null && revealedPage === null ? revealRequest : null;
+  const linkInChat = embedded ? null : (revealRequest?.key ?? goalLinkKey);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link to a message or goal arrives in the URL, also with a reload, and its target sits in a chat another tab may cover
   useEffect(() => {
     if (linkInChat !== null) showThreadConversation(scopeThreadRef(environmentId, threadId));
   }, [linkInChat, environmentId, threadId]);
+  const questionLinkKey = embedded || revealedQuestion === null ? null : citationActivation;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link to a question arrives in the URL, also with a reload, and its card may sit in earlier turns or only in the Collaboration view
+  useEffect(() => {
+    if (questionLinkKey !== null && revealedQuestion !== null)
+      openQuestionCard(scopeThreadRef(environmentId, threadId), revealedQuestion, true);
+  }, [questionLinkKey, revealedQuestion, environmentId, threadId]);
+  const pageLinkKey = embedded || revealedPage === null ? null : citationActivation;
+  const showPage = useEffectEvent(() => {
+    if (revealedPage === null) return;
+    const { kind, id, title } = revealedPage;
+    const thread = scopeThreadRef(environmentId, threadId);
+    if (kind === "page") revealPageInChat(scopedThreadKey(thread), id, title);
+    else
+      useThreadContextSidebarStore
+        .getState()
+        .show("links", { section: "links:artifacts", artifactId: id, thread });
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link to a page arrives in the URL, also with a reload, and leads to the page in the chat or to its artifact
+  useEffect(() => {
+    if (pageLinkKey !== null) showPage();
+  }, [pageLinkKey]);
   const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(

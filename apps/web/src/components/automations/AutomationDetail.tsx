@@ -10,6 +10,7 @@ import {
   ProjectId,
   type ScheduledTask,
   scheduledTaskThreadMode,
+  scriptAutomationOf,
 } from "@weave/contracts";
 import { formatModelSlugName } from "@weave/shared/model";
 import { ArrowLeftIcon, MoreHorizontalIcon, PencilIcon, PlayIcon } from "lucide-react";
@@ -237,12 +238,16 @@ function AutomationDetailBody({
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 [&_dd]:break-words [&_dt]:text-muted-foreground">
         <dt>When</dt>
         <dd>{scheduleLabel(task.schedule, timeZone, task.nextRunAt)}</dd>
-        <dt>Where</dt>
-        <dd>{scopeLabel}</dd>
-        <dt>Agent</dt>
-        <dd>{formatModelSlugName(task.modelSelection.model)}</dd>
-        <dt>Runs in</dt>
-        <dd>{THREAD_MODE_LABELS[scheduledTaskThreadMode(task)]}</dd>
+        {scriptAutomationOf(task) !== null ? null : (
+          <>
+            <dt>Where</dt>
+            <dd>{scopeLabel}</dd>
+            <dt>Agent</dt>
+            <dd>{formatModelSlugName(task.modelSelection.model)}</dd>
+            <dt>Runs in</dt>
+            <dd>{THREAD_MODE_LABELS[scheduledTaskThreadMode(task)]}</dd>
+          </>
+        )}
         {!task.enabled || offHere || task.blockedByPolicy !== undefined ? (
           <>
             <dt>State</dt>
@@ -253,7 +258,7 @@ function AutomationDetailBody({
       <section aria-label="What it does" className="space-y-1">
         <SectionHeading>What it does</SectionHeading>
         <p className="whitespace-pre-wrap break-words rounded-md border bg-muted/30 px-2 py-1.5">
-          {task.prompt}
+          {scriptAutomationOf(task) === null ? task.prompt : `Runs ${task.prompt} without a model.`}
         </p>
       </section>
       {limitNotice === null ? null : (

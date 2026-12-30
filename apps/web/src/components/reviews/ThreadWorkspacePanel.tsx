@@ -23,6 +23,7 @@ import { threadWorkspaceGet, threadArtifactAnswer } from "../../state/threadWork
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import DocumentPages from "../files/DocumentPages";
+import { usePageQuote } from "../files/pageQuote";
 import { QuestionOptions } from "../questions/QuestionOptions";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -268,6 +269,12 @@ export function ArtifactsPanel({
   );
 }
 
+/** The compiler skips a component that leaves out a computed key itself. */
+function withoutDraft(drafts: Record<string, AnswerDraft>, id: string) {
+  const { [id]: _edited, ...others } = drafts;
+  return others;
+}
+
 function ArtifactDocument({
   artifact,
   version,
@@ -285,6 +292,11 @@ function ArtifactDocument({
   onSaved: (next: ThreadWorkspace) => void;
   onRefresh: () => void;
 }) {
+  const { onSelection, quoteButton } = usePageQuote({
+    threadRef,
+    draftTarget: composerDraftTarget,
+    page: { kind: "artifact", id: artifact.id, title: version.title },
+  });
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
   const [comment, setComment] = useState("");
   const [commentOpen, setCommentOpen] = useState(false);
@@ -296,8 +308,15 @@ function ArtifactDocument({
   const question = (entry: ArtifactQuestion) => {
     const answer = drafts[entry.id] ??
       version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
-    const edit = (change: Partial<AnswerDraft>) =>
-      setDrafts({ ...drafts, [entry.id]: { ...answer, ...change } });
+    const edit = (change: Partial<AnswerDraft>) => {
+      const others = withoutDraft(drafts, entry.id);
+      const next = { ...answer, ...change };
+      const kept = version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
+      // Back at what is saved, as after a double click on an option's text, nothing is unsaved.
+      const same =
+        next.notes === kept.notes && next.chosenOptionIds.join() === kept.chosenOptionIds.join();
+      setDrafts(same ? others : { ...others, [entry.id]: next });
+    };
     const disabled = !latest || !canAnswer || busy;
     const saved = version.answers[entry.id];
     const status = drafts[entry.id]
@@ -377,7 +396,14 @@ function ArtifactDocument({
       >
         {version.format === "html" ? (
           <div className="w-full overflow-hidden rounded border border-border">
-            <DocumentPages name={version.title} html={version.content} markup maxHeight={384} />
+            <DocumentPages
+              name={version.title}
+              html={version.content}
+              markup
+              maxHeight={384}
+              onSelection={onSelection}
+            />
+            {quoteButton}
           </div>
         ) : (
           parts.map(({ part, question: entry }) => (

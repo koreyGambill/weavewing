@@ -547,10 +547,11 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
  */
 export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertScheduledTask")(function* (
   input: ScheduledTaskUpsertInput,
+  options?: { readonly mayRunScripts: boolean },
 ) {
   const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
   const message = input.message;
-  if (message === undefined) return yield* scheduledTasks.upsert(input);
+  if (message === undefined) return yield* scheduledTasks.upsert(input, options);
   if (input.threadId == null) {
     return yield* new ScheduledTaskError({ message: "A scheduled message needs its thread." });
   }

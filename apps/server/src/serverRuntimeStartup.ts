@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import { followIncidentWorkers } from "./notifications/followIncidentWorkers.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
@@ -621,6 +622,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         .pipe(actingFor(theServer("every thread's environment is kept from cleanup"))),
     );
     yield* forkParked(threadWorkspace.followQuestionDeliveries.pipe(actingFor(mirrors)));
+    yield* forkParked(
+      followIncidentWorkers(orchestrator).pipe(
+        actingFor(theServer("tells alerts whether the agent on them goes on")),
+      ),
+    );
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     yield* runStartupPhase(

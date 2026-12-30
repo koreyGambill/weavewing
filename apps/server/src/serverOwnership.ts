@@ -220,6 +220,20 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
   );
 });
 
+/**
+ * Whether a server holds this home's lock now. Ask before sending a credential to the address in
+ * the runtime record: a process id can be reused, and another program may listen on the old port.
+ * A lock that cannot be read proves no server.
+ */
+export const serverOwnershipLockState = Effect.fn("serverOwnershipLockState")((statePath: string) =>
+  holdServerOwnershipLock(statePath).pipe(
+    Effect.as("free" as const),
+    Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed("held" as const) }),
+    Effect.orElseSucceed(() => "unreadable" as const),
+    Effect.scoped,
+  ),
+);
+
 /** Hold an exclusive lock on the state directory until the scope closes. */
 const acquireOwnership = Effect.fn("acquireOwnership")(function* (
   statePath: string,
