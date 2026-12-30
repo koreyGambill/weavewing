@@ -86,8 +86,12 @@ it("steps through the threads that need the user in list order, and says when no
   const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/quiet`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(page.getByText("Approve: Check the links").first()).toBeVisible();
-  await expect.element(page.getByText("Which color fits?").first()).toBeVisible();
+  await expect
+    .element(page.getByRole("img", { name: "Needs you: Waits for your approval" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("img", { name: "Needs you: 1 question for you" }))
+    .toBeVisible();
 
   const listed = [...document.querySelectorAll<HTMLElement>("[data-thread-item]")].map((row) =>
     row.dataset.threadItem!.split(":").at(-1)!,

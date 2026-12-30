@@ -32,13 +32,14 @@ the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
-on **Labels** under Fields to see them there. A new label gets a color that your
+on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
+do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
 other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
 **Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
-first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
-at the thread's title to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+first heading that is one of its labels. Its other labels stay on the row, even with **Labels** off; point
+at the thread's title to read them all. Every label is a heading, from A to Z, until you choose some under **Headings**.
 Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
@@ -63,16 +64,38 @@ button and the eye button close them either way.
   arcs, whatever the list is grouped by. It can also hold other folders, one level deep. It does not
   change where files are on disk. Choose the button beside Show and Hide to make one.
 - **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
-- **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
-  work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
+- **Order** is **Recency**, **Fixed folders** or **Fixed**. Recency raises a thread when you write to
+  it, when its work ends, or when it asks you something, and its folder or arc with it. **Fixed
+  folders** keeps folders, arcs and other headings where you put them, while the threads in and
+  outside them follow recency. You can still drag a thread into a folder, but not to a place in it.
+  Fixed keeps the order you drag things into, and lets
   you choose whether new threads go to the top or the bottom.
+- **Sort by recency** is there while the order is Fixed. It sorts the list once, and Fixed then keeps
+  the result. **Threads** sorts the threads inside each heading, and those outside among their own
+  places, so folders, arcs and other headings stay where they are. **All** moves the headings too,
+  to where Recency would put them. Threads a filter hides are sorted along; pinned, snoozed and
+  settled ones stay as they are. Choose **Undo**, or press `mod+z`, right after it to get the old
+  order back. The command palette has both, as **Sort threads by recency** and **Sort everything by
+  recency**.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
-  A dot marks a field you changed, and **Reset** puts them all back.
+  A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
+  **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
-A thread with a new reply shows the start of that reply on a second line until you open the thread.
-A thread that needs you shows what it asks there instead, and one that failed says so. While you
-point at the list or scroll it, the lines stay as they are, so no row moves under the pointer. To
-hide the line, turn off **Unread reply** under **Fields**.
+In Detailed, the line under the title starts with the computer, then names the project and the branch. Its
+symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
+on the line below, behind the ring that closes as its goals get done, with the labels beside it.
+
+In the desktop app, a list with threads from this computer and from others marks each with an arrow: a green
+one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
+under **Fields**. **Machine** shows the computer's symbol before it.
+
+Signs at the end of the title say what a thread waits for, how it is going and whether it has a new reply.
+Point at a sign to read the questions, the approval, the error or the start of the reply. To read that in the
+list itself, turn on **What it needs** or **Unread reply** under **Fields**. While you point at the list or
+scroll it, those lines stay as they are, so no row moves under the pointer.
+
+Point at a row to settle or snooze its thread: the buttons appear over the time and reach a little past the
+list. The row's card still shows the time. To discard an unsent draft, click the pen before the title.
 
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
@@ -98,7 +121,7 @@ A thick edge runs beside everything in a folder, and a thinner colored line besi
 A folder that already holds another cannot go into one.
 **Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it
 out. With **Recency**, the folder you are over is highlighted, because recent activity decides the
-place inside it. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
+place inside it. With **Fixed folders** that is so for threads. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
 outside arcs share one order there, so any of them can sit above or below another. Press Escape to
 cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
 arcs.
@@ -118,6 +141,11 @@ the arc page, Workmap and the phone app:
 | Small green dot                 | New reply: the thread finished a turn you have not opened.         |
 | Gray ring with a slash          | The goal was dropped.                                              |
 
+In the thread list, a thread that needs you says so with thin signs instead of the amber disc: a shield for
+an approval, a question mark for questions and a red cross for an error, with a number when several
+questions wait. The green dot shows beside them, at the end of the row. A red cross also marks a thread that a restart cut
+off, and a blue clock one that is back from a snooze; click the clock to clear it.
+
 Point at a mark to read it in words. A thread counts as running while it or any helper under it runs.
 While its computer is offline, the app cannot say, and the thread's mark reads **State unknown**. A
 thread stays marked as blocked while it runs, unless it also
@@ -130,8 +158,7 @@ from this device…**, or use **Remove…** in **Settings → Environments**. Th
 drafts for it, which the confirmation counts. The threads on that server stay. Weavewing never removes
 one by itself.
 
-A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
-says why. A closed folder shows the threads in it as symbols, each with its mark, and says how many
+A closed folder shows the threads in it as symbols, each with its mark, and says how many
 things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
 choose it to open the thread.
 

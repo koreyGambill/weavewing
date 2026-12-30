@@ -1,6 +1,11 @@
 import { cn } from "~/lib/utils";
 import type { SidebarNeedTone } from "./sidebarArcs.logic";
 
+/** How long the pointer rests before the list says more, so nothing opens on the way down it. */
+export const ROW_HOVER_DELAY_MS = 500;
+/** Sooner for what waits for the user, which they point at on purpose. */
+export const ROW_NEED_DELAY_MS = 300;
+
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 

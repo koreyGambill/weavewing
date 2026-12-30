@@ -51,6 +51,22 @@ describe("hostEditState with a grant target", () => {
   });
 });
 
+it("leaves out a workspace's grant where only the file's own counts", () => {
+  const workspace = { kind: "workspace" as const, path: "/home/user/repo" };
+  const byWorkspace = {
+    ...read,
+    editGrant: workspace,
+    grantTarget: { path: grant.path, workspaceRoot: workspace.path },
+  };
+  const readOnly = { writable: false, editGrant: undefined };
+  expect(hostEditState(byWorkspace, [workspace], true)).toEqual(readOnly);
+  expect(hostEditState(byWorkspace, undefined, true)).toEqual(readOnly);
+  expect(hostEditState(byWorkspace, [workspace, grant], true)).toEqual({
+    writable: true,
+    editGrant: grant,
+  });
+});
+
 describe("editedHostFileData", () => {
   it("keeps the grant on unsaved edits so the badge can still revoke it", () => {
     expect(editedHostFileData("~/notes.md", "new", read)).toEqual({

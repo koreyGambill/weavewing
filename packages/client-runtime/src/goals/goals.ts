@@ -649,6 +649,13 @@ export function goalStripCounts(
 /** Open statuses the strip folds into its open count: an `active` record says nothing is running. */
 const UNNAMED_OPEN_STATUSES: ReadonlySet<string | null> = new Set([null, "active", "needs_you"]);
 
+/** An arc's goals that count: how many are done, and those that are not. Dropped ones are left out. */
+export function arcGoals(groups: readonly Group[], arc: Group) {
+  const goals = initiativeGoalTree(groups, arc).filter(({ goal }) => goal.status !== "dropped");
+  const open = goals.flatMap(({ goal }) => (goalSettled(goal) ? [] : [goal]));
+  return { done: goals.length - open.length, total: goals.length, open };
+}
+
 const initiativesByThreadCache = new WeakMap<
   GroupProjection,
   ReadonlyMap<string, readonly Group[]>

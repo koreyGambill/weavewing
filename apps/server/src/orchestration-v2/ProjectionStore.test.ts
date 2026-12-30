@@ -2341,6 +2341,36 @@ it.effect("shells carry the start of a finished thread's reply until the user op
     yield* visit(0);
     yield* expectLine(shell!.unreadReplyLine, "marked unread again");
 
+    const expectEarlier = (line: string | undefined, why: string) =>
+      Effect.gen(function* () {
+        const listed = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+        for (const shell of [
+          yield* store.getThreadShell(threadId),
+          listed,
+          ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        ])
+          assert.equal(shell?.unreadEarlierReply, line, why);
+      });
+    yield* expectEarlier(undefined, "the latest run says it itself");
+    const nextRun = {
+      ...run,
+      id: RunId.make("run:unread-reply-next"),
+      ordinal: run.ordinal + 1,
+      rootNodeId: null,
+      status: "running",
+      completedAt: null,
+    };
+    yield* apply({ type: "run.created", payload: nextRun });
+    yield* expectLine(undefined, "the next run has no reply yet");
+    yield* expectEarlier(shell!.unreadReplyLine, "still unread while the next run goes on");
+    yield* visit(3);
+    yield* expectEarlier(undefined, "the user opened it");
+    yield* visit(0);
+    yield* apply({
+      type: "run.updated",
+      payload: { ...nextRun, status: "rolled_back", completedAt: at(4) },
+    });
+
     yield* visit(0, { settledOverride: "settled" });
     yield* expectLine(undefined, "settled");
     yield* visit(0, {

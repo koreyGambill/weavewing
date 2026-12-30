@@ -94,11 +94,13 @@ const filtersSignature = (filters: SidebarFilters) => {
 
 const viewSignature = (view: SidebarViewContent) => {
   const { group, folders, density, order, fields, labelHeadings = [] } = view;
+  const threadsByRecency = order === "fixed" && view.threadsByRecency === true;
   return JSON.stringify([
     group,
     folders,
     density,
     order,
+    threadsByRecency,
     SIDEBAR_FIELDS.map((field) => fields[field.id] ?? field[density]),
     group === "label" ? labelHeadings : [],
   ]);
@@ -120,6 +122,7 @@ export function useSavedSidebarViews(input: {
       folders: list.folders,
       density: list.density,
       order: list.order,
+      threadsByRecency: list.threadsByRecency === true,
       labelHeadings: list.labelHeadings,
       fields: list.changes[list.density],
     },

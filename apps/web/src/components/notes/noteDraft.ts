@@ -1,3 +1,4 @@
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { THREAD_NOTES_IMAGE_MAX_BYTES, type EnvironmentId, type ThreadId } from "@weave/contracts";
 import type { ThreadNote } from "@weave/contracts";
 import { create } from "zustand";
@@ -13,6 +14,8 @@ interface Draft {
   error: string | null;
   /** The last save got no answer from the server, so it is sent again once the server answers. */
   unsent: boolean;
+  /** The server refused the last save because of what the file holds now, so sending it again fails too. */
+  conflict: boolean;
 }
 /** Where a cursor belongs after the text around it was replaced: beside the text it was beside. */
 export function movedCursor(before: string, after: string, cursor: number) {
@@ -31,6 +34,12 @@ const answeredByServer = (error: unknown) =>
   error !== null &&
   "_tag" in error &&
   (error._tag === "ThreadNotesError" || error._tag === "EnvironmentAuthorizationError");
+const isConflict = (error: unknown) =>
+  answeredByServer(error) &&
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  error.code === "conflict";
 const useDrafts = create<{ entries: Record<string, Draft> }>(() => ({ entries: {} }));
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const pending = new Map<string, Promise<ThreadNote>>();
@@ -56,6 +65,7 @@ export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, disc
     saving: false,
     error: null,
     unsent: false,
+    conflict: false,
   });
   return true;
 }
@@ -87,7 +97,15 @@ export async function flushNote(
     const note = await request;
     const latest = useDrafts.getState().entries[key] ?? draft;
     const dirty = latest.text !== draft.text || latest.includeThreadId !== draft.includeThreadId;
-    set(key, { ...latest, note, dirty, saving: false, error: null, unsent: false });
+    set(key, {
+      ...latest,
+      note,
+      dirty,
+      saving: false,
+      error: null,
+      unsent: false,
+      conflict: false,
+    });
     return note;
   } catch (error) {
     const latest = useDrafts.getState().entries[key] ?? draft;
@@ -95,6 +113,7 @@ export async function flushNote(
       ...latest,
       saving: false,
       unsent: !answeredByServer(error),
+      conflict: isConflict(error),
       error: !answeredByServer(error)
         ? "This computer cannot be reached. Your text stays here and is saved once it is back."
         : error instanceof Error
@@ -130,6 +149,17 @@ export async function retryNote(environmentId: EnvironmentId, threadId: NoteOwne
   const draft = useDrafts.getState().entries[key];
   if (draft) set(key, { ...draft, error: null });
   return flushNote(environmentId, threadId);
+}
+
+/**
+ * Puts the unsaved text on the clipboard, then shows the note as it is saved. Without a copy, or
+ * without an answer from the server, the unsaved text stays. Returns whether there was text to copy.
+ */
+export async function copyAndLoadNote(environmentId: EnvironmentId, threadId: NoteOwner) {
+  const draft = useDrafts.getState().entries[keyFor(environmentId, threadId)];
+  const copied = !!draft?.text && (await writeTextToClipboard(draft.text, "your unsaved text"));
+  receiveNote(environmentId, await fetchThreadNote(environmentId, { threadId }), true);
+  return copied;
 }
 
 /** Sends a save again that never reached the server; call it when the server answers. */

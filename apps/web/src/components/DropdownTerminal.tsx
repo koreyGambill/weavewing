@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { selectRunningSubprocessTerminalIds } from "@weave/client-runtime/state/terminal";
 import {
-  AuthPreviewOperateScope,
   AuthTerminalOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -42,6 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { closeDropdownPage } from "../browser/dropdownPageCloses";
 import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
@@ -91,12 +91,7 @@ import { registerCommands } from "../shortcuts/dispatcher";
 import { deviceEnvironment } from "../state/device";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { previewEnvironment } from "../state/preview";
-import {
-  readEnvironmentScope,
-  useEnvironmentScope,
-  useEnvironmentsWithScope,
-} from "../state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { knownTerminalSessionsAtom, useKnownTerminalSessions } from "../state/terminalSessions";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
@@ -118,11 +113,10 @@ import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
 import { viewDefinition } from "../views/viewRegistry";
 import { DropdownAreaFrame } from "./DropdownAreaFrame";
 import { DropdownFilesTile } from "./DropdownFilesTile";
-import { readThreadPreviewState, useThreadPreviewState } from "../previewStateStore";
+import { useThreadPreviewState } from "../previewStateStore";
 import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
 import { closeDropdownDevice } from "./device/closeDropdownDevice";
-import { closePreviewSession } from "./preview/closePreviewSession";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { CONNECT_WIZARD_HASH } from "./settings/environments/connectWizardStore";
@@ -698,7 +692,6 @@ function DropdownTerminalSessionPicker(props: {
 
 function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
   const terminalActions = useThreadTerminalActions(null);
-  const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const closeDevice = useAtomCommand(deviceEnvironment.close, "device close");
   return async (workspaceIds: readonly string[], askBeforeClosing = true) => {
     if (!environmentId) return true;
@@ -735,17 +728,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
       for (const area of areas) {
         store.closeSurface(ref, area.id);
         closeDropdownDevice(closeDevice, ref, area);
-        if (
-          area.kind === "preview" &&
-          area.resourceId &&
-          readEnvironmentScope(environmentId, AuthPreviewOperateScope)
-        )
-          void closePreviewSession({
-            closePreview,
-            snapshot: readThreadPreviewState(ref).sessions[area.resourceId] ?? null,
-            tabId: area.resourceId,
-            threadRef: ref,
-          });
+        if (area.kind === "preview" && area.resourceId) closeDropdownPage(ref, area.resourceId);
       }
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);
@@ -1511,6 +1494,7 @@ function DropdownTerminalPanel() {
             root={root}
             themes={themes}
             sessionTheme={sessionTheme}
+            covered={sideSheetOpen}
           />
         </ChosenViewEnvironment>
       ) : activeTab === null ? (
@@ -1632,6 +1616,7 @@ function DropdownTerminalWorkspace({
   root,
   themes,
   sessionTheme,
+  covered,
 }: {
   sessionId: string;
   tabId: string;
@@ -1640,6 +1625,8 @@ function DropdownTerminalWorkspace({
   root: string;
   themes: ReadonlyArray<ThemeDefinition>;
   sessionTheme: ThemeDefinition | undefined;
+  /** The side panel's sheet hides the drop-down, but a page is drawn over the window. */
+  covered: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const [themeRules] = useTerminalThemeRules();
@@ -1873,7 +1860,7 @@ function DropdownTerminalWorkspace({
                   mode="embedded"
                   threadRef={ref}
                   tabId={surface.resourceId}
-                  visible={visible}
+                  visible={visible && !covered}
                   shortcutsEnabled={visible && panelState.activeSurfaceId === surface.id}
                   layoutVersion={layoutVersion}
                 />

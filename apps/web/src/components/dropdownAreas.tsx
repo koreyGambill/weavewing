@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { createElement, useRef, useState, type ReactNode } from "react";
 
+import { closeDropdownPage } from "../browser/dropdownPageCloses";
 import { startDropdownFiles } from "../dropdownFilesStore";
 import { randomUUID } from "../lib/utils";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -132,12 +133,31 @@ function openFiles(owner: ScopedThreadRef) {
 
 function openBrowser(owner: ScopedThreadRef) {
   // The tile is there at once, and the tab takes its place when the server has opened it.
-  useRightPanelStore.getState().openBrowser(owner, null);
+  const store = useRightPanelStore.getState();
+  store.openBrowser(owner, null);
+  let withoutTile: string | null = null;
   void addBrowserSurface({
     threadRef: owner,
-    openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
+    openPreview: async (input) => {
+      const result = await runAtomCommand(appAtomRegistry, previewEnvironment.open, input);
+      if (result._tag === "Success" && !hasBrowserTile(owner, result.value.tabId))
+        withoutTile = result.value.tabId;
+      return result;
+    },
+  }).then(() => {
+    // The tile closed while its page was opening, so the page goes too.
+    if (withoutTile === null) return;
+    store.closeSurface(owner, `browser:${withoutTile}`);
+    closeDropdownPage(owner, withoutTile);
   });
 }
+
+/** Whether a tile shows the page or still waits for one. */
+const hasBrowserTile = (owner: ScopedThreadRef, tabId: string) =>
+  surfacesOf(owner).some(
+    (surface) =>
+      surface.kind === "preview" && (surface.resourceId === null || surface.resourceId === tabId),
+  );
 
 interface OwnArea {
   readonly icon: LucideIcon;

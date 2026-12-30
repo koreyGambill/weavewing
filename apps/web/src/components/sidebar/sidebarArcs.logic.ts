@@ -1,9 +1,13 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
+import { arcGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
-import { threadWaitingAsk, threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadRequest,
+  threadWaitingAsk,
+  threadWaitingAttention,
+} from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
@@ -140,6 +144,17 @@ interface Sortable {
   readonly movedAt: number;
 }
 
+const sortable = (
+  id: string,
+  createdAt: string,
+  threads: readonly SidebarArcThread[],
+  runStartsMove: boolean,
+): Sortable => ({
+  id,
+  createdAt: time(createdAt),
+  movedAt: Math.max(0, ...threads.map((thread) => sidebarThreadMovedAt(thread, runStartsMove))),
+});
+
 interface SidebarOrdering {
   readonly order: "recency" | "fixed";
   readonly newThreads: "top" | "bottom";
@@ -162,6 +177,30 @@ function orderSidebarEntries<E extends Sortable>(
     (a, b) => placeOf(a) - placeOf(b) || (top ? oldestFirst(b, a) : oldestFirst(a, b)),
   );
 }
+
+const orderSidebarThreads = <T extends SidebarArcThread>(
+  threads: readonly T[],
+  ordering: SidebarOrdering & { readonly runStartsMove: boolean },
+) =>
+  orderSidebarEntries(
+    threads.map((thread) => ({
+      ...sortable(threadKeyOf(thread), thread.createdAt, [thread], ordering.runStartsMove),
+      thread,
+    })),
+    ordering,
+  );
+
+/** Threads as Recency orders them, wherever the list shows them, by thread key. */
+export const sidebarThreadKeysByRecency = (
+  threads: readonly SidebarArcThread[],
+  runStartsMove: boolean,
+) =>
+  orderSidebarThreads(threads, {
+    order: "recency",
+    newThreads: "top",
+    manualOrder: [],
+    runStartsMove,
+  }).map(({ id }) => id);
 
 /**
  * Gives the groups of a copied computer ids of their own, as a copy keeps the ids of the original and
@@ -317,14 +356,6 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   };
   for (const key of here) place(key, new Set([key]));
 
-  const sortable = (id: string, createdAt: string, threads: readonly T[]) => ({
-    id,
-    createdAt: time(createdAt),
-    movedAt: Math.max(
-      0,
-      ...threads.map((thread) => sidebarThreadMovedAt(thread, input.runStartsMove)),
-    ),
-  });
   const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
   const threadsOf = (entry: SidebarEntry<T>): readonly T[] =>
     entry.kind === "thread"
@@ -340,6 +371,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
             entry.id,
             entry.kind === "thread" ? entry.thread.createdAt : entry.group.createdAt,
             threadsOf(entry),
+            input.runStartsMove,
           ),
           entry,
         })),
@@ -366,15 +398,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     return { placed, below };
   };
   const sortedThreads = (threads: readonly T[]) =>
-    settle(
-      orderSidebarEntries(
-        threads.map((thread) => ({
-          ...sortable(threadKeyOf(thread), thread.createdAt, [thread]),
-          thread,
-        })),
-        input,
-      ),
-    ).map(({ thread }) => thread);
+    settle(orderSidebarThreads(threads, input)).map(({ thread }) => thread);
 
   const manualRank = new Map(manualOrder.map((id, index) => [id, index]));
   const placeOf = (key: string) =>
@@ -404,9 +428,6 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       steady,
     );
     if (threads.length + elsewhere.length === 0) return [];
-    const goals = initiativeGoalTree(allGroups, group).filter(
-      ({ goal }) => goal.status !== "dropped",
-    );
     return [
       {
         kind: "arc",
@@ -414,11 +435,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         group: original(group),
         threads,
         elsewhere,
-        goals: {
-          done: goals.filter(({ goal }) => goalSettled(goal)).length,
-          total: goals.length,
-          open: goals.flatMap(({ goal }) => (goalSettled(goal) ? [] : [goal])),
-        },
+        goals: arcGoals(allGroups, group),
       },
     ];
   });
@@ -831,6 +848,38 @@ export function sidebarThreadNeed(
   if (status === "failed") return { tone: "fail", text: "Stopped on an error", more: 0 };
   if (status === "limited") return { tone: "limit", text: "Hit a usage limit", more: 0 };
   return null;
+}
+
+/** One thing a row's thread waits on the user for, and how many of it wait. */
+export interface SidebarNeedKind {
+  readonly kind: "approval" | "held" | "question" | "error" | "limit";
+  readonly count: number;
+}
+
+type NeedSource = Parameters<typeof threadNeedsUser>[0] & Parameters<typeof threadRequest>[0];
+
+/**
+ * Everything a thread waits on the user for, in the order to deal with it. A thread stops on one
+ * approval at a time, so only questions count higher.
+ */
+export function sidebarNeedKinds(
+  thread: NeedSource,
+  status: SidebarThreadStatus,
+  waitingCardsEnabled: boolean,
+): readonly SidebarNeedKind[] {
+  const { request, questions, tasks, answers } = threadWaitingAttention(
+    thread,
+    waitingCardsEnabled,
+  );
+  const asked = request === "input" ? 1 + (threadRequest(thread)?.more ?? 0) : 0;
+  const counts: readonly SidebarNeedKind[] = [
+    { kind: "approval", count: request === "approval" ? 1 : 0 },
+    { kind: "held", count: request === "held" ? 1 : 0 },
+    { kind: "question", count: asked + questions + tasks + answers },
+    { kind: "error", count: status === "failed" ? 1 : 0 },
+    { kind: "limit", count: status === "limited" ? 1 : 0 },
+  ];
+  return counts.filter(({ count }) => count > 0);
 }
 
 /**
