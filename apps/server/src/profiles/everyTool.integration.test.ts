@@ -1,116 +1,50 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
-import {
-  CommandId,
-  EnvironmentId,
-  EventId,
-  GroupId,
-  MessageId,
-  ProfileId,
-  ProjectId,
-  ProviderDriverKind,
-  ScheduledTaskId,
-  ProviderInstanceId,
-  ThreadId,
-  type GroupCommand,
-} from "@weave/contracts";
-import * as DateTime from "effect/DateTime";
+import { CommandId, ScheduledTaskId, ThreadId } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
-
 import { actingFor, theUser } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
-import * as Decisions from "../decisions/Decisions.ts";
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { toolHandlerServices } from "../mcp/toolHandlerServices.testkit.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as ApprovalHistory from "../orchestration-v2/ApprovalHistory.ts";
-import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import { ALERTS_ID } from "./channels.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import { CalendarService } from "../calendar/CalendarService.ts";
 import * as CommentService from "../comments/CommentService.ts";
-import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
-import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
-import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import {
-  ProjectService,
-  layer as projectServiceLayer,
-  PROJECT_USED_ELSEWHERE,
-} from "../project/ProjectService.ts";
+import { ProjectService, PROJECT_USED_ELSEWHERE } from "../project/ProjectService.ts";
 import { isCheckpointRestoreIsolated } from "../orchestration-v2/CheckpointRestoreSafety.ts";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
-import { TerminalManager } from "../terminal/Manager.ts";
-import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
-import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
-import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
-import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
-import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
-import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
-import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
-import * as Scheduler from "../scheduling/Scheduler.ts";
-import { SecretRequests } from "../secrets/SecretRequests.ts";
-import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
-import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
-import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
+import {
+  arc,
+  caller,
+  environmentId,
+  fresh,
+  hidden,
+  hiddenArc,
+  hiddenChannel,
+  hiddenGoal,
+  hiddenOverride,
+  hiddenTask,
+  instanceId,
+  makeLayer,
+  peer,
+  projectId,
+  SECRET,
+  seed,
+} from "./twoProfiles.testkit.ts";
 
 // Every tool an agent can call, over real services and a database that holds two profiles. A new
 // tool is called too, with ids of the other profile wherever its input names a thread or goal.
-
-/** Stands in everything the other profile holds, and nowhere else. */
-const SECRET = "Zephyrquartz";
-
-const instanceId = ProviderInstanceId.make("codex");
-const modelSelection = { instanceId, model: "gpt-5" };
-const projectId = ProjectId.make("project:every-tool");
-const environmentId = EnvironmentId.make("environment:every-tool");
-const [arc, goal, hiddenArc, hiddenGoal, fresh] = [1, 2, 3, 4, 5].map((n) =>
-  GroupId.make(`00000000-0000-4000-8000-00000000000${n}`),
-) as [GroupId, GroupId, GroupId, GroupId, GroupId];
-const caller = ThreadId.make("thread:caller");
-const hidden = ThreadId.make("thread:hidden");
-/** Shares the profile of `hidden` until that one moves away. */
-const peer = ThreadId.make("thread:peer");
-const hiddenChannel = "00000000-0000-4000-8000-00000000000a";
-const hiddenTask = "scheduled-task:hidden";
-const hiddenOverride = "00000000-0000-4000-8000-000000000009";
-const adapter = {
-  instanceId,
-  driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No provider process needed for these commands"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
 
 /** What a parameter of this name is given, so that it points into the other profile. */
 const POINTS_ACROSS: Readonly<Record<string, unknown>> = {
@@ -320,324 +254,6 @@ const SHOWS_ITS_OWNER = [
   "weave_thread_search",
 ];
 
-const mcpClient = McpSchema.McpServerClient.of({
-  clientId: 1,
-  protocolVersion: "2025-06-18",
-  clientCapabilities: {},
-  clientInfo: { name: "every-tool", version: "1" },
-  initializePayload: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "every-tool", version: "1" },
-  },
-  getClient: Effect.die("unused"),
-});
-
-const enrichment = {
-  repositoryIdentity: null,
-  faviconPath: null,
-  repositoryIdentityResolved: true,
-};
-
-const makeLayer = (root: string) => {
-  const database = SqlitePersistence.layerFromPath(`${root}/state.sqlite`).pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const config = ServerConfig.layerTest(root, root).pipe(Layer.provide(NodeServices.layer));
-  const settings = ServerSettings.layerTest({ goalPlansEnabled: true });
-  const threads = ThreadManagement.layer.pipe(
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "every-tool" },
-          ProviderAdapterRegistry.layerFromAdapters([adapter]),
-          { databaseLayer: database, runEffectWorker: false },
-        ),
-        settings,
-      ),
-    ),
-  );
-  const base = Layer.mergeAll(
-    database,
-    ProjectStore.layer.pipe(Layer.provide(database)),
-    config,
-    Layer.mock(TicketTracker)({
-      isClosed: () => Effect.succeed(null),
-      get: () => Effect.succeed(null),
-    }),
-    NodeServices.layer,
-    NodeCrypto.layer,
-  );
-  const notifications = NotificationService.layer.pipe(Layer.provide(base));
-  const tasks = ScheduledTasks.layer.pipe(
-    Layer.provide(notifications),
-    Layer.provide(threads),
-    Layer.provide(
-      Layer.mergeAll(
-        base,
-        settings,
-        ManagedPolicy.layerTest(),
-        Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
-        Layer.mock(ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
-          isScratchProject: () => Effect.succeed(false),
-        }),
-        Layer.mock(SecretRequests)({}),
-        Layer.mock(ThreadLaunchService)({ launch: () => Effect.die("No run is started here") }),
-      ),
-    ),
-  );
-  const comments = CommentService.layer.pipe(
-    Layer.provide(threads),
-    Layer.provide(
-      Layer.mergeAll(
-        base,
-        settings,
-        Layer.mock(GitVcsDriver)({}),
-        Layer.mock(PullRequestReviewGuideRepository)({}),
-        Layer.mock(RepositoryIdentityResolver)({}),
-        Layer.mock(ProviderInstanceRegistry)({}),
-      ),
-    ),
-  );
-  const records = ThreadRecord.layer.pipe(Layer.provide(Layer.merge(base, threads)));
-  const services = Layer.mergeAll(
-    threads,
-    tasks,
-    comments,
-    notifications,
-    ThreadSearch.layer.pipe(Layer.provide(base)),
-    DevelopmentEnvironments.layer.pipe(
-      Layer.provide(threads),
-      Layer.provide(
-        Layer.mergeAll(
-          base,
-          Layer.mock(ProjectService)({}),
-          Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
-          Layer.mock(DevelopmentEnvironmentCheckouts)({}),
-          Layer.mock(TerminalManager)({}),
-          Layer.mock(DevelopmentEnvironmentHolds)({}),
-          Layer.mock(WorkspacePaths)({}),
-          Layer.mock(GitVcsDriver)({
-            removeWorktree: (_input, beforeRemove) => (beforeRemove ?? Effect.void) as never,
-          }),
-          Layer.succeed(WorktreeRemovalOwnership, {} as never),
-        ),
-      ),
-    ),
-    Layer.mock(ManagedProjectFolders)({
-      namedProjectsRoot: "/projects",
-      isScratchProject: () => Effect.succeed(false),
-    }),
-    Layer.mock(CalendarService)({
-      agenda: ({ startDate, endDate }) =>
-        Effect.succeed({
-          startDate,
-          endDate,
-          timeZone: "UTC",
-          truncated: false,
-          subscriptions: [],
-          events: [
-            {
-              id: "visit",
-              subscriptionId: "office",
-              title: "Office visit",
-              allDay: true,
-              start: startDate,
-              end: endDate,
-              status: "confirmed",
-              recurring: false,
-            },
-          ],
-        }),
-    }),
-    projectServiceLayer.pipe(
-      Layer.provide(LegacyV1ThreadImporter.layer),
-      Layer.provide(IdAllocator.layer),
-      Layer.provide(threads),
-      Layer.provide(
-        Layer.mergeAll(
-          base,
-          settings,
-          Layer.mock(ProjectEnrichmentService)({
-            getAvailable: () => Effect.succeed(enrichment),
-            peek: () => Effect.succeed(enrichment),
-            readRepositoryIdentity: () => Effect.succeed(null),
-            invalidate: () => Effect.void,
-          }),
-          Layer.mock(WorkspacePaths)({
-            normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
-          }),
-        ),
-      ),
-    ),
-    records,
-    QuestionTargets.layer.pipe(Layer.provide(base)),
-    ApprovalHistory.layer.pipe(Layer.provide(base)),
-    Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
-    ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
-    Groups.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          base,
-          settings,
-          notifications,
-          threads,
-          Layer.succeed(ServerEnvironmentIdentity, {
-            getEnvironmentId: Effect.succeed(environmentId),
-          }),
-        ),
-      ),
-    ),
-  );
-  return McpHttpServer.layerTools.pipe(
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provideMerge(services),
-    Layer.provide(toolHandlerServices),
-    Layer.provideMerge(base),
-  );
-};
-
-/** The two profiles, each with a thread that said something, an arc and a goal. */
-const seed = Effect.fnUntraced(function* (root: string) {
-  const sql = yield* SqlClient.SqlClient;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const groups = yield* Groups.GroupService;
-  const now = yield* DateTime.now;
-  const at = DateTime.formatIso(now);
-  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, ${at}, ${at}),
-    ('personal', 'Personal', 's', 'c', 1, 0, ${at}, ${at})`;
-  yield* (yield* EventSink.EventSinkV2).commitProjectCommand({
-    commandId: CommandId.make("create-project"),
-    projectId,
-    commandType: "project.create",
-    acceptedAt: now,
-    event: {
-      eventId: EventId.make("create-project"),
-      type: "project.created",
-      aggregateKind: "project",
-      aggregateId: projectId,
-      occurredAt: at,
-      commandId: CommandId.make("create-project"),
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      payload: {
-        projectId,
-        workspaceRoot: root,
-        title: "Every tool",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: at,
-        updatedAt: at,
-      },
-    },
-  });
-  const personal = ProfileId.make("personal");
-  for (const [threadId, name, home] of [
-    [caller, "Office", undefined],
-    [hidden, SECRET, personal],
-    [peer, "Garden", personal],
-  ] as const) {
-    yield* threads.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make(`create:${threadId}`),
-      threadId,
-      projectId,
-      ...(home === undefined ? {} : { homeProfileId: home }),
-      title: `${name} thread`,
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-      initialMessage: {
-        messageId: MessageId.make(`said:${threadId}`),
-        origin: { kind: "user" },
-        text: `The lighthouse of ${name}`,
-        attachments: [],
-        workspaceStrategy: { type: "root" },
-      },
-    });
-  }
-  // It waits behind the first message, so the tool that lists a queue has something to show.
-  yield* threads.dispatch({
-    type: "message.dispatch",
-    commandId: CommandId.make("queue:hidden"),
-    threadId: hidden,
-    messageId: MessageId.make("queued:hidden"),
-    origin: { kind: "user" },
-    text: `Next, ${SECRET}`,
-    attachments: [],
-    modelSelection,
-    dispatchMode: { type: "queue_after_active" },
-    createdBy: "user",
-    creationSource: "web",
-  });
-  const create = (groupId: GroupId, name: string, rest: object) =>
-    ({ type: "group.create", groupId, name, ...rest }) as GroupCommand;
-  yield* groups.dispatch(
-    {
-      commandId: CommandId.make("arcs"),
-      commands: [
-        create(arc, "Office arc", { kind: "initiative", homeProjectId: projectId }),
-        create(goal, "Office goal", { kind: "goal", parentId: arc }),
-        create(hiddenArc, `${SECRET} arc`, {
-          kind: "initiative",
-          homeProjectId: projectId,
-          homeProfileId: personal,
-        }),
-        create(hiddenGoal, `${SECRET} goal`, { kind: "goal", parentId: hiddenArc }),
-        { type: "membership.add", groupId: arc, threadId: caller },
-        { type: "group.set-lead", groupId: arc, threadId: caller },
-        { type: "membership.add", groupId: hiddenArc, threadId: hidden },
-        { type: "group.set-lead", groupId: hiddenArc, threadId: hidden },
-      ],
-    },
-    { kind: "user" },
-  );
-  // It reaches the whole project, which both profiles work in.
-  yield* (yield* ThreadRecord.ThreadRecord).applyOverride(
-    {
-      threadId: hidden,
-      id: hiddenOverride,
-      override: { label: SECRET, appliesTo: "A", text: SECRET, until: "2999-01-01T00:00:00.000Z" },
-      scope: "project",
-      reason: "R",
-    } as never,
-    hidden,
-    Effect.void,
-  );
-  const notifications = yield* NotificationService.NotificationService;
-  yield* notifications
-    .postChannel(
-      { name: "hidden-channel", title: SECRET, body: SECRET },
-      { kind: "agent", id: hidden },
-      { origin: { runtimeMode: "full-access", interactionMode: "default" } },
-    )
-    .pipe(actingFor({ threadId: hidden }));
-  yield* sql`UPDATE channels SET id = ${hiddenChannel} WHERE slug = 'hidden-channel'`;
-  yield* sql`UPDATE channel_profiles SET channel_id = ${hiddenChannel}`;
-  yield* sql`UPDATE notifications SET channel_id = ${hiddenChannel} WHERE title = ${SECRET}`;
-  const { upsert } = yield* ScheduledTasks.ScheduledTaskService;
-  const { task } = yield* upsert({
-    title: SECRET,
-    prompt: SECRET,
-    enabled: true,
-    projectId,
-    homeProfileId: personal,
-    schedule: { type: "interval", everyMs: 86_400_000 },
-    workspaceStrategy: { type: "root" },
-    modelSelection,
-    runtimeMode: "full-access",
-    interactionMode: "default",
-  } as never);
-  yield* sql`UPDATE scheduled_tasks SET task_id = ${hiddenTask} WHERE task_id = ${task.id}`;
-});
-
 /** Everything stored about the other profile, whoever would have changed it. */
 const stored = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -654,6 +270,19 @@ const stored = Effect.gen(function* () {
     answers: yield* sql`SELECT * FROM channel_replies`,
     tasks: yield* sql`SELECT * FROM scheduled_tasks WHERE task_id = ${hiddenTask}`,
   };
+});
+
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "every-tool", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "every-tool", version: "1" },
+  },
+  getClient: Effect.die("unused"),
 });
 
 /** Calls tools as the agent of a thread, over the same server that agents reach. */
