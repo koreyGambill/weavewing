@@ -151,7 +151,7 @@ export function MessageFollowUpButton(
             bookmark ? (selected ? "bookmark.fill" : "bookmark") : selected ? "flag.fill" : "flag"
           }
           size={14}
-          tintColorClassName={selected ? "accent-warning-foreground" : "accent-icon-muted"}
+          tintColorClassName={selected ? "accent-primary-text" : "accent-icon-muted"}
         />
       </Pressable>
     );
