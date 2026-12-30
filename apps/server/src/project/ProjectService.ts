@@ -173,6 +173,8 @@ export class ProjectService extends Context.Service<
       { readonly projects: ReadonlyArray<Project>; readonly nextCursor: number | null },
       ProjectOperationError
     >;
+    /** Refuses an agent what takes effect for every thread in a project of several profiles. */
+    readonly requireOnlyHere: (projectId: ProjectId) => Effect.Effect<void, ProjectServiceError>;
     readonly getShell: (
       projectId: ProjectId,
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectOperationError>;
@@ -761,6 +763,7 @@ export const make = Effect.gen(function* () {
     workspaceScanDirectory,
     snapshot,
     listPage,
+    requireOnlyHere: (projectId) => Effect.asVoid(readThreadsToChange(projectId)),
     getShell,
     listShells,
   });

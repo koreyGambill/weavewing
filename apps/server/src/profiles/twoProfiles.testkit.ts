@@ -38,6 +38,7 @@ import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderRepl
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { CalendarService } from "../calendar/CalendarService.ts";
@@ -256,6 +257,16 @@ export const makeLayer = (root: string) => {
       ),
     ),
     records,
+    Layer.mock(ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.succeed({
+        environmentId,
+        label: "Workshop",
+        serverVersion: "1",
+        platform: { os: "linux", arch: "x64" },
+      } as never),
+    }),
+    Layer.mock(PeerLinks)({ unlink: () => Effect.succeed(true) }),
     QuestionTargets.layer.pipe(Layer.provide(base)),
     ApprovalHistory.layer.pipe(Layer.provide(base)),
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),

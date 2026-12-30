@@ -21,6 +21,7 @@ import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts"
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CommentService from "../comments/CommentService.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { ProjectService, PROJECT_USED_ELSEWHERE } from "../project/ProjectService.ts";
 import { isCheckpointRestoreIsolated } from "../orchestration-v2/CheckpointRestoreSafety.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -181,7 +182,6 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
     "terminal_list",
     "weave_environment_link",
     "weave_environment_links",
-    "weave_environment_preferences_update",
     "weave_environment_read",
     "weave_preview_list",
     "weave_theme_read",
@@ -606,6 +606,30 @@ it.live("a refusal for the sake of another profile tells only that there is one"
         const answer = yield* callAs(caller, name, args);
         assert.include(answer, PROJECT_USED_ELSEWHERE, name);
         refusals.push(answer);
+      }
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const servers = Effect.map(
+        settings.getSettings,
+        ({ projectSettingsOverrides }) => projectSettingsOverrides[projectId]?.mcpServers,
+      );
+      for (const threadId of [caller, hidden]) {
+        const answer = yield* callAs(threadId, "weave_environment_preferences_update", {
+          mcp: { name: "tracker", server: null },
+        });
+        assert.include(answer, PROJECT_USED_ELSEWHERE);
+        refusals.push(answer);
+      }
+      assert.isUndefined(yield* servers);
+
+      // What holds for the whole computer is not for the agents of another profile.
+      for (const [name, args] of [
+        ["weave_environment_preferences_update", { newWorktreesStartFromOrigin: true }],
+        ["weave_environment_unlink", { environmentId: "environment:laptop" }],
+      ] as const) {
+        const refused = yield* callAs(hidden, name, args);
+        assert.include(refused, "ask the user to change it in Settings", name);
+        refusals.push(refused);
+        assert.include(yield* callAs(caller, name, args), '"isError":false', name);
       }
 
       // How the project shows is no refusal, and the user may change the rest.
