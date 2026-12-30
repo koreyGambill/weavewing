@@ -12,11 +12,11 @@ import {
   type ThemeDefinition,
 } from "@weave/shared/themePalettes";
 import { STANDARD_THEME_PREVIEW_COLORS, type ThemePreviewColors } from "@weave/shared/themePreview";
-import { APP_BASE_NAME } from "./mobileBranding";
+import { APP_BASE_NAME } from "./mobileBranding.ts";
 import {
   isMobileEnvironmentThemeId,
   mobileEnvironmentThemeColors,
-} from "./mobileEnvironmentThemes";
+} from "./mobileEnvironmentThemes.ts";
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
@@ -315,6 +315,32 @@ export function themeColorWithContrast(
   return `#${readable.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Below this contrast with a card, a filled button looks like plain text on it. */
+export const SECONDARY_BUTTON_MIN_CONTRAST = 1.2;
+/** Quiet, but still visible while the button is pressed or disabled, which fades it. */
+const SECONDARY_EDGE_CONTRAST = 1.7;
+
+/** The edge of a secondary button: its own fill where that already stands out from every card. */
+function secondaryEdge(fill: string, border: string, cards: ReadonlyArray<string>): string {
+  return cards.every((card) => themeColorContrastRatio(fill, card) >= SECONDARY_BUTTON_MIN_CONTRAST)
+    ? fill
+    : themeColorWithContrast(border, [fill, ...cards], SECONDARY_EDGE_CONTRAST);
+}
+
+/** Recomputes the edge after a platform, a palette or a tint changed the cards or the button. */
+export function withSecondaryEdge(variables: MobileThemeVariables): MobileThemeVariables {
+  const solid = (role: keyof MobileThemeVariables) =>
+    flattenThemeColor(variables[role], variables["--color-screen"]);
+  return {
+    ...variables,
+    "--color-secondary-edge": secondaryEdge(
+      solid("--color-secondary"),
+      solid("--color-secondary-border"),
+      [solid("--color-card"), solid("--color-grouped-card"), solid("--color-card-alt")],
+    ),
+  };
+}
+
 /**
  * Unlike `themeColorWithContrast`, which blends toward black or white and greys the color out,
  * this moves only OKLCH lightness and takes the most chroma sRGB allows at each step, so a vivid
@@ -446,6 +472,11 @@ export function createMobileThemeVariables(
     "--color-secondary": c.secondary,
     "--color-secondary-foreground": c.secondaryForeground,
     "--color-secondary-border": c.border,
+    "--color-secondary-edge": secondaryEdge(c.secondary, c.border, [
+      c.surface,
+      groupedCard,
+      c.surfaceRaised,
+    ]),
     "--color-switch-active-track": c.messageAction,
     "--color-switch-active-thumb": c.messageActionForeground,
     "--color-switch-inactive-track": c.secondary,

@@ -2245,8 +2245,20 @@ export const layer: Layer.Layer<
           const sourceBusy = sourceProjection.runs.some(
             (candidate) => candidate.ordinal > sourceRun.ordinal && isActiveRun(candidate),
           );
+          // Without the turn that ends it, the provider would copy whatever its conversation holds now.
+          const wouldCopyLaterTurns =
+            sourceProviderTurn === undefined &&
+            sourceProjection.runs.some(
+              (candidate) =>
+                candidate.ordinal > sourceRun.ordinal &&
+                candidate.providerThreadId === sourceProviderThread.id &&
+                candidate.startedAt !== null,
+            );
           let nativeForkFailure: string | undefined;
-          if (!sourceBusy || canForkFromBusySource(sourceProviderThread, sourceProviderTurn)) {
+          if (
+            !wouldCopyLaterTurns &&
+            (!sourceBusy || canForkFromBusySource(sourceProviderThread, sourceProviderTurn))
+          ) {
             // Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
             const rolledBackAttemptIds = new Set(
               sourceProjection.attempts

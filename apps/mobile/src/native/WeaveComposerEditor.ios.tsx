@@ -219,7 +219,9 @@ export function ComposerEditor({
                   ? record
                     ? (contextRecordChipLabel(record) ?? token.label)
                     : `${token.label} · unavailable`
-                  : basename(token.value),
+                  : token.type === "citation"
+                    ? token.value
+                    : basename(token.value),
           detail: token.type === "context" ? composerChipSizeSuffix(record) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
           tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",

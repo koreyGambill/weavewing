@@ -47,7 +47,15 @@ vi.mock("../chatFormField", () => ({
 vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
   Keyboard: { dismiss: harness.dismissKeyboard },
-  Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Pressable: (props: {
+    children: ReactNode;
+    accessibilityLabel?: string;
+    onPress?: () => void;
+  }) => (
+    <div aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </div>
+  ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@effect/atom-react", async () => {
@@ -64,6 +72,11 @@ vi.mock("@effect/atom-react", async () => {
   };
 });
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../ThreadFollowUps", () => ({
+  QuestionFollowUpButton: (props: { questionId: string }) => (
+    <button type="button" aria-label={`Bookmark ${props.questionId}`} />
+  ),
+}));
 vi.mock("../CustomSnoozeSheet", () => ({
   CustomSnoozeSheet: (props: {
     title: string;
@@ -107,8 +120,10 @@ vi.mock("../../../components/ui/Menu", () => ({
     accessibilityLabel: string;
     actions: readonly { id: string; title: string }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    children?: ReactNode;
   }) => (
     <div aria-label={props.accessibilityLabel}>
+      {props.children}
       {props.actions.map(({ id, title }) => (
         <button
           key={id}
@@ -453,6 +468,8 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
   expect(
     [...(footer?.querySelectorAll("button") ?? [])].map((button) => button.textContent),
   ).toEqual([
+    // The shared button, so Snooze has the look Dismiss has.
+    "Snooze",
     "Until I reopen it",
     "For 5 turns",
     "For 1 hour",
@@ -462,7 +479,12 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
     "Dismiss",
     "Add to message",
   ]);
-  expect(card.container.querySelector("[data-body] button")).toBeNull();
+  // Of the body's own, only the mark, which acts on nothing the footer does.
+  expect(
+    [...card.container.querySelectorAll("[data-body] button")].map((button) =>
+      button.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Bookmark Q1"]);
   expect(card.container.querySelector("[data-body] textarea")).toBeNull();
   expect(card.text()).not.toContain("Discuss");
   expect(card.text()).not.toContain("Keep open");
@@ -728,3 +750,25 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   await act(async () => card.button("Show your answer")!.click());
   expect(harness.jump).toHaveBeenLastCalledWith(expect.any(String), "resubmitted");
 });
+
+it.each(["open", "answered", "withdrawn"] as const)(
+  "lets the user keep a question that is %s",
+  async (questionState) => {
+    setup({
+      canAct: true,
+      draftText: null,
+      questionState,
+      ...(questionState === "answered" ? { answer: noteOnly } : {}),
+    });
+    await using card = await renderCard();
+    const marks = () => card.container.querySelectorAll('[aria-label="Bookmark Q1"]').length;
+    if (questionState === "answered") {
+      // One line has no room for them beside Reopen.
+      expect(marks()).toBe(0);
+      await act(async () =>
+        card.container.querySelector<HTMLElement>('div[aria-label^="Q1: "]')?.click(),
+      );
+    }
+    expect(marks()).toBe(1);
+  },
+);

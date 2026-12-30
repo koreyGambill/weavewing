@@ -626,16 +626,19 @@ it("says the todos could not be refreshed when only saved todos without links lo
 it("rereads the saved todos after a refused write while the live read is pending", async () => {
   const thread = threadWithHistory("checklist-conflict", 1);
   let savedRevision = 2;
-  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
-    input.savedOnly
-      ? Effect.succeed([
-          savedRevision === 2
-            ? plainChecklist(thread, 2, "Old task")
-            : plainChecklist(thread, 3, "New task"),
-        ])
-      : Effect.never,
-  );
+  // This failed once in a way nobody could repeat. A failure says how far the write came.
+  const asked: string[] = [];
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) => {
+    if (!input.savedOnly) return Effect.never;
+    asked.push(`read ${savedRevision}`);
+    return Effect.succeed([
+      savedRevision === 2
+        ? plainChecklist(thread, 2, "Old task")
+        : plainChecklist(thread, 3, "New task"),
+    ]);
+  });
   using _update = answerRpc(WS_METHODS.threadListUpdate, () => {
+    asked.push("write");
     savedRevision = 3;
     return Effect.fail(
       new ThreadWorkspaceError({ code: "conflict", message: "The list changed." }),
@@ -646,7 +649,10 @@ it("rereads the saved todos after a refused write while the live read is pending
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
   const checklist = screen.getByRole("region", { name: "Marks", exact: true });
   await userEvent.click(checklist.getByRole("checkbox", { name: "Complete Old task" }));
-  await expect.element(checklist.getByText("New task")).toBeVisible();
+  await vi.waitFor(
+    () => expect(checklist.element().textContent, asked.join(", ")).toContain("New task"),
+    10_000,
+  );
 });
 
 it("keeps one thread's written todos out of the next thread in a pinned Marks panel", async () => {

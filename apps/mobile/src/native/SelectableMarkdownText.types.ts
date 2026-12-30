@@ -1,3 +1,5 @@
+import type { SelectedPassage } from "../lib/replyCitation";
+
 export interface NativeMarkdownTextStyle {
   readonly selectionColor?: string;
   readonly selectionHandleColor?: string;
@@ -98,6 +100,8 @@ export interface SelectableMarkdownTextProps {
     readonly checked: boolean;
     readonly text: string;
   }) => void;
+  /** Offers "Cite" in the selected text's menu; `start` counts in this view's own text. */
+  readonly onCiteSelection?: (passage: SelectedPassage) => void;
   readonly marginTop?: number;
   readonly marginBottom?: number;
   readonly writingDirection?: "ltr" | "rtl";

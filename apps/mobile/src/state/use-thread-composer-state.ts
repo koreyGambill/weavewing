@@ -55,6 +55,7 @@ import {
 } from "@weave/client-runtime/state/threads";
 import { resolveTurnWorkingStartedAt } from "@weave/client-runtime/state/models";
 import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
+import { getComposerPromptLengthValidationMessage } from "@weave/shared/assistantCitations";
 import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import {
@@ -707,6 +708,11 @@ export function useThreadComposerState(input: {
       Dialog.alert("Add a message", "A queued message cannot be left empty.");
       return;
     }
+    const tooLong = getComposerPromptLengthValidationMessage(text);
+    if (tooLong !== null) {
+      Dialog.alert("Queued message not updated", tooLong);
+      return;
+    }
     if (
       edit.existingAttachments.length + draft.attachments.length >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -854,6 +860,11 @@ export function useThreadComposerState(input: {
     )
       return null;
     if (text.length === 0 && attachments.length === 0) {
+      return null;
+    }
+    const tooLong = getComposerPromptLengthValidationMessage(text);
+    if (tooLong !== null) {
+      Dialog.alert("Your message did not send", tooLong);
       return null;
     }
     const modelSelection = draft.modelSelection ?? thread.modelSelection;

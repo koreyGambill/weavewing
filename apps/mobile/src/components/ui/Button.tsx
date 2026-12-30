@@ -21,7 +21,7 @@ export interface ButtonProps {
 const TONE_CLASS_NAMES = {
   contrast: ["bg-foreground", "text-screen"],
   primary: ["bg-primary", "text-primary-foreground"],
-  secondary: ["bg-secondary", "text-secondary-foreground"],
+  secondary: ["border border-secondary-edge bg-secondary", "text-secondary-foreground"],
   outline: ["border border-foreground/20", "text-foreground"],
   danger: ["bg-danger", "text-danger-foreground"],
   text: ["bg-transparent", "text-primary-text"],
@@ -46,7 +46,7 @@ export function Button(props: ButtonProps) {
             ? "min-h-12 px-2"
             : "min-h-12 px-6",
         props.fullWidth ? "w-full" : "self-start",
-        disabled ? "bg-subtle-strong" : containerClassName,
+        disabled ? "border border-secondary-edge/60 bg-subtle-strong" : containerClassName,
       )}
     >
       {props.loading ? (

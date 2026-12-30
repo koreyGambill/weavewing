@@ -6,6 +6,7 @@ import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/s
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@weave/contracts";
 import { encodeComposerContextFragment } from "@weave/shared/composerContextClipboard";
+import { collectAssistantCitations } from "@weave/shared/assistantCitations";
 import { collectComposerContextReferences } from "@weave/shared/composerContextReferences";
 import { ComposerEditor as NativeComposerEditor } from "../native/WeaveComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/WeaveComposerEditor";
@@ -182,6 +183,9 @@ export function ComposerEditor({
   const selectedReference = selected
     ? collectComposerContextReferences(selected.source)[0]
     : undefined;
+  const selectedQuote = selected
+    ? collectAssistantCitations(selected.source)[0]?.citation
+    : undefined;
   const selectedSkillName = selected?.source.match(/^\p{Sc}(.+)$/u)?.[1];
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
@@ -246,11 +250,17 @@ export function ComposerEditor({
       {importing ? (
         <Text className="py-2 text-xs text-foreground-muted">Copying context…</Text>
       ) : null}
-      {selected && (selectedReference || selectedSkill) ? (
+      {selected && (selectedReference || selectedSkill || selectedQuote) ? (
         <ComposerContextSheet
           label={
-            selectedReference?.label ?? selectedSkill?.displayName ?? selectedSkill?.name ?? "Skill"
+            selectedQuote
+              ? "Quote"
+              : (selectedReference?.label ??
+                selectedSkill?.displayName ??
+                selectedSkill?.name ??
+                "Skill")
           }
+          quote={selectedQuote}
           record={
             record ??
             (selectedSkill

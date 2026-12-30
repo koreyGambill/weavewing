@@ -373,6 +373,21 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       mimeTypes: { "app.weave.context-fragment": props.contextClipboardFragment! },
     };
   }, [props.contextClipboardFragment, props.markdown]);
+  const { onCiteSelection } = props;
+  const contextMenuItems = useMemo(
+    () =>
+      untrusted || !onCiteSelection
+        ? undefined
+        : [
+            {
+              text: "Cite",
+              icon: "text.quote",
+              onPress: ({ text, selection }: { text: string; selection: { start: number } }) =>
+                onCiteSelection({ text, start: selection.start }),
+            },
+          ],
+    [onCiteSelection, untrusted],
+  );
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
@@ -460,6 +475,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable={props.selectable ?? true}
           selectionClipboard={untrusted ? undefined : selectionClipboard}
+          contextMenuItems={contextMenuItems}
           selectionColor={props.textStyle.selectionColor}
           selectionHandleColor={props.textStyle.selectionHandleColor}
           md4cFlags={{

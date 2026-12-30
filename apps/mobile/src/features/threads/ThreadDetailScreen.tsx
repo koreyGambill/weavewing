@@ -105,7 +105,7 @@ import {
 } from "@weave/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
 import { isProviderNativeSubagentThread } from "@weave/contracts";
-import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
+import { addToComposer, getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ProviderFollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@weave/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
@@ -180,6 +180,7 @@ import { threadDevicePreviews } from "../devices/threadDevicePreviews";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { draftWithReplyQuote, type SelectedPassage } from "../../lib/replyCitation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
@@ -1868,16 +1869,35 @@ function ThreadDetailBody(
     }
   };
 
-  const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
-    const draftMessage =
-      props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
-    const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
-    if (nextDraft !== draftMessage) props.onChangeDraftMessage(nextDraft);
+  const addToDraft = (refusedTitle: string, add: Parameters<typeof addToComposer>[1]) => {
+    const added = addToComposer(
+      { environmentId: props.environmentId, threadId: props.selectedThread.id },
+      add,
+    );
+    if ("refusal" in added) {
+      Dialog.alert(refusedTitle, added.refusal);
+      return;
+    }
+    const end = added.draft.length;
     requestAnimationFrame(() => {
       composerEditorRef.current?.focus();
-      composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
+      composerEditorRef.current?.setSelection({ start: end, end });
     });
   };
+
+  const handleUseArtifactTemplate = (template: CodexArtifactTemplate) =>
+    addToDraft("Template not added", (draft) => ({
+      draft: appendCodexArtifactTemplateUsePrompt(draft, template),
+    }));
+
+  const handleCiteReply = (messageId: MessageId, passage: SelectedPassage) =>
+    addToDraft("Not quoted", (draft) =>
+      draftWithReplyQuote(
+        draft,
+        { environmentId: props.environmentId, threadId: props.selectedThread.id, messageId },
+        passage,
+      ),
+    );
 
   const handleScrollToEnd = () => {
     previousPrompt.resetPosition();
@@ -2051,6 +2071,9 @@ function ThreadDetailBody(
                     }}
                     skills={selectedProviderSkills}
                     onUseArtifactTemplate={handleUseArtifactTemplate}
+                    {...(isProviderSubagent || !props.canOperateThread
+                      ? {}
+                      : { onCiteReply: handleCiteReply })}
                     {...(props.onOpenQuestion === undefined
                       ? {}
                       : { onOpenQuestion: props.onOpenQuestion })}

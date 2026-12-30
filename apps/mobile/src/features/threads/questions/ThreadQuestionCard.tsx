@@ -66,6 +66,7 @@ import {
 } from "./VisualQuestionOptions";
 import { useWaitingItemKeysInComposer } from "../waiting/waitingItemDiscuss";
 
+import { QuestionFollowUpButton } from "../ThreadFollowUps";
 import { questionIndex } from "./questionIndex";
 import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 
@@ -268,8 +269,13 @@ function SnoozeButton(props: {
         if (wake !== null) props.onSnooze(wake);
       }}
     >
-      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-2">
-        <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
+      {/* The menu takes the press and speaks for the button, which only draws it. */}
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Button fullWidth size="row" label="Snooze" onPress={() => {}} />
       </View>
     </Menu>
   );
@@ -481,6 +487,13 @@ function QuestionCard(props: {
     }
   };
 
+  const keep = (
+    <QuestionFollowUpButton
+      environmentId={environmentId}
+      threadId={threadId}
+      questionId={original.id}
+    />
+  );
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const errorNotice =
     error === null ? null : (
@@ -543,6 +556,8 @@ function QuestionCard(props: {
             {question.state === "answered" && correction !== undefined ? (
               <StatusBadge status={status} />
             ) : null}
+            {/* In one line they would leave the question no room. */}
+            {expanded || correction !== undefined ? keep : null}
             {reopenable ? (
               <Button
                 label="Reopen"
@@ -589,7 +604,10 @@ function QuestionCard(props: {
         <Text className="text-foreground-muted">{threadQuestionRefLabel(original)} </Text>
         {question.prompt}
       </Text>
-      <StatusBadge status={status} />
+      <View className={cn("gap-1.5", largeText ? "items-start" : "items-end")}>
+        <StatusBadge status={status} />
+        {keep}
+      </View>
     </View>
   );
   const details = (
