@@ -152,7 +152,8 @@ export async function learnHome(ref: ScopedThreadRef) {
   if (found !== undefined) looked.set(scopedThreadKey(ref), found);
 }
 
-const readPlace = (place: ProfilePlace) =>
+/** What says where a thread or draft belongs, or null for one that nobody knows. */
+export const readPlace = (place: ProfilePlace) =>
   "draftId" in place
     ? useComposerDraftStore.getState().getDraftSession(place.draftId)
     : (readThreadShell(place) ?? looked.get(scopedThreadKey(place)) ?? null);

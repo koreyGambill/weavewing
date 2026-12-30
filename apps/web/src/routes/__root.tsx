@@ -1,3 +1,4 @@
+import { routeForNewWindow } from "../profiles/switchProfile";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ChangeThreadFolderDialogHost } from "../components/chat/ChangeThreadFolderDialog";
 import { HandoffWorktreeDialogHost } from "../components/chat/HandoffWorktreeDialog";
@@ -423,14 +424,12 @@ function EventRouter({
       if (handledBootstrapThreadIdRef.current === payload.bootstrapThreadId) {
         return;
       }
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: {
-          environmentId: payload.environment.environmentId,
-          threadId: payload.bootstrapThreadId,
-        },
-        replace: true,
+      const route = await routeForNewWindow({
+        environmentId: payload.environment.environmentId,
+        threadId: payload.bootstrapThreadId,
       });
+      if (route === null || readPathname() !== "/") return;
+      await navigate({ ...route, replace: true });
       handledBootstrapThreadIdRef.current = payload.bootstrapThreadId;
     })().catch(() => undefined);
   });

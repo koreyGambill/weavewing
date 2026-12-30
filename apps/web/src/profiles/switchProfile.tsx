@@ -3,14 +3,13 @@ import type { KeybindingCommand, Profile, ScopedThreadRef } from "@weave/contrac
 import { toastManager } from "~/components/ui/toast";
 import type { AppRouter } from "~/router";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import { readThreadShell, readThreadShells } from "~/state/entities";
+import { readThreadShells } from "~/state/entities";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
   resolveThreadRouteTarget,
   type ThreadRouteTarget,
 } from "~/threadRoutes";
-import { useComposerDraftStore } from "~/composerDraftStore";
 import {
   askToCross,
   learnHome,
@@ -18,6 +17,7 @@ import {
   openProfile,
   profileElsewhere,
   type ProfilePlace,
+  readPlace,
   readLastPlace,
   readProfiles,
   rememberWindowProfile,
@@ -57,15 +57,12 @@ const closeNote = () => {
 function startOf(profile: Profile): ProfilePlace | null {
   const { profiles } = readProfiles();
   const last = readLastPlace(profile);
-  if (last !== undefined) {
-    if ("draftId" in last) {
-      const draft = useComposerDraftStore.getState().getDraftSession(last.draftId);
-      if (draft && draft.promotedTo == null && isShownIn(draft, profile, profiles)) return last;
-    } else {
-      const thread = readThreadShell(last);
-      if (thread && thread.archivedAt === null && isShownIn(thread, profile, profiles)) return last;
-    }
-  }
+  const stored = last === undefined ? null : readPlace(last);
+  const isGone =
+    stored === null ||
+    ("archivedAt" in stored && stored.archivedAt !== null) ||
+    ("promotedTo" in stored && stored.promotedTo != null);
+  if (last !== undefined && !isGone && isShownIn(stored, profile, profiles)) return last;
   const [latest] = readThreadShells()
     .filter(
       (shell) =>
@@ -77,22 +74,31 @@ function startOf(profile: Profile): ProfilePlace | null {
   return latest ? { environmentId: latest.environmentId, threadId: latest.id } : null;
 }
 
+const routeTo = (place: ProfilePlace) =>
+  "draftId" in place
+    ? ({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(place.draftId) } as const)
+    : ({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(place) } as const);
+
+/**
+ * Where a window without an address goes: to `greeted`, the thread of the folder the server was
+ * started in, or, when that is another profile's, to where the open one was last.
+ */
+export async function routeForNewWindow(greeted: ScopedThreadRef) {
+  const { open } = readProfiles();
+  await learnHome(greeted);
+  if (open === null || !livesElsewhere(greeted)) return routeTo(greeted);
+  const last = readLastPlace(open);
+  if (last !== undefined && !("draftId" in last)) await learnHome(last);
+  const place = startOf(open);
+  return place === null ? null : routeTo(place);
+}
+
 /** Opens a profile at `place`, or where the user left it. */
 export function switchProfile(profile: Profile, place = startOf(profile)) {
   if (router === null || readProfiles().open?.id === profile.id) return;
   closeNote();
   openProfile(profile, placeOnScreen());
-  void (place === null
-    ? router.navigate({ to: "/" })
-    : "draftId" in place
-      ? router.navigate({
-          to: "/draft/$draftId",
-          params: buildDraftThreadRouteParams(place.draftId),
-        })
-      : router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(place),
-        }));
+  void router.navigate(place === null ? { to: "/" } : routeTo(place));
 }
 
 export function switchToNextProfile() {

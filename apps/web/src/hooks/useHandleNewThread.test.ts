@@ -135,6 +135,7 @@ const testServerConfigs = () =>
     ["environment-ssh", { settings: testState.targetSettings }],
   ]);
 
+vi.mock("../profiles/profiles", () => ({ homeForNew: () => ({}) }));
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
@@ -403,10 +404,12 @@ describe("useNewThreadHandler", () => {
     await useNewThreadHandler()(project, { groupSource });
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith("draft-open", {
       groupSource,
+      homeProfileId: null,
     });
     await useNewThreadHandler()(project);
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenLastCalledWith("draft-open", {
       groupSource: null,
+      homeProfileId: null,
     });
   });
 

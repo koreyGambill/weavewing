@@ -6,7 +6,9 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
+  ProjectId,
   ThreadId,
+  WS_METHODS,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
@@ -24,6 +26,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
   answerRpc,
+  answerStream,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
@@ -65,11 +68,15 @@ const NO_GROUPS: GroupProjection = { sequence: 1, groups: [], memberships: [] };
 
 async function mount(
   stack: AsyncDisposableStack,
-  options: { readonly profiles?: ReadonlyArray<Profile>; readonly at?: string } = {},
+  options: {
+    readonly profiles?: ReadonlyArray<Profile>;
+    readonly open?: Profile;
+    readonly path?: string;
+  } = {},
 ) {
   await page.viewport(1440, 900);
   const created = vi.fn();
-  openProfile(PROFILES[0]!, null);
+  openProfile(options.open ?? PROFILES[0]!, null);
   stack.defer(() => {
     sessionStorage.clear();
     localStorage.clear();
@@ -106,7 +113,7 @@ async function mount(
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${options.at ?? "checkout"}`] }),
+    createMemoryHistory({ initialEntries: [options.path ?? `/${ENVIRONMENT_ID}/checkout`] }),
   );
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
@@ -214,7 +221,9 @@ it("keeps a draft in the profile it was started in, and sends it there", async (
       },
     ),
   );
-  stack.defer(() => useComposerDraftStore.setState(useComposerDraftStore.getInitialState()));
+  stack.defer(() => {
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
+  });
   const { listed, at, router, row } = await mount(stack);
   // Else a new thread waits for a project file that no server is there to read.
   setFakeServerSettings({ defaultThreadEnvMode: "local" });
@@ -276,10 +285,43 @@ it("puts what the user starts into the open profile, and switches from the palet
 
 it("opens a window for one thread in that thread's profile", async () => {
   await using stack = new AsyncDisposableStack();
-  const { listed, at } = await mount(stack, { at: "trip" });
+  const { listed, at } = await mount(stack, { path: `/${ENVIRONMENT_ID}/trip` });
   await expect.poll(listed).toEqual(IN_PERSONAL);
   expect(at()).toBe("trip");
   expect(page.getByRole("alertdialog").query()).toBeNull();
+});
+
+// The connection outlives a test, so this answers for the whole file.
+const lifecycle = answerStream(WS_METHODS.subscribeServerLifecycle);
+/** The server names the thread of the folder it was started in, which is one of Work's. */
+const greet = () =>
+  lifecycle.emit({
+    version: 1,
+    sequence: 1,
+    type: "welcome",
+    payload: {
+      environment: { environmentId: ENVIRONMENT_ID },
+      bootstrapProjectId: ProjectId.make("start-folder"),
+      bootstrapThreadId: ThreadId.make("checkout"),
+    },
+  });
+
+it("keeps the open profile in a new window, whose server greets with a thread of another", async () => {
+  await using stack = new AsyncDisposableStack();
+  await greet();
+  const { listed, at, row } = await mount(stack, { open: PROFILES[1]!, path: "/" });
+  await expect.poll(at).toMatch(/trip|recipes|frame/);
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await expect
+    .element(row.getByRole("button", { name: "Personal" }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it("opens the server's own thread in a new window while there is one profile", async () => {
+  await using stack = new AsyncDisposableStack();
+  await greet();
+  const { at } = await mount(stack, { profiles: [], path: "/" });
+  await expect.poll(at).toBe("checkout");
 });
 
 it("changes nothing while there is one profile", async () => {
