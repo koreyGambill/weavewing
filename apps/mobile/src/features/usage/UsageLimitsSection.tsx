@@ -27,6 +27,7 @@ import { Linking, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { environmentLabelsAtom } from "../../state/environment-labels";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -322,6 +323,7 @@ export function useRefreshLimits(
 ) {
   const registry = useContext(RegistryContext);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const labels = useAtomValue(environmentLabelsAtom);
   const now = useNowMinuteMs();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -339,7 +341,7 @@ export function useRefreshLimits(
   );
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
-    .map(([, presentation]) => presentation.entry.target.label);
+    .map(([id, presentation]) => labels.get(id) ?? presentation.entry.target.label);
 
   const refresh = () =>
     Promise.all(

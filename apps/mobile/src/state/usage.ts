@@ -18,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useCallback, useMemo } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
+import { environmentLabelsAtom } from "./environment-labels";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
@@ -37,6 +38,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
+    const labels = get(environmentLabelsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
@@ -50,7 +52,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
-          label: presentation.entry.target.label,
+          label: labels.get(environmentId) ?? presentation.entry.target.label,
           isConnected: presentation.connection.phase === "connected",
           ...access,
           summary: null,
@@ -69,7 +71,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
-        label: presentation.entry.target.label,
+        label: labels.get(environmentId) ?? presentation.entry.target.label,
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
         canReadDiagnostics: true,
@@ -87,17 +89,20 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 );
 
 /** Every environment usage can come from, without asking any of them for usage. */
-const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
-  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
-    environmentId,
-    label: presentation.entry.target.label,
-    isPending: true,
-    isConnected: presentation.connection.phase === "connected",
-    canReadDiagnostics: false,
-    error: null,
-    summary: null,
-  })),
-).pipe(Atom.withLabel("mobile-usage:environments"));
+const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] => {
+  const labels = get(environmentLabelsAtom);
+  return [...get(environmentPresentations.presentationsAtom)].map(
+    ([environmentId, presentation]) => ({
+      environmentId,
+      label: labels.get(environmentId) ?? presentation.entry.target.label,
+      isPending: true,
+      isConnected: presentation.connection.phase === "connected",
+      canReadDiagnostics: false,
+      error: null,
+      summary: null,
+    }),
+  );
+}).pipe(Atom.withLabel("mobile-usage:environments"));
 
 export interface UsageView {
   readonly merged: MergedUsage;
