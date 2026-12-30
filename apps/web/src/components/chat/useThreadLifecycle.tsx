@@ -820,13 +820,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
 }
 
+// Threads named before titles ended at a whole word keep their three dots.
+const CUT_TITLE_END = /(?:\.\.\.|…)$/u;
+
 const childApprovalTitlesAtom = Atom.family((children: ReadonlyArray<EnvironmentThreadShell>) =>
   Atom.make((get) => {
     const titles = new Map<string, string>();
     for (const child of children) {
       if (
         (!child.hasPendingApprovals && !child.discussingApproval) ||
-        !child.title.endsWith("...")
+        !CUT_TITLE_END.test(child.title)
       ) {
         continue;
       }
@@ -841,7 +844,7 @@ const childApprovalTitlesAtom = Atom.family((children: ReadonlyArray<Environment
       const task = findSubagent(projection, parent.environmentId, childRef);
       if (!task) continue;
 
-      const prefix = child.title.slice(0, -3);
+      const prefix = child.title.replace(CUT_TITLE_END, "");
       const title = [task.title, task.remoteChild?.title, task.prompt]
         .map((candidate) => candidate?.trim())
         .find(

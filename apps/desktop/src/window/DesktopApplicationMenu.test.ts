@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -62,15 +63,19 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
+  readonly mainWindow?: Electron.BrowserWindow;
+  /** The window each box was attached to, if any. */
+  readonly owners?: Array<Electron.BrowserWindow | undefined>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, owners }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     showSaveDialog: () => Effect.die("unexpected save dialog"),
     pickFiles: () => Effect.succeed([]),
-    showMessageBox: (options) =>
-      (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
+    showMessageBox: (options, owner) =>
+      Effect.sync(() => owners?.push(owner)).pipe(
+        Effect.andThen(shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void),
         Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
       ),
     showErrorBox: () => Effect.void,
@@ -139,6 +144,11 @@ const configureMenu = (
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(layerElectronDialog(services)),
+        Layer.provideMerge(
+          Layer.mock(ElectronWindow.ElectronWindow)({
+            main: Effect.succeed(Option.fromNullishOr(services.mainWindow)),
+          }),
+        ),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
@@ -149,7 +159,10 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (
+  state: Partial<DesktopUpdateState>,
+  services: Pick<MenuServices, "mainWindow" | "owners"> = {},
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -159,6 +172,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
       applicationMenuTemplate,
       { platform: "darwin" },
       {
+        ...services,
         checkResult: {
           checked: true,
           state: {
@@ -359,6 +373,33 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+    }),
+  );
+
+  it.effect.each([
+    { status: "up-to-date" },
+    { status: "available", availableVersion: "0.1.7" },
+    { status: "downloading", availableVersion: "0.1.7" },
+    { status: "downloaded", downloadedVersion: "0.1.7" },
+    { status: "error", message: "No network" },
+  ] as const)("attaches the $status box to the window, so it cannot fall behind it", (state) =>
+    Effect.gen(function* () {
+      const owners: Array<Electron.BrowserWindow | undefined> = [];
+      const window = (isMinimized: boolean, isVisible = true) =>
+        ({
+          isDestroyed: () => false,
+          isMinimized: () => isMinimized,
+          isVisible: () => isVisible,
+        }) as Electron.BrowserWindow;
+      const shown = window(false);
+      yield* checkForUpdatesFromMacMenu(state, { mainWindow: shown, owners });
+      // A window that is out of sight would take the box with it.
+      yield* checkForUpdatesFromMacMenu(state, { mainWindow: window(true), owners });
+      yield* checkForUpdatesFromMacMenu(state, { mainWindow: window(false, false), owners });
+      yield* checkForUpdatesFromMacMenu(state, { owners });
+      assert.lengthOf(owners, 4);
+      assert.strictEqual(owners[0], shown);
+      assert.deepEqual(owners.slice(1), [undefined, undefined, undefined]);
     }),
   );
 

@@ -5,9 +5,11 @@ import {
   replaceComposerContextReferences,
   withAgentFileNames,
 } from "@weave/shared/composerContextReferences";
-import { truncate } from "@weave/shared/String";
+import { truncateAtWord } from "@weave/shared/String";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
+
+const SEED_LENGTH = 50;
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -51,7 +53,7 @@ export function threadTitleTextFromPrompt(value: string): string {
 export function deriveThreadTitleSeed(input: ThreadTitleSeedInput): string {
   const text = threadTitleTextFromPrompt(input.text);
   if (text.length > 0) {
-    return truncate(text);
+    return truncateAtWord(text, SEED_LENGTH);
   }
 
   const images = input.attachments.filter((attachment) => attachment.type === "image");
@@ -61,13 +63,13 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput): string {
 
   const attachmentName = normalizeTitleSeed(agentFileName(input.attachments[0]?.name ?? "", 0));
   if (attachmentName.length > 0) {
-    return truncate(`File: ${attachmentName}`);
+    return truncateAtWord(`File: ${attachmentName}`, SEED_LENGTH);
   }
 
   for (const label of input.fallbackLabels ?? []) {
     const normalized = normalizeTitleSeed(label ?? "");
     if (normalized.length > 0) {
-      return truncate(normalized);
+      return truncateAtWord(normalized, SEED_LENGTH);
     }
   }
 

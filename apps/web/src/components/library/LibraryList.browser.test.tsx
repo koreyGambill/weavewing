@@ -283,7 +283,8 @@ it("opens another thread's artifact over the list and comes back to the same pla
   expect(results.element().scrollTop).toBeCloseTo(place, -1);
 });
 
-it("loads the next page when a busy browser reports the places before and after a scroll at once", async () => {
+/** Reports a place out of view only with the next one in view, as a busy browser does. */
+function reportPlacesTogether() {
   const Actual = window.IntersectionObserver;
   vi.stubGlobal(
     "IntersectionObserver",
@@ -298,17 +299,53 @@ it("loads the next page when a busy browser reports the places before and after 
     },
   );
   onTestFinished(() => void vi.unstubAllGlobals());
+  /** Resolves once the places as they are now have been reported. */
+  return (element: Element) => new Promise((resolve) => new Actual(resolve).observe(element));
+}
+
+it("loads the next page when a busy browser reports the places before and after a scroll at once", async () => {
+  const reported = reportPlacesTogether();
   const { results, fixtures } = await mountSearch((input) => Effect.succeed(answer(input)));
   await using _app = fixtures;
   await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
-  // The place before the scroll has been reported by then.
-  await new Promise((resolve) => new Actual(resolve).observe(results.element()));
+  await reported(results.element());
 
   const list = results.element();
   list.scrollTop = list.scrollHeight;
   await expect
     .element(results.getByRole("button", { name: "Plan 70", exact: true }))
     .toBeInTheDocument();
+});
+
+it("loads a picture's preview when a busy browser reports the places before and after a scroll at once", async () => {
+  const reported = reportPlacesTogether();
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/preview.png", expiresAt: 0 }),
+  );
+  const picture: LibraryEntry = {
+    key: "picture:last",
+    kind: "picture",
+    title: "The last picture",
+    at: plan(PAGE).at,
+    threadId: elsewhere.id,
+    threadTitle: elsewhere.title,
+    attachmentId: "picture-last" as never,
+  };
+  const { results, fixtures } = await mountSearch((input) =>
+    Effect.succeed({
+      ...answer(input),
+      entries: [...answer(input).entries, picture],
+      nextCursor: null,
+    }),
+  );
+  await using _app = fixtures;
+  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
+  await reported(results.element());
+  expect(results.element().querySelector("img")).toBeNull();
+
+  const list = results.element();
+  list.scrollTop = list.scrollHeight;
+  await vi.waitFor(() => expect(list.querySelector('img[src*="preview.png"]')).not.toBeNull());
 });
 
 it("shows only the answer to the text in the field, whichever arrives last", async () => {

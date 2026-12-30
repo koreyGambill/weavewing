@@ -1080,6 +1080,8 @@ function withoutSummary<T extends { readonly summary?: string | undefined }>(
   return rest;
 }
 
+const MAX_LATER_TITLE_TRIES = 3;
+
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
@@ -6534,6 +6536,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
+            ...(command.title === undefined ? {} : { untitled: null }),
             updatedAt: now,
           };
         }
@@ -6814,6 +6817,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {
                 ...thread,
                 ...(command.title === undefined ? {} : { title: command.title }),
+                ...(command.untitledMessageId !== undefined
+                  ? {
+                      untitled: {
+                        messageId: command.untitledMessageId,
+                        laterTries: thread.untitled?.laterTries ?? 0,
+                      },
+                    }
+                  : command.title !== undefined || command.outcome === undefined
+                    ? { untitled: null }
+                    : {}),
                 ...(command.outcome === undefined
                   ? {}
                   : {
@@ -9689,14 +9702,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
-    if (
+    const titlesFirstMessage =
       !isNativeMaintenanceCommand(command) &&
-      (seedsUntitledThread || (command.createdBy === "user" && (yield* onlyMaintenanceHistory)))
-    ) {
+      (seedsUntitledThread || (command.createdBy === "user" && (yield* onlyMaintenanceHistory)));
+    // An expired login or a spent limit outlasts the title job, so later messages try it again.
+    const untitled =
+      !titlesFirstMessage &&
+      command.createdBy === "user" &&
+      !isNativeMaintenanceCommand(command) &&
+      projection.thread.titleRegeneration == null &&
+      (projection.thread.untitled?.laterTries ?? MAX_LATER_TITLE_TRIES) < MAX_LATER_TITLE_TRIES
+        ? projection.thread.untitled
+        : null;
+    if (titlesFirstMessage || untitled) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
-        title: command.titleSeed ?? projection.thread.title,
+        ...(untitled
+          ? { untitled: { ...untitled, laterTries: untitled.laterTries + 1 } }
+          : { title: command.titleSeed ?? projection.thread.title }),
         titleRegeneration: { requestId: command.commandId, startedAt: now },
         updatedAt: now,
       };
@@ -9714,7 +9738,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...existing,
         pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
           type: "initial",
-          messageId: command.messageId,
+          messageId: untitled?.messageId ?? command.messageId,
         }),
       ]);
       projection = applyToProjection(projection, event);

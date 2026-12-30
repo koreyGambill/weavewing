@@ -678,6 +678,16 @@ export const make = Effect.gen(function* () {
           if (params.dictionarySuggestions.length === 0) {
             menuTemplate.push({ label: "No suggestions", enabled: false });
           }
+          // A session in memory keeps no dictionary.
+          if (contents.session.isPersistent()) {
+            menuTemplate.push({
+              label: "Add to Dictionary",
+              click: () => {
+                if (contents.isDestroyed()) return;
+                contents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
+              },
+            });
+          }
           menuTemplate.push({ type: "separator" });
         }
 

@@ -2,6 +2,7 @@ import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
+import { truncateAtWord } from "@weave/shared/String";
 import { deliveryFromToolItem } from "@weave/shared/toolOutput";
 import type {
   EnvironmentId,
@@ -47,14 +48,7 @@ export function subagentThreadTitle(input: {
   if (detail === undefined) {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
-  if (detail.length <= 72) return detail;
-  let end = 69;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${detail.slice(0, end)}...`;
+  return truncateAtWord(detail, 72);
 }
 
 export function makeSubagentChildThread(input: {
@@ -78,6 +72,7 @@ export function makeSubagentChildThread(input: {
     id: input.childThreadId,
     title: input.title,
     titleRegeneration: null,
+    untitled: null,
     linkedPullRequest: null,
     pullRequests: [],
     historyOrigin: undefined,

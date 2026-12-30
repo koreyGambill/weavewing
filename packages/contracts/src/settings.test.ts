@@ -81,6 +81,16 @@ it.each(["sidebarRowItems", "threadRowItems"] as const)(
   },
 );
 
+it("never settles threads by itself until the user turns a rule on", () => {
+  const decode = Schema.decodeUnknownSync(ServerSettings);
+  expect(decode({})).toMatchObject({
+    sidebarAutoSettleAfterDays: null,
+    sidebarAutoSettleOnMerge: false,
+  });
+  const chosen = { sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true };
+  expect(decode(chosen)).toMatchObject(chosen);
+});
+
 it("defaults the design documents folder and preserves environment overrides and resets", () => {
   let settings = decodeServerSettings({});
   expect(settings).toMatchObject({ designDocumentsDirectory: "" });

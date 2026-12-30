@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
   const complete = (input: {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
-    readonly kind: { readonly type: "initial" | "regenerate" };
+    readonly kind: Parameters<ThreadTitleRegenerationService["Service"]["execute"]>[0]["kind"];
     readonly outcome: Outcome;
   }) =>
     threads
@@ -105,7 +105,9 @@ const make = Effect.gen(function* () {
                 ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
               },
             }
-          : {}),
+          : input.outcome.status === "failed"
+            ? { untitledMessageId: input.kind.messageId }
+            : {}),
       })
       .pipe(Effect.asVoid);
 

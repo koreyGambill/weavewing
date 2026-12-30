@@ -949,18 +949,20 @@ it.effect("limits channel creation and every sender's posts per feed and per Ale
       yield* service.postChannel(feed, author);
       yield* service.postChannel(feed, other);
     }
+    // The first of them leaves the hour in 17 and a half minutes.
+    yield* TestClock.adjust("2550 seconds");
     const refusedFeed = yield* service.postChannel(feed, other).pipe(Effect.flip);
     assert.strictEqual(refusedFeed.reason, "rate-limited");
     assert.strictEqual(
       refusedFeed.message,
-      "Feed takes at most 100 posts an hour. Try again later.",
+      "Feed takes at most 100 posts an hour. Try again in 18 minutes.",
     );
     for (let index = 0; index < 19; index++) yield* service.postChannel(alert, author);
     yield* service.postChannel(alert, other);
     const refusedAlert = yield* service.postChannel(alert, other).pipe(Effect.flip);
     assert.strictEqual(
       refusedAlert.message,
-      "Alerts takes at most 20 posts an hour. Try again later.",
+      "Alerts takes at most 20 posts an hour. Try again in 60 minutes.",
     );
     for (let index = 0; index < 98; index++) {
       yield* service.dispatchChannel({ type: "channel.create", name: `Fixture ${index}` }, author);
@@ -2598,7 +2600,10 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
       .postChannel({ name: "shared-work", title: "One too many" }, sam, { feedGrant: grant })
       .pipe(Effect.flip);
     assert.strictEqual(limited.reason, "poster-rate-limited");
-    assert.include(limited.message, `${Service.FEED_GRANT_POSTS_PER_HOUR} times an hour`);
+    assert.include(
+      limited.message,
+      `${Service.FEED_GRANT_POSTS_PER_HOUR} times an hour. Try again in 60 minutes.`,
+    );
     // The limit is the grant's own: another grant and the owner still post.
     yield* service.postChannel({ name: "shared-work", title: "Other friend" }, sam, {
       feedGrant: { ...grant, key: "session-alex" },

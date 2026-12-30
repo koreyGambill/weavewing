@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { Context } from "@sparkwing/sdk";
 
-import { type Checkout, git, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
+import { type Checkout, git, greenTestsEnv, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
 
 /**
  * The workspace's own tasks, from the `  [package#]task: command` lines `vp run` prints without a
@@ -75,12 +75,18 @@ interface Suite {
 }
 
 // Naming a reporter drops Vitest's own, which "agent" prints like.
-const reporters = (co: Checkout) => ["--reporter=agent", `--reporter=${NodePath.join(co.root, "scripts/lib/test-progress-reporter.ts")}`];
+export const testReporters = (co: Checkout) => [
+  "--reporter=agent",
+  ...["test-progress-reporter.ts", "green-tests-reporter.ts"].map((file) => `--reporter=${NodePath.join(co.root, "scripts/lib", file)}`),
+];
 
 /** Runs the package tests selected by CI, or the full package suite when no selection is given. */
 export function testPackages(ctx: Context, co: Checkout, names = packageTestNames(co)): Promise<void> {
   return eachPackage(ctx, co, "packages", names, ["test"], 2);
 }
+
+// Reads as one of the package suite's logs.
+const KNIP_LOG = "packages-knip";
 
 /** The full suites ci runs, each reporting every failing file or package in one pass. */
 export const SUITES = {
@@ -88,7 +94,7 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...reporters(co)], testWorkersEnv(ctx.args))
+      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...testReporters(co)], { ...testWorkersEnv(ctx.args), ...greenTestsEnv() })
         .then(() => undefined, (error: unknown) => ({ error }));
       // The web test script leaves out the render scenarios, which need this script's report directory.
       await logged(ctx, co, "test-renders", ["node", "scripts/render-metrics.ts", "run", "--runs", "1"]);
@@ -99,13 +105,19 @@ export const SUITES = {
   server: {
     cores: 6,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...reporters(co)], testWorkersEnv(ctx.args));
+      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...testReporters(co)], { ...testWorkersEnv(ctx.args), ...greenTestsEnv() });
     },
   },
   packages: {
     // Each package uses CPU in its launcher and runner as well as its two Vitest workers.
     cores: 7,
-    run: testPackages,
+    run: async (ctx, co) => {
+      // Named like a failed file, so a night reports it and no second try can hide it.
+      const knip = await logged(ctx, co, KNIP_LOG, ["bash", "-c", `vp run knip:check || { echo; echo " FAIL  knip:check"; exit 1; }`])
+        .then(() => undefined, (error: unknown) => ({ error }));
+      await testPackages(ctx, co);
+      if (knip) throw knip.error;
+    },
   },
 } satisfies Record<string, Suite>;
 
@@ -183,6 +195,28 @@ async function passesAlone(ctx: Context, co: Checkout, { log, file }: TestFile, 
   return passed && NodeFS.existsSync(path) && Number(TEST_FILES_SUMMARY.exec(NodeFS.readFileSync(path, "utf8"))?.[1]) > 0;
 }
 
+async function resultOf(ctx: Context, co: Checkout, name: SuiteName, suite: Suite, packages: readonly string[]): Promise<SuiteResult> {
+  const passed = await suite.run(ctx, co).then(
+    () => true,
+    (error: unknown) => {
+      ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    },
+  );
+  return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
+}
+
+/** Runs the server suite, then each failed file once more on its own, as everySuite does. */
+export async function serverSuite(
+  ctx: Context,
+  co: Checkout,
+  suite: Suite = SUITES.server,
+  again: (file: TestFile) => Promise<boolean> = (file) => passesAlone(ctx, co, file, []),
+): Promise<{ readonly server: SuiteResult; readonly passedAgain: readonly TestFile[] }> {
+  const { results, passedAgain } = await retryFailures(co, { server: await resultOf(ctx, co, "server", suite, []) }, again);
+  return { server: results.server, passedAgain };
+}
+
 /**
  * Runs web and server side by side, then the packages, then each failed file once more on its own.
  * A suite whose failed files all pass then counts as passed, and those files are named.
@@ -194,20 +228,17 @@ export async function everySuite(
   packageNames = packageTestNames,
   again: (file: TestFile) => Promise<boolean> = (file) => passesAlone(ctx, co, file, packageNames(co)),
 ): Promise<CompleteRun> {
-  const result = async (name: SuiteName): Promise<SuiteResult> => {
-    const passed = await suites[name].run(ctx, co).then(
-      () => true,
-      (error: unknown) => {
-        ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-        return false;
-      },
-    );
-    const packages = name === "packages" ? packageNames(co) : [];
-    return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
-  };
+  const result = (name: SuiteName) => resultOf(ctx, co, name, suites[name], name === "packages" ? packageNames(co) : []);
   const [web, server] = await Promise.all([result("web"), result("server")]);
-  const results: Record<SuiteName, SuiteResult> = { web, server, packages: await result("packages") };
+  return retryFailures(co, { web, server, packages: await result("packages") }, again);
+}
 
+async function retryFailures<Name extends SuiteName>(
+  co: Checkout,
+  first: Readonly<Record<Name, SuiteResult>>,
+  again: (file: TestFile) => Promise<boolean>,
+): Promise<{ readonly results: Record<Name, SuiteResult>; readonly passedAgain: readonly TestFile[] }> {
+  const results: Record<Name, SuiteResult> = { ...first };
   const failures = failingTestFiles(co.evidence);
   const withErrors = new Set(
     NodeFS.readdirSync(co.evidence)
@@ -216,7 +247,7 @@ export async function everySuite(
   );
   if (failures.length > MOST_FILES_AGAIN) return { results, passedAgain: [] };
   const passedAgain: TestFile[] = [];
-  for (const name of Object.keys(results) as SuiteName[]) {
+  for (const name of Object.keys(results) as Name[]) {
     const files = failures.filter(({ log }) => suiteOf(log) === name);
     if (results[name] !== "failed" || files.length === 0 || withErrors.has(name)) continue;
     const passed: TestFile[] = [];
@@ -247,13 +278,27 @@ export function receiptsDir(): string {
   return NodePath.join(home, ".xwing/evidence/projects/weavewing/sparkwing/full-suites");
 }
 
+/** Where `suite --suite server --install` keeps its receipts, apart from those of complete runs. */
+export function serverReceiptsDir(): string {
+  return NodePath.join(NodePath.dirname(receiptsDir()), "server-suites");
+}
+
 /** The full commit and tree ids of a checkout with no uncommitted or untracked files, else undefined. */
 export function testedTree(root: string): { commit: string; tree: string } | undefined {
   if (git(root, "status", "--porcelain", "--untracked-files=all")) return undefined;
   return { commit: git(root, "rev-parse", "HEAD"), tree: git(root, "rev-parse", "HEAD^{tree}") };
 }
 
-export function writeReceipt(dir: string, receipt: SuiteReceipt): void {
+/** Evidence that the server suite alone ran to a result against one committed tree. */
+export interface ServerReceipt {
+  readonly commit: string;
+  readonly tree: string;
+  readonly server: "passed" | "failed";
+  readonly passedAgain: readonly TestFile[];
+  readonly finishedAt: string;
+}
+
+export function writeReceipt(dir: string, receipt: SuiteReceipt | ServerReceipt): void {
   if (!OBJECT_ID.test(receipt.tree) || !OBJECT_ID.test(receipt.commit)) throw new Error("Receipts need full object ids");
   NodeFS.mkdirSync(dir, { recursive: true });
   const file = NodePath.join(dir, `${receipt.tree}.json`);
@@ -278,10 +323,38 @@ export function recordReceipt(
   passedAgain: readonly TestFile[] = [],
 ): boolean {
   const ran = Object.values(results).every((result) => result !== "not-run");
-  const unchanged = before !== undefined && after?.commit === before.commit && after.tree === before.tree;
-  if (!ran || !unchanged || !isCommittedCheckout(root)) return false;
+  if (!ran || !provesTree(root, before, after)) return false;
   writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], passedAgain, finishedAt: new Date().toISOString() });
   return true;
+}
+
+type Tested = { readonly commit: string; readonly tree: string } | undefined;
+
+const provesTree = (root: string, before: Tested, after: Tested): before is NonNullable<Tested> =>
+  before !== undefined && after?.commit === before.commit && after.tree === before.tree && isCommittedCheckout(root);
+
+/** Writes the receipt for the server suite alone, by the same rules as recordReceipt. */
+export function recordServerReceipt(
+  dir: string,
+  root: string,
+  server: SuiteResult,
+  before: Tested,
+  after: Tested,
+  passedAgain: readonly TestFile[] = [],
+): boolean {
+  if (server === "not-run" || !provesTree(root, before, after)) return false;
+  writeReceipt(dir, { ...before, server, passedAgain, finishedAt: new Date().toISOString() });
+  return true;
+}
+
+/** The server suite's result on exactly this tree, from a run of its own. */
+export function serverResultFor(dir: string, tree: string): ServerReceipt["server"] | undefined {
+  try {
+    const receipt: ServerReceipt = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, `${tree}.json`), "utf8"));
+    return receipt.tree === tree && ["passed", "failed"].includes(receipt.server) ? receipt.server : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The receipt whose full commit or tree id equals the one given, compared exactly. */

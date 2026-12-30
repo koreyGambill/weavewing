@@ -163,7 +163,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     const [untitled] = projectedSubagentsToRuntime([
       subagent({ title: null, prompt: `${"a".repeat(76)}😀 and more work.` }),
     ]);
-    expect(untitled?.title).toBe(`${"a".repeat(76)}...`);
+    expect(untitled?.title).toBe(`${"a".repeat(76)}😀…`);
   });
 });
 

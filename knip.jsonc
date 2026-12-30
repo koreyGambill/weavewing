@@ -30,6 +30,7 @@
         "fixtures/*/*.js",
         // check-changed.ts hands this reporter to Vitest by path.
         "lib/test-progress-reporter.ts",
+        "lib/green-tests-reporter.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "mobile-behavior/run.ts",

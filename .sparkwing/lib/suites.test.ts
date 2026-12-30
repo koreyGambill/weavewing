@@ -15,6 +15,9 @@ import {
   parseTaskList,
   receiptFor,
   recordReceipt,
+  recordServerReceipt,
+  serverResultFor,
+  serverSuite,
   claimEvidence,
   suiteRan,
   suiteRoot,
@@ -189,6 +192,16 @@ test("only a run in a Sparkwing branch checkout writes a receipt, never a clean 
     assert.equal(recordReceipt(receipts, committed, results, tested, { ...tested, tree: "f".repeat(40) }), false);
     assert.equal(recordReceipt(receipts, committed, results, tested, tested), true);
     assert.equal(receiptFor(receipts, { tree: tested.tree })?.commit, tested.commit);
+
+    const servers = Path.join(dir, "servers");
+    assert.equal(recordServerReceipt(servers, ordinary, "passed", clean, clean), false);
+    assert.equal(recordServerReceipt(servers, committed, "not-run", tested, tested), false);
+    assert.equal(recordServerReceipt(servers, committed, "passed", tested, { ...tested, tree: "f".repeat(40) }), false);
+    assert.equal(serverResultFor(servers, tested.tree), undefined);
+    assert.equal(recordServerReceipt(servers, committed, "failed", tested, tested), true);
+    assert.equal(serverResultFor(servers, tested.tree), "failed");
+    assert.equal(recordServerReceipt(servers, committed, "passed", tested, tested), true);
+    assert.equal(serverResultFor(servers, tested.tree), "passed");
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }
@@ -242,7 +255,7 @@ test("a failed file runs once more on its own, is named when it passes, and stay
       const run = await everySuite(
         { log: { error: () => {} } } as unknown as Context,
         { root: dir, evidence: dir, env: {} } as unknown as Checkout,
-        { web: suite(["test-web", "test-renders"]), server: suite(["test-server"]), packages: suite(["packages--weave-a"]) },
+        { web: suite(["test-web", "test-renders"]), server: suite(["test-server"]), packages: suite(["packages--weave-a", "packages-knip"]) },
         () => ["@weave/a"],
         async ({ file }) => (tried.push(file), alone(file)),
       );
@@ -264,10 +277,38 @@ test("a failed file runs once more on its own, is named when it passes, and stay
   assert.equal(twice.results.server, "failed");
   assert.deepEqual([twice.tried, twice.passedAgain], [["src/a.test.ts", "src/b.test.ts"], []]);
 
+  const unused = await run({ "packages--weave-a": fails("src/p.test.ts"), "packages-knip": " FAIL  knip:check\n" }, (file) => file !== "knip:check");
+  assert.equal(unused.results.packages, "failed", "unused code stays red beside a file that passes again");
+
   const outside = await run({ "test-server": `${fails("src/a.test.ts")}     Errors  1 error\n` }, () => true);
   assert.deepEqual([outside.results.server, outside.tried], ["failed", []], "an error outside any test");
   const elsewhere = await run({ "test-web": fails("src/a.test.ts"), "test-renders": "     Errors  1 error\n" }, () => true);
   assert.equal(elsewhere.results.web, "failed", "an error in another log of the suite");
   const broken = await run({ "test-web": fails(...Array.from({ length: 11 }, (_, index) => `src/${index}.test.ts`)) }, () => true);
   assert.deepEqual([broken.results.web, broken.tried], ["failed", []], "too many to be chance");
+});
+
+test("the server suite alone gives each failed file one more try", async () => {
+  const run = async (alone: boolean) => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "server-suite-"));
+    const suite = {
+      cores: 1,
+      run: async () => {
+        FS.writeFileSync(Path.join(dir, "test-server.log"), " FAIL  src/a.test.ts > case\n Test Files  1 failed | 9 passed (10)\n");
+        throw new Error("failed");
+      },
+    };
+    try {
+      return await serverSuite(
+        { log: { error: () => {} } } as unknown as Context,
+        { root: dir, evidence: dir, env: {} } as unknown as Checkout,
+        suite,
+        async () => alone,
+      );
+    } finally {
+      FS.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.deepEqual(await run(true), { server: "passed", passedAgain: [{ log: "test-server", file: "src/a.test.ts" }] });
+  assert.deepEqual(await run(false), { server: "failed", passedAgain: [] });
 });
