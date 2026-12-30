@@ -1593,14 +1593,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () =>
       liveFollowEnabled && !restoringThreadPosition && !citationPositioning && !anchoredEndSpace,
   );
+  const describeOpening = useStableCallback(() => ({
+    rows: rows.length,
+    listLoaded: findListReady,
+    remembered:
+      rememberedPosition === undefined
+        ? ("nothing" as const)
+        : rememberedPosition.atEnd
+          ? ("end" as const)
+          : ("place" as const),
+    rememberedOffset: Math.round(rememberedPosition?.scrollOffset ?? 0),
+    rememberedRowFound: rows.some((row) => row.id === rememberedPosition?.rowId),
+    restoring: restoringThreadPosition,
+    following: liveFollowEnabled,
+    find: findOpen === true,
+    citation: citationRequest !== null,
+    working: isWorking,
+    moreHistory: historyControls?.hasMoreHistory === true,
+  }));
   const hasRows = rows.length > 0;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- checks with timers that LegendList's opening scroll reached the thread's end
   useEffect(() => {
     const list = listRef.current;
     const viewport = viewportRef.current;
     if (inFlow || !hasRows || !list || !viewport) return;
-    return ensureTimelineOpensAtEnd(list, viewport, followsEndNow);
+    return ensureTimelineOpensAtEnd(list, viewport, followsEndNow, describeOpening);
   }, [
+    describeOpening,
     followsEndNow,
     hasRows,
     inFlow,
