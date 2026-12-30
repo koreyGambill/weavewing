@@ -55,7 +55,7 @@ export function RowFilterSymbol({
             }}
             className={cn(
               "-mx-0.75 inline-flex h-5 shrink-0 cursor-pointer items-center rounded-sm px-0.75 outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              mode === "only" && "bg-primary/20 hover:bg-primary/30",
+              mode === "only" && "bg-primary/15 hover:bg-primary/15",
               mode === "hide" && "bg-foreground/10 opacity-60",
               className,
             )}
