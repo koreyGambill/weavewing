@@ -139,6 +139,9 @@ const browserTestProject = {
   test: {
     name: "browser",
     include: ["src/**/*.browser.test.{ts,tsx}"],
+    // After the unit tests: Vitest counts workers for each kind, so side by side they would run twice
+    // as many files at once as asked for.
+    sequence: { groupOrder: 1 },
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: ["./test/browserSetup.ts"],
