@@ -608,6 +608,8 @@ it.each(["saved reply", "inline passage"])(
       if (!list) throw new Error("Expected a mounted timeline");
       using scroll = vi.spyOn(list, "scrollToIndex").mockResolvedValue(undefined);
       revealAnswerInChat(threadKey, "A3", 2);
+      // A list that is not ready yet keeps the request and serves it once it is.
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
       const index = scroll.mock.calls[0]?.[0].index;
       expect(index).toBeTypeOf("number");
       expect(list.getState().data[index!]).toMatchObject({
