@@ -923,6 +923,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  /** Set while the title is still the start of the first message because writing one failed. */
+  untitled: Schema.optional(
+    Schema.NullOr(Schema.Struct({ messageId: MessageId, laterTries: NonNegativeInt })),
+  ),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -4483,6 +4487,8 @@ export const OrchestrationV2Command = Schema.Union([
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
     outcome: Schema.optional(ThreadTitleRegenerationOutcome),
+    /** The first message, when writing a title from it failed and a later message may try again. */
+    untitledMessageId: Schema.optional(MessageId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.runtime-mode.set"),

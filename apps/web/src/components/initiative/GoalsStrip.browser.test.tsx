@@ -1823,6 +1823,23 @@ it.effect("counts a goal's other questions in the list and lists them all once i
   }),
 );
 
+it.effect("gives the focus of the narrow page's extra row to its arc once the page is wide", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ nested: true, secondLead: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const about = arcRow("About Improve navigation");
+      await expect.element(about).toBeVisible();
+      await act(() => about.element().focus());
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await expect.element(about).not.toBeInTheDocument();
+      await expect.element(arcRow("Improve navigation")).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(arcRow("First goal")).toHaveFocus();
+    });
+  }),
+);
+
 it.effect("walks the arc list by keyboard, opens a goal and returns to its line", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ nested: true, secondLead: true });

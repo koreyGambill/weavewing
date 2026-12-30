@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import {
   GoalDecisionId,
   MAX_GOAL_DECISIONS,
@@ -209,16 +210,17 @@ export function GoalDecisionRecord({
               <time dateTime={record.recordedAt}>
                 {relative ? (
                   <RelativeTime timestamp={record.recordedAt} />
+                ) : utc ? (
+                  date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" })
                 ) : (
-                  date.toLocaleString(
-                    undefined,
-                    utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined,
-                  )
+                  <ExactTime at={record.recordedAt} />
                 )}
               </time>
             }
           />
-          <TooltipPopup>{relative ? date.toLocaleString() : date.toISOString()}</TooltipPopup>
+          <TooltipPopup>
+            {relative ? <ExactTime at={record.recordedAt} /> : date.toISOString()}
+          </TooltipPopup>
         </Tooltip>
       </p>
       <p className="font-medium whitespace-pre-wrap">{record.choice}</p>

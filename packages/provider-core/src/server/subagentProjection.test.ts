@@ -17,12 +17,14 @@ import {
 } from "./subagentProjection.ts";
 
 describe("subagentThreadTitle", () => {
-  it("clips a long prompt without splitting a surrogate pair", () => {
+  it("ends a long prompt at a whole word, and never inside a surrogate pair", () => {
     const title = (prompt: string) =>
       subagentThreadTitle({ parentTitle: "Parent", prompt, ordinal: 1 });
 
-    expect(title(`${"a".repeat(68)}😀 and more work.`)).toBe(`${"a".repeat(68)}...`);
-    expect(title(`${"a".repeat(67)}😀 and more work.`)).toBe(`${"a".repeat(67)}😀...`);
+    expect(
+      title("Check whether concurrent archive readers get every entry, including the last file"),
+    ).toBe("Check whether concurrent archive readers get every entry, including the…");
+    expect(title(`${"a".repeat(70)}😀😀 and more work.`)).toBe(`${"a".repeat(70)}😀…`);
   });
 });
 

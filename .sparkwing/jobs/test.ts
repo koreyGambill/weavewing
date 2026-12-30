@@ -1,6 +1,7 @@
 import { definePipeline } from "@sparkwing/sdk";
 
-import { checkout, checkoutArgs, landingArg, logged, testWorkersArg } from "../lib/checkout.ts";
+import { checkout, checkoutArgs, greenTestsEnv, landingArg, logged, testWorkersArg } from "../lib/checkout.ts";
+import { testReporters } from "../lib/suites.ts";
 
 definePipeline({
   name: "Test",
@@ -38,7 +39,7 @@ definePipeline({
       const co = checkout(ctx);
       const files = (ctx.args.files ?? "").split(",").map((file) => file.trim()).filter(Boolean);
       if (files.length === 0) throw new Error("--files names no test files");
-      await logged(ctx, co, "test", ["vp", "test", "run", "--maxWorkers=2", ...files]);
+      await logged(ctx, co, "test", ["vp", "test", "run", "--maxWorkers=2", ...testReporters(co), ...files], greenTestsEnv());
     })
       .inline()
       .cores(2);

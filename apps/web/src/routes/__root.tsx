@@ -37,6 +37,7 @@ import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepA
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { IncidentHost } from "../components/channels/IncidentHost";
+import { NextEventHost } from "../components/calendar/NextEventHost";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -232,6 +233,7 @@ function RootRouteBranch() {
       <HandoffWorktreeDialogHost />
       <ProjectCloneToastCoordinator />
       <IncidentHost />
+      <NextEventHost />
       <AddProjectToMachineDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>

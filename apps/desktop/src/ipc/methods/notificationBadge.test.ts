@@ -97,3 +97,38 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
     expect(handlers.size).toBe(0);
   }),
 );
+
+it.effect("says on the Windows taskbar how many threads have news, one in the singular", () => {
+  const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      yield* installNotificationBadge();
+      const handler = handlers.get("desktop:set-notification-badge")!;
+      const show = (count: number) =>
+        Effect.promise(() => Promise.resolve(handler({ sender: { id: 1 } }, { ...badge, count })));
+      yield* show(1);
+      expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+        native.image,
+        "1 thread with new notifications",
+      );
+      yield* show(2);
+      expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+        native.image,
+        "2 threads with new notifications",
+      );
+    }),
+  ).pipe(
+    Effect.provideService(HostProcess.Platform, "win32"),
+    Effect.provide([
+      ElectronApp.layer,
+      DesktopIpc.layerTest({
+        handle: (channel, handler) => {
+          handlers.set(channel, handler);
+        },
+        removeHandler: () => {},
+        on: vi.fn(),
+        removeAllListeners: vi.fn(),
+      }),
+    ]),
+  );
+});

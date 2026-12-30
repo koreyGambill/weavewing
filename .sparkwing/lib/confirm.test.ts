@@ -5,7 +5,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { appendReport, confirmNight, landingsSince, lastNight, likelyCommit, listFlaky, markdownCell, type Night, postToFeed, readTested, wakeThread } from "./confirm.ts";
+import { appendReport, confirmNight, landingsSince, lastNight, likelyCommit, listFlaky, markdownCell, type Night, postToFeed, readTested, redOnMain, wakeThread } from "./confirm.ts";
 
 test("the failure report is appended only at an absolute path that is not a symlink", () => {
   const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "confirm-report-"));
@@ -251,6 +251,27 @@ test("the likely commit is the newest one that touched the test or the file it s
     assert.match(near("test-web | src/Panel.browser.test.tsx")!, / the panel$/);
     assert.equal(near("test-web | src/Untouched.test.ts"), undefined);
     assert.equal(near("web | failed without naming a test file"), undefined);
+  } finally {
+    FS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the newest night says which web tests are red on main", () => {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "red-on-main-"));
+  const report = Path.join(dir, "report.md");
+  const night = (...rows: readonly string[]) =>
+    FS.appendFileSync(
+      report,
+      `\n## 2026-12-30T10:00:00.000Z: daily confirmation of origin/main abc\n\n| Log | File | Feed |\n| --- | --- | --- |\n${rows.map((row) => `| ${row} |\n`).join("")}`,
+    );
+  try {
+    assert.deepEqual(redOnMain(report), []);
+    night("test-web | src/A.browser.test.tsx | posted", "test-server | src/b.test.ts | known", "test-web | src/C.browser.test.tsx | not posted");
+    assert.deepEqual(redOnMain(report), ["apps/web/src/A.browser.test.tsx", "apps/web/src/C.browser.test.tsx"]);
+    night("web | failed without naming a test file | posted");
+    assert.deepEqual(redOnMain(report), ["apps/web/"]);
+    night();
+    assert.deepEqual(redOnMain(report), []);
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }

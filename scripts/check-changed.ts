@@ -42,6 +42,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { importingTests } from "./lib/importing-tests.ts";
+import {
+  browserPasses,
+  changeContent,
+  RED_ON_MAIN,
+  recordBrowserPasses,
+} from "./lib/browser-passes.ts";
+import { GREEN_TESTS_DIR, GREEN_TESTS_ENV, greenTests } from "./lib/green-tests.ts";
 import slowTests from "./lib/slow-tests.json" with { type: "json" };
 import { vitePlusCommand } from "./check-changed-command.ts";
 
@@ -82,8 +89,6 @@ export interface Step<R> {
   readonly weight?: number;
   // Replaces the timeout for a step whose length grows with the change.
   readonly progress?: TestProgress;
-  // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
-  readonly serial?: boolean;
 }
 
 export interface TestProgress {
@@ -152,7 +157,6 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   // Steps claim budget one at a time, in order: Semaphore lets a light request
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
   const admission = yield* Semaphore.make(1);
-  const serial = yield* Semaphore.make(1);
   return yield* Effect.forEach(
     steps,
     (step) => {
@@ -183,12 +187,11 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
         return { name: step.name, outcome, time };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
-      const limited = Effect.acquireUseRelease(
+      return Effect.acquireUseRelease(
         admission.withPermit(budget.take(slots)),
         () => timed,
         () => budget.release(slots),
       );
-      return step.serial ? serial.withPermit(limited) : limited;
     },
     { concurrency: "unbounded" },
   );
@@ -197,6 +200,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
 const CacheEntry = Schema.fromJsonString(
   Schema.Struct({ key: Schema.String, summary: Schema.Array(Schema.String) }),
 );
+const decodeRedOnMain = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
 const decodeRootPackageJson = Schema.decodeEffect(
@@ -593,7 +597,46 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of unscannedTests(files, affected)) tests.add(test);
   // A moved file can be one that .sparkwing/lib/server-run.ts names.
   if (present.length < files.length) tests.add(".sparkwing/lib/server-run.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests);
+  const { vitestTests: chosenTests, nodeTests } = splitTests(tests);
+  const store = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_DIR)));
+  const environment = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_ENV)));
+  const time = yield* Clock.currentTimeMillis;
+  const green =
+    store && environment
+      ? greenTests({ store, root, tests: chosenTests, environment, now: time })
+      : new Map<string, number>();
+  const change = store && environment ? { store, environment, root, base, files } : undefined;
+  const content = change && changeContent(change);
+  const red = Option.getOrElse(yield* Config.option(Config.String(RED_ON_MAIN)), () => "[]");
+  const redOnMain = yield* decodeRedOnMain(red).pipe(Effect.orDie);
+  const passedWithChange = change
+    ? browserPasses(
+        { ...change, now: time },
+        chosenTests.filter((test) => !green.has(test)),
+        redOnMain,
+      )
+    : new Map<string, string>();
+  const vitestTests = chosenTests.filter((test) => !green.has(test) && !passedWithChange.has(test));
+  if (passedWithChange.size > 0)
+    yield* Console.log(
+      `Taken over, ${passedWithChange.size} browser test files that passed with exactly this change:\n  ${[
+        ...passedWithChange,
+      ]
+        .map(([test, how]) => `${test} (${how})`)
+        .toSorted()
+        .join("\n  ")}`,
+    );
+  if (green.size > 0)
+    yield* Console.log(
+      `Taken over, ${green.size} test files that already passed with exactly this content:\n  ${[
+        ...green,
+      ]
+        .map(
+          ([test, passedAt]) => `${test} (${Math.round((time - passedAt) / 60_000)} minutes ago)`,
+        )
+        .toSorted()
+        .join("\n  ")}`,
+    );
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -631,9 +674,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
   // it runs whenever code or a manifest changes.
-  const runKnip = files.some(
+  const needsKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
+  // The landing gate turns it off: it takes 26 to 35 s, the commit hook runs it too, and the nightly
+  // run repeats it on main.
+  const knip = yield* Config.option(Config.String("CHECK_CHANGED_KNIP"));
+  const runKnip = needsKnip && Option.getOrUndefined(knip) !== "off";
   // CI runs knip:check as a task that depends on one script per pass. The passes
   // do not depend on each other, so they run side by side here.
   const rootPackage = yield* fs
@@ -836,6 +883,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                   // Naming a reporter drops Vitest's own, which this prints like.
                   "--reporter=agent",
                   "--reporter=./scripts/lib/test-progress-reporter.ts",
+                  "--reporter=./scripts/lib/green-tests-reporter.ts",
                   ...vitestTests,
                 ],
                 root,
@@ -857,7 +905,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               stallSeconds: TEST_STALL_SECONDS,
               maxSeconds: TEST_MAX_SECONDS,
             },
-            serial: true,
           },
         ]
       : []),
@@ -877,11 +924,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             ...command(`react compiler (${compilerFiles} files)`, [
               "test",
               "run",
+              // Runs beside the tests; two Vitest runs that share a cache race to rebuild it (ENOTEMPTY).
+              "--fsModuleCachePath=node_modules/.vitest-cache-compiler",
               ...compilerApps.map((app) => app.test),
               "-t",
               compilerApps.flatMap((app) => app.pattern).join("|"),
             ]),
-            serial: true,
           },
         ]
       : []),
@@ -907,8 +955,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+  const takenOver = green.size + passedWithChange.size;
+  if (takenOver > 0) summary.push(`  ${takenOver} test files taken over from earlier passes`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
-  if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
+  if (!needsKnip) summary.push("  knip skipped: no code or manifest changed");
+  else if (!runKnip)
+    summary.push("  knip left to the nightly run: the commit hook has checked each commit");
   for (const { module, specifier, tests: count, throughImporters } of importers.skipped) {
     const through = specifier ? ` (${specifier})` : "";
     const selected = throughImporters ? "more tests one import away from" : "tests importing";
@@ -917,6 +969,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
+  // The checks may regenerate ignored files, which is no edit to the change.
+  if (change && changeContent(change) === content)
+    recordBrowserPasses({ ...change, now: yield* Clock.currentTimeMillis }, vitestTests);
   if ((yield* inputKey) !== key) {
     yield* Console.log("  pass not cached: files changed during the run");
     return true;

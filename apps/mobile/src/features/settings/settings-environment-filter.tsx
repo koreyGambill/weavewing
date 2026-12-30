@@ -28,6 +28,7 @@ import {
 } from "../../state/project-grouping";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import { environmentLabelsAtom } from "../../state/environment-labels";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
@@ -177,9 +178,10 @@ export function useSettingsEnvironmentFilter() {
       selectProject,
       getSelectedProjectKey,
       readCurrentFilter: () => {
+        const labels = appAtomRegistry.get(environmentLabelsAtom);
         const currentEnvironments = [
           ...appAtomRegistry.get(environmentPresentations.presentationsAtom),
-        ].map(([id, presentation]) => projectEnvironmentPresentation(id, presentation));
+        ].map(([id, presentation]) => projectEnvironmentPresentation(id, presentation, labels));
         const preference = appAtomRegistry.get(mobilePreferencesAtom);
         const currentGrouping = AsyncResult.isSuccess(preference)
           ? resolveMobileProjectGroupingSettings(preference.value)

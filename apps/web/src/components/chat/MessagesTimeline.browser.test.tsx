@@ -1330,6 +1330,24 @@ describe("MessagesTimeline messages", () => {
     expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 
+  it("gets a thread to its end when the list stopped at the top while opening", async () => {
+    const { props, timeline } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-stopped-at-the-top`;
+    await using _screen = await renderElement(timeline({ threadKey }));
+    const viewport = await vi.waitFor(() => {
+      const node = props.listRef.current!.getScrollableNode()!;
+      expect(node.scrollTop).toBeGreaterThan(node.clientHeight);
+      return node;
+    });
+    // Nobody moved it: this is what a list looks like whose own opening scroll went wrong.
+    viewport.scrollTop = 0;
+    await vi.waitFor(
+      () =>
+        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+      { timeout: 4_000 },
+    );
+  });
+
   it("loads back to the row the reader left before showing the thread there", async () => {
     const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
     const threadKey = `${props.routeThreadKey}-left-in-older-history`;
@@ -1454,6 +1472,8 @@ describe("MessagesTimeline messages", () => {
     const viewport = list.getScrollableNode()!;
     await waitForHistoryListLoaded(viewport);
 
+    // The click that asks for the row tells the timeline that the reader moves.
+    viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await act(async () => {
       await list.scrollToIndex({ index: 0, animated: true });
     });

@@ -62,6 +62,12 @@ describe("subagentStatusVisual", () => {
 });
 
 describe("handoffCarryCounts", () => {
+  it("counts a single item in the singular", () => {
+    expect(
+      handoffCarryCounts({ mode: "summary", coveredItems: 1, estimatedTokens: 1_200 })[0],
+    ).toBe("1 item in the conversation");
+  });
+
   it("omits handed-off/left-out split for a delivered summary and includes it on fallback", () => {
     expect(
       handoffCarryCounts({ mode: "summary", coveredItems: 214, estimatedTokens: 1_200 }),

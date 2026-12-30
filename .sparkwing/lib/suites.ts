@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { Context } from "@sparkwing/sdk";
 
-import { type Checkout, git, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
+import { type Checkout, git, greenTestsEnv, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
 
 /**
  * The workspace's own tasks, from the `  [package#]task: command` lines `vp run` prints without a
@@ -75,12 +75,18 @@ interface Suite {
 }
 
 // Naming a reporter drops Vitest's own, which "agent" prints like.
-const reporters = (co: Checkout) => ["--reporter=agent", `--reporter=${NodePath.join(co.root, "scripts/lib/test-progress-reporter.ts")}`];
+export const testReporters = (co: Checkout) => [
+  "--reporter=agent",
+  ...["test-progress-reporter.ts", "green-tests-reporter.ts"].map((file) => `--reporter=${NodePath.join(co.root, "scripts/lib", file)}`),
+];
 
 /** Runs the package tests selected by CI, or the full package suite when no selection is given. */
 export function testPackages(ctx: Context, co: Checkout, names = packageTestNames(co)): Promise<void> {
   return eachPackage(ctx, co, "packages", names, ["test"], 2);
 }
+
+// Reads as one of the package suite's logs.
+const KNIP_LOG = "packages-knip";
 
 /** The full suites ci runs, each reporting every failing file or package in one pass. */
 export const SUITES = {
@@ -88,7 +94,7 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...reporters(co)], testWorkersEnv(ctx.args))
+      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...testReporters(co)], { ...testWorkersEnv(ctx.args), ...greenTestsEnv() })
         .then(() => undefined, (error: unknown) => ({ error }));
       // The web test script leaves out the render scenarios, which need this script's report directory.
       await logged(ctx, co, "test-renders", ["node", "scripts/render-metrics.ts", "run", "--runs", "1"]);
@@ -99,13 +105,19 @@ export const SUITES = {
   server: {
     cores: 6,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...reporters(co)], testWorkersEnv(ctx.args));
+      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...testReporters(co)], { ...testWorkersEnv(ctx.args), ...greenTestsEnv() });
     },
   },
   packages: {
     // Each package uses CPU in its launcher and runner as well as its two Vitest workers.
     cores: 7,
-    run: testPackages,
+    run: async (ctx, co) => {
+      // Named like a failed file, so a night reports it and no second try can hide it.
+      const knip = await logged(ctx, co, KNIP_LOG, ["bash", "-c", `vp run knip:check || { echo; echo " FAIL  knip:check"; exit 1; }`])
+        .then(() => undefined, (error: unknown) => ({ error }));
+      await testPackages(ctx, co);
+      if (knip) throw knip.error;
+    },
   },
 } satisfies Record<string, Suite>;
 

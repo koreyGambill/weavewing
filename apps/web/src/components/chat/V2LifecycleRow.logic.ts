@@ -60,7 +60,9 @@ export function subagentStatusVisual(
 /** The exact numbers behind a handoff row's rounded carry line, one per tooltip line. */
 export function handoffCarryCounts(carry: OrchestrationV2HandoffCarry): ReadonlyArray<string> {
   const count = (value: number) => value.toLocaleString("en-US");
-  const lines = [`${count(carry.coveredItems)} items in the conversation`];
+  const lines = [
+    `${count(carry.coveredItems)} ${carry.coveredItems === 1 ? "item" : "items"} in the conversation`,
+  ];
   if (carry.omittedItems !== undefined) {
     lines.push(
       `${count(carry.coveredItems - carry.omittedItems)} handed off, ${count(carry.omittedItems)} left out`,

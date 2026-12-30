@@ -5,7 +5,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, isCommittedCheckout, onlyDocuments, testWorkersEnv } from "./checkout.ts";
+import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, greenTestsEnv, isCommittedCheckout, onlyDocuments, testWorkersEnv } from "./checkout.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   CP.execFileSync(
@@ -291,4 +291,12 @@ test("only a change to documents alone asks for one core", () => {
   // A package's Markdown can be its input, such as an agent's instructions.
   assert.equal(onlyDocuments(["apps/server/README.md"]), false);
   assert.equal(onlyDocuments([]), false);
+});
+
+test("remembered passes are shared between agents but not between environments that change a result", () => {
+  const key = (env: Record<string, string>) => greenTestsEnv(env).CHECK_CHANGED_GREEN_TESTS_ENV;
+  assert.equal(key({ TZ: "UTC", WEAVE_THREAD_ID: "a", VITEST_MAX_WORKERS: "4" }), key({ TZ: "UTC", WEAVE_THREAD_ID: "b" }));
+  assert.equal(key({ TZ: "UTC", CHECK_CHANGED_TIMEOUT: "1800" }), key({ TZ: "UTC" }), "a landing with a longer time limit");
+  assert.notEqual(key({ TZ: "UTC" }), key({ TZ: "Asia/Tokyo" }));
+  assert.notEqual(key({}), key({ VITE_HTTP_URL: "http://localhost" }));
 });

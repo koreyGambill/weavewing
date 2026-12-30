@@ -1640,6 +1640,69 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it.effect("offers to add a misspelled word to the dictionary where one is kept", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const templates: Array<ElectronMenu.ElectronMenuTemplateInput["template"]> = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow,
+        onPopupTemplate: ({ template }) => Effect.sync(() => void templates.push(template)),
+      });
+      const addWord = vi.fn(() => true);
+      let keepsWords = true;
+      Object.assign(fakeWindow.window.webContents, {
+        session: {
+          isPersistent: () => keepsWords,
+          addWordToSpellCheckerDictionary: addWord,
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const contextMenu = fakeWindow.webContentsListeners.get("context-menu");
+        if (!contextMenu) {
+          return yield* Effect.die("context-menu listener was not registered");
+        }
+        const rightClick = (misspelledWord: string, dictionarySuggestions: string[] = []) => {
+          contextMenu(
+            { preventDefault: vi.fn() },
+            {
+              linkURL: "",
+              misspelledWord,
+              dictionarySuggestions,
+              mediaType: "none",
+              editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true },
+            },
+          );
+          return templates.at(-1)!;
+        };
+        const labels = (template: readonly Electron.MenuItemConstructorOptions[]) =>
+          template.map((item) => item.label ?? item.role ?? item.type);
+        const roles = ["cut", "copy", "paste", "selectAll"];
+
+        const menu = rightClick("Weavewing", ["Weaving"]);
+        assert.deepEqual(labels(menu), ["Weaving", "Add to Dictionary", "separator", ...roles]);
+        menu
+          .find((item) => item.label === "Add to Dictionary")
+          ?.click?.({} as Electron.MenuItem, fakeWindow.window, {} as Electron.KeyboardEvent);
+        assert.deepEqual(addWord.mock.calls, [["Weavewing"]]);
+
+        assert.deepEqual(labels(rightClick("")), roles);
+        // Without a profile on disk there is no dictionary to add it to.
+        keepsWords = false;
+        assert.deepEqual(labels(rightClick("Weavewing")), [
+          "No suggestions",
+          "separator",
+          ...roles,
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("offers to copy the bare address when right-clicking a mailto link", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();

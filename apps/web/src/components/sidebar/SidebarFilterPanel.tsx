@@ -61,6 +61,8 @@ export interface SidebarFilterKind {
   readonly readValues: () => (thread: Thread) => readonly string[];
 }
 
+type ListOpenChange = ReturnType<typeof usePanelPin>["onListOpenChange"];
+
 const PILLS_SHOWN = 5;
 const SHOW_FILTERS = [
   { id: "show", label: "Show" },
@@ -85,7 +87,15 @@ function recentIds({ values, readValues }: SidebarFilterKind, threads: readonly 
 }
 
 /** Every value of a kind, to search. It stays open, so several can be chosen. */
-function AllValues({ kind, hidden }: { kind: SidebarFilterKind; hidden: number }) {
+function AllValues({
+  kind,
+  hidden,
+  onListOpenChange,
+}: {
+  kind: SidebarFilterKind;
+  hidden: number;
+  onListOpenChange: ListOpenChange;
+}) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const highlightedId = useRef<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -106,7 +116,8 @@ function AllValues({ kind, hidden }: { kind: SidebarFilterKind; hidden: number }
       itemToStringLabel={({ label }) => label}
       isItemEqualToValue={(a, b) => a.id === b.id}
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
+        onListOpenChange(next ? triggerRef.current : null, details);
         setOpen(next);
         if (!next) setQuery("");
       }}
@@ -173,7 +184,15 @@ function AllValues({ kind, hidden }: { kind: SidebarFilterKind; hidden: number }
   );
 }
 
-function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly Thread[] }) {
+function KindRow({
+  kind,
+  threads,
+  onListOpenChange,
+}: {
+  kind: SidebarFilterKind;
+  threads: readonly Thread[];
+  onListOpenChange: ListOpenChange;
+}) {
   const [recent] = useState(() => recentIds(kind, threads));
   const pills = kind.values.filter(({ id }) => recent.includes(id) || kind.chosen.includes(id));
   const hidden = kind.values.length - pills.length;
@@ -194,7 +213,7 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
       {hidden > 0 ||
       kind.values.length > PILLS_SHOWN ||
       kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
-        <AllValues kind={kind} hidden={hidden} />
+        <AllValues kind={kind} hidden={hidden} onListOpenChange={onListOpenChange} />
       ) : null}
     </section>
   );
@@ -219,7 +238,10 @@ export function SidebarFilterPanel(props: {
 }) {
   const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
   const { triggerRef, anchorRef, label, icon, kinds, threads, onClear } = props;
-  const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("filters", setOpen);
+  const { pinned, togglePin, onOpenChange, onListOpenChange, onPointerDownCapture } = usePanelPin(
+    "filters",
+    setOpen,
+  );
   const closeRef = useRef<HTMLButtonElement>(null);
   const copies = useSavedSidebarFilters({ filters, onApply: onFilters });
   // With every filter taken off one by one, nothing of the saved one is left to update.
@@ -294,7 +316,12 @@ export function SidebarFilterPanel(props: {
                 values.length > (needsChoice ? 1 : 0) || chosen.length > 0,
             )
             .map((kind) => (
-              <KindRow key={kind.label} kind={kind} threads={threads} />
+              <KindRow
+                key={kind.label}
+                kind={kind}
+                threads={threads}
+                onListOpenChange={onListOpenChange}
+              />
             ))}
           <div>
             <PanelChoice

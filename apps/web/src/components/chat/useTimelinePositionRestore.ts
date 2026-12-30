@@ -94,6 +94,38 @@ function landBeforePaint(
 export const measuredEndOffset = (element: HTMLElement) =>
   element.scrollHeight - element.clientHeight;
 
+// The list's own opening scroll is over by the first look, also on a slow machine by the second.
+const OPENING_CHECKS_MS = [500, 2_000];
+
+/**
+ * Looks after a thread that opens at its end: should the list have stopped more than a screen short
+ * of it, whatever the reason, this scrolls there. Any input or command of the reader ends it.
+ */
+export function ensureTimelineOpensAtEnd(
+  list: LegendListRef,
+  viewport: TimelineViewport,
+  followsEnd: () => boolean,
+): () => void {
+  let cancelled = false;
+  const unsubscribe = viewport.subscribe(() => {
+    cancelled = true;
+  });
+  const check = () => {
+    const element = list.getScrollableNode();
+    if (cancelled || !element || !followsEnd()) return;
+    if (measuredEndOffset(element) - element.scrollTop <= element.clientHeight) return;
+    void Promise.resolve(list.scrollToEnd({ animated: false })).then(() =>
+      settleListScroll(list, measuredEndOffset, () => cancelled || !followsEnd()),
+    );
+  };
+  const timers = OPENING_CHECKS_MS.map((ms) => setTimeout(check, ms));
+  return () => {
+    cancelled = true;
+    unsubscribe();
+    for (const timer of timers) clearTimeout(timer);
+  };
+}
+
 /**
  * Scrolls a newly shown thread back to where the user left it, or to its end,
  * and reports the thread positioned once the saved row settles. Any navigation

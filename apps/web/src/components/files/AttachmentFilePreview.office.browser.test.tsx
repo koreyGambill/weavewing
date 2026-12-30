@@ -1,5 +1,5 @@
 import { act, render } from "../../../test/render";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, vi, onTestFinished } from "vite-plus/test";
 import "~/index.css";
 
 const { refresh, assetUrlState } = vi.hoisted(() => ({
@@ -275,6 +275,44 @@ it("reports the final slide at maximum scroll after page visibility changes", as
     scroller.scrollTop = 10;
   });
   await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(0));
+});
+
+it("draws a page when a busy browser reports its places before and after a scroll at once", async () => {
+  const { OfficePages } = await import("./office/OfficePages");
+  let report = (_places: ReadonlyArray<boolean>) => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        report = (places) =>
+          callback(
+            places.map((isIntersecting) => ({ isIntersecting }) as IntersectionObserverEntry),
+            this as unknown as IntersectionObserver,
+          );
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const paint = vi.fn(async () => undefined);
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:400px;height:400px";
+  await using _screen = await render(
+    <OfficePages
+      pages={[{ width: 400, height: 240 }]}
+      kind="page"
+      paint={paint}
+      onPageChange={() => {}}
+      onError={(error) => {
+        throw error;
+      }}
+    />,
+    { container },
+  );
+  expect(paint).not.toHaveBeenCalled();
+  await act(() => report([false, true]));
+  await vi.waitFor(() => expect(paint).toHaveBeenCalled());
 });
 
 it("preserves merged text across tile clears", async () => {

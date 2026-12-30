@@ -41,6 +41,10 @@ it("names the channel and its hourly limit while older error shapes still decode
     postsPerHour: 100,
   });
   expect(limited.message).toBe("Builds takes at most 100 posts an hour. Try again later.");
+  const timed = (retryInMinutes: number) =>
+    new ChannelError({ ...limited, retryInMinutes }).message;
+  expect(timed(12)).toBe("Builds takes at most 100 posts an hour. Try again in 12 minutes.");
+  expect(timed(1)).toBe("Builds takes at most 100 posts an hour. Try again in 1 minute.");
   expect(decodeOlderError(encodeError(limited)).reason).toBe("rate-limited");
   const older = encodeOlderError(new OlderChannelError({ reason: "rate-limited" }));
   expect(decodeError(older).message).toBe(

@@ -1,3 +1,4 @@
+import { ExactTime } from "~/components/ExactTime";
 import { useAtomValue } from "@effect/atom-react";
 import type { ThroughputBucket, ThroughputNotMeasured, ThroughputSummary } from "@weave/contracts";
 import { RefreshCwIcon } from "lucide-react";
@@ -293,8 +294,8 @@ function ThroughputSections({
             landings.data.perDay.some((bucket) => bucket.count === null) ? (
               <p className="text-muted-foreground text-xs">
                 This checkout's history of the branch starts at{" "}
-                {new Date(landings.data.measuredSince).toLocaleString()}; earlier periods are not
-                measured and the period holding that moment is partial.
+                <ExactTime at={landings.data.measuredSince} />; earlier periods are not measured and
+                the period holding that moment is partial.
               </p>
             ) : null}
             <p className="text-muted-foreground text-xs">{landingsNote(landings.data)}</p>
@@ -396,7 +397,9 @@ function SectionAge({
         {section.source}, <RelativeTime timestamp={at.toISOString()} />
         {stale ? ", stale" : ""}
       </TooltipTrigger>
-      <TooltipPopup>Read {at.toLocaleString()}</TooltipPopup>
+      <TooltipPopup>
+        Read <ExactTime at={section.measuredAt} />
+      </TooltipPopup>
     </Tooltip>
   );
 }

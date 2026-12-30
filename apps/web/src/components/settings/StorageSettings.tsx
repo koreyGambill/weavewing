@@ -347,7 +347,8 @@ function CleanupResults({
       })}
       {report.omittedCount > 0 && (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-          {environmentLabel}: {report.omittedCount.toLocaleString()} more results.
+          {environmentLabel}: {report.omittedCount.toLocaleString()} more{" "}
+          {report.omittedCount === 1 ? "result" : "results"}.
         </p>
       )}
       {report.entries.length === 0 && report.omittedCount === 0 && (

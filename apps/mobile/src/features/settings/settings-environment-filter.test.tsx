@@ -8,6 +8,7 @@ import {
 } from "./settings-environment-filter";
 
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/environment-labels", () => ({ environmentLabelsAtom: {} }));
 vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
 vi.mock("../../state/project-grouping", () => ({
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS: { sidebarProjectGroupingMode: "repository" },

@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import type { Script, ScriptRun } from "@weave/contracts";
 import { PlayIcon, SquareIcon } from "lucide-react";
 
@@ -29,7 +30,7 @@ export function ScriptState({ run, nowMs }: { readonly run: ScriptRun | null; no
       </TooltipTrigger>
       <TooltipPopup>
         {run.error ? `${run.error} ` : ""}
-        {new Date(at).toLocaleString()}
+        <ExactTime at={at} />
       </TooltipPopup>
     </Tooltip>
   );

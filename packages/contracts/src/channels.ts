@@ -652,15 +652,21 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
   // Set on rate-limited, so the message can name the channel and its limit.
   channel: Schema.optionalKey(ChannelName),
   postsPerHour: Schema.optionalKey(NonNegativeInt),
+  /** Set on both limits: when the next post fits, counted from the refusal. */
+  retryInMinutes: Schema.optionalKey(NonNegativeInt),
   /** Set on channel-not-allowed: the feeds the poster's grant allows. */
   allowedChannels: Schema.optionalKey(Schema.Array(ChannelSlug)),
 }) {
   override get message(): string {
+    const again =
+      this.retryInMinutes === undefined
+        ? "Try again later."
+        : `Try again in ${this.retryInMinutes} ${this.retryInMinutes === 1 ? "minute" : "minutes"}.`;
     switch (this.reason) {
       case "channel-not-allowed":
         return `This sign-in may post only to ${(this.allowedChannels ?? []).join(", ") || "no channels"}${this.channel === undefined ? "" : `, not ${this.channel}`}. Ask whoever issued its code to add the channel.`;
       case "poster-rate-limited":
-        return `This sign-in may post at most ${this.postsPerHour ?? "a few"} times an hour. Try again later.`;
+        return `This sign-in may post at most ${this.postsPerHour ?? "a few"} times an hour. ${again}`;
       case "request-mismatch":
         return "Something else was already sent under this request. Send it again as a new one.";
       case "unacknowledged-limit":
@@ -669,8 +675,8 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
         return "This environment has reached its channel limit.";
       case "rate-limited":
         return this.channel === undefined || this.postsPerHour === undefined
-          ? "This channel has reached its hourly post limit. Try again later."
-          : `${this.channel} takes at most ${this.postsPerHour} posts an hour. Try again later.`;
+          ? `This channel has reached its hourly post limit. ${again}`
+          : `${this.channel} takes at most ${this.postsPerHour} posts an hour. ${again}`;
       case "channel-name-taken":
         return "A channel already uses that name.";
       case "channel-name-unavailable":

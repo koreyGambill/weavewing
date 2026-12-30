@@ -13,6 +13,7 @@ import {
   checkoutArgs,
   comparisonBase,
   definitionDigest,
+  greenTestsEnv,
   landingArg,
   logged,
   onlyDocuments,
@@ -20,6 +21,8 @@ import {
   testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
+import { knownFailuresFile, redOnMain } from "../lib/confirm.ts";
+import { asLanding, LANDING_CORES, landingWorkers } from "../lib/landing.ts";
 import { serverRunMissing } from "../lib/server-run.ts";
 import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
@@ -54,7 +57,6 @@ function pipelineDepsMatchLockfile(root: string): boolean {
   });
 }
 const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
-const LANDING_PRIORITY = 10;
 
 /** Documents only get their format checked, so they need not wait until GATE_CORES are free. */
 function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref?: string }): number {
@@ -64,10 +66,10 @@ function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref
 
 /** The environment check:changed runs with, which the key covers. */
 // check:changed's own record of a pass knows less than this pipeline's key and would answer --no-memo.
-const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, CHECK_CHANGED_CACHE: "off", WEAVE_THREAD_ID: "" };
+const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, CHECK_CHANGED_CACHE: "off", CHECK_CHANGED_KNIP: "off", WEAVE_THREAD_ID: "" };
 const checksEnv = (co: Checkout) => ({ ...process.env, ...co.env, ...checkChangedEnv });
 
-definePipeline({
+export const gatePipeline = definePipeline({
   name: "Gate",
   short: "vp run check:changed, admitted by cores instead of the checks lock",
   help:
@@ -83,8 +85,7 @@ definePipeline({
     landingArg,
   ],
   plan(p, run) {
-    // A landing goes ahead of ordinary checks that wait for cores; it never interrupts a running one.
-    if (run.args.landing === "true") p.priority(LANDING_PRIORITY);
+    const landing = run.args.landing === "true";
 
     const serverRun = p
       .job("server-run", (ctx) => {
@@ -106,7 +107,7 @@ definePipeline({
           "npm", "ci", "--prefix", ".sparkwing", "--ignore-scripts", "--no-audit", "--no-fund",
         ]);
       await logged(ctx, co, "pipelines-typecheck", ["npm", "--prefix", ".sparkwing", "run", "typecheck"]);
-      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/server-run.test.ts"]);
+      await logged(ctx, co, "pipelines-test", ["node", "--test", ".sparkwing/lib/checkout.test.ts", ".sparkwing/lib/suites.test.ts", ".sparkwing/lib/confirm.test.ts", ".sparkwing/lib/server-run.test.ts", ".sparkwing/lib/landing.test.ts"]);
     })
       .inline()
       .cores(0.25)
@@ -122,7 +123,7 @@ definePipeline({
     // The checks regenerate ignored outputs themselves, so those changing is not an edit. The pass
     // stays recorded under the pre-run key: resubmitting that same state reruns the same checks.
     const keyFile = (evidence: string) => NodePath.join(evidence, ".check-changed-inputs.json");
-    p.job("check-changed", async (ctx) => {
+    const checks = p.job("check-changed", async (ctx) => {
       const co = checkout(ctx);
       const ref = ctx.args.ref;
       const base = comparisonBase(co.root, ref || undefined);
@@ -131,7 +132,8 @@ definePipeline({
         : checkChangedInputs(co.root, base, checksEnv(co));
       const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
         ...checkChangedEnv,
-        ...testWorkersEnv(ctx.args),
+        ...testWorkersEnv({ workers: ctx.args.workers || (landing ? landingWorkers(NodeOS.loadavg()[0]!, NodeOS.availableParallelism()) : undefined) }),
+        ...(ctx.run.noMemo ? {} : { ...greenTestsEnv(), CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(redOnMain(knownFailuresFile())) }),
       });
       const after = checkChangedInputs(co.root, base, checksEnv(co));
       if (after.sources !== before.sources)
@@ -141,7 +143,7 @@ definePipeline({
       return { log };
     })
       .inline()
-      .cores(gateCores(run.args))
+      .cores(landing ? LANDING_CORES : gateCores(run.args))
       .needs(serverRun)
       .memo((ctx) => {
         const co = checkout(ctx);
@@ -158,5 +160,6 @@ definePipeline({
           CHECK_CHANGED_CONCURRENCY,
         );
       });
+    if (landing) asLanding(checks);
   },
 });
