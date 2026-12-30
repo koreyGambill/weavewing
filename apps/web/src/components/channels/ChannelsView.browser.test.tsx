@@ -1,5 +1,4 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   GroupId,
   MessageId,
@@ -29,7 +28,6 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   answerRpc,
@@ -1184,13 +1182,8 @@ it("says why messages wait for a thread without a folder and opens it", async ()
     .element(mounted.feed.getByText(/Front desk can’t start, because its folder could not be/))
     .toBeVisible();
   await mounted.feed.getByRole("button", { name: "Open thread" }).click();
-  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
   await vi.waitFor(() =>
-    expect(
-      JSON.stringify(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-      ),
-    ).toContain("front-desk"),
+    expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/front-desk`),
   );
   await mounted.emitChannels([feed]);
   await expect.element(page.getByText(/Messages wait\./)).not.toBeInTheDocument();
@@ -1730,7 +1723,7 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
 });
 
-it("opens an event post's thread in a tile beside the main chat, never outside", async () => {
+it("goes to an event post's thread, never outside", async () => {
   const goal = post(1, {
     title: "Benchmark baseline recorded",
     event: {
@@ -1750,18 +1743,9 @@ it("opens an event post's thread in a tile beside the main chat, never outside",
   expect(subject.element().closest("a[href]")).toBeNull();
   expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
   await subject.click();
-  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
   await vi.waitFor(() =>
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-    ).toMatchObject({
-      kind: "related-thread",
-      threadRef: scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("performance-lead")),
-    }),
+    expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/performance-lead`),
   );
-  await expect.element(page.getByRole("tab", { name: "Performance lead" })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
-  expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
   expect(opened).not.toHaveBeenCalled();
   expect(page.getByRole("dialog").query()).toBeNull();
 });

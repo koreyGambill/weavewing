@@ -36,6 +36,7 @@ const harness = vi.hoisted(() => ({
   submit: vi.fn(async (_action: string, _id: string) => true),
   saveMark: vi.fn(async (_environmentId: string, _input: unknown) => ({ _tag: "Success" })),
   openRelated: vi.fn(async (_host: unknown, _target: unknown, _options: unknown) => {}),
+  beside: false,
   refresh: vi.fn(),
   workspaceReads: vi.fn(),
   workspaceFlags: [] as ReadonlyArray<unknown>,
@@ -65,6 +66,7 @@ vi.mock(import("./threadFlags-web-state"), async (original) => {
 vi.mock(import("../../lib/openRelatedThread"), async (original) => ({
   ...(await original()),
   openRelatedThread: harness.openRelated as never,
+  opensBeside: () => harness.beside,
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -131,6 +133,7 @@ function setup(
   source: unknown = foundSource,
 ) {
   harness.source = source;
+  harness.beside = false;
   harness.sourceReads.length = 0;
   harness.submit.mockClear();
   harness.saveMark.mockClear();
@@ -191,8 +194,9 @@ it("opens a flag's passage in place, receives it and saves it to Marks without l
   expect(screen.router!.state.location.href).toBe(before);
 });
 
-it("opens another thread's passage in a tile beside the chat, keeping its route and draft", async () => {
+it("opens a passage of the chat's own helper in a tile, keeping its route and draft", async () => {
   setup([row("F1", "open")]);
+  harness.beside = true;
   const host = { environmentId: ENV, threadId: "thread-a" as ThreadId };
   useComposerDraftStore.getState().setPrompt(host, "Half-written reply");
   const router = await threadRouter("/env-1/thread-a");
@@ -215,6 +219,19 @@ it("opens another thread's passage in a tile beside the chat, keeping its route 
   expect(useComposerDraftStore.getState().getComposerDraft(host)?.prompt).toBe(
     "Half-written reply",
   );
+});
+
+it("goes to another thread's passage", async () => {
+  setup([row("F1", "open")]);
+  const router = await threadRouter("/env-1/thread-a");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
+  await expect
+    .poll(() => messageRevealFromLocation(router.state.location.href))
+    .toEqual({ threadId: flagged.threadId, messageId: "message-1" });
+  expect(router.state.location.pathname).toBe(`/env-1/${flagged.threadId}`);
+  expect(harness.openRelated).not.toHaveBeenCalled();
 });
 
 it("opens a passage from a page with no thread without opening the side area", async () => {

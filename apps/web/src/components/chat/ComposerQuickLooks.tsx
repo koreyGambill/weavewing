@@ -301,7 +301,7 @@ function TabLabel({ label, count }: { readonly label: string; readonly count?: n
 /**
  * The thread's delegated agents: Running, then History with every ended one, searchable and
  * filtered by outcome, each opening its own thread. Its parent, forks and side chats sit under
- * Related, apart from the agents' counts, and open in a tile beside the chat.
+ * Related, apart from the agents' counts.
  */
 export function AgentsQuickLook({
   id,

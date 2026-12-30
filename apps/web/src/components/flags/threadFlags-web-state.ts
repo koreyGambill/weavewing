@@ -22,8 +22,9 @@ import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { keepWaitingOpenOn } from "../questions/openThreadQuestions";
-import { useToolSidebarStore } from "../../toolSidebarStore";
-import { useOpenThread } from "../ThreadOpenLink";
+import { opensBeside } from "../../lib/openRelatedThread";
+import { makeRoomBesideSideArea, useToolSidebarStore } from "../../toolSidebarStore";
+import { routeDelegator, useOpenThread } from "../ThreadOpenLink";
 import { flagSourceOpening } from "./flagSource.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { goalFlagIndex } from "@weave/client-runtime/state/thread-flags";
@@ -87,11 +88,11 @@ export function useRevealFlagSource() {
       messageId: source.messageId,
       anchor: source.anchor,
     });
-    const opening = flagSourceOpening(
-      resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {}),
-      thread,
-    );
+    const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+    const beside = host !== null && opensBeside(host, thread, routeDelegator(host));
+    const opening = flagSourceOpening(host, thread, beside);
     if (opening === "route") {
+      if (host !== null) makeRoomBesideSideArea();
       const sideArea = useToolSidebarStore.getState();
       void navigate(reveal);
       // Collaboration stays open where it was showing; opening from elsewhere leaves the side area alone.

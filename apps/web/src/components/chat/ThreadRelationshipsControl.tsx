@@ -566,6 +566,7 @@ export function ThreadRelationshipsPanel(props: {
       : null;
   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
   const navigate = useNavigate();
+  const openLinkedThread = useOpenThread();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
@@ -789,6 +790,10 @@ export function ThreadRelationshipsPanel(props: {
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId, hint?: WorkspaceThreadHint) => {
     const target = scopeThreadRef(props.environmentId, threadId);
+    if (hint?.relation !== "subagent" && hint?.relation !== "side-chat") {
+      openLinkedThread(target, hint?.title === undefined ? undefined : { title: hint.title });
+      return;
+    }
     openThreadInWorkspace(
       workspaceThreadRef,
       target,

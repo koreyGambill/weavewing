@@ -9,13 +9,13 @@ import {
   type GroupId,
   type ScopedThreadRef,
 } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { DECISION_WITHOUT_WORDS } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { resolveThreadRouteRef } from "../../threadRoutes";
-import { flagSourceOpening } from "../flags/flagSource.logic";
 import { openQuestionCard } from "../questions/openThreadQuestions";
 import { isPlainClick, ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { RelativeTime } from "../RelativeTime";
@@ -79,7 +79,7 @@ function QuestionSourceLink({
               if (!isPlainClick(event)) return;
               event.preventDefault();
               const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-              const arriving = flagSourceOpening(host, thread) !== "in-place";
+              const arriving = host === null || scopedThreadKey(host) !== scopedThreadKey(thread);
               if (arriving) openThread(thread);
               openQuestionCard(thread, questionRef, arriving);
             }}

@@ -80,6 +80,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { findSubagent, openRelatedThread } from "../../lib/openRelatedThread";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
@@ -496,6 +497,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadEnvironmentId: EnvironmentId = environmentId,
     relation?: "subagent",
     title?: string,
+    beside = false,
   ) => {
     const generation = ++openRelatedThreadGenerationRef.current;
     const location = router.latestLocation;
@@ -503,6 +505,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       delegator: { environmentId, projection: input.projection },
       subagent: relation === "subagent",
       ...(title ? { title } : {}),
+      beside,
+      go: (thread) =>
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(thread),
+        }),
       isCurrent: () =>
         generation === openRelatedThreadGenerationRef.current &&
         currentRouteThreadKeyRef.current === routeThreadKey &&
