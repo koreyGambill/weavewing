@@ -588,12 +588,13 @@ it.each([
   await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
   await expect.element(banner()).toBeVisible();
   await banner().getByRole("button", { name: "Hide banner" }).click();
-  // The title bar is behind Settings, so the label has a place above it.
+  // Settings covers the title bar unless it floats below it. The label is in reach either way.
   await userEvent.keyboard("{Control>}{F6}{/Control}");
   const reached = () => document.activeElement!;
   await vi.waitFor(() => expect(reached().matches("[data-incident-label]")).toBe(true));
   const { left, top } = reached().getBoundingClientRect();
   expect(reached().contains(document.elementFromPoint(left + 8, top + 8))).toBe(true);
+  if (floating) expect(covered()).toEqual([]);
   await userEvent.keyboard("{Enter}");
   await expect.element(settings).toBeVisible();
   await banner().getByRole("button", { name: "Open", exact: true }).click();

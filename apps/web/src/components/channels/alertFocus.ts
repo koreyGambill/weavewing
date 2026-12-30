@@ -33,8 +33,8 @@ export const keepFocusInWindow = (event: { preventDefault: () => void }) => {
 /** While a window covers the title bar, its label lies behind and a second one shows above. */
 export const shownAlert = () =>
   ["[data-incident-size]", ".incident-label-above-window [data-incident-label]", ALERT]
-    .map((alert) => document.querySelector<HTMLElement>(alert))
-    .find((alert) => alert?.checkVisibility()) ?? undefined;
+    .flatMap((alert) => [...document.querySelectorAll<HTMLElement>(alert)])
+    .find((alert) => alert.checkVisibility());
 
 // Where the focus was in the window below, to go back there.
 let cameFrom: HTMLElement | null = null;
