@@ -1,4 +1,5 @@
 import {
+  markSource,
   MESSAGE_FOLLOW_UP_EXCERPT_MAX_LENGTH,
   MessageFollowUp,
   MessageFollowUpError,
@@ -24,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { NotificationService } from "../notifications/NotificationService.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
 import { sentMessageFromToolItem } from "@weave/shared/toolOutput";
 
@@ -87,6 +89,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const notifications = yield* NotificationService;
+  const workspaces = yield* ThreadWorkspace;
 
   const select = (where: Statement.Fragment) =>
     sql`SELECT f.bookmark_id AS "id", f.thread_id AS "threadId", t.title AS "threadTitle",
@@ -116,6 +119,31 @@ const make = Effect.gen(function* () {
   // What a client before bookmarks knew as a follow-up.
   const legacyFollowUp = sql`f.passage_key = '' AND f.role = 'user' AND f.todo = 1`;
 
+  // A question can go with a rewound turn, and its mark would then lead nowhere.
+  const withSourceState = Effect.fn("MessageFollowUpService.withSourceState")(function* (
+    marks: ReadonlyArray<MessageFollowUp>,
+  ) {
+    const saved = new Map<
+      ThreadId,
+      Effect.Success<ReturnType<typeof workspaces.readSaved>> | null
+    >();
+    return yield* Effect.forEach(marks, (mark) =>
+      Effect.gen(function* () {
+        const source = markSource(mark.messageId);
+        if (source.kind === "message") return mark;
+        // Unreadable is not gone, nor is a question older than the ones a long list reads.
+        const workspace =
+          saved.get(mark.threadId) ??
+          (yield* workspaces.readSaved(mark.threadId).pipe(Effect.orElseSucceed(() => null)));
+        saved.set(mark.threadId, workspace);
+        const { questions = [], more = 1 } = workspace ?? {};
+        return more > 0 || questions.some(({ id }) => id === source.questionId)
+          ? mark
+          : { ...mark, sourceGone: true as const };
+      }),
+    );
+  });
+
   const list = Effect.fn("MessageFollowUpService.list")(function* (
     input: MessageFollowUpListInput,
   ) {
@@ -125,7 +153,12 @@ const make = Effect.gen(function* () {
         : input.bookmarks
           ? sql`1 = 1`
           : sql`f.done_at IS NULL`;
-    return yield* select(input.bookmarks ? scope : sql`${scope} AND ${legacyFollowUp}`);
+    const marks = yield* select(input.bookmarks ? scope : sql`${scope} AND ${legacyFollowUp}`);
+    const known = marks.filter(({ messageId }) => {
+      const { kind } = markSource(messageId);
+      return kind === "message" || input.sources?.includes(kind) === true;
+    });
+    return yield* withSourceState(known);
   }, Effect.mapError(storageError));
 
   const notFound = (input: MessageFollowUpUpdateInput) =>
@@ -155,6 +188,18 @@ const make = Effect.gen(function* () {
     return text === undefined ? undefined : { text, role: "assistant" };
   });
 
+  // A question is kept whole and by its number, which its card shows beside the prompt.
+  const markedQuestion = Effect.fn("MessageFollowUpService.markedQuestion")(function* (
+    input: MessageFollowUpUpdateInput,
+    questionId: string,
+  ) {
+    if (input.anchor !== undefined) return undefined;
+    const question = yield* workspaces
+      .questionGet({ threadId: input.threadId, id: questionId })
+      .pipe(Effect.mapError(storageError));
+    return question && { text: `${question.id} · ${question.prompt}`, role: "assistant" };
+  });
+
   // Reminders need no polling worker: one timer sleeps to the earliest due time, raises each due
   // reminder in the inbox and clears it. The first pass runs on start, so a reminder that came due
   // while the server was down is raised then. A failed raise keeps its reminder and retries.
@@ -180,7 +225,7 @@ const make = Effect.gen(function* () {
       const raised = yield* notifications
         .raise({
           severity: "warning",
-          title: "Reminder: saved message",
+          title: `Reminder: saved ${markSource(reminder.messageId).kind}`,
           source: {
             kind: "bookmark",
             bookmarkId: reminder.bookmarkId,
@@ -259,7 +304,14 @@ const make = Effect.gen(function* () {
           SELECT ${messageSearchText(sql)} AS text, role FROM orchestration_v2_projection_messages messages
           WHERE message_id = ${input.messageId} AND thread_id = ${input.threadId}
             AND role IN ${legacy ? sql`('user')` : sql`('user', 'assistant')`}`;
-          const message = stored ?? (legacy ? undefined : yield* sentToolMessage(input));
+          const source = markSource(input.messageId);
+          const message =
+            stored ??
+            (legacy
+              ? undefined
+              : source.kind === "question"
+                ? yield* markedQuestion(input, source.questionId)
+                : yield* sentToolMessage(input));
           if (message === undefined) return yield* notFound(input);
           const passageKey =
             anchor === undefined ? "" : `${anchor.start}:${anchor.end}:${anchor.text}`;

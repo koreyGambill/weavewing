@@ -260,7 +260,7 @@ folder with the conversation carried over. Finish or stop any work before moving
 
 The thread's views open in the side panel on the right:
 
-- **Marks** holds your bookmark to-dos and personal to-dos.
+- **Marks** holds your bookmark to-dos, personal to-dos and saved bookmarks.
 - **Collaboration**: questions, answers, tasks and passages agents flagged for you
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
@@ -1014,16 +1014,19 @@ step through them, and you can bind keys to them, and to **Chat: Bookmark
 Selection**, in Settings > Keybindings. To remove a bookmark, use its mark beside
 the message, hover its bar, or select its text again.
 
+A question card has the same two buttons, whether the question is open or answered. Its bookmark
+leads back to the card, and bookmarking a question doesn't answer or reopen it.
+
 In Marks, **Your to-dos** at the top lists this thread's open bookmark
-to-dos, not its plain bookmarks. Click one to jump to it, or tick it once you're
+to-dos, and **Saved** below the to-dos lists its plain bookmarks. Click one to jump to it, or tick it once you're
 finished. Its menu snoozes it until a time you choose, like a thread snooze; a snoozed
 to-do shows when it comes back, and **Unsnooze** or another time changes it. The snooze
 is the bookmark's reminder, so it holds across devices. Open to-dos that are not
 snoozed also show under **Marks** above the composer (see
 [Waiting on you](reviews.md#waiting-on-you)). **All** at the top of Marks lists
 bookmark to-dos across the environment. Its filter shows both open and finished to-dos under **All**, open
-ones under **To-do**, and finished ones under **Done**. Find plain bookmarks on the
-bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
+ones under **To-do**, and finished ones under **Done**. **Saved** below it holds the plain
+bookmarks of every thread; they also show on the bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
 In the mobile app, the clock beside a bookmark in **Bookmarks** sets a reminder, and the same
 clock changes or removes it. Your server keeps the reminder, so it holds across devices and
 restarts. When it is due, the inbox on every connected app shows it without the message's text, and

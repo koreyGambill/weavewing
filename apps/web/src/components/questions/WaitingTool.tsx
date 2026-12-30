@@ -101,6 +101,7 @@ import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
+import { QuotableDetail } from "./QuotableDetail";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import {
   placeInOrder,
@@ -729,7 +730,7 @@ export function WaitingTool({
             />
           </Tabs.Panel>
         ) : (
-          <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
+          <Tabs.Panel value={tab} data-selection-scroll className="min-h-0 flex-1 overflow-y-auto">
             {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
             {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
             {rows.length === 0 && undoDismissal ? (
@@ -1362,7 +1363,16 @@ function WorkspaceRowDetail({
   const key = scopedThreadKey(row.thread);
   const frame = (children: ReactNode, loaded?: boolean) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
-      {children}
+      <QuotableDetail
+        threadRef={row.thread}
+        threadTitle={row.threadTitle}
+        onShow={() => {
+          useWaitingToolStore.setState({ focusComposerKey: row.threadKey });
+          openInThread(row, () => {});
+        }}
+      >
+        {children}
+      </QuotableDetail>
       {(loaded ?? workspace != null) ? (
         <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />
       ) : null}

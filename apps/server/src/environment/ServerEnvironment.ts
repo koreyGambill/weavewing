@@ -255,6 +255,7 @@ export const make = Effect.gen(function* () {
       messageBookmarks: true,
       messageBookmarkNotes: true,
       messageBookmarkReminders: true,
+      questionBookmarks: true,
       linkedThreadRefreshes: true,
       goalKeepChecking: true,
       sideChats: true,

@@ -159,6 +159,7 @@ import {
   pendingApprovalElementId,
   revealTaskInChat,
   taskRevealRef,
+  threadQuestionElementId,
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { prepareAssistantMarkdownReferences } from "../ChatMarkdown";
@@ -1186,7 +1187,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const railBookmarks = orderBookmarks(
     useThreadFollowUpList(
       onRevealBookmark && bookmarksSupported && !inFlow ? citationThreadRef : null,
-    ),
+    ).filter((bookmark) => bookmark.sourceGone !== true),
   );
   // Only a thread with bookmarks pays for placing them.
   const minimapTurnTimes =
@@ -1207,6 +1208,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls === undefined &&
     footer === null &&
     syncStatus === null;
+  const [findListReady, setFindListReady] = useState(false);
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
   );
@@ -1272,7 +1274,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
   const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
-  useQuestionReveal(routeThreadKey, revealCount, (target, notFound, search) => {
+  const revealListReady =
+    inFlow === true ||
+    (showsEmptyState ? !hideEmptyPlaceholder : findListReady && !restoringThreadPosition);
+  useQuestionReveal(routeThreadKey, revealCount, revealListReady, (target, notFound, search) => {
     const approvalId = approvalRevealId(target);
     if (approvalId !== null) {
       if (!pendingApprovals.some(({ requestId }) => requestId === approvalId)) {
@@ -1374,7 +1379,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   ?.scrollIntoView({ block: "nearest", inline: "nearest" });
               },
             }
-          : {}),
+          : {
+              // The scroll shows the row's first card; the asked one can sit further down in it.
+              afterScroll: (row) => {
+                if (row.kind !== "thread-questions" || row.questionIds.indexOf(questionId) < 1)
+                  return;
+                const root = inFlowTranscriptRef.current ?? listRef.current?.getScrollableNode();
+                root
+                  ?.querySelector(`#${CSS.escape(threadQuestionElementId(questionId))}`)
+                  ?.scrollIntoView({ block: "center" });
+              },
+            }),
       },
       search,
     );
@@ -1489,7 +1504,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (resolveTimelineIsAtEnd(listRef.current?.getState()) === false) onIsAtEndChange(false);
     },
   });
-  const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {
     onCitationListLoad();
     setFindListReady(true);

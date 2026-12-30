@@ -1,4 +1,4 @@
-import { OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
+import { markSource, OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
 import {
   notificationTab,
   type NotificationInbox,
@@ -279,7 +279,8 @@ export function inboxSourceLabel(
 ): string {
   const { source } = notification;
   if (source.kind === "agent") return `Agent · ${names.threadTitle ?? "thread"}`;
-  if (source.kind === "bookmark") return `Saved message · ${names.threadTitle ?? "thread"}`;
+  if (source.kind === "bookmark")
+    return `Saved ${markSource(source.messageId).kind} · ${names.threadTitle ?? "thread"}`;
   return names.taskTitle ?? (source.kind === "review" ? "Review" : "Automation");
 }
 

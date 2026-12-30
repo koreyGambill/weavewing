@@ -9,6 +9,8 @@ import {
   ThreadId,
   AssistantCitation,
   citedTrackedAnswer,
+  citedThreadQuestion,
+  threadQuestionCitationSource,
   trackedAnswerCitationSource,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
@@ -347,4 +349,35 @@ describe("quotes of a tracked answer", () => {
       expect(citedTrackedAnswer(invalid), invalid).toBeNull();
     }
   });
+});
+
+describe("quotes of a question's card", () => {
+  const quote: AssistantCitation = {
+    ...legacyCitation,
+    messageId: threadQuestionCitationSource("Q3"),
+  };
+
+  it("names the question to the agent and says the quote does not answer it", () => {
+    const expanded = expandAssistantCitationsForProvider(serializeAssistantCitation(quote));
+    const { messageId: _messageId, ...rest } = quote;
+    expect(readProviderContext(expanded)).toStrictEqual([
+      { id: "assistant-quote-1", citation: { ...rest, questionId: "Q3" } },
+    ]);
+    expect(expanded).not.toContain("thread-question:");
+    expect(expanded).toContain("The quote does not answer the question.");
+    expect(assistantCitationLabel(quote)).toMatch(/^Q3 · /);
+  });
+
+  it("says nothing about questions beside quotes of other sources", () => {
+    const expanded = expandAssistantCitationsForProvider(serializeAssistantCitation(citation));
+    expect(expanded).not.toContain("questionId");
+  });
+
+  it.each([
+    "thread-question:Q0",
+    "thread-question:Q01",
+    "thread-question:A1",
+    "Q1",
+    "x:thread-question:Q1",
+  ])("reads %s as a message id", (id) => expect(citedThreadQuestion(id)).toBeNull());
 });

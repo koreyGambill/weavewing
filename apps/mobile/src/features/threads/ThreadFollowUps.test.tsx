@@ -168,6 +168,7 @@ async function renderSheet(threadId: ThreadId) {
     editor,
     type,
     press,
+    container,
     error: () => container.querySelector('[role="alert"]')?.textContent ?? null,
     dismiss: () => act(async () => root.render(null)),
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
@@ -619,4 +620,16 @@ it("returns a mark whose snooze ended while the app was in the background", asyn
     vi.useRealTimers();
     harness.data = [];
   }
+});
+
+it("shows a saved question that no longer exists without a way to it", async () => {
+  const threadId = ThreadId.make("thread-gone");
+  harness.data = [{ ...bookmarkIn(threadId), excerpt: "Q3 · Which cache?", sourceGone: true }];
+  using _data = { [Symbol.dispose]: () => void (harness.data = []) };
+  await using sheet = await renderSheet(threadId);
+  const row = [...sheet.container.querySelectorAll("button")].find((button) =>
+    button.textContent.includes("Q3 · Which cache?"),
+  )!;
+  expect(row.textContent).toContain("No longer available");
+  expect(row.disabled).toBe(true);
 });

@@ -112,7 +112,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const scrollAncestor = inFlow
-      ? viewport.closest<HTMLElement>(".messages-timeline-scroll")
+      ? viewport.closest<HTMLElement>(".messages-timeline-scroll, [data-selection-scroll]")
       : null;
     const clear = () => setSelection(null);
     const update = () => {

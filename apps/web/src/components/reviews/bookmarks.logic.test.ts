@@ -14,6 +14,7 @@ import {
   orderBookmarks,
   shownThreadMarks,
   bookmarkNoteBlock,
+  bookmarkText,
   bookmarkToggle,
   undoMarkUpdate,
 } from "./bookmarks.logic";
@@ -287,3 +288,12 @@ describe("undoMarkUpdate", () => {
     });
   });
 });
+
+it.each([
+  ["## Done", "Done"],
+  ["**Twelve** `queries` in [the plan](https://example.com)", "Twelve queries in the plan"],
+  ["Q3 · Which cache?", "Q3 · Which cache?"],
+  ["", "Message without text"],
+])("shows %j as it reads", (excerpt, text) =>
+  expect(bookmarkText({ excerpt } as MessageFollowUp)).toBe(text),
+);

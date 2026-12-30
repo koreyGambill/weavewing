@@ -296,8 +296,15 @@ function ArtifactDocument({
   const question = (entry: ArtifactQuestion) => {
     const answer = drafts[entry.id] ??
       version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
-    const edit = (change: Partial<AnswerDraft>) =>
-      setDrafts({ ...drafts, [entry.id]: { ...answer, ...change } });
+    const edit = (change: Partial<AnswerDraft>) => {
+      const { [entry.id]: _edited, ...others } = drafts;
+      const next = { ...answer, ...change };
+      const kept = version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
+      // Back at what is saved, as after a double click on an option's text, nothing is unsaved.
+      const same =
+        next.notes === kept.notes && next.chosenOptionIds.join() === kept.chosenOptionIds.join();
+      setDrafts(same ? others : { ...others, [entry.id]: next });
+    };
     const disabled = !latest || !canAnswer || busy;
     const saved = version.answers[entry.id];
     const status = drafts[entry.id]

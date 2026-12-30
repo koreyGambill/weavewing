@@ -13,7 +13,7 @@ import {
 } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import { Profiler, useSyncExternalStore } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
@@ -22,7 +22,7 @@ import {
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { questionDraftWriter } from "./questionDraftWriter";
@@ -34,6 +34,8 @@ const writes = vi.hoisted(() => ({
   refuseNext: null as string | null,
   sent: [] as unknown[],
   refreshes: 0,
+  /** Saves as the server would, in a test that needs what it answers or how long it takes. */
+  server: null as ((input: never) => Promise<unknown>) | null,
 }));
 // One function for every caller, as the app's memoized hooks return.
 vi.mock(import("../../state/use-atom-command"), async () => {
@@ -45,6 +47,8 @@ vi.mock(import("../../state/use-atom-command"), async () => {
       writes.refuseNext = null;
       return { _tag: "Failure", cause: Cause.fail(new Error(reason)) };
     }
+    if (writes.server !== null)
+      return { _tag: "Success", value: await writes.server(input as never) };
     return { _tag: "Success", value: { revision: 1, questions: [] } };
   };
   return { useAtomCommand: (() => command) as never };
@@ -1250,3 +1254,143 @@ it(
       .not.toBeInTheDocument();
   }),
 );
+
+describe("a double click on an option's text", () => {
+  const spoken: ThreadQuestion = {
+    ...answered,
+    state: "open",
+    closedAt: null,
+    answeredBy: null,
+    options: [
+      { id: "mac", label: "Mac only", description: "Works today" },
+      { id: "pc", label: "Both", description: "Needs a look at the PC" },
+    ],
+    answer: null,
+  };
+  const draft = (chosenOptionIds: string[], notes = "") => ({
+    chosenOptionIds,
+    notes,
+    submittedAt: null,
+    draftRevision: 1,
+  });
+  // A card over a server that holds the question and takes its time to answer a save.
+  const served = {
+    question: spoken,
+    listeners: new Set<() => void>(),
+    show(question: ThreadQuestion) {
+      served.question = question;
+      for (const listener of served.listeners) listener();
+    },
+  };
+  function ServedCard() {
+    const question = useSyncExternalStore(
+      (listener) => {
+        served.listeners.add(listener);
+        return () => served.listeners.delete(listener);
+      },
+      () => served.question,
+    );
+    return <ComposerCard question={question} />;
+  }
+  const serve = (initial: ThreadQuestion, delayed: boolean) => {
+    let held = initial;
+    served.question = initial;
+    let revision = 1;
+    const waiting: Array<() => void> = [];
+    writes.server = async (input: {
+      answers: Record<string, { chosenOptionIds: string[]; notes: string }>;
+    }) => {
+      const answer = input.answers[initial.id]!;
+      if (delayed) await new Promise<void>((resolve) => waiting.push(resolve));
+      revision += 1;
+      held = {
+        ...held,
+        answer: { ...draft([...answer.chosenOptionIds], answer.notes), draftRevision: revision },
+      };
+      served.show(held);
+      return { revision, questions: [held] };
+    };
+    return {
+      question: () => held,
+      /** Answers every save, one after the other. */
+      settle: async () => {
+        for (let quiet = 0; quiet < 5; quiet += 1) {
+          if (waiting.length > 0) quiet = 0;
+          waiting.shift()?.();
+          await act(async () => {});
+        }
+      },
+      [Symbol.dispose]: () => {
+        writes.server = null;
+      },
+    };
+  };
+  const other = { ...spoken, id: "Q9", prompt: "Another one?" };
+
+  const cases = [
+    { name: "nothing picked", question: spoken },
+    { name: "another option picked", question: { ...spoken, answer: draft(["pc"]) } },
+    { name: "this option picked", question: { ...spoken, answer: draft(["mac"], "Why?") } },
+    {
+      name: "several picked",
+      question: { ...spoken, multiSelect: true, answer: draft(["pc", "mac"]) },
+    },
+    {
+      name: "one of several picked",
+      question: { ...spoken, multiSelect: true, answer: draft(["pc"], "And?") },
+    },
+    { name: "a note being discussed", question: { ...spoken, answer: draft([], "Why the PC?") } },
+  ];
+  it.each(
+    cases.flatMap((entry) =>
+      [false, true].flatMap((delayed) =>
+        [false, true].map((added) => ({ ...entry, delayed, added })),
+      ),
+    ),
+  )(
+    "restores the choice and the message: $name (slow server: $delayed, in the message: $added)",
+    async ({ question, delayed, added }) => {
+      using _composer = emptyComposer();
+      questionDraftWriter(scopedThreadKey(threadRef));
+      using server = serve(question, delayed);
+      if (added && question.answer !== null) {
+        const store = useComposerDraftStore.getState();
+        const otherAnswer = threadQuestionAnswerRecord(threadRef.threadId, {
+          ...other,
+          answer: draft(["mac"]),
+        })!;
+        store.setArtifactAnswers(threadRef, [otherAnswer]);
+      }
+      // router: false because the card never navigates.
+      await using screen = await render(<ServedCard />, { router: false });
+      if (added && question.answer !== null) {
+        await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+        await server.settle();
+        await expect.element(screen.getByText("In message")).toBeVisible();
+      }
+      const message = () => {
+        const held = useComposerDraftStore.getState().getComposerDraft(threadRef);
+        return { answers: held?.artifactAnswers ?? [], discussions: held?.waitingItems ?? [] };
+      };
+      const picks = () =>
+        [...screen.container.querySelectorAll("[role=radio], [role=checkbox]")].map((control) =>
+          control.getAttribute("aria-checked"),
+        );
+      const before = { message: message(), picks: picks() };
+      const sent = writes.sent.length;
+
+      await userEvent.dblClick(screen.getByText("Works today"), {
+        position: { x: 8, y: 8 },
+      });
+      expect(window.getSelection()?.toString().trim()).not.toBe("");
+      await server.settle();
+      await vi.waitFor(() => expect({ message: message(), picks: picks() }).toEqual(before));
+      expect(server.question().answer?.chosenOptionIds ?? []).toEqual(
+        question.answer?.chosenOptionIds ?? [],
+      );
+      expect(server.question().answer?.notes ?? "").toBe(question.answer?.notes ?? "");
+      // Only drafts were saved: nothing was sent, answered or closed.
+      for (const input of writes.sent.slice(sent)) expect(input).not.toHaveProperty("state");
+    },
+  );
+});

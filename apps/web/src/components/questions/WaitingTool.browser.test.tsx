@@ -34,6 +34,7 @@ import {
   setPanelThreadScope,
   usePanelThreadScopes,
 } from "../../panelThreadScope";
+import { collectAssistantCitations } from "@weave/shared/assistantCitations";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { startWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useToolSidebarStore } from "../../toolSidebarStore";
@@ -193,6 +194,16 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       };
     },
   };
+});
+// Whether this connection may send to its threads; a test turns it off.
+const sending = vi.hoisted(() => ({ allowed: true }));
+vi.mock(import("../../state/session"), async (original) => {
+  const actual = await original();
+  const useEnvironmentScope: typeof actual.useEnvironmentScope = (id, scope) => {
+    const held = actual.useEnvironmentScope(id, scope);
+    return scope === "orchestration:operate" ? sending.allowed : held;
+  };
+  return { ...actual, useEnvironmentScope };
 });
 vi.mock(import("../../state/entities"), async (original) => {
   const actual = await original();
@@ -539,6 +550,58 @@ it("answers another thread's question into that thread's composer and opens it t
     [],
   );
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("quotes another thread's question into that thread's message box and offers to go there", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  useComposerDraftStore.getState().setPrompt(elsewhere, "Before we go on:");
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q3 Back off exponentially/ }).click();
+  await userEvent.tripleClick(screen.getByRole("heading", { name: "Back off exponentially?" }));
+  await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+
+  const promptOf = (thread: typeof here) =>
+    useComposerDraftStore.getState().getComposerDraft(thread)?.prompt ?? "";
+  const [quote] = collectAssistantCitations(promptOf(elsewhere));
+  expect(quote?.citation).toMatchObject({
+    threadId: elsewhere.threadId,
+    messageId: "thread-question:Q3",
+    text: "Back off exponentially?",
+  });
+  expect(promptOf(elsewhere)).toMatch(/^Before we go on: \[/);
+  expect(promptOf(here)).toBe("");
+  // A quote answers nothing.
+  expect(useComposerDraftStore.getState().getComposerDraft(elsewhere)?.artifactAnswers).toEqual([]);
+  expect(screen.router?.state.location.pathname).toBe("/env-1/thread-a");
+
+  const said = toast.mock.lastCall![0];
+  expect(said.title).toBe("Quoted in Webhook backoff");
+  await act(() => said.actionProps!.onClick!({} as never));
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
+it("quotes nothing into a thread once this connection may no longer send to it", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  using _restore = { [Symbol.dispose]: () => void (sending.allowed = true) };
+  using toast = vi.spyOn(toastManager, "add");
+  const tool = () => <WaitingTool threadRef={here} active={false} onClose={() => {}} />;
+  await using screen = await render(tool(), { router: "/env-1/thread-a" });
+  await screen.getByRole("button", { name: /^Q3 Back off exponentially/ }).click();
+  await expect
+    .element(screen.getByRole("heading", { name: "Back off exponentially?" }))
+    .toBeVisible();
+  sending.allowed = false;
+  await screen.rerender(tool());
+  await userEvent.tripleClick(screen.getByRole("heading", { name: "Back off exponentially?" }));
+  await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+  expect(toast.mock.lastCall![0].title).toBe("Not quoted");
+  expect(useComposerDraftStore.getState().getComposerDraft(elsewhere)?.prompt ?? "").toBe("");
 });
 
 const send = (thread: typeof here, id: string) =>

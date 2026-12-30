@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { SideChatAnchor } from "./assistantCitations.ts";
+import { citedThreadQuestion, SideChatAnchor } from "./assistantCitations.ts";
 import { IsoDateTime, MessageId, ThreadId } from "./baseSchemas.ts";
 
 export const MESSAGE_FOLLOW_UP_EXCERPT_MAX_LENGTH = 200;
@@ -31,8 +31,21 @@ export const MessageFollowUp = Schema.Struct({
   remindAt: Schema.optional(IsoDateTime),
   /** Always null for a bookmark that is not a to-do. */
   doneAt: Schema.NullOr(IsoDateTime),
+  /** What it marks no longer exists, so there is nothing to go to; it can still be removed. */
+  sourceGone: Schema.optional(Schema.Literal(true)),
 });
 export type MessageFollowUp = typeof MessageFollowUp.Type;
+
+/** What a bookmark marks: a message, or something without one that `messageId` names instead. */
+export type MarkSource =
+  | { readonly kind: "message" }
+  | { readonly kind: "question"; readonly questionId: string };
+
+/** Reads the name `threadQuestionCitationSource` gave a question; anything else is a message. */
+export function markSource(messageId: string): MarkSource {
+  const questionId = citedThreadQuestion(messageId);
+  return questionId === null ? { kind: "message" } : { kind: "question", questionId };
+}
 
 /**
  * With `bookmarks`, every bookmark: one thread's, or every thread's. Without it, what clients
@@ -42,6 +55,11 @@ export type MessageFollowUp = typeof MessageFollowUp.Type;
 export const MessageFollowUpListInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   bookmarks: Schema.optional(Schema.Literal(true)),
+  /**
+   * The kinds of `MarkSource` besides messages that the client can lead to; others are left out.
+   * Any string, so a newer client can name a kind an older server does not have.
+   */
+  sources: Schema.optional(Schema.Array(Schema.String)),
 });
 export type MessageFollowUpListInput = typeof MessageFollowUpListInput.Type;
 

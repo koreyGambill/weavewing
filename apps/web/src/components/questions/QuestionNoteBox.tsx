@@ -21,7 +21,7 @@ export function QuestionNoteBox({
       <div className="grid min-w-40 flex-[1_1_auto]">
         <span
           aria-hidden
-          className="invisible col-start-1 row-start-1 px-2.5 py-1 whitespace-pre-wrap wrap-anywhere"
+          className="invisible col-start-1 row-start-1 px-2.5 py-1 whitespace-pre-wrap select-none wrap-anywhere"
         >
           {text}{" "}
         </span>

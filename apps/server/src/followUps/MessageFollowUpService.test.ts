@@ -5,6 +5,8 @@ import {
   type MessageFollowUpUpdateInput,
   type NotificationStreamEvent,
   type SideChatAnchor,
+  type ThreadQuestion,
+  ThreadWorkspaceError,
 } from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -18,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import * as Notifications from "../notifications/NotificationService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Service from "./MessageFollowUpService.ts";
 
 // The inbox outlives one bookmark service, as the database outlives a server restart.
@@ -25,7 +28,28 @@ const inboxLayer = Notifications.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
   Layer.provideMerge(SecureRandom.layerWebCrypto),
 );
-const testLayer = Service.layer.pipe(Layer.provideMerge(inboxLayer));
+// Questions of t1 that a test has taken away, as a rewind does, or cannot read.
+const missing = new Set<string>();
+const questionsLayer = Layer.mock(ThreadWorkspace)({
+  readSaved: (threadId) =>
+    missing.has("unreadable")
+      ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Unreadable" }))
+      : Effect.succeed({
+          brief: null,
+          questions: ["Q3", "Q5"]
+            .filter((id) => threadId === "t1" && !missing.has(id))
+            .map((id) => ({ id }) as ThreadQuestion),
+          more: 0,
+        }),
+  questionGet: ({ threadId, id }) =>
+    Effect.succeed(
+      threadId === "t1" && (id === "Q3" || id === "Q5")
+        ? ({ id, prompt: "Which cache?\nIt matters.", state: "answered" } as ThreadQuestion)
+        : undefined,
+    ),
+});
+const serviceLayer = Service.layer.pipe(Layer.provide(questionsLayer));
+const testLayer = serviceLayer.pipe(Layer.provideMerge(inboxLayer));
 
 const seed = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -81,12 +105,13 @@ const passage = (messageId: string, start: number, text: string): SideChatAnchor
   prefix: "",
   suffix: "",
 });
-const list = (threadId?: string, bookmarks?: true) =>
+const list = (threadId?: string, bookmarks?: true, sources?: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const service = yield* Service.MessageFollowUpService;
     return yield* service.list({
       ...(threadId === undefined ? {} : { threadId: ThreadId.make(threadId) }),
       ...(bookmarks === undefined ? {} : { bookmarks }),
+      ...(sources === undefined ? {} : { sources }),
     });
   });
 
@@ -485,7 +510,7 @@ it.effect("raises a reminder that came due while the server was stopped", () =>
         remindAt: yield* inHours(1),
       });
       return bookmark;
-    }).pipe(Effect.provide(Service.layer));
+    }).pipe(Effect.provide(serviceLayer));
     yield* TestClock.adjust("2 hours");
     const events = yield* inbox;
 
@@ -498,7 +523,7 @@ it.effect("raises a reminder that came due while the server was stopped", () =>
         messageId: MessageId.make("m2"),
         excerpt: saved!.excerpt,
       });
-    }).pipe(Effect.provide(Service.layer));
+    }).pipe(Effect.provide(serviceLayer));
   }).pipe(Effect.scoped, Effect.provide(inboxLayer)),
 );
 
@@ -513,4 +538,77 @@ it.effect("lists bookmarks saved before reminders existed without a reminder", (
     assert.strictEqual(older?.id, "older");
     assert.notProperty(older, "remindAt");
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "keeps a question by its number among the thread's Marks, whole and only if it exists",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const kept = yield* update("t1", "thread-question:Q3", "flag", { todo: false });
+      assert.include(kept, {
+        messageId: MessageId.make("thread-question:Q3"),
+        excerpt: "Q3 · Which cache?",
+        todo: false,
+        doneAt: null,
+      });
+      const target = { bookmarkId: kept!.id! };
+      assert.isTrue((yield* update("t1", "thread-question:Q3", "todo", target))?.todo);
+      assert.isNotNull((yield* update("t1", "thread-question:Q3", "done", target))?.doneAt);
+      assert.equal(
+        (yield* update("t1", "thread-question:Q3", "note", { ...target, note: "Ask Ops." }))?.note,
+        "Ask Ops.",
+      );
+      assert.deepEqual(
+        (yield* list("t1", true, ["question"])).map((item) => item.messageId),
+        [MessageId.make("thread-question:Q3")],
+      );
+      // A client that names no other sources, as phones before this do, gets only messages.
+      yield* update("t1", "m1", "flag", { todo: false });
+      for (const sources of [undefined, [], ["channel-post"]])
+        assert.deepEqual(
+          (yield* list("t1", true, sources)).map((item) => item.messageId),
+          [MessageId.make("m1")],
+        );
+      // A newer client may name a kind this server does not have.
+      assert.lengthOf(yield* list("t1", true, ["question", "channel-post"]), 2);
+      yield* update("t1", "m1", "unflag", { todo: false });
+      // A client from before bookmarks lists only messages.
+      assert.deepEqual(yield* list("t1"), []);
+      for (const [threadId, source, extra] of [
+        ["t1", "thread-question:Q4", {}],
+        ["t2", "thread-question:Q3", {}],
+        ["t1", "thread-question:Q3", { anchor: passage("thread-question:Q3", 0, "Which") }],
+      ] as const) {
+        const refused = yield* Effect.flip(
+          update(threadId, source, "flag", { todo: true, ...extra }),
+        );
+        assert.equal(refused.code, "not_found");
+      }
+      assert.isNull(yield* update("t1", "thread-question:Q3", "unflag", target));
+      assert.deepEqual(yield* list("t1", true), []);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("says which kept questions are gone, and lets them be removed", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const kept = yield* update("t1", "thread-question:Q3", "flag", { todo: false });
+    yield* update("t1", "thread-question:Q5", "flag", { todo: true });
+    yield* update("t1", "m1", "flag", { todo: false });
+    const gone = Effect.gen(function* () {
+      const marks = yield* list(undefined, true, ["question"]);
+      assert.lengthOf(marks, 3);
+      return marks.filter((mark) => mark.sourceGone).map((mark) => mark.messageId);
+    });
+    assert.deepEqual(yield* gone, []);
+    missing.add("Q3");
+    assert.deepEqual(yield* gone, [MessageId.make("thread-question:Q3")]);
+    // A workspace that cannot be read says nothing about its questions.
+    missing.add("unreadable");
+    assert.deepEqual(yield* gone, []);
+    missing.delete("unreadable");
+    yield* update("t1", "thread-question:Q3", "unflag", { bookmarkId: kept!.id! });
+    assert.lengthOf(yield* list("t1", true, ["question"]), 2);
+  }).pipe(Effect.provide(testLayer), Effect.ensuring(Effect.sync(() => missing.clear()))),
 );

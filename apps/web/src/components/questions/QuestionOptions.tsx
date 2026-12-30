@@ -6,6 +6,7 @@ import { Badge } from "../ui/badge";
 import { Checkbox } from "../ui/checkbox";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useOptionTextClick } from "./optionClicks";
 
 /**
  * A question's options as radios or checkboxes; recommendations are marked, never preselected.
@@ -30,6 +31,7 @@ export const QuestionOptions = memo(function QuestionOptions({
   readonly collapsed?: boolean;
   readonly onChoose?: (chosenOptionIds: ReadonlyArray<string>) => void;
 }) {
+  const endedSelection = useOptionTextClick(chosenOptionIds, onChoose);
   const recommended = (optionId: string) =>
     question.recommendedOptionIds.includes(optionId) ? (
       <Badge variant="info-outline" size="sm">
@@ -39,16 +41,14 @@ export const QuestionOptions = memo(function QuestionOptions({
   const options = question.options.map((option) => (
     <label
       key={option.id}
-      // A radio group never reports a click on its chosen option, so the label clears it. The
-      // click the label forwards to the radio's hidden input is the same click, so it is skipped.
+      // A radio group never reports a click on its chosen option, so the label clears it, and keeps
+      // the click from the radio's hidden input, which would choose the option again. A click the
+      // label did forward there is the same click, so it is skipped.
       onClick={(event) => {
-        if (
-          !question.multiSelect &&
-          !disabled &&
-          !(event.target instanceof HTMLInputElement) &&
-          chosenOptionIds[0] === option.id
-        )
-          onChoose?.([]);
+        if (event.target instanceof HTMLInputElement || endedSelection(event)) return;
+        if (question.multiSelect || disabled || chosenOptionIds[0] !== option.id) return;
+        event.preventDefault();
+        onChoose?.([]);
       }}
       // The chosen row is outlined from the text colour as well as tinted, so it reads on any theme.
       className={cn(

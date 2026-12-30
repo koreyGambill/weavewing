@@ -168,6 +168,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   messageBookmarkNotes: Schema.optionalKey(Schema.Boolean),
   /** Bookmarks carry `remindAt`, set by the `remind` update action, and raise an inbox reminder. */
   messageBookmarkReminders: Schema.optionalKey(Schema.Boolean),
+  /** A thread's question can be bookmarked, named in `messageId` as `markSource` reads it. */
+  questionBookmarks: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
   /** Supports taking a one-shot side-chat context snapshot on send. */

@@ -75,7 +75,10 @@ export function ThreadQuestionsSheet(props: {
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly workspaceRoot: string | null;
   readonly composerActionsDisabled: boolean;
-  /** The question the queue opens on; its first open question otherwise. */
+  /**
+   * The question to open on: the queue at it while it waits, else its card alone. The queue's first
+   * open question otherwise.
+   */
   readonly startQuestionId?: string;
   /** Sends the message draft as the composer would; resolves why it did not, or null once sent. */
   readonly onSend: () => Promise<string | null>;
@@ -106,7 +109,11 @@ export function ThreadQuestionsSheet(props: {
             ? "No questions yet. When an agent asks one, it shows here and in the chat."
             : null;
   const known = knownWaitingQuestion(props.waiting, props.startQuestionId, inComposer);
-  if (!showAll && note === null && error === null && workspace != null) {
+  const settled = currentThreadQuestions(workspace?.questions ?? []).find(
+    (question) => question.id === props.startQuestionId && !questionWaitsInQueue(question),
+  );
+  const settledAlone = !showAll && settled !== undefined;
+  if (!showAll && !settledAlone && note === null && error === null && workspace != null) {
     // The one the list named, which may not be the first open one: the agent has a discussed one.
     const namedWaits = currentThreadQuestions(workspace.questions).some(
       (question) => question.id === known?.key && questionWaitsInQueue(question),
@@ -137,17 +144,19 @@ export function ThreadQuestionsSheet(props: {
   const sections = sectionThreadQuestions(
     note === null && error === null ? currentThreadQuestions(workspace?.questions ?? []) : [],
   );
-  const rows = THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
-    sections[section].length === 0
-      ? []
-      : [
-          { kind: "heading", section },
-          ...sections[section].map((question) => ({
-            kind: "question" as const,
-            questionId: question.id,
-          })),
-        ],
-  );
+  const rows = settledAlone
+    ? [{ kind: "question" as const, questionId: settled.id }]
+    : THREAD_QUESTION_SECTIONS.flatMap<QuestionRow>((section) =>
+        sections[section].length === 0
+          ? []
+          : [
+              { kind: "heading", section },
+              ...sections[section].map((question) => ({
+                kind: "question" as const,
+                questionId: question.id,
+              })),
+            ],
+      );
   const backToQueue = () => setShowAll(false);
   return (
     <Sheet
@@ -155,7 +164,11 @@ export function ThreadQuestionsSheet(props: {
       fullHeight
       open={!sent}
       onClose={props.onClose}
-      {...(showAll ? { onBack: backToQueue, backLabel: "Back to open questions" } : {})}
+      {...(settledAlone
+        ? { onBack: () => setShowAll(true), backLabel: "All questions" }
+        : showAll && settled === undefined
+          ? { onBack: backToQueue, backLabel: "Back to open questions" }
+          : {})}
     >
       <LegendList
         renderScrollComponent={NativeScrollView}

@@ -4,7 +4,7 @@ import {
   referencedItemKey,
   type ReferencedItem,
 } from "@weave/client-runtime/state/waiting-item-references";
-import { userTurnAgeLabel, type MessageId } from "@weave/contracts";
+import { type MessageId, type ScopedThreadRef, userTurnAgeLabel } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
 import { use, useId, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 
@@ -266,6 +266,7 @@ export function ThreadCardHeading({
  */
 export function ThreadCard({
   id,
+  quotedAs,
   attentionCard,
   label,
   waiting,
@@ -277,6 +278,8 @@ export function ThreadCard({
   children,
 }: {
   readonly id: string | undefined;
+  /** Lets the selection toolbar quote the card's text, as this source in this thread. */
+  readonly quotedAs?: { readonly source: MessageId; readonly threadRef: ScopedThreadRef };
   /** Names the open item, so a notice about it can tell that the user sees it here. */
   readonly attentionCard?: AttentionCard | undefined;
   readonly label: string;
@@ -295,6 +298,9 @@ export function ThreadCard({
     <section
       id={id}
       data-attention-card={attentionCard}
+      data-assistant-citation-source={quotedAs?.source}
+      data-assistant-citation-environment={quotedAs?.threadRef.environmentId}
+      data-assistant-citation-thread={quotedAs?.threadRef.threadId}
       ref={ref}
       aria-label={label}
       className={cn(

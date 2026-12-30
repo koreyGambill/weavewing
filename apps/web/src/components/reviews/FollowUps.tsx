@@ -9,6 +9,7 @@ import {
   type MessageId,
   type ScopedThreadRef,
   type ThreadId,
+  threadQuestionCitationSource,
 } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
@@ -81,7 +82,7 @@ function useFollowUpsAtom(environmentId: EnvironmentId | null, threadId?: Thread
         environmentId,
         input: {
           ...(threadId === undefined ? {} : { threadId }),
-          ...(bookmarks ? { bookmarks: true as const } : {}),
+          ...(bookmarks ? { bookmarks: true as const, sources: ["question"] } : {}),
         },
       })
     : null;
@@ -192,10 +193,12 @@ export function MessageFollowUpButton({
   threadRef,
   messageId,
   bookmarks,
+  noteSpace,
 }: {
   threadRef: ScopedThreadRef;
   messageId: MessageId;
   bookmarks: ReadonlyArray<MessageFollowUp>;
+  noteSpace?: "start" | "end";
 }) {
   const canWrite = useAtomValue(messageFollowUpsUpdate.permissionAtom(threadRef.environmentId));
   if (!canWrite) return null;
@@ -204,8 +207,35 @@ export function MessageFollowUpButton({
       environmentId={threadRef.environmentId}
       target={{ threadId: threadRef.threadId, messageId }}
       bookmark={bookmarks.find((item) => item.anchor === undefined) ?? null}
+      {...(noteSpace ? { noteSpace } : {})}
     />
   );
+}
+
+/** A question card's toggles between bookmarked and to-do; the question itself stays as it is. */
+export function QuestionBookmarkButton({
+  threadRef,
+  questionId,
+  noteSpace,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly questionId: string;
+  /** The side of the toggles that holds the note button: the one away from what they line up with. */
+  readonly noteSpace: "start" | "end";
+}) {
+  const supported =
+    useServerConfigs().get(threadRef.environmentId)?.environment.capabilities.questionBookmarks ===
+    true;
+  const messageId = threadQuestionCitationSource(questionId);
+  const bookmarks = useMessageBookmarks(supported ? threadRef : null, messageId);
+  return supported ? (
+    <MessageFollowUpButton
+      threadRef={threadRef}
+      messageId={messageId}
+      bookmarks={bookmarks}
+      noteSpace={noteSpace}
+    />
+  ) : null;
 }
 
 /**
@@ -217,11 +247,14 @@ function BookmarkToggles({
   target,
   bookmark,
   showDone = false,
+  noteSpace,
 }: {
   environmentId: EnvironmentId;
   target: Pick<MessageFollowUp, "threadId" | "messageId">;
   bookmark: MessageFollowUp | null;
   showDone?: boolean;
+  /** Keeps the note button's place on this side while there is none, so no toggle moves. */
+  noteSpace?: "start" | "end";
 }) {
   const canWrite = useAtomValue(messageFollowUpsUpdate.permissionAtom(environmentId));
   const supported = useMessageBookmarksSupported(environmentId);
@@ -232,8 +265,19 @@ function BookmarkToggles({
   const done = todo && bookmark.doneAt !== null;
   const toggle = (button: "bookmark" | "todo") =>
     void update(environmentId, bookmarkToggle(target, bookmark, button));
+  const note =
+    !notesSupported || !canWrite ? null : bookmark ? (
+      <BookmarkNoteButton environmentId={environmentId} bookmark={bookmark} />
+    ) : noteSpace ? (
+      <span aria-hidden className="invisible inline-flex">
+        <Button type="button" size="xs" variant="ghost-muted" disabled>
+          <StickyNoteIcon className="size-3" />
+        </Button>
+      </span>
+    ) : null;
   return (
     <>
+      {noteSpace === "start" ? note : null}
       {/* Servers before bookmarks hold only to-dos. */}
       {supported ? (
         <IconToggle
@@ -270,9 +314,7 @@ function BookmarkToggles({
           <CircleCheckIcon className={cn("size-3", done && "text-success-foreground")} />
         </IconToggle>
       ) : null}
-      {bookmark && notesSupported && canWrite ? (
-        <BookmarkNoteButton environmentId={environmentId} bookmark={bookmark} />
-      ) : null}
+      {noteSpace === "start" ? null : note}
     </>
   );
 }
@@ -470,8 +512,9 @@ export function MessageBookmarkMarker({
 /** Where focus goes when a row leaves: a neighbour, else the scope switch, which stays put. */
 function focusAfterRow(row: HTMLElement | null) {
   const boxes = [
-    ...(row?.closest("[data-follow-ups]")?.querySelectorAll<HTMLElement>('[role="checkbox"]') ??
-      []),
+    ...(row
+      ?.closest("[data-follow-ups]")
+      ?.querySelectorAll<HTMLElement>('[role="checkbox"], button[aria-pressed]') ?? []),
   ];
   const at = boxes.findIndex((box) => row?.contains(box));
   return (
@@ -500,8 +543,9 @@ function FollowUpRow({
   const nowMinute = useNowMinute();
   const rowRef = useRef<HTMLDivElement>(null);
   const focusAfterMenu = useRef<HTMLElement | null>(null);
+  const todo = isBookmarkTodo(item);
   const done = item.doneAt !== null;
-  const text = item.excerpt || "Message without text";
+  const text = bookmarkText(item);
   const elapsed = formatElapsedDurationLabel(item.flaggedAt, minuteTickMs(nowMinute));
   const change = (action: MessageFollowUpUpdateInput["action"]) =>
     void update(environmentId, bookmarkUpdate(item, action));
@@ -512,28 +556,49 @@ function FollowUpRow({
       role="listitem"
       className="flex min-w-0 items-start gap-1.5 rounded-md py-1 pr-0.5 hover:bg-muted/40"
     >
-      <Checkbox
-        className="mt-0.5"
-        aria-label={done ? `Reopen ${text}` : `Mark done: ${text}`}
-        checked={done}
-        disabled={!canWrite}
-        onCheckedChange={() => {
-          if (!done && hidesDone) focusAfterRow(rowRef.current)?.focus();
-          change(done ? "reopen" : "done");
-        }}
-      />
+      {todo ? (
+        <Checkbox
+          className="mt-0.5"
+          aria-label={done ? `Reopen ${text}` : `Mark done: ${text}`}
+          checked={done}
+          disabled={!canWrite}
+          onCheckedChange={() => {
+            if (!done && hidesDone) focusAfterRow(rowRef.current)?.focus();
+            change(done ? "reopen" : "done");
+          }}
+        />
+      ) : (
+        // As wide as a to-do's checkbox, so both lists' texts line up.
+        <span className="-mx-1 -mt-0.5 flex shrink-0">
+          <IconToggle
+            label={`Remove bookmark: ${text}`}
+            pressed
+            disabled={!canWrite}
+            onClick={() => {
+              focusAfterRow(rowRef.current)?.focus();
+              change("unflag");
+            }}
+          >
+            <BookmarkIcon className="size-3 fill-current" />
+          </IconToggle>
+        </span>
+      )}
       <div className="min-w-0 flex-1">
-        <button
-          type="button"
-          className={cn(
-            "line-clamp-2 text-left leading-5 wrap-anywhere hover:underline",
-            done && "text-muted-foreground line-through",
-          )}
-          aria-label={`Jump to bookmark: ${text}`}
-          onClick={jump}
-        >
-          {text}
-        </button>
+        {item.sourceGone ? (
+          <SourceGone text={text} />
+        ) : (
+          <button
+            type="button"
+            className={cn(
+              "line-clamp-2 text-left leading-5 wrap-anywhere hover:underline",
+              done && "text-muted-foreground line-through",
+            )}
+            aria-label={`Jump to bookmark: ${text}`}
+            onClick={jump}
+          >
+            {text}
+          </button>
+        )}
         {item.note === undefined ? null : (
           <BookmarkNoteText note={item.note} className="mt-0.5 text-xs" />
         )}
@@ -559,13 +624,14 @@ function FollowUpRow({
               return next ?? true;
             }}
           >
-            <MenuItem onClick={jump}>Jump to bookmark</MenuItem>
+            {item.sourceGone ? null : <MenuItem onClick={jump}>Jump to bookmark</MenuItem>}
             {bookmarkMenuActions(item).map(({ label, action }) => (
               <MenuItem
                 key={action}
                 disabled={!canWrite}
                 onClick={() => {
-                  const leaves = action === "unflag" || (hidesDone && action === "done");
+                  const leaves =
+                    action === "unflag" || action === "todo" || (hidesDone && action === "done");
                   if (leaves) focusAfterMenu.current = focusAfterRow(rowRef.current);
                   change(action);
                 }}
@@ -573,13 +639,95 @@ function FollowUpRow({
                 {label}
               </MenuItem>
             ))}
-            {!done && canWrite ? (
+            {todo && !done && canWrite ? (
               <MarkSnoozeItems environmentId={environmentId} item={item} separated />
             ) : null}
           </MenuPopup>
         </Menu>
       </div>
     </div>
+  );
+}
+
+/** A mark whose source no longer exists: its text, with nowhere to go. */
+function SourceGone({ text }: { text: string }) {
+  return (
+    <>
+      <p className="line-clamp-2 leading-5 wrap-anywhere text-muted-foreground">{text}</p>
+      <p className="text-xs text-muted-foreground">No longer available</p>
+    </>
+  );
+}
+
+/** Marks as rows; across threads, grouped under a link to each one. */
+function MarkRows({
+  environmentId,
+  items,
+  scoped,
+  hidesDone,
+  canWrite,
+}: {
+  environmentId: EnvironmentId;
+  items: ReadonlyArray<MessageFollowUp>;
+  scoped: boolean;
+  hidesDone: boolean;
+  canWrite: boolean;
+}) {
+  const groups = new Map<ThreadId, MessageFollowUp[]>();
+  for (const item of items) groups.set(item.threadId, [...(groups.get(item.threadId) ?? []), item]);
+  return [...groups].map(([threadId, group]) => (
+    <div key={threadId} className="space-y-0.5">
+      {scoped ? null : (
+        <ThreadOpenLink
+          thread={scopeThreadRef(environmentId, threadId)}
+          className="block truncate px-0.5 text-xs text-primary hover:underline"
+        >
+          {group[0]!.threadTitle || "Untitled thread"}
+        </ThreadOpenLink>
+      )}
+      <div role="list">
+        {group.map((item) => (
+          <FollowUpRow
+            key={bookmarkKey(item)}
+            environmentId={environmentId}
+            item={item}
+            hidesDone={hidesDone}
+            canWrite={canWrite}
+          />
+        ))}
+      </div>
+    </div>
+  ));
+}
+
+/** The plain bookmarks, of messages, passages and questions; absent while there are none. */
+export function SavedSection({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId?: ThreadId;
+}) {
+  const query = useFollowUps(environmentId, threadId);
+  const canWrite = useAtomValue(messageFollowUpsUpdate.permissionAtom(environmentId));
+  const items = (query.data ?? []).filter((item) => !isBookmarkTodo(item));
+  // The to-dos above read the same query and say when it fails.
+  if (items.length === 0) return null;
+  return (
+    <section data-follow-ups aria-label="Saved" className="space-y-1">
+      <h3 className="flex items-center gap-1.5 px-0.5 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
+        <BookmarkIcon aria-hidden className="size-3" />
+        Saved
+        <span className="tabular-nums">{items.length}</span>
+      </h3>
+      <MarkRows
+        environmentId={environmentId}
+        items={items}
+        scoped={threadId !== undefined}
+        hidesDone={false}
+        canWrite={canWrite}
+      />
+    </section>
   );
 }
 
@@ -615,32 +763,14 @@ export function FollowUpSection({
           (filter === "all" || (filter === "done") === (item.doneAt !== null)),
       );
   if (!items.length && (scoped || !query.data)) return null;
-  const groups = new Map<ThreadId, MessageFollowUp[]>();
-  for (const item of items) groups.set(item.threadId, [...(groups.get(item.threadId) ?? []), item]);
   const content = items.length ? (
-    [...groups].map(([groupThreadId, group]) => (
-      <div key={groupThreadId} className="space-y-0.5">
-        {scoped ? null : (
-          <ThreadOpenLink
-            thread={scopeThreadRef(environmentId, groupThreadId)}
-            className="block truncate px-0.5 text-xs text-primary hover:underline"
-          >
-            {group[0]!.threadTitle || "Untitled thread"}
-          </ThreadOpenLink>
-        )}
-        <div role="list">
-          {group.map((item) => (
-            <FollowUpRow
-              key={bookmarkKey(item)}
-              environmentId={environmentId}
-              item={item}
-              hidesDone={scoped ? !showDone : filter !== "all"}
-              canWrite={canWrite}
-            />
-          ))}
-        </div>
-      </div>
-    ))
+    <MarkRows
+      environmentId={environmentId}
+      items={items}
+      scoped={scoped}
+      hidesDone={scoped ? !showDone : filter !== "all"}
+      canWrite={canWrite}
+    />
   ) : (
     <Empty size="compact">
       <EmptyMedia variant="icon">
@@ -854,14 +984,20 @@ function ComposerMarkRow({
       className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-accent"
     >
       <FlagIcon aria-hidden className="size-3.5 shrink-0 fill-current text-warning" />
-      <button
-        type="button"
-        aria-label={`Jump to mark: ${text}`}
-        className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() => void navigate(bookmarkInPlaceNavigation(environmentId, item))}
-      >
-        {text}
-      </button>
+      {item.sourceGone ? (
+        <div className="min-w-0 flex-1">
+          <SourceGone text={text} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label={`Jump to mark: ${text}`}
+          className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          onClick={() => void navigate(bookmarkInPlaceNavigation(environmentId, item))}
+        >
+          {text}
+        </button>
+      )}
       {canWrite ? (
         <>
           {canSnooze ? (

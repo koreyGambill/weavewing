@@ -36,6 +36,7 @@ import {
   WS_METHODS,
   WorktreeMcpFailure,
   ThreadWorkspaceError,
+  threadQuestionCitationSource,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -69,6 +70,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
+import { useWaitingToolStore } from "./questions/waitingToolState";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { ALL_THREADS_SCOPE, setPanelThreadScope } from "../panelThreadScope";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -2784,6 +2786,23 @@ it("unfolding a long message at the end moves nothing, and folding it follows ne
   await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);
+});
+
+it("follows a quote or Mark of another thread's question to its card, not to a message", async () => {
+  const first = threadWithHistory("question-link-from", 6);
+  const second = threadWithHistory("question-link-to", 6);
+  using _environment = installFakeEnvironment([first, second]);
+  await using app = await openTimelineAtEnd([first]);
+  useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
+  const source = threadQuestionCitationSource("Q7");
+  await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, second.id, source)));
+  // The chat does not hold this card, so it opens in Collaboration.
+  await vi.waitFor(() =>
+    expect(useWaitingToolStore.getState().openChoice).toMatchObject({
+      questionId: "Q7",
+      thread: { threadId: second.id },
+    }),
+  );
 });
 
 it.each([
