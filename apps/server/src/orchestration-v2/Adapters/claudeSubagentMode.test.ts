@@ -90,6 +90,12 @@ it("leaves the thread's own calls alone, and a subagent that plans with it", asy
   expect(await decide("dontAsk", "plan", "Bash", command, { startedIn: "plan" })).toBeUndefined();
 });
 
+it("leaves a subagent alone that keeps the thread's own mode while the thread plans", async () => {
+  const change = [{ file_path: "notes.txt" }, { startedIn: "plan" }] as const;
+  expect(await decide("acceptEdits", "acceptEdits", "Write", ...change)).toBeUndefined();
+  expect(await decide("acceptEdits", "auto", "Write", ...change)).toBe("ask");
+});
+
 it("asks about other tools only where the subagent's mode can let them through", async () => {
   expect(await decide("default", "auto", "WebFetch", { url: "https://example.com" })).toBe("ask");
   expect(await decide("default", "acceptEdits", "WebFetch")).toBeUndefined();
@@ -98,6 +104,9 @@ it("asks about other tools only where the subagent's mode can let them through",
   expect(await decide("default", "auto", "mcp__weave__board")).toBeUndefined();
   // Its commands ran as the skill loaded, and no hook saw them as commands.
   expect(await decide("default", "acceptEdits", "Skill", { skill: "peek" })).toBe("ask");
+  // An agent can bring such a skill along.
+  for (const tool of ["Agent", "Task"])
+    expect(await decide("default", "acceptEdits", tool), tool).toBe("ask");
 });
 
 it("stays silent only for reading tools inside the thread's folder", async () => {

@@ -97,8 +97,13 @@ your own Claude settings allow, and each time anew. Only Claude's tools for read
 stay silent, as long as they stay in the thread's folder; every command asks, also one that only reads. In
 **Auto** and **Full access**, the agent file's mode applies.
 
-A skill can bring commands of its own that run as it loads. For such a subagent Weavewing asks before it
-loads a skill, but the card shows the skill and not its commands.
+In a thread that never asks, such as some automations run in, the call is refused instead, even where one
+of your allow rules permits it to the thread itself.
+
+A skill can bring commands of its own that run as it loads. Weavewing asks before such a subagent loads a
+skill or starts another agent, but the card does not show those commands. It does not ask about a skill
+that an agent file loads from the start. For an agent the thread starts directly, the commands of such a
+skill are judged in the thread's own mode.
 
 ## Plan mode with Claude
 

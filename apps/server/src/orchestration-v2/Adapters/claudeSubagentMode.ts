@@ -6,8 +6,11 @@ import * as NodePath from "node:path";
 
 /** Modes that ask at least as much as any thread that asks. Any other name counts as looser. */
 const STRICT = new Set<string | undefined>(["default", "plan", "dontAsk", "bubble"]);
-/** What "acceptEdits" can let through. Loading a skill can run commands no hook sees as such. */
-const CHANGES = /^(Bash|Edit|Monitor|MultiEdit|NotebookEdit|PowerShell|Skill|Write)$/;
+/**
+ * What "acceptEdits" can let through. Loading a skill, or an agent that brings one, can run commands
+ * no hook sees as such.
+ */
+const CHANGES = /^(Agent|Bash|Edit|Monitor|MultiEdit|NotebookEdit|PowerShell|Skill|Task|Write)$/;
 
 /** Whether a reading tool stays in the folder, links included. Grep and Glob follow none below it. */
 async function readsInside(
