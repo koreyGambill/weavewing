@@ -39,7 +39,11 @@ describe("thread find store", () => {
     expect(readViewEnd).toHaveBeenLastCalledWith("needle");
     const typed = {
       query: " needle ",
-      place: { kind: "view", start: { entryId: "entry-10", occurrence: 0 }, visible: 1 },
+      place: {
+        kind: "view",
+        start: { entryId: "entry-10", occurrence: 0 },
+        seen: { first: { match: { entryId: "entry-9" } } },
+      },
       moved: false,
       navigationId: 0,
     };
@@ -71,7 +75,21 @@ describe("thread find store", () => {
 
     screen.visible = [];
     followThreadFindView(threadKey);
-    expect(useThreadFindStore.getState().place).toMatchObject({ kind: "view", visible: 0 });
+    expect(useThreadFindStore.getState().place).toMatchObject({ kind: "view", seen: null });
+    detach();
+  });
+
+  it("reads the main chat's view while a side chat shows beside it", () => {
+    const { readViewEnd, timeline } = setup();
+    const detach = attachThreadFindTimeline(timeline);
+    const detachSide = attachThreadFindTimeline({
+      ...setup().timeline,
+      threadKey: "env-1:side-chat",
+    });
+    openThreadFind(threadKey);
+    setThreadFindQuery(threadKey, "needle");
+    expect(readViewEnd).toHaveBeenCalledOnce();
+    detachSide();
     detach();
   });
 

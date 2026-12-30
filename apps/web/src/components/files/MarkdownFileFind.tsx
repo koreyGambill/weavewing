@@ -101,7 +101,8 @@ export function MarkdownFileFind(props: {
       counts={{
         above: active === null ? 0 : activeIndex,
         below: active === null ? 0 : matches.length - 1 - activeIndex,
-        visible: active === null ? 0 : 1,
+        here: 0,
+        total: matches.length,
       }}
       status={null}
       onRetry={() => {}}

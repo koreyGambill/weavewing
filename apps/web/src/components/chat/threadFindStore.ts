@@ -7,18 +7,24 @@ import type {
 } from "@weave/client-runtime/state/thread-find";
 import { create } from "zustand";
 
+interface MatchPlace {
+  readonly kind: "match";
+  readonly match: ThreadFindMatch;
+}
+
 /**
- * Where find counts from. `view` is the end of what is on screen, without a start at the thread's
- * end. `match` is the one the reader went to. `seek` waits for the server to name that match.
+ * Where find counts from. `view` is what is on screen. `match` is the one the reader went to.
+ * `seek` waits for the server to name that match.
  */
 export type ThreadFindPlace =
   | {
       readonly kind: "view";
+      /** The end of what is on screen; undefined at the thread's end. */
       readonly start: ThreadFindStart | undefined;
-      /** How many matches are on screen, which are neither above nor below. */
-      readonly visible: number;
+      /** The first and last match on screen. Those folded away between them count as here too. */
+      readonly seen: { readonly first: MatchPlace; readonly last: MatchPlace } | null;
     }
-  | { readonly kind: "match"; readonly match: ThreadFindMatch }
+  | MatchPlace
   | {
       readonly kind: "seek";
       readonly start?: ThreadFindStart;
@@ -38,6 +44,8 @@ export interface ThreadFindState {
   /** The end the reader stepped against, with how often; any move or other text clears it. */
   readonly end: { readonly side: "first" | "last"; readonly pushes: number } | null;
   readonly focusRequestId: number;
+  /** Whether taking the keyboard selects the query, so that typing replaces it. */
+  readonly focusSelects: boolean;
   /** Changes with every match the reader goes to. */
   readonly navigationId: number;
   /** The navigation whose match is on screen. */
@@ -46,7 +54,7 @@ export interface ThreadFindState {
   readonly unopenedNavigationId: number | null;
 }
 
-const THREAD_END: ThreadFindPlace = { kind: "view", start: undefined, visible: 0 };
+const THREAD_END: ThreadFindPlace = { kind: "view", start: undefined, seen: null };
 
 export const CLOSED_THREAD_FIND: ThreadFindState = {
   threadKey: null,
@@ -56,6 +64,7 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   moved: false,
   end: null,
   focusRequestId: 0,
+  focusSelects: true,
   navigationId: 0,
   shownNavigationId: null,
   unopenedNavigationId: null,
@@ -78,27 +87,37 @@ export interface ThreadFindTimeline {
   readonly navigate: () => void;
 }
 
-let attachedTimeline: ThreadFindTimeline | null = null;
+/** The timelines on screen: a side chat can stand beside its main chat. */
+const attachedTimelines = new Map<string, ThreadFindTimeline>();
 
 export function threadFindTimelineFor(threadKey: string | null): ThreadFindTimeline | null {
-  return threadKey !== null && attachedTimeline?.threadKey === threadKey ? attachedTimeline : null;
+  return threadKey === null ? null : (attachedTimelines.get(threadKey) ?? null);
 }
 
 /** Attaches the timeline showing a thread; returns the detach. */
 export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => void {
-  attachedTimeline = timeline;
+  attachedTimelines.set(timeline.threadKey, timeline);
   return () => {
-    if (attachedTimeline === timeline) attachedTimeline = null;
+    if (attachedTimelines.get(timeline.threadKey) === timeline)
+      attachedTimelines.delete(timeline.threadKey);
   };
 }
 
 function viewPlace(threadKey: string, query: string): ThreadFindPlace {
   const timeline = threadFindTimelineFor(threadKey);
   if (!timeline || !query.trim()) return THREAD_END;
+  const visible = timeline.readVisible(query.trim());
+  const [first] = visible;
+  const last = visible.at(-1);
+  const at = (seen: (typeof visible)[number]): MatchPlace => ({
+    kind: "match",
+    // What is on screen needs no run to be found by.
+    match: { ...seen, runId: null },
+  });
   return {
     kind: "view",
     start: timeline.readViewEnd(query.trim()),
-    visible: timeline.readVisible(query.trim()).length,
+    seen: first && last ? { first: at(first), last: at(last) } : null,
   };
 }
 
@@ -120,6 +139,7 @@ export function openThreadFind(threadKey: string): void {
     ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
     threadKey,
     focusRequestId: previous.focusRequestId + 1,
+    focusSelects: true,
   });
 }
 
@@ -137,6 +157,7 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
     place: find.start ? { kind: "seek", start: find.start } : viewPlace(threadKey, find.query),
     moved: find.start !== undefined,
     focusRequestId: previous.focusRequestId + 1,
+    focusSelects: false,
     navigationId: previous.navigationId + 1,
   });
 }
@@ -184,10 +205,14 @@ function sameView(a: ThreadFindPlace, b: ThreadFindPlace) {
   return (
     a.kind === "view" &&
     b.kind === "view" &&
-    a.visible === b.visible &&
-    a.start?.entryId === b.start?.entryId &&
-    a.start?.occurrence === b.start?.occurrence
+    sameSpot(a.start, b.start) &&
+    sameSpot(a.seen?.first.match, b.seen?.first.match) &&
+    sameSpot(a.seen?.last.match, b.seen?.last.match)
   );
+}
+
+function sameSpot(a: ThreadFindStart | undefined, b: ThreadFindStart | undefined) {
+  return a?.entryId === b?.entryId && a?.occurrence === b?.occurrence;
 }
 
 export function closeThreadFind(): void {

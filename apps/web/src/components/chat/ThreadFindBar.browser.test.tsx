@@ -6,7 +6,12 @@ import { render } from "../../../test/render";
 import { ThreadFindBar } from "./ThreadFindBar";
 
 const noop = () => {};
-const counts = (above: number, below: number, visible = 0) => ({ above, below, visible });
+const counts = (above: number, below: number, total = above + below + 1) => ({
+  above,
+  below,
+  here: 0,
+  total,
+});
 
 function Bar(props: Partial<ComponentProps<typeof ThreadFindBar>>) {
   return (
@@ -27,7 +32,7 @@ function Bar(props: Partial<ComponentProps<typeof ThreadFindBar>>) {
 }
 
 it.each([
-  { name: "nothing matched", status: null, found: counts(0, 0), says: true },
+  { name: "nothing matched", status: null, found: counts(0, 0, 0), says: true },
   { name: "something matched", status: null, found: counts(2, 0), says: false },
   { name: "the search still runs", status: "loading", found: null, says: false },
   { name: "the search failed", status: "error", found: null, says: false },
@@ -69,13 +74,34 @@ it("names the end and offers the way to the other one only there", async () => {
   expect(onJump).toHaveBeenCalledExactlyOnceWith("first");
 });
 
-it("goes down with Enter and up with Shift+Enter", async () => {
+it("goes down with Enter, up with Shift+Enter, and closes with Escape", async () => {
   const onUp = vi.fn();
   const onDown = vi.fn();
-  await using _screen = await render(<Bar onUp={onUp} onDown={onDown} />);
+  const onClose = vi.fn();
+  await using _screen = await render(<Bar onUp={onUp} onDown={onDown} onClose={onClose} />);
   await page.getByRole("searchbox").click();
   await userEvent.keyboard("{Enter}");
   expect([onUp.mock.calls.length, onDown.mock.calls.length]).toEqual([0, 1]);
   await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
   expect([onUp.mock.calls.length, onDown.mock.calls.length]).toEqual([1, 1]);
+  await userEvent.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("shows its arrows while it still counts, and says how many matches are here", async () => {
+  const onUp = vi.fn();
+  await using screen = await render(<Bar counts={null} status="loading" onUp={onUp} />);
+  await page.getByRole("button", { name: "Go to the match above" }).click();
+  expect(onUp).toHaveBeenCalledOnce();
+  await screen.rerender(<Bar counts={{ above: 2, here: 3, below: 1, total: 6 }} />);
+  await expect.element(page.getByText("3 here")).toBeVisible();
+});
+
+it("keeps the word of an opened result when the reader types", async () => {
+  await using screen = await render(<Bar focusSelects={false} />);
+  const input = page.getByRole("searchbox").element() as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([9, 9]);
+  await screen.rerender(<Bar focusSelects focusRequestId={1} />);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 9]);
 });

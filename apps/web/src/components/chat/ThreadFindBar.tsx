@@ -15,11 +15,12 @@ import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 interface ThreadFindBarProps {
   readonly open: boolean;
   readonly query: string;
-  /** How many matches each arrow can reach, and how many are on screen; null while counting. */
+  /** The matches above and below what is on screen, and those here; null while counting. */
   readonly counts: {
     readonly above: number;
     readonly below: number;
-    readonly visible: number;
+    readonly here: number;
+    readonly total: number;
   } | null;
   /** The end the reader stepped against, and how often. */
   readonly end?: { readonly side: "first" | "last"; readonly pushes: number } | null;
@@ -29,6 +30,8 @@ interface ThreadFindBarProps {
   readonly status: "loading" | "error" | null;
   readonly onRetry: () => void;
   readonly focusRequestId: number;
+  /** Whether taking the keyboard selects the query, so that typing replaces it. */
+  readonly focusSelects?: boolean;
   readonly onQueryChange: (query: string) => void;
   readonly onUp: () => void;
   readonly onDown: () => void;
@@ -49,11 +52,16 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   } = props;
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const takeKeyboard = useEffectEvent(() => {
+    const input = inputRef.current;
+    input?.focus();
+    if (props.focusSelects === false)
+      input?.setSelectionRange(input.value.length, input.value.length);
+    else input?.select();
+  });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
-    if (!props.open) return;
-    inputRef.current?.focus();
-    inputRef.current?.select();
+    if (props.open) takeKeyboard();
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each find shortcut bumps the request id, so an already-open bar refocuses and reselects its query.
     props.focusRequestId,
@@ -78,7 +86,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
 
   const hasQuery = props.query.trim().length > 0;
   const { counts } = props;
-  const total = counts === null ? 0 : counts.above + counts.below + counts.visible;
+  const total = counts?.total ?? 0;
   const noResults = hasQuery && !props.status && counts !== null && total === 0;
   const label = !hasQuery
     ? ""
@@ -88,10 +96,9 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         ? "Searching…"
         : noResults
           ? "No matches"
-          : "";
-  // The marks show these; only a screen reader needs them told.
-  const inView =
-    hasQuery && counts !== null && counts.visible > 0 ? `${counts.visible} in view` : "";
+          : counts !== null && counts.here > 0
+            ? `${counts.here} here`
+            : "";
   const note = props.openFailed ? "Couldn't open this result" : noResults ? emptyHint : null;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -100,6 +107,12 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
       event.preventDefault();
       event.stopPropagation();
       props.onJump(side);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onClose();
       return;
     }
     if (event.key === "Enter") {
@@ -149,22 +162,21 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
             )}
           >
             {label}
-            <span className="sr-only">{inView}</span>
           </span>
           {props.status === "error" ? (
             <Button size="xs" variant="ghost" onClick={props.onRetry}>
               Retry
             </Button>
           ) : null}
-          {hasQuery && counts !== null && total > 0 ? (
+          {hasQuery && (counts === null ? props.status === "loading" : total > 0) ? (
             <>
               {end?.side === "first" && props.onJump ? (
                 <JumpButton side="last" onClick={() => props.onJump?.("last")} />
               ) : (
                 <FindArrow
                   side="above"
-                  count={counts.above}
-                  visible={counts.visible}
+                  count={counts && counts.above}
+                  here={counts?.here ?? 0}
                   startsOver={props.startsOver === true}
                   stands={end?.side === "last"}
                   onClick={props.onUp}
@@ -175,8 +187,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
               ) : (
                 <FindArrow
                   side="below"
-                  count={counts.below}
-                  visible={counts.visible}
+                  count={counts && counts.below}
+                  here={counts?.here ?? 0}
                   startsOver={props.startsOver === true}
                   stands={end?.side === "first"}
                   onClick={props.onDown}
@@ -225,8 +237,9 @@ function PassingNote(props: { readonly children: string }) {
 /** One way to go: its arrow, how many matches lie there, and its key. */
 function FindArrow(props: {
   readonly side: "above" | "below";
-  readonly count: number;
-  readonly visible: number;
+  /** Null while counting: the arrow already works, and the step waits for the answer. */
+  readonly count: number | null;
+  readonly here: number;
   readonly startsOver: boolean;
   /** Stands out while the reader is at the other end. */
   readonly stands: boolean;
@@ -242,8 +255,8 @@ function FindArrow(props: {
           <Button
             size="xs"
             variant="ghost"
-            aria-label={`Go to the match ${props.side}, ${props.count} ${props.side}`}
-            disabled={props.count + props.visible === 0 && !props.startsOver}
+            aria-label={`Go to the match ${props.side}${props.count === null ? "" : `, ${props.count} ${props.side}`}`}
+            disabled={props.count !== null && props.count + props.here === 0 && !props.startsOver}
             onClick={props.onClick}
           />
         }
@@ -251,11 +264,11 @@ function FindArrow(props: {
         <span
           className={cn(
             "flex items-center gap-1 tabular-nums",
-            props.stands && props.count > 0 && "text-primary",
+            props.stands && props.count !== 0 && "text-primary",
           )}
         >
           <Arrow aria-hidden />
-          {props.count} {props.side}
+          {props.count === null ? null : `${props.count} ${props.side}`}
         </span>
       </TooltipTrigger>
       <TooltipPopup>{`${up ? "Match above" : "Match below"} (${key})`}</TooltipPopup>

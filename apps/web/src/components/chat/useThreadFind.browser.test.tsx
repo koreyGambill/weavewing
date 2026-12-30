@@ -61,7 +61,7 @@ function Find() {
   return (
     <>
       <output>
-        {counts ? `${counts.above} above, ${counts.visible} here, ${counts.below} below` : "none"}
+        {counts ? `${counts.above} above, ${counts.here} here, ${counts.below} below` : "none"}
         {end ? `, ${end.side} ${end.pushes}` : ""}
         {`, at ${timelineProps.activeFindMatch?.entryId ?? "nothing"}`}
       </output>
@@ -154,6 +154,50 @@ it.each([
   await expect.element(says).toHaveTextContent("1 above, 2 here, 1 below, at nothing");
   await screen.getByText(key, { exact: true }).click();
   await expect.element(says).toHaveTextContent(reached);
+  detach();
+});
+
+it("moves by one with each step, also through matches folded away between two on screen", async () => {
+  // The server names only the 17 entries around the match it was asked for.
+  const total = 60;
+  const names = Array.from({ length: total }, (_, index) => `e${index}`);
+  server.answer = (input) => {
+    const from = input.start ? names.indexOf(input.start.entryId) : 0;
+    const activeIndex = input.index ?? (from + (input.offset ?? 0) + total) % total;
+    const near = Array.from({ length: 17 }, (_, i) => (activeIndex + i - 8 + total) % total);
+    return {
+      snapshotSequence: 1,
+      totalMatches: total,
+      activeIndex,
+      match: { entryId: names[activeIndex], runId, occurrence: 0 },
+      navigation: near.map((index) => at(names[index] ?? "", index)),
+    };
+  };
+  const place = (index: number) => ({ entryId: names[index] ?? "", occurrence: 0 });
+  // On screen are 10, 11 and 40; 12 to 39 are in folded work between them.
+  const detach = attachThreadFindTimeline({
+    threadKey,
+    navigate: () => {},
+    readViewEnd: () => place(41),
+    readVisible: () => [place(10), place(11), place(40)],
+    isAtOrAfter: () => false,
+  });
+  type("folded");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await expect.element(says).toHaveTextContent("10 above, 31 here, 19 below, at nothing");
+  for (let index = 10; index < 24; index += 1) {
+    await screen.getByText("Down").click();
+    await expect
+      .element(says)
+      .toHaveTextContent(`${index} above, 0 here, ${total - 1 - index} below, at e${index}`);
+  }
+  for (let index = 22; index > 8; index -= 1) {
+    await screen.getByText("Up").click();
+    await expect
+      .element(says)
+      .toHaveTextContent(`${index} above, 0 here, ${total - 1 - index} below, at e${index}`);
+  }
   detach();
 });
 
