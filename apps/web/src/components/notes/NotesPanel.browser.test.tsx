@@ -1,8 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
+  ProfileId,
   ThreadId,
   type ThreadNote,
+  type ThreadNotesGetInput,
   type ThreadNotesSaveInput,
 } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -295,6 +297,63 @@ it("follows another window's change to the computer's page, and keeps its own te
   expect(copy).toHaveBeenCalledWith("mine");
   await expect.element(field).toHaveFocus();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows each profile its own page, and saves text to the page it was typed on", async () => {
+  const environmentId = EnvironmentId.make("notes-profiles");
+  const personal = ProfileId.make("personal-k3x9f2");
+  const noteOf = (profileId: ProfileId | undefined, text: string): ThreadNote => ({
+    threadId: null,
+    ...(profileId === undefined ? {} : { profileId }),
+    path: profileId === undefined ? "/notes/Notes.md" : `/notes/Notes-${profileId}.md`,
+    text,
+    revision: text,
+    includeThreadId: false,
+    resumeCommand: null,
+    resumeExplanation: "",
+  });
+  const answer = (note: ThreadNote) => Atom.make(AsyncResult.success(note)).pipe(Atom.keepAlive);
+  const pages = {
+    work: answer(noteOf(undefined, "of Work")),
+    personal: answer(noteOf(personal, "of Personal")),
+  };
+  state.get.mockImplementation(({ input }: { input: ThreadNotesGetInput }) =>
+    input.profileId === personal ? pages.personal : pages.work,
+  );
+  state.settings.mockReturnValue(
+    Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
+  );
+  state.save.mockReset();
+  state.save.mockImplementation(async (_environmentId, input: ThreadNotesSaveInput) =>
+    noteOf(input.profileId, input.text),
+  );
+  const show = (profile: { id: ProfileId | undefined; name: string }) => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <NotesPanel
+        key={profile.name}
+        environmentId={environmentId}
+        threadId={null}
+        profile={profile}
+      />
+    </RegistryContext.Provider>
+  );
+  const [work, home] = [
+    { id: undefined, name: "Work" },
+    { id: personal, name: "Personal" },
+  ];
+  await using view = await render(show(home));
+  const field = page.getByRole("textbox", { name: "Notes", exact: true });
+  await expect.element(field).toHaveValue("of Personal");
+  await field.fill("typed in Personal");
+  await view.rerender(show(work));
+  await expect.element(field).toHaveValue("of Work");
+  await expect
+    .poll(() => state.save.mock.calls.map(([, input]) => input))
+    .toEqual([expect.objectContaining({ profileId: personal, text: "typed in Personal" })]);
+  await view.rerender(show(home));
+  await expect.element(field).toHaveValue("typed in Personal");
+  await page.getByRole("button", { name: "Notes directory", exact: true }).click();
+  await expect.element(page.getByText("/notes/Notes-personal-k3x9f2.md")).toBeVisible();
 });
 
 it("keeps what was typed while the computer is away, and saves it once it answers", async () => {
