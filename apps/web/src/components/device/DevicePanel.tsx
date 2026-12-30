@@ -1,9 +1,10 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import type {
-  DevicePlatform,
-  DeviceServiceState,
-  DeviceSummary,
-  ScopedThreadRef,
+import {
+  isDropdownTerminalThreadId,
+  type DevicePlatform,
+  type DeviceServiceState,
+  type DeviceSummary,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
@@ -15,6 +16,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
+import { focusTileContent } from "~/components/chat/viewTileActions";
 import { Button } from "~/components/ui/button";
 import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Dialog } from "~/components/ui/dialog";
@@ -53,8 +55,11 @@ export function DevicePanel(props: {
   readonly surface: Extract<RightPanelSurface, { kind: "device" }>;
   readonly visible: boolean;
   readonly onDismissSetup: () => void;
+  /** Closes the tile where that takes more than the store. */
+  readonly onClose?: () => void;
 }) {
   const { environmentId, threadId } = props.threadRef;
+  const inDropdown = isDropdownTerminalThreadId(threadId);
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const open = useAtomCommand(deviceEnvironment.open);
@@ -112,6 +117,8 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
+    // The button goes while the device opens, and the drop-down's keys only work from inside it.
+    if (inDropdown) focusTileContent(props.threadRef, props.surface.id);
     const result = await open({
       environmentId,
       input: {
@@ -123,18 +130,27 @@ export function DevicePanel(props: {
     });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
+      const { hostId, deviceId } = result.value;
+      // A start takes a while, and a tile closed meanwhile must not come back.
+      if (
+        inDropdown &&
+        !selectThreadRightPanelState(
+          useRightPanelStore.getState().byThreadKey,
+          props.threadRef,
+        ).surfaces.some(({ id }) => id === props.surface.id)
+      ) {
+        void close({ environmentId, input: { threadId, hostId, deviceId } });
+        return;
+      }
       // The server opened the device for the starting thread, so its tab opens there.
-      useRightPanelStore.getState().openDevice(
-        props.threadRef,
-        {
-          hostId: result.value.hostId,
-          deviceId: result.value.deviceId,
-          platform: device.platform,
-          name: device.name,
-        },
-        false,
-        props.surface.id,
-      );
+      useRightPanelStore
+        .getState()
+        .openDevice(
+          props.threadRef,
+          { hostId, deviceId, platform: device.platform, name: device.name },
+          false,
+          props.surface.id,
+        );
       settleOperation(null);
     }
   };
@@ -152,6 +168,10 @@ export function DevicePanel(props: {
   };
 
   const closeSurface = () => {
+    if (props.onClose) {
+      props.onClose();
+      return;
+    }
     const store = useRightPanelStore.getState();
     const { activeSurfaceId } = selectThreadRightPanelState(store.byThreadKey, props.threadRef);
     store.closeSurface(props.threadRef, props.surface.id);
@@ -263,7 +283,7 @@ export function DevicePanel(props: {
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
               }
               visible={props.visible}
-              onFloat={floatActive}
+              onFloat={inDropdown ? null : floatActive}
               onClose={() => closeActive(false)}
               onPowerOff={() => closeActive(true)}
             />

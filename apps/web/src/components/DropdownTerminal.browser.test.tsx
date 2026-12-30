@@ -5,8 +5,14 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   type KnownTerminalSession,
 } from "@weave/client-runtime/state/terminal";
-import { DROPDOWN_TERMINAL_THREAD_ID, EnvironmentId, ThreadId } from "@weave/contracts";
+import {
+  type DeviceServiceState,
+  DROPDOWN_TERMINAL_THREAD_ID,
+  EnvironmentId,
+  ThreadId,
+} from "@weave/contracts";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -23,12 +29,14 @@ import {
   selectThreadTileLayout,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { deviceEnvironment } from "../state/device";
 import type { EnvironmentPresentation } from "../state/environments";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
 // Files loads it on demand, which takes longer than one test may on a cold start.
+import "./device/DevicePanel";
 import "./files/FilePreviewPanel";
 import {
   confirmProjectFileQueryData,
@@ -49,6 +57,8 @@ const fixture = vi.hoisted(() => {
     projects: [] as ReadonlyArray<EnvironmentProject>,
     projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    /** Answers a command in place of the empty success. */
+    answer: null as ((input: unknown) => Promise<unknown> | undefined) | null,
     notesOffered: false,
     /** The only folder that a typed path finds. */
     folder: "/srv/data",
@@ -178,7 +188,7 @@ vi.mock("../state/use-atom-query-runner", () => ({
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async (input: unknown) => {
     fixture.sent.push(input);
-    return { _tag: "Success", value: undefined };
+    return (await fixture.answer?.(input)) ?? { _tag: "Success", value: undefined };
   },
 }));
 
@@ -189,6 +199,7 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.sent = [];
+  fixture.answer = null;
   fixture.folder = "/srv/data";
   fixture.threads = [];
   fixture.notesOffered = false;
@@ -1413,6 +1424,100 @@ it("opens an area from the Areas menu beside the tile in use, or where it is dro
   // The shell went on running, and a click there types into it again.
   await shell().click({ position: { x: 40, y: 40 } });
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+});
+
+const phones: DeviceServiceState = {
+  hosts: [
+    {
+      id: "local",
+      kind: "local",
+      label: "This Mac",
+      platforms: [{ platform: "ios", available: true }],
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+    },
+  ],
+  hostStatus: "ready",
+  hostStatuses: { local: { status: "ready" } },
+  devices: [
+    {
+      hostId: "local",
+      id: "phone",
+      name: "Phone",
+      platform: "ios",
+      version: "iOS 19",
+      booted: true,
+      physical: false,
+    },
+  ],
+  sessions: [],
+  onboardingCompleted: true,
+  agentAccessEnabled: true,
+  hubBasePath: "/api/device-hub",
+  revision: 1,
+};
+
+it("opens a device in a tile, and lets go of it with the tile without powering it off", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  using _devices = vi
+    .spyOn(deviceEnvironment, "state")
+    .mockReturnValue(Atom.make(AsyncResult.success(phones)).pipe(Atom.keepAlive) as never);
+  const isOpening = (input: unknown) => JSON.stringify(input).includes('"platform":"ios"');
+  const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } };
+  const request = {
+    environmentId: local,
+    input: { threadId: ref.threadId, hostId: "local", deviceId: "phone" },
+  };
+  const surfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces;
+  fixture.answer = (input) => (isOpening(input) ? Promise.resolve(opened) : undefined);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+
+  await chooseArea("v");
+  const openPhone = dropdownTerminal().getByRole("button", { name: "Open Phone" });
+  await openPhone.click();
+  await vi.waitFor(() =>
+    expect(surfaces()).toContainEqual(
+      expect.objectContaining({
+        kind: "device",
+        target: expect.objectContaining({ deviceId: "phone" }),
+      }),
+    ),
+  );
+  expect(fixture.sent).toContainEqual({
+    ...request,
+    input: { ...request.input, platform: "ios" },
+  });
+  // Choosing Devices again leads to the open one, by keys that still reach the drop-down.
+  await chooseArea("v");
+  expect(surfaces().filter(({ kind }) => kind === "device")).toHaveLength(1);
+  expect(fixture.sent).not.toContainEqual(request);
+
+  const closeTile = async () => {
+    await userEvent.hover(areaTile("device")!);
+    await dropdownTerminal().getByRole("button", { name: "Close tile" }).last().click();
+    await vi.waitFor(() => expect(surfaces().some(({ kind }) => kind === "device")).toBe(false));
+  };
+  await closeTile();
+  expect(fixture.sent).toContainEqual(request);
+
+  // One that starts only after its tile has closed is let go too, and brings no tile back.
+  fixture.sent = [];
+  let start = (_result: unknown) => {};
+  const started = new Promise<unknown>((resolve) => (start = resolve));
+  fixture.answer = (input) => (isOpening(input) ? started : undefined);
+  await page.elementLocator(areaTile("terminal:term-1")!).click({ position: { x: 40, y: 40 } });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("v");
+  await openPhone.click();
+  await closeTile();
+  expect(fixture.sent).not.toContainEqual(request);
+  await act(async () => start(opened));
+  await vi.waitFor(() => expect(fixture.sent).toContainEqual(request));
+  expect(surfaces().some(({ kind }) => kind === "device")).toBe(false);
 });
 
 it("drops the Library from the Areas menu without the side panel's search", async () => {

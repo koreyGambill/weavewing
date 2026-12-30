@@ -56,6 +56,9 @@ another, or type a path, such as `~/notes` or `C:\Work` on a Windows computer.
 Browser needs the desktop app. It keeps its own sign-ins, apart from the browser in your threads, and
 agents can neither see nor use its page.
 
+Devices shows a simulator or emulator. Closing its tile lets go of the device and leaves it running;
+to stop it, choose **Power off device** in its menu first.
+
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
 room. Closing the last tile ends the session.

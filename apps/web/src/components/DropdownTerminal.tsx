@@ -88,6 +88,7 @@ import {
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands } from "../shortcuts/dispatcher";
+import { deviceEnvironment } from "../state/device";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { previewEnvironment } from "../state/preview";
@@ -120,6 +121,7 @@ import { DropdownFilesTile } from "./DropdownFilesTile";
 import { readThreadPreviewState, useThreadPreviewState } from "../previewStateStore";
 import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
+import { closeDropdownDevice } from "./device/closeDropdownDevice";
 import { closePreviewSession } from "./preview/closePreviewSession";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -157,6 +159,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const PreviewPanel = lazy(() =>
   import("./preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+);
+
+const DevicePanel = lazy(() =>
+  import("./device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 
 const HEIGHT_STORAGE_KEY = "weave:dropdown-terminal-height";
@@ -693,6 +699,7 @@ function DropdownTerminalSessionPicker(props: {
 function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
   const terminalActions = useThreadTerminalActions(null);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
+  const closeDevice = useAtomCommand(deviceEnvironment.close, "device close");
   return async (workspaceIds: readonly string[], askBeforeClosing = true) => {
     if (!environmentId) return true;
     const store = useRightPanelStore.getState();
@@ -727,6 +734,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
     for (const { ref, terminals, areas } of workspaces) {
       for (const area of areas) {
         store.closeSurface(ref, area.id);
+        closeDropdownDevice(closeDevice, ref, area);
         if (
           area.kind === "preview" &&
           area.resourceId &&
@@ -1870,6 +1878,21 @@ function DropdownTerminalWorkspace({
                   layoutVersion={layoutVersion}
                 />
               </Suspense>
+            );
+          if (surface.kind === "device")
+            return (
+              <DropdownAreaFrame area="device" theme={workspaceTheme ?? sessionTheme}>
+                <Suspense fallback={null}>
+                  <DevicePanel
+                    mode="embedded"
+                    threadRef={ref}
+                    surface={surface}
+                    visible={visible}
+                    onDismissSetup={() => close.closeSurface(surface)}
+                    onClose={() => close.closeSurface(surface)}
+                  />
+                </Suspense>
+              </DropdownAreaFrame>
             );
           if (surface.kind === "files" || surface.kind === "file")
             return (

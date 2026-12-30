@@ -7,6 +7,7 @@ import {
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { getTerminalLabel } from "@weave/shared/terminalLabels";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
+import { closeDropdownDevice } from "../components/device/closeDropdownDevice";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
@@ -20,6 +21,7 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { deviceEnvironment } from "../state/device";
 import { readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -39,6 +41,7 @@ export function useRightPanelSurfaceClose(input: {
 }) {
   const { threadRef, terminalLabelsById } = input;
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
+  const closeDevice = useAtomCommand(deviceEnvironment.close, "device close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
   const canOperatePreview = useEnvironmentScope(
     threadRef?.environmentId ?? null,
@@ -61,6 +64,7 @@ export function useRightPanelSurfaceClose(input: {
         threadRef: ref,
       });
     }
+    closeDropdownDevice(closeDevice, ref, surface);
     if (
       surface.kind === "terminal" &&
       readEnvironmentScope(ref.environmentId, AuthTerminalOperateScope)
