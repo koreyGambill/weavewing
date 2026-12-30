@@ -61,7 +61,9 @@ it.effect(
 it.effect("fails in a test what a service starts by itself and for nobody", () => {
   const outcome = Deferred.makeUnsafe<string>();
   /** Reads on its own once it is built, and when it is asked. */
-  class Sweeper extends Context.Service<Sweeper, { readonly sweep: typeof read }>()("Sweeper") {}
+  class Sweeper extends Context.Service<Sweeper, { readonly sweep: typeof read }>()(
+    "weave/profiles/callers.test/Sweeper",
+  ) {}
   const read = readAs(true).pipe(
     Effect.exit,
     Effect.map(({ _tag }) => _tag),

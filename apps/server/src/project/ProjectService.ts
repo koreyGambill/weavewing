@@ -763,7 +763,9 @@ export const make = Effect.gen(function* () {
     workspaceScanDirectory,
     snapshot,
     listPage,
-    requireOnlyHere: (projectId) => Effect.asVoid(readThreadsToChange(projectId)),
+    requireOnlyHere: Effect.fn("ProjectService.requireOnlyHere")(function* (projectId) {
+      yield* readThreadsToChange(projectId);
+    }),
     getShell,
     listShells,
   });
