@@ -364,7 +364,7 @@ export function ThreadFollowUpsSheet(
                         tintColorClassName={
                           item.remindAt === undefined || activeOnly
                             ? "accent-icon"
-                            : "accent-warning-foreground"
+                            : "accent-primary-text"
                         }
                       />
                     </Pressable>
