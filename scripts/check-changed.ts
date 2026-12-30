@@ -393,6 +393,7 @@ const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/themeCssHooks.test.ts"],
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/cssHasSelectors.browser.test.ts"],
   [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+  [/^apps\/mobile\/(?:babel|metro)\.config\.js$/, "apps/mobile/src/reactCompilerCoverage.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/dependency-graph.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/features/threads/remoteMediaWiring.test.ts"],
 ];
@@ -658,15 +659,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       root: "apps/mobile/src/",
       name: (file: string) => file.slice("apps/mobile/".length),
       compiled: (file: string) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file),
-      // The Metro, cache, and stale-allowlist cases check more than one file, deletions included.
-      always: ["^(?!.*compiles )"],
+      // Notices a deleted file that the list of known bailouts still names.
+      always: ["lists only files that exist"],
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
     if (changed.length === 0 || tests.has(test)) return [];
     const names = changed
       .filter((file) => present.includes(file))
-      .map((file) => `compiles ${escapeRegExp(name(file))}$`);
+      .map((file) => ` ${escapeRegExp(name(file))}$`);
     const pattern = [...names, ...always];
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
   });
