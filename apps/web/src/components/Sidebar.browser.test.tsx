@@ -770,8 +770,6 @@ describe("sidebar computer filter", () => {
     await userEvent.click(computers.getByRole("combobox", { name: "All computers" }));
     await expect.element(page.getByText("laptop", { exact: true })).toBeVisible();
     await expect.element(page.getByText("desk-pc", { exact: true })).toBeVisible();
-    // Before the focus is in the list, Escape closes the whole panel.
-    await expect.element(page.getByRole("combobox", { name: "Search computers" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await userEvent.click(local);
 
@@ -1076,6 +1074,31 @@ describe("sidebar computer filter", () => {
       await expect.element(search).not.toBeInTheDocument();
       await expect.element(filters).toBeVisible();
     });
+
+    it.each(["its search", "its button", "a pill beside it", "nothing"])(
+      "closes only the open list on Escape with the focus on %s, then the panel",
+      async (place) => {
+        await using stack = new AsyncDisposableStack();
+        await panelFixture(stack);
+        await using screen = await render(sidebar());
+        await openFilter(screen);
+        const button = filterRow("Computers").getByRole("combobox", { name: "All computers" });
+        await userEvent.click(button);
+        const search = page.getByRole("combobox", { name: "Search computers" });
+        await expect.element(search).toHaveFocus();
+        const elsewhere = {
+          "its button": button,
+          "a pill beside it": filterRow("Computers").getByRole("button", { name: "Remote WSL" }),
+        }[place];
+        if (elsewhere) await act(() => (elsewhere.element() as HTMLElement).focus());
+        else if (place === "nothing") await act(() => (search.element() as HTMLElement).blur());
+        await userEvent.keyboard("{Escape}");
+        await expect.element(search).not.toBeInTheDocument();
+        await expect.element(dialog("Filter threads")).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+        await expect.element(dialog("Filter threads")).not.toBeInTheDocument();
+      },
+    );
 
     it("keeps a half-typed name when a click outside closes the panel", async () => {
       await using stack = new AsyncDisposableStack();

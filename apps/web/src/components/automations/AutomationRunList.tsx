@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
+import { formatSideToolTime, useSideToolPreferences } from "../SideToolFrame";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { runCostLabel } from "./automationsView.logic";
 import { useOpenThread } from "./useAutomations";
@@ -49,6 +50,7 @@ export function AutomationRunList(props: {
   taskTitles?: ReadonlyMap<ScheduledTaskId, string>;
 }) {
   const openThread = useOpenThread();
+  const utc = useSideToolPreferences((preferences) => preferences.utc);
   return (
     <>
       <ul className="m-0 list-none space-y-0.5 p-0">
@@ -56,7 +58,7 @@ export function AutomationRunList(props: {
           const { icon, tone } = RUN_ICONS[run.status] ?? FAILED_ICON;
           const title =
             props.taskTitles && (props.taskTitles.get(run.taskId) ?? "Unknown automation");
-          const time = runTimeLabel(run.startedAt);
+          const time = utc ? formatSideToolTime(run.startedAt, utc) : runTimeLabel(run.startedAt);
           const detail = [
             runOutcomeLabel(run),
             ...(title ? [time] : []),
@@ -84,7 +86,12 @@ export function AutomationRunList(props: {
                 </TooltipTrigger>
                 <TooltipPopup side="right">
                   {title ? <span className="block">{title}</span> : null}
-                  <span className="block">{new Date(run.startedAt).toLocaleString()}</span>
+                  <span className="block">
+                    {new Date(run.startedAt).toLocaleString(
+                      undefined,
+                      utc ? { timeZone: "UTC", timeZoneName: "short" } : {},
+                    )}
+                  </span>
                   <span className="block">{detail}</span>
                 </TooltipPopup>
               </Tooltip>

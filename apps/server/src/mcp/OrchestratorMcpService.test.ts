@@ -3859,7 +3859,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             clientRequestId: "emoji-title",
           });
           const titled = yield* orchestrator.getThreadProjection(emojiAtLimit.threads[0]!.threadId);
-          assert.equal(titled.thread.title, `${"a".repeat(76)}...`);
+          assert.equal(titled.thread.title, `${"a".repeat(76)}😀…`);
           // One commit holds a prompted thread and its run, so no client sees it idle between.
           const promptedCommits = yield* orchestrator
             .streamStoredEventsFrom({ threadId: titled.thread.id })

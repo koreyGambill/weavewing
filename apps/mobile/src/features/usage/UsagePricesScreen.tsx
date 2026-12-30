@@ -22,6 +22,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { environmentLabelsAtom } from "../../state/environment-labels";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
@@ -82,6 +83,9 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
   const insets = useSafeAreaInsets();
   const registry = useContext(RegistryContext);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const labels = useAtomValue(environmentLabelsAtom);
+  const labelOf = (id: EnvironmentId) =>
+    labels.get(id) ?? presentations.get(id)?.entry.target.label ?? "Selected environment";
   const environmentIds = [...presentations.keys()];
   const requestedId = route.params?.environmentId;
   const initialModel = route.params?.model?.trim();
@@ -94,7 +98,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
     const host = presentations.get(initialId);
     return editorFor(
       initialId,
-      host?.entry.target.label ?? "Selected environment",
+      labelOf(initialId),
       initialModel,
       host?.serverConfig?.settings.usagePriceOverrides,
     );
@@ -106,7 +110,9 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
     environmentId === null ? NO_SESSION_ATOM : environmentSession.sessionStateAtom(environmentId),
   );
   const environment =
-    presentation === undefined ? null : readUsagePriceEnvironment(presentation, session);
+    environmentId === null || presentation === undefined
+      ? null
+      : readUsagePriceEnvironment(labelOf(environmentId), presentation, session);
   const blocked = environment === null ? null : usagePriceEditBlock(environment);
   const prices = environment?.settings?.usagePriceOverrides;
   const aliases = environment?.settings?.usageModelAliases;
@@ -129,6 +135,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
     const latest = registry.get(environmentPresentations.presentationsAtom).get(environmentId);
     if (latest === undefined) return null;
     return readUsagePriceEnvironment(
+      labelOf(environmentId),
       latest,
       registry.get(environmentSession.sessionStateAtom(environmentId)),
     );
@@ -248,7 +255,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
             {environmentIds.map((id, index) => (
               <ListChoiceRow
                 key={id}
-                label={presentations.get(id)!.entry.target.label}
+                label={labelOf(id)}
                 selected={id === environmentId}
                 separated={index > 0}
                 onPress={() => {
@@ -258,7 +265,7 @@ export function UsagePricesScreen({ route }: UsagePricesScreenProps) {
                     openEditor(
                       editorFor(
                         id,
-                        host.entry.target.label,
+                        labelOf(id),
                         prefill,
                         host.serverConfig?.settings.usagePriceOverrides,
                       ),

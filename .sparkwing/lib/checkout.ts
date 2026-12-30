@@ -87,8 +87,26 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
 export const landingArg: ArgSpec = {
   name: "landing",
   type: "bool",
-  description: "Refuse a change to the database or permissions until every suite passed on its tree; xwing env land passes this",
+  description: "Refuse a change to the database or permissions until the server suite passed on its tree; xwing env land passes this",
 };
+
+/**
+ * Where test runs of any checkout on this machine remember the files that passed, which check:changed
+ * then takes over (scripts/lib/green-tests.ts).
+ */
+export function greenTestsEnv(env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
+  const hash = NodeCrypto.createHash("sha256").update(`${process.platform} ${process.arch}\n`);
+  for (const [name, value] of Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1)))
+    if (value && CHECK_ENV.test(name) && !SAME_RESULT_ENV.has(name) && !name.startsWith("CHECK_CHANGED_")) hash.update(`${JSON.stringify([name, value])}\n`);
+  return {
+    CHECK_CHANGED_GREEN_TESTS: NodePath.join(NodeOS.homedir(), ".xwing/evidence/projects/weavewing/sparkwing/green-tests"),
+    CHECK_CHANGED_GREEN_TESTS_ENV: hash.digest("hex"),
+  };
+}
+
+// The calling agent, which test setup clears, and how many files run at once. CHECK_CHANGED_ variables,
+// such as a time limit, decide which checks run and for how long, never whether a test passes.
+const SAME_RESULT_ENV = new Set(["WEAVE_THREAD_ID", "WEAVE_DESKTOP_HOST_SCOPE", "NODE_COMPILE_CACHE", "VITEST_MAX_WORKERS"]);
 
 const MOST_TEST_FILES_AT_ONCE = 4;
 
@@ -201,6 +219,11 @@ export function changedFiles(root: string, base: string): string[] {
       ...gitPaths(root, "ls-files", "--others", "--exclude-standard"),
     ]),
   ].sort();
+}
+
+/** Whether a change touches only docs/ and the Markdown files at the root, where the gate checks little but format. */
+export function onlyDocuments(files: readonly string[]): boolean {
+  return files.length > 0 && files.every((file) => /^(?:docs\/.+|[^/]+\.md)$/.test(file));
 }
 
 export interface CheckChangedInputs {

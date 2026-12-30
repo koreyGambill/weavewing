@@ -480,6 +480,7 @@ import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/Thre
 import { ThreadNow, ThreadSyncLine } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
+import { besideTimelinePositionKey } from "./chat/timelineScrollAnchoring";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import type { TimelineViewport } from "./chat/timelineViewport";
 import { useTimelinePromptNavigation } from "./chat/useTimelinePromptNavigation";
@@ -1856,7 +1857,7 @@ export default function ChatView(props: ChatViewProps) {
   const besideScrollPositionKey =
     relatedWorkspace === null
       ? undefined
-      : JSON.stringify([scopedThreadKey(relatedWorkspace), displayedTimelineKey]);
+      : besideTimelinePositionKey(relatedWorkspace, displayedTimelineKey);
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const canReadTurns = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const sideChatShells = useSideChatShells(isServerThread ? displayedThreadRef : null);

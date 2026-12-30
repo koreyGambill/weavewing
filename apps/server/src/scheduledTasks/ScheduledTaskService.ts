@@ -1484,6 +1484,8 @@ export const layer = Layer.effect(
       threadId: ThreadId,
       messageId: MessageId,
       historyId: ScheduledTaskRunId | null,
+      /** Known once followed before. A message into the running turn can take the first one's place. */
+      runId: RunId | null = null,
     ) {
       const finish = (outcome: Parameters<typeof RunHistory.finishRun>[1]) =>
         historyId === null
@@ -1504,7 +1506,8 @@ export const layer = Layer.effect(
       }
       const thread = { projectId: shell.projectId, threadId };
       const { runs } = yield* threadManagement.getProjectThreadRecords(thread, ["runs"]);
-      const dispatched = runs.find((run) => run.userMessageId === messageId);
+      const dispatched =
+        runs.find((run) => run.id === runId) ?? runs.find((run) => run.userMessageId === messageId);
       if (dispatched === undefined) {
         return yield* finish({
           status: "failed",
@@ -2776,7 +2779,14 @@ export const layer = Layer.effect(
                   error: "Run was interrupted by a server restart.",
                 }),
               ).pipe(Effect.andThen(notifications.taskRunFinished(run.taskId)))
-            : followRunOutcome(run.taskId, run.startedAt, run.threadId, run.messageId, run.id).pipe(
+            : followRunOutcome(
+                run.taskId,
+                run.startedAt,
+                run.threadId,
+                run.messageId,
+                run.id,
+                run.runId,
+              ).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Could not record scheduled run outcome", {
                     taskId: run.taskId,

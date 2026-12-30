@@ -24,9 +24,9 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { resolveSelectableModel } from "@weave/shared/model";
+import { truncateAtWord } from "@weave/shared/String";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 
-const PROMPT_TITLE_LIMIT = 80;
 const NO_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
 
 export function threadAgentRows(
@@ -119,11 +119,7 @@ export function subagentThreadTarget(
 function rowTitle(subagent: Pick<OrchestrationV2Subagent, "title" | "prompt">): string {
   const title = subagent.title?.trim();
   if (title) return formatSubagentDisplayTitle(title);
-  const prompt = subagent.prompt.trim();
-  if (prompt.length === 0) return "Subagent";
-  return prompt.length > PROMPT_TITLE_LIMIT
-    ? `${prompt.slice(0, PROMPT_TITLE_LIMIT - 3)}...`
-    : prompt;
+  return truncateAtWord(subagent.prompt, 80) || "Subagent";
 }
 
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {

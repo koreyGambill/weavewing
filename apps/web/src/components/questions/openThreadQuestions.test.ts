@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@weave/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   ALL_THREADS_SCOPE,
@@ -36,6 +36,26 @@ it("opens Waiting as a tile on the thread's first question", () => {
     selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref),
   );
   expect(groups.some((group) => group.activeTabId === "questions")).toBe(true);
+});
+
+it("goes to the side panel instead of a second copy when Waiting is open there", () => {
+  using _focus = stubFocus();
+  const ref = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-beside"));
+  const before = useToolSidebarStore.getState();
+  onTestFinished(() => void useToolSidebarStore.setState(before, true));
+  useToolSidebarStore.setState({ open: true, view: "questions" });
+  useWaitingToolStore.setState({ tab: "tasks", openKey: "other", focusThreadKey: null });
+  openWaitingTile(ref);
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" });
+  expect(useWaitingToolStore.getState()).toMatchObject({
+    tab: "questions",
+    openKey: null,
+    focusThreadKey: scopedThreadKey(ref),
+  });
+  const groups = getTileGroups(
+    selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref),
+  );
+  expect(groups.flatMap((group) => group.tabs)).not.toContain("questions");
 });
 
 it("opens Waiting as a tile on Answers with no question held open", () => {

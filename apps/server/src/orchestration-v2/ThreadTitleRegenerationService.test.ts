@@ -123,6 +123,7 @@ function makeHarness(
 function createThread(input: {
   readonly command: string;
   readonly thread: string;
+  readonly title?: string;
   readonly worktreePath?: string;
   readonly looksOnly?: { readonly readablePaths: ReadonlyArray<string> };
   readonly modelSelection?:
@@ -137,7 +138,7 @@ function createThread(input: {
       commandId: CommandId.make(input.command),
       threadId,
       projectId,
-      title: "Seed title",
+      title: input.title ?? "Seed title",
       modelSelection: input.modelSelection ?? modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -155,6 +156,7 @@ function dispatchUserMessage(input: {
   readonly command: string;
   readonly threadId: ThreadId;
   readonly text: string;
+  readonly titleSeed?: string;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: { instanceId: ProviderInstanceId; model: string };
 }) {
@@ -167,6 +169,7 @@ function dispatchUserMessage(input: {
       threadId: input.threadId,
       messageId: MessageId.make(`${input.command}:message`),
       text: input.text,
+      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       attachments: input.attachments ?? [],
       modelSelection: input.modelSelection ?? modelSelection,
       dispatchMode: { type: "defer_start" },
@@ -893,6 +896,121 @@ describe("ThreadTitleRegenerationService", () => {
         });
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  /** Sends a user message and runs the title job it queued, if any. */
+  const sendAndTitle = (input: Parameters<typeof dispatchUserMessage>[0]) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+      yield* dispatchUserMessage(input);
+      const requestId = CommandId.make(input.command);
+      for (const { request } of yield* outbox.listByCommandId(requestId)) {
+        if (request.type !== "thread-title.generate") continue;
+        yield* service.execute({ threadId: input.threadId, requestId, kind: request.kind });
+      }
+      return (yield* threads.getThreadProjection(input.threadId)).thread;
+    });
+  const seed = "Compare the two ways to store…";
+  const firstMessage = "Compare the two ways to store a session";
+  // A defect skips the service's own quick retries, so no test waits for their backoff.
+  const failTitle = () => Effect.die(new Error("not logged in"));
+
+  it.effect("names a thread from its first message once a later message finds the model back", () =>
+    Effect.gen(function* () {
+      let available = false;
+      const harness = makeHarness({
+        generateTitle: () =>
+          available ? Effect.succeed({ title: "Session storage" }) : failTitle(),
+      });
+      yield* Effect.gen(function* () {
+        const threadId = yield* createThread({
+          command: "retry:create",
+          thread: "retry:thread",
+          title: seed,
+        });
+        const send = (command: string, text: string, titleSeed?: string) =>
+          sendAndTitle({ command, threadId, text, ...(titleSeed ? { titleSeed } : {}) });
+        const first = yield* send("retry:1", firstMessage, seed);
+        assert.equal(first.title, seed);
+        assert.isNotOk(first.titleRegeneration);
+
+        available = true;
+        assert.equal((yield* send("retry:2", "Go on")).title, "Session storage");
+        assert.equal(harness.generateThreadTitle.mock.lastCall?.[0]?.message, firstMessage);
+        yield* send("retry:3", "Thanks");
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("stops trying to name a thread after three later messages", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ generateTitle: failTitle });
+      yield* Effect.gen(function* () {
+        const threadId = yield* createThread({
+          command: "limit:create",
+          thread: "limit:thread",
+          title: seed,
+        });
+        yield* sendAndTitle({
+          command: "limit:0",
+          threadId,
+          text: firstMessage,
+          titleSeed: seed,
+        });
+        for (const index of [1, 2, 3, 4, 5]) {
+          const thread = yield* sendAndTitle({
+            command: `limit:${index}`,
+            threadId,
+            text: "Again",
+          });
+          assert.equal(thread.title, seed);
+          assert.isNotOk(thread.titleRegeneration);
+        }
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 4);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect.each(["another name", "the same name", "the model had none"] as const)(
+    "does not try again after a failed or empty title when the thread has %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle:
+            reason === "the model had none"
+              ? () => Effect.succeed({ title: "New thread" })
+              : failTitle,
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = yield* createThread({
+            command: "named:create",
+            thread: "named:thread",
+            title: seed,
+          });
+          yield* sendAndTitle({
+            command: "named:1",
+            threadId,
+            text: firstMessage,
+            titleSeed: seed,
+          });
+          const title = reason === "another name" ? "Chosen by hand" : seed;
+          if (reason !== "the model had none") {
+            yield* threads.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("named:rename"),
+              threadId,
+              title,
+            });
+          }
+          const thread = yield* sendAndTitle({ command: "named:2", threadId, text: "Go on" });
+          assert.equal(thread.title, title);
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("records an unchanged outcome when the model keeps the current title", () =>

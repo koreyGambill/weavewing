@@ -70,6 +70,18 @@ export function lastNight(file: string): { readonly commit: string; readonly kno
   return { commit: heading[1]!, known: new Set(known) };
 }
 
+/**
+ * The web test files that failed in the newest completed night, as paths in the repository, or the
+ * whole web app when the suite failed without naming one.
+ */
+export function redOnMain(file: string): string[] {
+  if (!NodeFS.existsSync(file)) return [];
+  const newest = NodeFS.readFileSync(file, "utf8").split(/^## /m).at(-1)!;
+  return [...newest.matchAll(/^\| (?:test-web|test-renders|web) \| (.+?) \| [^|]+ \|$/gm)].map(([, name]) =>
+    name!.startsWith("src/") ? `apps/web/${name!.replace(/\\([\\|`])/g, "$1")}` : "apps/web/",
+  );
+}
+
 /** The first lines and how many more there are, which keeps a post inside the Feed's size limit. */
 function shortened(lines: readonly string[], limit = 15): readonly string[] {
   return lines.length > limit ? [...lines.slice(0, limit), `and ${lines.length - limit} more`] : lines;

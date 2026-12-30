@@ -147,3 +147,8 @@ export function connectionFloatingStatus(input: {
       return null;
   }
 }
+
+/** What a screen reader says for the button that opens the queue. */
+export function openQueueLabel(queuedCount: number): string {
+  return `Open queue, ${queuedCount} message${queuedCount === 1 ? "" : "s"}`;
+}

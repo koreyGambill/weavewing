@@ -287,11 +287,19 @@ function ArcPanes({
   }
   const followSide = useStableCallback(() => {
     const { activeElement } = document;
-    if (activeElement && root.current?.contains(activeElement) && !activeElement.checkVisibility())
+    if (activeElement === document.body) {
+      // Only a narrow page has a row for the arc's summary, which can go while it has focus.
+      const arc = listed.find(({ section }) => focusedRow === arcRowId(section.key, "summary"));
+      if (arc && !digestIn(arc.section.key)) rowElement(arcRowId(arc.section.key))?.focus();
+    } else if (
+      activeElement &&
+      root.current?.contains(activeElement) &&
+      !activeElement.checkVisibility()
+    )
       focusVisibleSide();
   });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Back and Forward can hide the side that has focus
-  useLayoutEffect(followSide, [detail, followSide]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Back and Forward can hide the side that has focus, and a new width can remove the row that has it
+  useLayoutEffect(followSide, [detail, narrow, followSide]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the page before it is painted, which its panel, tile or window can resize
   useLayoutEffect(() => {
     const page = root.current;

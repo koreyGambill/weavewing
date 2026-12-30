@@ -2,6 +2,8 @@ import { FileTree } from "@pierre/trees";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
+import { getStandardThemeColors } from "~/themePalette";
 import { render } from "../../../test/render";
 import { DiffFileTree, type DiffFileTreeEntry } from "./DiffFileTree";
 
@@ -71,4 +73,20 @@ it("opens the entry menu for folder rows as well as file rows", async () => {
   await vi.waitFor(() =>
     expect(onEntryContextMenu).toHaveBeenLastCalledWith("src/a.ts", expect.any(Object)),
   );
+});
+
+it("takes the colors of the tile it is in, not the window's", async () => {
+  await using _screen = await render(
+    <TileAppearanceContext value={{ scheme: "dark", colors: getStandardThemeColors("dark") }}>
+      <div className="flex h-[600px] flex-col">
+        <DiffFileTree
+          entries={[{ path: "a.ts", status: "added" }]}
+          onSelectFile={() => {}}
+          ariaLabel="Changed files"
+        />
+      </div>
+    </TileAppearanceContext>,
+  );
+  await vi.waitFor(() => expect(findTreeRow("a.ts")).not.toBeNull());
+  expect(getComputedStyle(findTreeRow("a.ts")!).colorScheme).toBe("dark");
 });

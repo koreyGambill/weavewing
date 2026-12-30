@@ -123,8 +123,32 @@ export const CalendarEvent = Schema.Struct({
   location: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   url: Schema.optionalKey(Schema.String),
+  /** The feed marks the event as private or confidential. Absent from servers that don't look. */
+  private: Schema.optionalKey(Schema.Boolean),
+  /** Where to join. Check it with `isMeetingUrl` before offering it. */
+  meetingUrl: Schema.optionalKey(Schema.String),
 });
 export type CalendarEvent = typeof CalendarEvent.Type;
+
+/** A timed event as it may be announced on screen, where others can see it too. */
+export const UpcomingEvent = Schema.Struct({
+  /** The event's own id. Its last segment names the occurrence, the rest its series. */
+  id: Schema.String.check(Schema.isMaxLength(1000)),
+  /** "Private event" for one its feed marks as private. */
+  title: Schema.String.check(Schema.isMaxLength(2000)),
+  /** Epoch milliseconds. */
+  start: Schema.Number,
+  end: Schema.Number,
+  tentative: Schema.Boolean,
+  private: Schema.Boolean,
+  calendar: Name,
+  color: CalendarColor,
+  place: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  meetingUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  /** When its calendar last answered; set only while fetching it fails. */
+  staleSince: Schema.optionalKey(Timestamp),
+});
+export type UpcomingEvent = typeof UpcomingEvent.Type;
 
 export const CalendarAgenda = Schema.Struct({
   startDate: CalendarDate,

@@ -8,6 +8,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@weave/contracts";
+import { truncateAtWord } from "@weave/shared/String";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -180,17 +181,6 @@ function workflowMembersToRuntime(
   });
 }
 
-function promptTitle(prompt: string): string {
-  if (prompt.length <= 80) return prompt;
-  let end = 77;
-  const previous = prompt.charCodeAt(end - 1);
-  const next = prompt.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${prompt.slice(0, end)}...`;
-}
-
 export function workflowMemberModelSelection(
   member: Pick<RuntimeSubagent, "model" | "effort" | "speed">,
   instanceId: ModelSelection["instanceId"],
@@ -232,7 +222,7 @@ export function projectedSubagentsToRuntime(
     const coordinator = {
       id: subagent.id,
       kind: workflow === undefined ? "subagent" : "workflow",
-      title: subagent.title ?? promptTitle(subagent.prompt),
+      title: subagent.title ?? truncateAtWord(subagent.prompt, 80),
       role: subagent.delegateRole ?? null,
       model: subagent.model,
       effort: null,
