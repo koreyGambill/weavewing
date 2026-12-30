@@ -808,6 +808,38 @@ it.effect("counts only active Alerts and resurfaces repeats after a read marker"
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("never reads past a snoozed alert, whatever a device asks for", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const author = { kind: "user", id: "test" } as const;
+    for (const title of ["One", "Two", "Three"])
+      yield* service.raise(raiseInput(agent(title), `Issue ${title}`));
+    const [alerts] = yield* service.listChannels();
+    const channelId = alerts!.id;
+    const [three, two, one] = (yield* service.pageChannel({ channelId })).posts;
+    const act = (
+      postId: number,
+      action: Extract<ChannelDispatchInput, { type: "channel.post-action" }>["action"],
+    ) =>
+      service.dispatchChannel({ type: "channel.post-action", channelId, postId, action }, author);
+    const read = (postId: number) =>
+      service.dispatchChannel({ type: "channel.mark-read", channelId, postId }, author).pipe(
+        Effect.andThen(service.listChannels()),
+        Effect.map(([channel]) => channel?.readThroughPostId),
+      );
+    // Snoozed on one device while another one still shows it as waiting.
+    yield* act(two!.id, { type: "snooze", until: "1970-01-01T01:00:00.000Z" });
+    assert.strictEqual(yield* read(three!.id), one!.id);
+    yield* service.markAllRead();
+    assert.strictEqual((yield* service.listChannels())[0]?.readThroughPostId, one!.id);
+    yield* TestClock.adjust("1 hour");
+    assert.strictEqual(yield* read(three!.id), three!.id);
+    // What arrives late moves nothing back, and neither does a snooze of a read alert.
+    yield* act(one!.id, { type: "snooze", until: "1970-01-01T03:00:00.000Z" });
+    assert.strictEqual(yield* read(one!.id), three!.id);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("projects outside Alerts for legacy clients and withdraws deleted and muted items", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
