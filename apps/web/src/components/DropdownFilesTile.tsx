@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@weave/contracts";
+import { isWindowsAbsolutePath } from "@weave/shared/path";
 import { FolderIcon, HouseIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
@@ -41,7 +42,8 @@ function FolderChoice({
   const projects = useProjects();
   const threads = useThreadShells();
   const search = query.trim().toLocaleLowerCase();
-  const typedPath = /^[/~]/.test(search) ? query.trim() : null;
+  const typedPath =
+    /^[/~]/.test(search) || isWindowsAbsolutePath(query.trim()) ? query.trim() : null;
   const browseFolder = useAtomQueryRunner(filesystemEnvironment.browse, {
     reportFailure: false,
     reportDefect: false,

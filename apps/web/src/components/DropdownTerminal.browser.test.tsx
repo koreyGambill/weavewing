@@ -167,6 +167,7 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.sent = [];
+  fixture.folder = "/srv/data";
   fixture.threads = [];
   fixture.projects = [];
   fixture.projectThreads = [];
@@ -1133,6 +1134,22 @@ it("shows Files in a folder of the session's computer, and starts the next one t
   await expect
     .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
     .toBeVisible();
+
+  // Windows computers name folders by drive or by server.
+  for (const [windowsFolder, name] of [
+    ["C:\\Work", "Work"],
+    ["\\\\server\\share", "share"],
+  ] as const) {
+    fixture.folder = windowsFolder;
+    await dropdownTerminal()
+      .getByRole("button", { name: /^Folder: / })
+      .click();
+    await path.fill(windowsFolder);
+    await page.getByRole("option", { name: `Open ${windowsFolder}` }).click();
+    await expect
+      .element(dropdownTerminal().getByRole("button", { name: new RegExp(`^Folder: ${name}`) }))
+      .toBeVisible();
+  }
 });
 
 it("asks whose Library to show, and Escape leads back to the areas", async () => {
