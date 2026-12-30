@@ -1752,3 +1752,38 @@ it("keeps a snoozed full thread's older flags out of every thread's list until S
   await expect.element(screen.getByText("Older flags in Webhook backoff")).toBeVisible();
   expect(workspaceReads).not.toHaveBeenCalled();
 });
+
+const stoppedThread = (thread: typeof here, threadTitle: string, text: string) => ({
+  key: `${thread.threadId}:request`,
+  thread,
+  threadKey: `${thread.environmentId}:${thread.threadId}`,
+  threadTitle,
+  projectId: "project-1" as ProjectId,
+  snoozedUntil: null,
+  request: { kind: "approval" as const, text, more: 0 },
+});
+
+it("labels what blocks a thread only while something in the list does not", async () => {
+  setup();
+  requestRows.set([
+    stoppedThread(here, "Retry toast", "Approve: Run a script"),
+    stoppedThread(elsewhere, "Webhook backoff", "Approve: Delete a branch"),
+  ]);
+  closedRows.set(["G1", "Q1", "Q2", "Q3", "Q4"]);
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <div style={{ width: 480, height: 600 }}>{registryTool(here)}</div>,
+    { router: "/env-1/thread-a" },
+  );
+  const stopped = screen.getByRole("button", { name: /^Approve: Run a script.*blocks its thread/ });
+  await expect.element(stopped).toBeVisible();
+  const labels = () =>
+    screen
+      .getByText("Blocks thread")
+      .elements()
+      .filter((label) => label.checkVisibility()).length;
+  expect(labels()).toBe(0);
+  await act(() => closedRows.set(["G1", "Q2", "Q3", "Q4"]));
+  await expect.element(screen.getByRole("button", { name: /^Q1 / })).toBeVisible();
+  expect(labels()).toBe(2);
+});

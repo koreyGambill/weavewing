@@ -292,6 +292,9 @@ export function WaitingTool({
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
   const stopped = tab === "questions" ? shown.requests : [];
+  // On every row the label would set none apart.
+  const labelsBlocking =
+    stopped.length + rows.length === 1 || rows.some(({ blocksThread }) => !blocksThread);
   const others = threadKey === null ? 0 : otherWaitingThreads(everyThread, tab, threadKey);
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   // Threads whose shell is full may hold older flags, read only when the user asks.
@@ -733,7 +736,9 @@ export function WaitingTool({
         ) : (
           <Tabs.Panel value={tab} data-selection-scroll className="min-h-0 flex-1 overflow-y-auto">
             {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
-            {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
+            {stopped.length > 0 ? (
+              <StoppedThreads rows={stopped} places={places} labelsBlocking={labelsBlocking} />
+            ) : null}
             {rows.length === 0 && undoDismissal ? (
               <div className="border-b border-border">{undoDismissal.line}</div>
             ) : null}
@@ -772,6 +777,7 @@ export function WaitingTool({
                 detailKeys={detailKeys}
                 onDismiss={noteDismissal}
                 undoDismissal={undoDismissal}
+                labelsBlocking={labelsBlocking}
               />
             )}
             {tab === "questions" && shown.deferred.length > 0 ? (
@@ -922,9 +928,11 @@ function BlocksThread({ className }: { readonly className: string }) {
 function StoppedThreads({
   rows,
   places,
+  labelsBlocking,
 }: {
   readonly rows: ReadonlyArray<WaitingRequestRow>;
   readonly places: (row: WaitingRequestRow) => string;
+  readonly labelsBlocking: boolean;
 }) {
   const goTo = useGoToThread();
   return (
@@ -947,14 +955,18 @@ function StoppedThreads({
                   className="size-3.5 shrink-0 self-center text-warning-foreground"
                 />
                 <span className={ROW_TITLE}>{row.request.text}</span>
-                <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
+                {labelsBlocking ? (
+                  <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
+                ) : null}
               </span>
               <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
                 <ThreadTitle thread={row.thread} className="self-center">
                   {row.threadTitle}
                 </ThreadTitle>
                 {place ? <span className="min-w-0 truncate">· {place}</span> : null}
-                <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
+                {labelsBlocking ? (
+                  <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
+                ) : null}
               </span>
             </button>
           </li>
@@ -974,6 +986,7 @@ function WaitingRows({
   onFlagChanged,
   onDismiss,
   undoDismissal = null,
+  labelsBlocking = true,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
@@ -988,6 +1001,8 @@ function WaitingRows({
   readonly onDismiss?: (row: DetailRow, questionId: string, snoozed?: boolean) => () => void;
   /** Stands above the row `beforeKey` names, or last once that row has gone. */
   readonly undoDismissal?: { readonly beforeKey: string | null; readonly line: ReactNode } | null;
+  /** False while every row blocks its thread. */
+  readonly labelsBlocking?: boolean;
 }) {
   const undoAbove = rows.find((row) => row.key === undoDismissal?.beforeKey)?.key;
   return (
@@ -1003,6 +1018,7 @@ function WaitingRows({
             place={places(row)}
             turns={turnAgeOf(turnAges, row.thread, row.since)}
             setAside={setAside}
+            labelsBlocking={labelsBlocking}
           />
           {row.key === openKey ? (
             <WaitingRowDetail
@@ -1068,6 +1084,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
   place,
   turns,
   setAside,
+  labelsBlocking,
 }: {
   readonly row: WaitingToolRow;
   readonly open: boolean;
@@ -1075,12 +1092,14 @@ const WaitingRowLine = memo(function WaitingRowLine({
   /** How many of the user's turns ago `since` was, or null while unknown. */
   readonly turns: number | null;
   readonly setAside: boolean;
+  readonly labelsBlocking: boolean;
 }) {
   const answer = useRowAnswer(row);
   const status = answer?.status ?? null;
   const Icon = status === null ? TAB_ICON[row.tab] : CircleCheckIcon;
   // An answered question no longer waits for the user, so nothing on its row is amber.
   const blocksThread = row.blocksThread && status === null;
+  const showsBlocking = blocksThread && labelsBlocking;
   // An open row stands right above its card, which says the same.
   const badge = open ? null : status;
   const answerText = open ? "" : (answer?.text ?? "");
@@ -1136,7 +1155,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
           separated={row.since !== null}
           className="hidden @min-[400px]/side-tool:inline"
         />
-        {blocksThread ? (
+        {showsBlocking ? (
           <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
         ) : null}
         {badge === null ? null : (
@@ -1173,7 +1192,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
           <span
             className={cn(
               "min-w-0 truncate",
-              (blocksThread || badge !== null) && "hidden @min-[400px]/side-tool:inline",
+              (showsBlocking || badge !== null) && "hidden @min-[400px]/side-tool:inline",
             )}
           >
             · {place}
@@ -1197,7 +1216,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
             className="ml-auto shrink-0 @min-[400px]/side-tool:hidden"
           />
         )}
-        {blocksThread ? (
+        {showsBlocking ? (
           <BlocksThread
             className={cn(turns === null && "ml-auto", "@min-[400px]/side-tool:hidden")}
           />
