@@ -29,8 +29,10 @@ export default Effect.gen(function* () {
     CREATE TRIGGER IF NOT EXISTS profile_moves_thread
     AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
     WHEN CASE WHEN EXISTS (SELECT 1 FROM profiles)
-      THEN json_extract(OLD.payload_json, '$.homeProfileId')
-        IS NOT json_extract(NEW.payload_json, '$.homeProfileId') END
+      THEN CASE WHEN json_valid(OLD.payload_json)
+          THEN json_extract(OLD.payload_json, '$.homeProfileId') END
+        IS NOT CASE WHEN json_valid(NEW.payload_json)
+          THEN json_extract(NEW.payload_json, '$.homeProfileId') END END
     BEGIN UPDATE profile_moves SET moves = moves + 1; END
   `;
   yield* sql`
@@ -54,13 +56,16 @@ export default Effect.gen(function* () {
       PRIMARY KEY (channel_id, thread_id)
     )
   `;
+  // An unreadable automation stays as it is and must not stop the upgrade.
   yield* sql`
     INSERT OR IGNORE INTO channel_listeners
     SELECT channel.id, task.thread_id, channel.listener_messages, channel.listener_thread_messages,
       channel.listener_outside_thread_id IS task.thread_id
     FROM scheduled_tasks AS task
-    JOIN channels AS channel ON channel.id = json_extract(task.schedule_json, '$.channelId')
-    WHERE json_extract(task.schedule_json, '$.listen') IS NOT NULL AND task.thread_id IS NOT NULL
+    JOIN channels AS channel ON channel.id = CASE WHEN json_valid(task.schedule_json)
+      THEN json_extract(task.schedule_json, '$.channelId') END
+    WHERE task.thread_id IS NOT NULL AND CASE WHEN json_valid(task.schedule_json)
+      THEN json_extract(task.schedule_json, '$.listen') END IS NOT NULL
   `;
   // The profile of the day, because the author can move later. Null for the first.
   for (const table of ["notifications", "channel_replies", "incidents"] as const) {
