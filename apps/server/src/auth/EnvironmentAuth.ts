@@ -70,7 +70,8 @@ const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 /** `Authorization` schemes of a one-use proof, and of the token `grantWebAccess` issues. */
 const PROOF_AUTHORIZATION_SCHEME = "WeaveProof";
 const WEB_ACCESS_AUTHORIZATION_SCHEME = "WeaveAccess";
-const WEB_ACCESS_TTL = Duration.minutes(10);
+/** Short, because whatever takes over the server's address receives it until the app notices. */
+const WEB_ACCESS_TTL = Duration.minutes(3);
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 
 export interface IssuedPairingLink {
@@ -352,6 +353,8 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
     credentialRevoked: Schema.optionalKey(Schema.Literal(true)),
     /** Set when a client that sends proofs only has to send a new one. No guess, so never counted. */
     proofNeeded: Schema.optionalKey(Schema.Literals(["stale_proof", "proof_required"])),
+    /** Set when a proof itself was refused, which says nothing about the sign-in it was made with. */
+    proofRefused: Schema.optionalKey(Schema.Literal(true)),
     /** The session the credential named, once it verified, so a later refusal can be traced to it. */
     sessionId: Schema.optionalKey(AuthSessionId),
     cause: Schema.optional(Schema.Defect()),
@@ -445,7 +448,9 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<
       AuthSessionState,
-      ServerAuthInternalError | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInvalidCredentialError
+      | ServerAuthInternalError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
     >;
     readonly createBrowserSession: (
       credential: string,
@@ -827,7 +832,8 @@ export const make = Effect.gen(function* () {
   const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
   const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
   const devAuth = resolveReusableDevAuth(config);
-  // The backoff records its own refusals.
+  // The backoff records its own refusals. Clients learn from `proof_required` which requests to
+  // prove, so in ordinary use it would crowd real refusals out of the log.
   const recordRejection =
     (request: HttpServerRequest.HttpServerRequest) =>
     (
@@ -836,7 +842,8 @@ export const make = Effect.gen(function* () {
         | AuthAttemptBackoff.AuthAttemptBackoffError
         | ServerAuthInternalError,
     ) =>
-      error._tag === "AuthAttemptBackoffError"
+      error._tag === "AuthAttemptBackoffError" ||
+      (error._tag === "ServerAuthInvalidCredentialError" && error.proofNeeded === "proof_required")
         ? Effect.void
         : attemptLog.record(request, rejectedCredentialOutcome(error));
   // Runs only once a credential has failed verification, so a valid session is never delayed.
@@ -897,6 +904,7 @@ export const make = Effect.gen(function* () {
         (cause) =>
           new ServerAuthInvalidCredentialError({
             diagnostic: cause.message,
+            proofRefused: true,
             ...(cause.stale ? { proofNeeded: "stale_proof" as const } : {}),
           }),
       ),
@@ -1072,28 +1080,31 @@ export const make = Effect.gen(function* () {
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
       ),
-      Effect.catchIf(isServerAuthCredentialError, (error) =>
+      Effect.catchIf(isServerAuthCredentialError, (error) => {
         // A visitor with no credential is the normal signed-out probe, not a failed attempt. A
         // rejected one counts only toward the shared ceiling: a stale cookie probes on every page
         // load, and must not hold off the address its owner is about to pair from.
-        (error._tag === "ServerAuthMissingCredentialError"
-          ? Effect.void
-          : recordRejection(request)(error).pipe(
-              Effect.andThen(
-                isServerAuthInvalidCredentialError(error) &&
-                  error.credentialExpired !== true &&
-                  error.proofNeeded === undefined
-                  ? backoff.recordRemoteFailure(request)
-                  : Effect.void,
-              ),
-            )
-        ).pipe(
-          Effect.as({
-            authenticated: false,
-            auth: descriptor,
-          } satisfies AuthSessionState),
-        ),
-      ),
+        const recorded =
+          error._tag === "ServerAuthMissingCredentialError"
+            ? Effect.void
+            : recordRejection(request)(error).pipe(
+                Effect.andThen(
+                  isServerAuthInvalidCredentialError(error) &&
+                    error.credentialExpired !== true &&
+                    error.proofNeeded === undefined
+                    ? backoff.recordRemoteFailure(request)
+                    : Effect.void,
+                ),
+              );
+        // "Signed out" would be wrong here: the client only has to prove the request again.
+        return error._tag === "ServerAuthInvalidCredentialError" &&
+          (error.proofRefused === true || error.proofNeeded !== undefined)
+          ? Effect.andThen(recorded, Effect.fail(error))
+          : Effect.as(recorded, {
+              authenticated: false,
+              auth: descriptor,
+            } satisfies AuthSessionState);
+      }),
       Effect.withSpan("EnvironmentAuth.getSessionState"),
     );
 

@@ -2,6 +2,8 @@ import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@weave/contr
 import {
   makeServerProofAsk,
   readSignInToken,
+  type ServerProofAnswer,
+  type ServerProofSessionState,
   SERVER_PROOF_NONCE_BYTES,
   SERVER_PROOF_VERSION,
   verifyServerProof,
@@ -51,10 +53,41 @@ const ServerProofEvent = Schema.Struct({
   durationMs: Schema.Number,
 });
 
+/**
+ * Why the saved sign-in was sent although a proof was possible or expected. Each reason is explained
+ * in docs/internals/connection-runtime.md, whose list has to be empty before a check may block.
+ */
+export type SavedSignInReason =
+  | "question"
+  | "token"
+  | "stale"
+  | "pause"
+  | "unprovable"
+  | "ended"
+  | "socket"
+  | "ssh"
+  | "no-capability"
+  | "second-ticket"
+  | "connection";
+
+const SavedSignInUses = Schema.Struct({
+  firstAt: Schema.Number,
+  lastAt: Schema.Number,
+  count: Schema.Int,
+});
+type SavedSignInUses = typeof SavedSignInUses.Type;
+/** Uses after a reason's first are saved this often, so the last few before a restart can be lost. */
+const SAVE_USES_EVERY_MS = 10_000;
+
 const StoredServerProofs = Schema.Struct({
   proven: Schema.optionalKey(Schema.Struct({ firstAt: Schema.Number, lastAt: Schema.Number })),
   /** When the user last paired at each address. Checks that began before then no longer count. */
   pairedAt: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  /**
+   * How often the saved sign-in was sent, at least, by `SavedSignInReason`. The keys are open, and
+   * older apps ignore the field, so neither a new reason nor this record costs a server its history.
+   */
+  savedSignIn: Schema.optionalKey(Schema.Record(Schema.String, SavedSignInUses)),
   /** Newest last. Repeats of one kind at one address share an entry. */
   events: Schema.Array(ServerProofEvent),
 });
@@ -80,12 +113,18 @@ export class ServerProofHistory extends Context.Reference<{
   ) => Effect.Effect<(check: ServerProofCheck) => Effect.Effect<void>>;
   /** The user paired at `address`, so what the earlier sign-in met there no longer counts. */
   readonly paired: (environmentId: EnvironmentId, address: string) => Effect.Effect<void>;
+  /** Counts one time that the saved sign-in was sent although a proof was possible or expected. */
+  readonly sentSavedSignIn: (
+    environmentId: EnvironmentId,
+    reason: SavedSignInReason,
+  ) => Effect.Effect<void>;
   readonly forget: (environmentId: EnvironmentId) => Effect.Effect<void>;
 }>("@weave/client-runtime/connection/ServerProofHistory", {
   defaultValue: () => ({
     watch: () => Stream.succeed(undefined),
     begin: () => Effect.succeed(() => Effect.void),
     paired: () => Effect.void,
+    sentSavedSignIn: () => Effect.void,
     forget: () => Effect.void,
   }),
 }) {}
@@ -160,6 +199,22 @@ function isWorthSaving(saved: StoredServerProofs, next: StoredServerProofs, isPr
   );
 }
 
+function addUses(
+  before: Readonly<Record<string, SavedSignInUses>> | undefined,
+  more: Readonly<Record<string, SavedSignInUses>>,
+): Record<string, SavedSignInUses> {
+  const all = { ...before };
+  for (const [reason, uses] of Object.entries(more)) {
+    const earlier = all[reason];
+    all[reason] = {
+      firstAt: Math.min(earlier?.firstAt ?? uses.firstAt, uses.firstAt),
+      lastAt: Math.max(earlier?.lastAt ?? uses.lastAt, uses.lastAt),
+      count: (earlier?.count ?? 0) + uses.count,
+    };
+  }
+  return all;
+}
+
 /** `storage` keeps one text per server, so no server's record can damage another's or a sign-in. */
 export const makeServerProofHistory = Effect.fn("makeServerProofHistory")(function* <E>(storage: {
   readonly read: (environmentId: EnvironmentId) => Effect.Effect<string | null, E>;
@@ -170,6 +225,9 @@ export const makeServerProofHistory = Effect.fn("makeServerProofHistory")(functi
   );
   const lock = yield* Semaphore.make(1);
   const timesForgotten = new Map<EnvironmentId, number>();
+  /** Uses of the saved sign-in that are not in storage yet, which other windows add to as well. */
+  const unsavedUses = new Map<EnvironmentId, Record<string, SavedSignInUses>>();
+  const usesSavedAt = new Map<EnvironmentId, Map<string, number>>();
   const remember = (environmentId: EnvironmentId, stored: StoredServerProofs | undefined) =>
     SubscriptionRef.update(known, (all) => {
       const next = new Map(all);
@@ -260,81 +318,129 @@ export const makeServerProofHistory = Effect.fn("makeServerProofHistory")(functi
         ),
       );
     }),
+    sentSavedSignIn: Effect.fn("ServerProofHistory.sentSavedSignIn")(function* (
+      environmentId: EnvironmentId,
+      reason: SavedSignInReason,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const addUnsaved = (uses: Record<string, SavedSignInUses>) =>
+        unsavedUses.set(environmentId, addUses(unsavedUses.get(environmentId), uses));
+      addUnsaved({ [reason]: { firstAt: now, lastAt: now, count: 1 } });
+      const savedAt = usesSavedAt.get(environmentId)?.get(reason);
+      if (savedAt !== undefined && now - savedAt < SAVE_USES_EVERY_MS) return;
+      yield* lock.withPermits(1)(
+        quietly(
+          Effect.gen(function* () {
+            const unsaved = unsavedUses.get(environmentId);
+            if (unsaved === undefined) return;
+            // Taken out first, so that what is counted during the write stays for the next one.
+            unsavedUses.delete(environmentId);
+            yield* Effect.gen(function* () {
+              const saved = yield* read(environmentId);
+              const next = {
+                ...saved,
+                events: saved?.events ?? [],
+                savedSignIn: addUses(saved?.savedSignIn, unsaved),
+              };
+              yield* storage.write(environmentId, yield* encodeStored(next));
+            }).pipe(Effect.onError(() => Effect.sync(() => addUnsaved(unsaved))));
+            const times = usesSavedAt.get(environmentId) ?? new Map<string, number>();
+            usesSavedAt.set(environmentId, times);
+            for (const saving of Object.keys(unsaved)) times.set(saving, now);
+          }),
+        ),
+      );
+    }),
     forget: Effect.fn("ServerProofHistory.forget")(function* (environmentId: EnvironmentId) {
       timesForgotten.set(environmentId, (timesForgotten.get(environmentId) ?? 0) + 1);
       yield* lock.withPermits(1)(
         quietly(
-          remember(environmentId, undefined).pipe(
-            Effect.andThen(storage.write(environmentId, null)),
-          ),
+          Effect.gen(function* () {
+            unsavedUses.delete(environmentId);
+            usesSavedAt.delete(environmentId);
+            yield* remember(environmentId, undefined);
+            yield* storage.write(environmentId, null);
+          }),
         ),
       );
     }),
   });
 });
 
+export interface ServerProofSubject {
+  readonly httpBaseUrl: string;
+  readonly token: string;
+  readonly descriptor: ExecutionEnvironmentDescriptor;
+  readonly environmentId: EnvironmentId;
+}
+
+/** `answer` is what a proven server's answer can be used with, by whoever holds the sign-in. */
+export type AskedServerProof =
+  | {
+      readonly result: "proven";
+      readonly answer: ServerProofAnswer;
+      /** What the server says about the session of the sign-in it was asked about. */
+      readonly state: ServerProofSessionState;
+    }
+  | { readonly result: Exclude<ServerProofResult, "proven"> };
+
 /**
  * Asks the server at `httpBaseUrl` to prove that it issued `token`, sending only the token's
  * readable part. A proof says the issuing server is reachable, not that nothing sits in between.
  */
-export const askServerProof = Effect.fn("clientRuntime.connection.askServerProof")(
-  function* (input: {
-    readonly httpBaseUrl: string;
-    readonly token: string;
-    readonly descriptor: ExecutionEnvironmentDescriptor;
-    readonly environmentId: EnvironmentId;
-  }) {
-    const signIn = readSignInToken(input.token);
-    // The number is the highest version a server supports, so one above ours still answers ours.
-    const highest = input.descriptor.capabilities.serverProofVersion ?? 0;
-    if (signIn === null || highest < SERVER_PROOF_VERSION) {
-      return "unsupported" as const;
-    }
-    const random = yield* SecureRandom.SecureRandom;
-    const question = {
-      ...signIn,
-      environmentId: input.environmentId,
-      clientNonce: Base64Url.encode(yield* random.randomBytes(SERVER_PROOF_NONCE_BYTES)),
-      offeredVersions: [SERVER_PROOF_VERSION],
-    };
-    const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
-    return yield* executeEnvironmentHttpRequest(
-      environmentEndpointUrl(input.httpBaseUrl, "/api/auth/server-proof"),
-      PROOF_TIMEOUT_MS,
-      client.serverProof({
-        payload: {
-          versions: question.offeredVersions,
-          session: question.description,
-          clientNonce: question.clientNonce,
-          check: makeServerProofAsk(question),
-        },
-      }),
-    ).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, {
-        credentials: "omit",
-        redirect: "error",
-      }),
-      // A version nobody offered is no answer to this question, so it proves nothing either way.
-      Effect.map((answer): ServerProofResult =>
-        answer.version !== SERVER_PROOF_VERSION
-          ? "unanswered"
-          : verifyServerProof({ ...answer, ...question }) === null
-            ? "mismatch"
-            : "proven",
-      ),
-      Effect.catch((error) =>
-        Effect.succeed<ServerProofResult>(
+export const askServerProof = Effect.fn("clientRuntime.connection.askServerProof")(function* (
+  input: ServerProofSubject,
+) {
+  const signIn = readSignInToken(input.token);
+  // The number is the highest version a server supports, so one above ours still answers ours.
+  const highest = input.descriptor.capabilities.serverProofVersion ?? 0;
+  if (signIn === null || highest < SERVER_PROOF_VERSION) {
+    return { result: "unsupported" } as const;
+  }
+  const random = yield* SecureRandom.SecureRandom;
+  const question = {
+    ...signIn,
+    environmentId: input.environmentId,
+    clientNonce: Base64Url.encode(yield* random.randomBytes(SERVER_PROOF_NONCE_BYTES)),
+    offeredVersions: [SERVER_PROOF_VERSION],
+  };
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(input.httpBaseUrl, "/api/auth/server-proof"),
+    PROOF_TIMEOUT_MS,
+    client.serverProof({
+      payload: {
+        versions: question.offeredVersions,
+        session: question.description,
+        clientNonce: question.clientNonce,
+        check: makeServerProofAsk(question),
+      },
+    }),
+  ).pipe(
+    Effect.provideService(FetchHttpClient.RequestInit, {
+      credentials: "omit",
+      redirect: "error",
+    }),
+    // A version nobody offered is no answer to this question, so it proves nothing either way.
+    Effect.map(({ version, serverNonce, proof }): AskedServerProof => {
+      if (version !== SERVER_PROOF_VERSION) return { result: "unanswered" };
+      const answer = { ...question, version, serverNonce };
+      const state = verifyServerProof({ ...answer, proof });
+      return state === null ? { result: "mismatch" } : { result: "proven", answer, state };
+    }),
+    Effect.catch((error) =>
+      Effect.succeed<AskedServerProof>({
+        result:
           error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" && error.status === 404
             ? "unsupported"
             : error._tag === "EnvironmentRequestInvalidError" &&
                 error.reason === "server_proof_refused"
               ? "refused"
               : "unanswered",
-        ),
-      ),
-    );
-  },
-);
+      }),
+    ),
+  );
+});
 
 const dayFormatter = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 

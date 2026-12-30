@@ -71,7 +71,7 @@ purpose, and each answer works once per purpose, within a minute, on the process
 | Socket  | `wsProof` in the address, GET only  | RPC or media, method, path, and query without the proof |
 | Request | `Authorization: WeaveProof …`       | method, path with query, and the body's size and hash   |
 
-The token (`Authorization: WeaveAccess …`) lasts ten minutes and opens only the endpoints listed in
+The token (`Authorization: WeaveAccess …`) lasts three minutes and opens only the endpoints listed in
 [http.ts](../../apps/server/src/auth/http.ts): reading threads and projects, and speech to text.
 The list says what is allowed, so a new endpoint is closed to it until somebody decides otherwise.
 The question to ask is whether a caller can make it write, run a prompt or a command, now or later,

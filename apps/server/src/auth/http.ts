@@ -364,7 +364,7 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
 });
 
 /**
- * What the ten-minute token opens: reading threads and projects, and speech to text. Nothing here
+ * What the three-minute token opens: reading threads and projects, and speech to text. Nothing here
  * may write, run a prompt or command, or reach past this server for something the caller names, now
  * or later: a project change sets scripts, polishing a dictation runs the caller's instructions, and
  * a diff can come from any repository the host account sees. Those need a proof of their own.
@@ -467,6 +467,9 @@ export const layer = HttpApiBuilder.group(
             return result;
           },
           Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
+          ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
           ),

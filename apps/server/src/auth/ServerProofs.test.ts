@@ -48,6 +48,7 @@ import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import * as ServerBrowserStream from "../preview/ServerBrowserStream.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { REMOTE_FAILURES_BEFORE_CEILING } from "./AuthAttemptBackoff.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import * as AuthHttp from "./http.ts";
 import {
   ANSWER_LIFETIME_MS,
@@ -211,7 +212,15 @@ const startServer = Effect.fn(function* (routes: Layer.Layer<never, never, never
   /** Every endpoint of the whole API that this credential opens, as the routes check it. */
   const opens = (authorization: string) =>
     Effect.gen(function* () {
-      const authenticated = yield* EnvironmentAuthenticatedAuth;
+      // Typed for one endpoint at a time, whose route provides more than this check reads.
+      const authenticated = (yield* EnvironmentAuthenticatedAuth) as unknown as (
+        effect: Effect.Effect<HttpServerResponse.HttpServerResponse>,
+        options: { readonly group: unknown; readonly endpoint: unknown },
+      ) => Effect.Effect<
+        HttpServerResponse.HttpServerResponse,
+        Error,
+        HttpServerRequest.HttpServerRequest
+      >;
       const opened: Array<string> = [];
       for (const group of Object.values(EnvironmentHttpApi.groups)) {
         for (const endpoint of Object.values(group.endpoints)) {
@@ -267,7 +276,7 @@ const startServer = Effect.fn(function* (routes: Layer.Layer<never, never, never
     send,
     tokenFor,
     openSocket,
-    /** Whose request it is where the ten-minute token is allowed, or why it is refused. */
+    /** Whose request it is where the three-minute token is allowed, or why it is refused. */
     webAccess: (accessToken: string) =>
       auths
         .authenticateHttpRequest(
@@ -286,6 +295,10 @@ const startServer = Effect.fn(function* (routes: Layer.Layer<never, never, never
         ),
     signInFrom,
     stateOf,
+    /** What the owner's log of refused attempts says, newest first. */
+    refusedAttempts: Context.get(auth, ConnectionAttemptLog.ConnectionAttemptLog)
+      .listRecent({})
+      .pipe(Effect.map(({ attempts }) => attempts.map(({ outcome }) => outcome))),
     sessions: Context.get(auth, SessionStore.SessionStore),
     sql: Context.get(auth, SqlClient.SqlClient),
   };
@@ -436,10 +449,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
 
   it.effect("grants a token that opens no socket, no ticket and no access management", () =>
     Effect.gen(function* () {
-      const { sessions, tokenFor, send, openSocket } = yield* startServer();
+      const { sessions, tokenFor, send, openSocket, refusedAttempts } = yield* startServer();
       const { token } = yield* sessions.issue(paired);
       const { accessToken, expiresInSeconds } = yield* tokenFor(token);
-      expect(expiresInSeconds).toBe(600);
+      expect(expiresInSeconds).toBe(180);
       for (const [target, body] of [
         ["/api/auth/websocket-ticket/rpc", undefined],
         ["/api/auth/websocket-ticket/media", undefined],
@@ -451,6 +464,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
           "proof_required",
         ]);
       }
+      // The app learns this way which requests to prove, so it is no attempt the owner should see.
+      expect(yield* refusedAttempts).toEqual([]);
+      expect((yield* send("POST", "/api/auth/pairing-token", "Bearer wrong", "{}"))[0]).toBe(401);
+      expect(yield* refusedAttempts).toEqual(["invalid_credential"]);
       // Nor does it pass as the kinds of credential that came before it.
       expect(
         yield* send("POST", "/api/auth/websocket-ticket/rpc", `Bearer ${accessToken}`),
@@ -460,7 +477,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
   );
 
   // A new entry here has to answer: can the caller make it write, or run a prompt or a command?
-  it.effect("opens exactly these endpoints with the ten-minute token", () =>
+  it.effect("opens exactly these endpoints with the three-minute token", () =>
     Effect.gen(function* () {
       const { sessions, tokenFor, opens } = yield* startServer();
       const { token } = yield* sessions.issue(paired);
@@ -576,7 +593,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
         Layer.merge(ServerBrowserStream.routeLayer, DeviceHubProxy.layer).pipe(
           HttpRouter.provideRequest(services),
           Layer.provide(services),
-        ),
+          // `startServer` provides the router, the platform and the sign-in services.
+        ) as unknown as Layer.Layer<never>,
       );
       const { token } = yield* sessions.issue(paired);
       const send = Effect.fn(function* (target: string, content: Uint8Array, type: string) {
@@ -625,15 +643,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
     Effect.gen(function* () {
       const { sessions, askAbout, tokenFor, send, status } = yield* startServer();
       const { token } = yield* sessions.issue(paired);
-      const target = "/api/auth/session";
+      const target = `/api/auth/session${DECLARED}`;
       const use = { purpose: "request", method: "GET", target, body: bytes("") } as const;
       const late = `WeaveProof ${makeServerProofUse(yield* askAbout(token), use)}`;
       const { accessToken } = yield* tokenFor(token);
       yield* TestClock.adjust(ANSWER_LIFETIME_MS);
       for (let sent = 0; sent < REMOTE_FAILURES_BEFORE_CEILING; sent++) {
         const from = { "x-forwarded-for": `203.0.113.${sent}` };
-        const credential = sent % 2 === 0 ? late : `WeaveAccess ${accessToken}`;
-        expect((yield* send("GET", target, credential, undefined, from))[0]).toBe(200);
+        const [credential, reason] =
+          sent % 2 === 0 ? [late, "stale_proof"] : [`WeaveAccess ${accessToken}`, "proof_required"];
+        // Not as signed out, which the app would show to someone who only has to prove it again.
+        expect(yield* send("GET", target, credential, undefined, from)).toEqual([401, reason]);
       }
       // Everyone elsewhere shares this ceiling, and it is still untouched.
       expect(
@@ -641,6 +661,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
           "x-forwarded-for": "198.51.100.1",
         }),
       ).toBe(401);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers a wrong proof with a refusal and any other bad sign-in with signed out", () =>
+    Effect.gen(function* () {
+      const { sessions, askAbout, send } = yield* startServer();
+      const { sessionId, token } = yield* sessions.issue(paired);
+      const target = `/api/auth/session${DECLARED}`;
+      const use = { purpose: "request", method: "GET", target, body: bytes("") } as const;
+      const proof = makeServerProofUse(yield* askAbout(token), use);
+      const wrong = `WeaveProof ${proof.slice(0, -43)}${"A".repeat(43)}`;
+      expect(yield* send("GET", target, wrong)).toEqual([401, "invalid_credential"]);
+      yield* sessions.revoke(sessionId);
+      expect(yield* send("GET", target, `WeaveProof ${proof}`)).toEqual([200, undefined]);
+      expect(yield* send("GET", target, `Bearer ${token}`)).toEqual([200, undefined]);
     }).pipe(Effect.scoped),
   );
 
@@ -663,7 +698,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
       const { sessionId, token } = yield* sessions.issue(paired);
       const { accessToken } = yield* tokenFor(token);
       expect(yield* webAccess(accessToken)).toBe(sessionId);
-      yield* TestClock.adjust(Duration.minutes(10));
+      yield* TestClock.adjust(Duration.minutes(3));
       // Ordinary, so the client learns what to do and is never held off for it.
       expect(yield* webAccess(accessToken)).toBe("proof_required");
       const next = yield* tokenFor(token);

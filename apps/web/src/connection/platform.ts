@@ -307,11 +307,16 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
           detail: `That host reaches ${descriptor.label}, a different machine. Add it as its own environment instead.`,
         });
       }
-      if (input.onReached !== undefined) yield* input.onReached(bootstrap.httpBaseUrl, descriptor);
-      const session = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: sshPreparationError,
-      });
+      const proven =
+        input.onReached === undefined
+          ? Option.none()
+          : yield* input.onReached(bootstrap.httpBaseUrl, descriptor);
+      const session = Option.isSome(proven)
+        ? proven.value
+        : yield* Effect.tryPromise({
+            try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
+            catch: sshPreparationError,
+          });
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
       const granted = session.permissions ?? session.scopes ?? [];
       if (

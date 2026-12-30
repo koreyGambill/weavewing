@@ -116,9 +116,10 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
           ).pipe(
             Layer.provide(
               Layer.mergeAll(
-                Socket.layerWebSocket(prepared.socketUrl, {
-                  openTimeout: SOCKET_OPEN_TIMEOUT,
-                }).pipe(
+                Socket.layerWebSocket(
+                  prepared.signSocketUrl?.(prepared.socketUrl) ?? prepared.socketUrl,
+                  { openTimeout: SOCKET_OPEN_TIMEOUT },
+                ).pipe(
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
                 RpcSerialization.layerJson,

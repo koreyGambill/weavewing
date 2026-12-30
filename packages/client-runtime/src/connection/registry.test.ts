@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -50,6 +51,7 @@ import {
   TailcatConnectionTarget,
   type ConnectionTarget,
   type PreparedConnection,
+  type PreparedHttpAuthorization,
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -88,6 +90,13 @@ const PREPARED: PreparedConnection = {
   httpAuthorization: null,
   target: TARGET,
 };
+
+const proofAuthorization = (token: string): PreparedHttpAuthorization => ({
+  _tag: "Proof",
+  token,
+  withSignIn: identity,
+  withToken: (next) => Effect.succeed(proofAuthorization(next)),
+});
 
 // A saved environment that has no other route.
 const remoteTarget = (environmentId: EnvironmentId, label: string) =>
@@ -168,6 +177,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
       connectionId: string,
     ) => Effect.Effect<void, ConnectionTransientError>;
     readonly checkRoute?: (route: ConnectionRoute) => RouteCheck;
+    readonly signInKind?: PreparedHttpAuthorization["_tag"];
     readonly prepareRoute?: (target: ConnectionTarget) => ConnectionBlockedError | undefined;
     readonly beforePrepareRoute?: (
       target: ConnectionTarget,
@@ -399,7 +409,9 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         environmentId: target.environmentId,
         label: target.label,
         httpAuthorization: Option.isSome(credential)
-          ? { _tag: "Bearer", token: credential.value.token }
+          ? options?.signInKind === "Proof"
+            ? proofAuthorization(credential.value.token)
+            : { _tag: "Bearer", token: credential.value.token }
           : null,
         target,
       };
@@ -1395,59 +1407,62 @@ describe("EnvironmentRegistry", () => {
       }),
   );
 
-  it.effect("a replaced platform bearer reaches a connected session's HTTP requests", () =>
-    Effect.gen(function* () {
-      let failCredentialWrites = false;
-      const harness = yield* makeHarness([], [], [], {
-        beforeCredentialPut: () =>
-          failCredentialWrites
-            ? Effect.fail(
-                new ConnectionTransientError({
-                  reason: "remote-unavailable",
-                  detail: "Storage unavailable",
-                }),
-              )
-            : Effect.void,
-      });
+  it.effect.each(["Bearer", "Proof"] as const)(
+    "a replaced platform bearer reaches a connected session's HTTP requests (%s)",
+    (kind) =>
+      Effect.gen(function* () {
+        let failCredentialWrites = false;
+        const harness = yield* makeHarness([], [], [], {
+          signInKind: kind,
+          beforeCredentialPut: () =>
+            failCredentialWrites
+              ? Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "remote-unavailable",
+                    detail: "Storage unavailable",
+                  }),
+                )
+              : Effect.void,
+        });
 
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const registration = (token: string) =>
-          new BearerConnectionRegistration({
-            target: BEARER_TARGET,
-            profile: BEARER_PROFILE,
-            credential: new BearerConnectionCredential({ token }),
-          });
-        const preparedToken = registry.run(
-          BEARER_TARGET.environmentId,
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.prepared)),
-            Effect.map((prepared) =>
-              Option.isSome(prepared) && prepared.value.httpAuthorization?._tag === "Bearer"
-                ? prepared.value.httpAuthorization.token
-                : null,
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const registration = (token: string) =>
+            new BearerConnectionRegistration({
+              target: BEARER_TARGET,
+              profile: BEARER_PROFILE,
+              credential: new BearerConnectionCredential({ token }),
+            });
+          const preparedToken = registry.run(
+            BEARER_TARGET.environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.prepared)),
+              Effect.map((prepared) =>
+                Option.isSome(prepared) && prepared.value.httpAuthorization?._tag === kind
+                  ? prepared.value.httpAuthorization.token
+                  : null,
+              ),
             ),
-          ),
-        );
-        yield* registry.reconcilePlatform([registration("old-bearer")]);
-        yield* awaitConnectionState(
-          registry,
-          BEARER_TARGET.environmentId,
-          (state) => state.phase === "connected",
-        );
-        expect(yield* preparedToken).toBe("old-bearer");
+          );
+          yield* registry.reconcilePlatform([registration("old-bearer")]);
+          yield* awaitConnectionState(
+            registry,
+            BEARER_TARGET.environmentId,
+            (state) => state.phase === "connected",
+          );
+          expect(yield* preparedToken).toBe("old-bearer");
 
-        failCredentialWrites = true;
-        yield* registry.reconcilePlatform([registration("new-bearer")]);
-        expect(yield* preparedToken).toBe("old-bearer");
+          failCredentialWrites = true;
+          yield* registry.reconcilePlatform([registration("new-bearer")]);
+          expect(yield* preparedToken).toBe("old-bearer");
 
-        failCredentialWrites = false;
-        yield* registry.reconcilePlatform([registration("new-bearer")]);
+          failCredentialWrites = false;
+          yield* registry.reconcilePlatform([registration("new-bearer")]);
 
-        expect(yield* preparedToken).toBe("new-bearer");
-        expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
+          expect(yield* preparedToken).toBe("new-bearer");
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect("a bearer replaced while an attempt is in flight retries with the new one", () =>
@@ -1611,6 +1626,7 @@ describe("EnvironmentRegistry", () => {
           watch: () => Stream.succeed(undefined),
           begin: () => Effect.succeed(() => Effect.void),
           paired: (_, address) => Effect.sync(() => void told.push(`paired ${address}`)),
+          sentSavedSignIn: () => Effect.void,
           forget: () => Effect.sync(() => void told.push("forgotten")),
         }),
         Effect.scoped,

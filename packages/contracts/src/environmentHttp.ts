@@ -517,7 +517,12 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.get("session", "/api/auth/session", {
       headers: OptionalBearerHeaders,
       success: AuthSessionState,
-      error: [EnvironmentTooManyAttemptsError, EnvironmentInternalError],
+      // Only a refused proof is an error here. Any other sign-in that does not work is signed out.
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
     }),
   )
   .add(

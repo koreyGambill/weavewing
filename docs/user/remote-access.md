@@ -158,8 +158,9 @@ connection details on mobile:
   may be using it. Check the address, and that your server is running there, before you pair again:
   pairing gives a one-time code to whatever answers.
 
-A check without an answer is not shown. For now Weavewing only notes the result and sends the saved
-sign-in either way.
+A check without an answer is not shown. When the machine proves itself, Weavewing signs in without
+sending the saved sign-in. When it does not, or runs an older version, Weavewing for now only notes
+the result and sends the saved sign-in as before.
 
 Open **Permissions** next to **Routes** in web or desktop, or **Your permissions**
 in the mobile route details, to see what your current connection can do on that

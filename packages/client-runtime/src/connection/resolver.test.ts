@@ -93,7 +93,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
             token: input.bearerToken,
           },
         })),
-    checkServer: options?.checkServer ?? (() => Effect.succeed({ pairedAgain: Effect.void })),
+    checkServer:
+      options?.checkServer ??
+      (() => Effect.succeed({ pairedAgain: Effect.void, session: Effect.succeedNone })),
     rememberCheckedDescriptor: () => Effect.void,
   });
   const ssh = ClientCapabilities.SshEnvironmentGateway.of({
@@ -195,7 +197,7 @@ describe("ConnectionResolver", () => {
         label: "Primary",
         httpBaseUrl: "http://127.0.0.1:3777",
         socketUrl:
-          "ws://127.0.0.1:3777/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2CscheduledTaskSkippedStatus%2CpeerLinkUnauthorizedStatus%2CterminalWorkspaceChangedError%2CscheduledTaskEventSchedule%2CassistantTextParts%2Cautomations%2CbookmarkReminderNotifications%2CweaveWireLiterals%2CexpiredCredentialReason%2CrevokedCredentialReason",
+          "ws://127.0.0.1:3777/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2CscheduledTaskSkippedStatus%2CpeerLinkUnauthorizedStatus%2CterminalWorkspaceChangedError%2CscheduledTaskEventSchedule%2CassistantTextParts%2Cautomations%2CbookmarkReminderNotifications%2CweaveWireLiterals%2CexpiredCredentialReason%2CrevokedCredentialReason%2CserverProofReasons",
         httpAuthorization: null,
         target,
         // The shell reads the server's build and shell flags here before the socket opens.
@@ -231,7 +233,10 @@ describe("ConnectionResolver", () => {
         checkServer: ({ token, route }) =>
           Effect.sync(() => {
             checkedTokens.push(`${route} ${token}`);
-            return { pairedAgain: Effect.sync(() => void checkedTokens.push("paired again")) };
+            return {
+              pairedAgain: Effect.sync(() => void checkedTokens.push("paired again")),
+              session: Effect.succeedNone,
+            };
           }),
         // The host accepts only the token it paired last; anything else pairs again.
         prepareSsh: (input) =>

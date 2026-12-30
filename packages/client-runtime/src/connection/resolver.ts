@@ -223,7 +223,10 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
                   descriptor,
                   route: "ssh",
                 })
-                .pipe(Effect.map((check) => void checks.push(check))),
+                .pipe(
+                  Effect.tap((check) => Effect.sync(() => checks.push(check))),
+                  Effect.flatMap(({ session }) => session),
+                ),
           }),
     });
     if (prepared.bearerToken !== savedToken) {
@@ -253,6 +256,8 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      checkedRoute: "ssh",
+      alreadyChecked: true,
     });
     return {
       ...authorized,

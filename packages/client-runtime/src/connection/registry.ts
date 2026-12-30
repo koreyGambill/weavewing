@@ -845,20 +845,21 @@ export const make = Effect.gen(function* () {
                 yield* scope.supervisor.retryNow;
               } else if (state.phase === "connected") {
                 const token = registration.credential.token;
-                yield* SubscriptionRef.updateSome(scope.supervisor.prepared, (current) =>
+                yield* SubscriptionRef.updateSomeEffect(scope.supervisor.prepared, (current) =>
                   Option.isSome(current) &&
                   current.value.target._tag === "BearerConnectionTarget" &&
                   credentialConnectionId(current.value.target.connectionId) ===
                     registration.target.connectionId &&
-                  current.value.httpAuthorization?._tag === "Bearer" &&
+                  current.value.httpAuthorization !== null &&
                   current.value.httpAuthorization.token !== token
-                    ? Option.some(
-                        Option.some({
-                          ...current.value,
-                          httpAuthorization: { _tag: "Bearer", token },
-                        }),
+                    ? Effect.map(
+                        current.value.httpAuthorization._tag === "Proof"
+                          ? current.value.httpAuthorization.withToken(token)
+                          : Effect.succeed({ ...current.value.httpAuthorization, token }),
+                        (httpAuthorization) =>
+                          Option.some(Option.some({ ...current.value, httpAuthorization })),
                       )
-                    : Option.none(),
+                    : Effect.succeedNone,
                 );
               }
             }

@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the stand-in must take over a real port
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- real ports, so the stand-in can take one over
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthStandardClientScopes,
   EnvironmentHttpApi,
   EnvironmentId,
   ENVIRONMENT_DESCRIPTOR_PATH,
@@ -16,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -27,6 +29,12 @@ import {
   ServerProofHistory,
   type StoredServerProofs,
 } from "../../../../packages/client-runtime/src/connection/serverProofs.ts";
+import {
+  BearerConnectionTarget,
+  type PreparedHttpAuthorization,
+} from "../../../../packages/client-runtime/src/connection/model.ts";
+import { resolveDeviceHubAccess } from "../../../../packages/client-runtime/src/state/deviceHubAccess.ts";
+import { executeAuthenticatedEnvironmentHttpRequest } from "../../../../packages/client-runtime/src/state/environmentHttpAuth.ts";
 import * as ClientCapabilities from "../../../../packages/client-runtime/src/platform/capabilities.ts";
 import { layerRemoteHttpClient } from "../../../../packages/client-runtime/src/rpc/http.ts";
 import * as ServerConfig from "../config.ts";
@@ -44,8 +52,18 @@ const descriptor = {
   label: "Sample server",
   platform: { os: "linux", arch: "x64" },
   serverVersion: "0.0.0-test",
-  capabilities: { repositoryIdentity: true, serverProofVersion: SERVER_PROOF_VERSION },
+  capabilities: {
+    repositoryIdentity: true,
+    serverProofVersion: SERVER_PROOF_VERSION,
+    serverProofSignIn: true,
+  },
 } as ExecutionEnvironmentDescriptor;
+
+const TARGET = new BearerConnectionTarget({
+  environmentId: ENVIRONMENT_ID,
+  label: descriptor.label,
+  connectionId: "sample",
+});
 
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
@@ -79,6 +97,8 @@ it.effect("tells the paired server from another program that takes over its port
     );
     const { token } = yield* Context.get(auth, SessionStore.SessionStore).issue({
       method: "bearer-access-token",
+      subject: "one-time-token",
+      scopes: AuthStandardClientScopes,
     });
     const real = NodeHttp.createServer();
     // A kept connection could be reused just as its server stops, which fails the next sign-in.
@@ -100,11 +120,26 @@ it.effect("tells the paired server from another program that takes over its port
       read: () => Effect.sync(() => raw),
       write: (_, next) => Effect.sync(() => void (raw = next)),
     });
+    const sent: Array<{ readonly path: string; readonly text: string }> = [];
+    const spy: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      sent.push({
+        path: new URL(request.url).pathname,
+        text: `${request.url} ${JSON.stringify([...request.headers])} ${await request.clone().text()}`,
+      });
+      return fetch(request);
+    };
+    const signature = token.split(".")[1]!;
+    /** The paths of the requests since the last call, marked where one carried the sign-in itself. */
+    const takeSent = () =>
+      sent
+        .splice(0)
+        .map(({ path, text }) => (text.includes(signature) ? `${path} (saved sign-in)` : path));
     const client = Context.get(
       yield* Layer.build(
         RemoteEnvironmentAuthorization.layer.pipe(
           Layer.provide([
-            layerRemoteHttpClient(fetch),
+            layerRemoteHttpClient(spy),
             Layer.succeed(ServerProofHistory, history),
             Layer.succeed(ClientCapabilities.ClientPresentation, { metadata: {} }),
           ]),
@@ -128,6 +163,19 @@ it.effect("tells the paired server from another program that takes over its port
         Effect.map(Option.getOrThrow),
       );
 
+    let authorization: PreparedHttpAuthorization | undefined;
+    const sendAs = (
+      prepared: Parameters<typeof executeAuthenticatedEnvironmentHttpRequest>[0]["prepared"],
+    ) =>
+      executeAuthenticatedEnvironmentHttpRequest({
+        prepared,
+        group: "auth",
+        method: "GET",
+        url: (urls) => urls.session(),
+        timeoutMs: 5_000,
+        request: ({ client, headers }) => client.session({ headers }),
+      }).pipe(Effect.provide(layerRemoteHttpClient(spy)));
+
     const port = yield* Effect.scoped(
       Effect.gen(function* () {
         yield* Layer.build(
@@ -138,10 +186,51 @@ it.effect("tells the paired server from another program that takes over its port
         );
         const address = real.address();
         if (address === null || typeof address === "string") return yield* Effect.die("no port");
-        yield* signIn(address.port);
+        const { httpAuthorization, signSocketUrl, socketUrl } = yield* signIn(address.port);
         expect(yield* recorded(({ proven }) => proven !== undefined)).toMatchObject({
           events: [],
         });
+        const signed = signSocketUrl!(`${socketUrl}?a=one%20two&b=+`);
+        expect(signed).not.toContain(signature);
+        const opened = yield* Context.get(
+          auth,
+          EnvironmentAuth.EnvironmentAuth,
+        ).authenticateWebSocketUpgrade(
+          HttpServerRequest.fromWeb(new Request(signed.replace("ws:", "http:"))),
+          "rpc",
+        );
+        expect(opened.subject).toBe("one-time-token");
+        expect(takeSent()).toEqual([
+          ENVIRONMENT_DESCRIPTOR_PATH,
+          "/api/auth/server-proof",
+          "/api/auth/server-proof/token",
+        ]);
+
+        const prepared = {
+          environmentId: ENVIRONMENT_ID,
+          label: descriptor.label,
+          socketUrl,
+          httpBaseUrl: `http://127.0.0.1:${address.port}`,
+          httpAuthorization,
+          target: TARGET,
+        };
+        expect(yield* sendAs(prepared)).toMatchObject({ authenticated: true });
+        expect(takeSent()).toEqual([
+          "/api/auth/session",
+          "/api/auth/server-proof",
+          "/api/auth/session",
+        ]);
+        // Not open to the three-minute token: the first request learns it, the next goes straight on.
+        const ticket = "/api/auth/websocket-ticket/media";
+        yield* resolveDeviceHubAccess({ prepared, hubBasePath: "/hub" }).pipe(
+          Effect.provide(layerRemoteHttpClient(spy)),
+        );
+        expect(takeSent()).toEqual([ticket, "/api/auth/server-proof", ticket]);
+        yield* resolveDeviceHubAccess({ prepared, hubBasePath: "/hub" }).pipe(
+          Effect.provide(layerRemoteHttpClient(spy)),
+        );
+        expect(takeSent()).toEqual(["/api/auth/server-proof", ticket]);
+        authorization = httpAuthorization;
         return address.port;
       }),
     );
@@ -153,10 +242,52 @@ it.effect("tells the paired server from another program that takes over its port
       () => Effect.sync(() => standIn.close()),
     );
     // Recorded only: the sign-in goes on as before.
-    expect((yield* signIn(port)).socketUrl).toContain("wsTicket=any");
+    const besideStandIn = yield* signIn(port);
+    expect(besideStandIn).toMatchObject({
+      socketUrl: expect.stringContaining("wsTicket=any"),
+      httpAuthorization: { _tag: "Bearer" },
+    });
+    expect(takeSent()).toEqual([
+      ENVIRONMENT_DESCRIPTOR_PATH,
+      "/api/auth/server-proof",
+      "/api/auth/websocket-ticket/rpc (saved sign-in)",
+    ]);
     expect(yield* recorded(({ events }) => events.length > 0)).toMatchObject({
       proven: {},
       events: [{ kind: "mismatch", address: `http://127.0.0.1:${port}`, count: 1 }],
     });
+
+    // Every use of the saved sign-in counts, also what that connection sends from then on.
+    yield* Effect.exit(
+      sendAs({
+        environmentId: ENVIRONMENT_ID,
+        httpBaseUrl: `http://127.0.0.1:${port}`,
+        httpAuthorization: besideStandIn.httpAuthorization,
+        target: TARGET,
+      }),
+    );
+    expect(takeSent()).toEqual(["/api/auth/session (saved sign-in)"]);
+    expect((JSON.parse(raw ?? "{}") as StoredServerProofs).savedSignIn).toMatchObject({
+      question: { count: 1 },
+      connection: { count: 1 },
+    });
+
+    // So does an open connection whose sign-in was replaced, without a question for each request.
+    const renewed = yield* authorization?._tag === "Proof"
+      ? authorization.withToken(token)
+      : Effect.die("no proofs");
+    const prepared = {
+      environmentId: ENVIRONMENT_ID,
+      httpBaseUrl: `http://127.0.0.1:${port}`,
+      httpAuthorization: renewed,
+      target: TARGET,
+    };
+    yield* Effect.exit(sendAs(prepared));
+    yield* Effect.exit(sendAs(prepared));
+    expect(takeSent()).toEqual([
+      "/api/auth/server-proof",
+      "/api/auth/session (saved sign-in)",
+      "/api/auth/session (saved sign-in)",
+    ]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { afterEach, vi } from "vite-plus/test";
 import { ClientCapabilities } from "@weave/client-runtime/platform";
 import { ConnectionBlockedError, ConnectionTransientError } from "@weave/client-runtime/connection";
@@ -311,7 +312,11 @@ describe("desktop SSH pairing", () => {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
         bearerToken: "saved-token",
-        onReached: (httpBaseUrl) => Effect.sync(() => void calls.push(`reached ${httpBaseUrl}`)),
+        onReached: (httpBaseUrl) =>
+          Effect.sync(() => {
+            calls.push(`reached ${httpBaseUrl}`);
+            return Option.none();
+          }),
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
@@ -322,6 +327,25 @@ describe("desktop SSH pairing", () => {
         `reached ${SSH_BOOTSTRAP.httpBaseUrl}`,
         "session",
       ]);
+    }),
+  );
+
+  it.effect("does not send the saved token to a host that proved itself", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const bridge = makeBridge(calls);
+      const session = yield* Effect.promise(() => bridge.fetchSshSessionState("", ""));
+      calls.length = 0;
+
+      const prepared = yield* prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "saved-token",
+        onReached: () => Effect.succeedSome(session),
+      });
+
+      expect(prepared.bearerToken).toBe("saved-token");
+      expect(calls).toEqual(["ensure", "descriptor"]);
     }),
   );
 

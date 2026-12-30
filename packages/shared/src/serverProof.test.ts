@@ -16,6 +16,7 @@ import {
   verifyServerProofGrant,
   verifyServerProofUse,
   withoutSocketProof,
+  withSocketProof,
 } from "./serverProof.ts";
 
 const answer: ServerProofAnswer = {
@@ -150,6 +151,19 @@ describe("using a server's answer", () => {
     expect(verifyServerProofGrant(answer, { ...grant, check })).toBe(true);
     expect(verifyServerProofGrant(answer, { ...grant, accessToken: "other", check })).toBe(false);
     expect(verifyServerProofGrant(answer, { ...grant, expiresInSeconds: 9, check })).toBe(false);
+  });
+
+  it.each([
+    ["wss://host.example/ws?a=one%20two&b=+", "&", "/ws?a=one%20two&b=+"],
+    ["wss://host.example/ws", "?", "/ws"],
+    ["wss://host.example/ws?", "?", "/ws"],
+  ])("adds a socket's proof to %s without changing what is signed", (address, joint, target) => {
+    const signed = withSocketProof(address, "rpc", answer);
+    const use = { purpose: "socket", socket: "rpc", method: "GET", target } as const;
+    expect(signed).toBe(
+      `wss://host.example${target}${joint}wsProof=${makeServerProofUse(answer, use)}`,
+    );
+    expect(withoutSocketProof(signed)).toBe(`wss://host.example${target}`);
   });
 
   it.each(["", "1~1~D", `${makeServerProofUse(answer, uses[0]![1])}~more`])(

@@ -79,6 +79,22 @@ export function withoutSocketProof(target: string): string {
   return kept.length === 0 ? path : `${path}?${kept.join("&")}`;
 }
 
+/**
+ * `address` with the proof that opens this one socket. Call it last, because the proof covers every
+ * other parameter. Added as text: setting a parameter on a URL writes the whole query anew, which
+ * can spell what is signed differently.
+ */
+export function withSocketProof(
+  address: string,
+  socket: "rpc" | "media",
+  answer: ServerProofAnswer,
+): string {
+  const { protocol, host, pathname, search } = new URL(address);
+  const target = `${pathname}${search}`;
+  const proof = makeServerProofUse(answer, { purpose: "socket", socket, method: "GET", target });
+  return `${protocol}//${host}${target}${search === "" ? "?" : "&"}${SOCKET_PROOF_QUERY_PARAM}=${proof}`;
+}
+
 const utf8 = (value: string) => new TextEncoder().encode(value);
 
 /**

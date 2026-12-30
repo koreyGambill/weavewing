@@ -321,6 +321,46 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
+  it.effect("signs the socket's address after every other parameter is in it", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({
+        ...PREPARED,
+        signSocketUrl: (address) => `${address}&wsProof=x`,
+      });
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      expect(socket.url).toBe(`${PREPARED.socketUrl}&frameParts=1&wsProof=x`);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+    }),
+  );
+
+  it.effect.each([
+    ["before", 1],
+    ["after", 0],
+  ] as const)("says so when a socket closed %s it opened", ([when, times]) =>
+    Effect.gen(function* () {
+      let notOpened = 0;
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({
+        ...PREPARED,
+        socketNotOpened: Effect.sync(() => void notOpened++),
+      });
+      const socket = yield* awaitSocket(sockets);
+      if (when === "after") {
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+      }
+      socket.close();
+      yield* Effect.exit(session.closed);
+      expect(notOpened).toBe(times);
+    }),
+  );
+
   it.effect("owns one scoped websocket attempt and exposes readiness and closure", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();

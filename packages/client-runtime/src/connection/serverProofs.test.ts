@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -185,6 +186,8 @@ describe("checking a server beside the sign-in", () => {
       expect(yield* stored(restarted.history)).toEqual({
         proven: { firstAt: 1_000, lastAt: 5_000 },
         events: [],
+        // It proves itself, but does not announce that it takes proofs for signing in.
+        savedSignIn: { "no-capability": { firstAt: 1_000, lastAt: 5_000, count: 2 } },
       });
     }).pipe(Effect.scoped),
   );
@@ -318,27 +321,32 @@ describe("checking a server beside the sign-in", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records nothing about a server too old to prove itself, unless it once did", () =>
-    Effect.gen(function* () {
-      const storage = memoryStorage();
-      const old = makeServer({});
-      const client = yield* openClient(old, storage);
-      yield* client.signIn;
-      yield* client.checkEnded;
-      expect(old.asked.some((path) => path.endsWith("/server-proof"))).toBe(false);
-      expect(yield* stored(client.history)).toBeUndefined();
+  it.effect(
+    "records no failed check of a server too old for one, unless it once proved itself",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const old = makeServer({});
+        const client = yield* openClient(old, storage);
+        yield* client.signIn;
+        yield* client.checkEnded;
+        expect(old.asked.some((path) => path.endsWith("/server-proof"))).toBe(false);
+        expect(yield* stored(client.history)).toMatchObject({
+          events: [],
+          savedSignIn: { "no-capability": { count: 1 } },
+        });
 
-      const updated = yield* openClient(
-        makeServer({ version: SERVER_PROOF_VERSION, answer: genuine }),
-        storage,
-      );
-      yield* updated.signIn;
-      yield* updated.checkEnded;
-      const wentBack = yield* openClient(old, storage);
-      yield* wentBack.signIn;
-      yield* wentBack.checkEnded;
-      expect((yield* stored(wentBack.history))?.events).toMatchObject([{ kind: "unanswered" }]);
-    }).pipe(Effect.scoped),
+        const updated = yield* openClient(
+          makeServer({ version: SERVER_PROOF_VERSION, answer: genuine }),
+          storage,
+        );
+        yield* updated.signIn;
+        yield* updated.checkEnded;
+        const wentBack = yield* openClient(old, storage);
+        yield* wentBack.signIn;
+        yield* wentBack.checkEnded;
+        expect((yield* stored(wentBack.history))?.events).toMatchObject([{ kind: "unanswered" }]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("signs in when the record cannot be read or saved", () =>
@@ -383,6 +391,77 @@ describe("the record of checks", () => {
       expect((yield* stored(history))?.proven?.lastAt).toBe(2 * 60 * 60 * 1_000);
       yield* TestClock.adjust("1 day");
       expect(yield* writesFor(checked("a", "proven"))).toBe(1);
+    }),
+  );
+
+  it.effect("counts each reason to send the saved sign-in, across windows and restarts", () =>
+    Effect.gen(function* () {
+      const storage = memoryStorage();
+      const [here, there] = [
+        yield* makeServerProofHistory(storage),
+        yield* makeServerProofHistory(storage),
+      ];
+      const counts = () =>
+        Object.entries(JSON.parse(storage.texts.get(ENVIRONMENT_ID)!).savedSignIn).map(
+          ([reason, uses]) => `${reason} ${(uses as { count: number }).count}`,
+        );
+      yield* here.sentSavedSignIn(ENVIRONMENT_ID, "question");
+      yield* there.sentSavedSignIn(ENVIRONMENT_ID, "question");
+      yield* here.sentSavedSignIn(ENVIRONMENT_ID, "pause");
+      expect(counts()).toEqual(["question 2", "pause 1"]);
+      // Not written for each request, and nothing is lost by that.
+      const { writes } = storage;
+      for (let sent = 0; sent < 50; sent++) yield* here.sentSavedSignIn(ENVIRONMENT_ID, "pause");
+      expect(storage.writes).toBe(writes);
+      yield* TestClock.adjust(10_000);
+      yield* here.sentSavedSignIn(ENVIRONMENT_ID, "pause");
+      expect(counts()).toEqual(["question 2", "pause 52"]);
+
+      // A reason only a later version knows costs the server neither its history nor its counts.
+      const text = JSON.parse(storage.texts.get(ENVIRONMENT_ID)!);
+      text.savedSignIn.later = text.savedSignIn.pause;
+      storage.texts.set(ENVIRONMENT_ID, JSON.stringify(text));
+      const restarted = yield* makeServerProofHistory(storage);
+      const record = yield* restarted.begin(ENVIRONMENT_ID);
+      yield* record({ address: ORIGIN, result: "proven", durationMs: 1 });
+      expect(counts()).toEqual(["question 2", "pause 52", "later 52"]);
+      expect(yield* stored(restarted)).toMatchObject({ proven: {} });
+    }),
+  );
+
+  it.effect("loses no count while it saves others, or when saving them fails", () =>
+    Effect.gen(function* () {
+      const memory = memoryStorage();
+      const writing = yield* Queue.unbounded<void>();
+      const outcomes = yield* Queue.unbounded<"saved" | "failed">();
+      const history = yield* makeServerProofHistory({
+        read: memory.read,
+        write: Effect.fnUntraced(function* (environmentId: EnvironmentId, raw: string | null) {
+          yield* Queue.offer(writing, undefined);
+          if ((yield* Queue.take(outcomes)) === "failed") return yield* Effect.fail("full");
+          yield* memory.write(environmentId, raw);
+        }),
+      });
+      const send = Effect.forkChild(history.sentSavedSignIn(ENVIRONMENT_ID, "pause"));
+      const count = () =>
+        JSON.parse(memory.texts.get(ENVIRONMENT_ID) ?? "{}").savedSignIn?.pause.count;
+
+      const first = yield* send;
+      yield* Queue.take(writing);
+      const during = yield* send;
+      yield* Effect.yieldNow;
+      yield* Queue.offer(outcomes, "failed");
+      yield* Fiber.join(first);
+      expect(count()).toBeUndefined();
+
+      // Now both are saved, with one more that comes in meanwhile and is saved the next time.
+      yield* Queue.take(writing);
+      const meanwhile = yield* send;
+      yield* Effect.yieldNow;
+      yield* Queue.offerAll(outcomes, ["saved", "saved"]);
+      yield* Fiber.join(during);
+      yield* Fiber.join(meanwhile);
+      expect(count()).toBe(3);
     }),
   );
 

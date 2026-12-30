@@ -112,8 +112,60 @@ to grant access. Beside each sign-in with a saved token, the client also asks fo
 result on the device ([serverProofs](../../packages/client-runtime/src/connection/serverProofs.ts)).
 Only a complete answer with a wrong check value counts
 as a mismatch; anything else is no answer. Each server has a record of its own, apart from the
-saved connections. Nothing waits for that check or acts on it: the token is sent either way. The local desktop
-server, web sessions with a cookie, linked environments and the command line are not checked.
+saved connections.
+
+Where the server announces `serverProofSignIn`, the proof replaces the token
+([proofSignIn](../../packages/client-runtime/src/authorization/proofSignIn.ts)): one question before
+connecting opens the socket and gets the three-minute token for web requests. A request that token
+does not open is proven on its own, and the client learns from the server's refusal which those are.
+Results are only recorded so far. When a question fails, the client sends the saved token as before,
+and asks no more for a minute, so that no request waits for each question. A connection whose first
+question fails uses the saved token until it reconnects. Older servers get the token beside the
+check, which nothing waits for.
+
+#### Where the saved token is still sent
+
+Each time counts under its reason in the server's record (`savedSignIn`), apart from how the question
+went: a server can prove itself and still get the token afterwards.
+
+Counts are a lower bound, and a missing reason does not prove that a path is unused. They are saved at
+a reason's first time and then at most every ten seconds, so a restart can lose the last few. Two
+windows that save at once can lose one window's, and an older app drops them all when it saves.
+Whatever answers at the address can also choose its reason: hiding that it takes proofs looks like an
+older server, and staying silent like a slow network. **No check may block before this list is
+empty**, or each remaining line has an answer of its own.
+
+| Where                                                                      | Reason          |
+| -------------------------------------------------------------------------- | --------------- |
+| Socket ticket or web request, after the server did not prove itself        | `question`      |
+| The same, after it did, but the step to the web token failed               | `token`         |
+| Web request within a minute after either                                   | `pause`         |
+| The same, when the proof says that the session ended; it meets that error  | `ended`         |
+| Web request whose fresh proof was refused as late twice                    | `stale`         |
+| Web request with an address or a body that cannot be signed, such as forms | `unprovable`    |
+| Socket ticket, after a socket with a proof did not open                    | `socket`        |
+| Session read through the desktop over SSH, when no proof read it           | `ssh`           |
+| Socket ticket or SSH session, for a server that does not announce proofs   | `no-capability` |
+| Second ticket request, to a server without ticket audiences                | `second-ticket` |
+| Web request on a connection that began with the saved token                | `connection`    |
+
+An SSH session that no proof read can also have the reason `question` or `ended`.
+
+After each socket with a proof that did not open, one socket opens with a ticket. That is one ticket
+per failed attempt, not one overall: while nothing opens, proof and ticket take turns, for each
+address and each window. Checking for a better route also prepares a ticket. `socket` counts attempts
+that the app ended itself as well, such as on a timeout or a change of route.
+
+To close before blocking, although it sends no saved token: the updater for outdated servers opens a
+socket of its own, and has no other way when its proof is refused.
+
+These send a token without any check, so no record counts them: the local desktop server, linked
+environments and the command line. Web sessions with a cookie are not checked either.
+
+A question may take two seconds. Slow connections reach that limit in ordinary use and count as
+`question`, so blocking needs another try or a longer limit first. Repeated `refused` and
+`unanswered` results are saved once a day and count too low; use the reasons above to decide.
+
 Nothing the server answers early is applied until the supervisor
 publishes the session, and a connection that fails first is withdrawn with its answers.
 
