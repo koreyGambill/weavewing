@@ -369,7 +369,7 @@ it.each(["panel", "rail", "shortcut"] as const)(
   },
 );
 
-it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async () => {
+it("lists bookmark to-dos in Marks All, and plain bookmarks only as saved", async () => {
   const thread = threadWithHistory("checklist-bookmarks", 1);
   const bookmark = {
     threadId: thread.id,
@@ -410,7 +410,12 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
   await expect
     .element(checklist.getByRole("checkbox", { name: "Mark done: Follow up" }))
     .toBeVisible();
-  expect(checklist.getByText("Saved only").query()).toBeNull();
+  const todos = checklist.getByRole("region", { name: "Your to-dos" });
+  expect(todos.getByText("Saved only").query()).toBeNull();
+  const saved = checklist.getByRole("region", { name: "Saved" });
+  await expect.element(saved.getByText("Saved only")).toBeVisible();
+  expect(saved.getByText("Follow up").query()).toBeNull();
+  // The count is of what there is to do.
   await expect
     .element(
       screen
