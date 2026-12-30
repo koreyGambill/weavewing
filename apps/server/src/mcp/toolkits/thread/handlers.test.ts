@@ -2,6 +2,7 @@ import { channelReportJson } from "./channelReportFrame.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  ChannelList,
   MessageId,
   EnvironmentId,
   OrchestratorMcpFailure,
@@ -14,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
@@ -33,6 +35,8 @@ import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+
+const decodeAsCommandLine = Schema.decodeUnknownEffect(Schema.fromJsonString(ChannelList));
 
 it.effect("defaults to compact context pages and lets callers request full tool lists", () =>
   Effect.gen(function* () {
@@ -380,6 +384,39 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         { kind: "user", id: "local-user" },
       );
     }
+    // Only the app shows what the user read and saved. Any program can run the command line.
+    yield* notifications.dispatchChannel(
+      { type: "channel.post-action", channelId, postId: 1, action: { type: "flag" } },
+      { kind: "user", id: "local-user" },
+    );
+    const fromCli = (postingIdentity: string, args: Record<string, unknown>) =>
+      server.callTool({ name: "weave_channel_read", arguments: args }).pipe(
+        Effect.provideService(Invocation.McpInvocationContext, {
+          ...scope(false),
+          client: { sessionId: "cli", label: "CLI", access: "full-access", postingIdentity },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const agentCli = Invocation.localCliIdentity(callerId);
+    const personal =
+      /"(flagged":true|mark|unreadPosts|seenPosts|newPostCount|marksRevision|postsRevision|readThroughPostId|unreadAnswers|newAnswersFrom)/;
+    const told = (result: { readonly structuredContent?: unknown }) =>
+      Object.values(result.structuredContent as Record<string, string>).join();
+    for (const args of [{}, { name: "reports" }, { name: "reports", postId: 1 }]) {
+      const toAgent = told(yield* channelCall("weave_channel_read", args));
+      expect(toAgent).not.toMatch(personal);
+      expect(toAgent).not.toMatch(/"(flagged|unreadCount|unreadHasIssues)"/);
+      for (const identity of [agentCli, Invocation.LOCAL_CLI_IDENTITY])
+        expect(told(yield* fromCli(identity, args))).not.toMatch(personal);
+    }
+    // The command line reads both answers with the whole schema.
+    const decodes = (yield* fromCli(agentCli, {})).structuredContent as { channels: string };
+    yield* decodeAsCommandLine(channelReportJson(decodes.channels));
+    const saved = { name: "reports", flagged: true };
+    expect((yield* channelCall("weave_channel_read", saved)).isError).toBe(true);
+    expect((yield* fromCli(agentCli, saved)).isError).toBe(true);
+    expect((yield* fromCli(agentCli, { ...saved, flagged: false })).isError).not.toBe(true);
+    expect((yield* fromCli(Invocation.LOCAL_CLI_IDENTITY, saved)).isError).toBe(true);
     const answered = JSON.stringify(
       (yield* channelCall("weave_channel_read", { name: "reports" })).structuredContent,
     );

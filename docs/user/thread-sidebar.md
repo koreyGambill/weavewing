@@ -395,18 +395,28 @@ to see only that one. Channels with news come first. When two computers have a c
 name, the computer's name stands behind it.
 
 A channel with news opens at the line **New**, above the first message you have not read. **Jump to
-newest** goes to the end and marks nothing as read; **Mark all as read** stands at the line and in the
-**…** menu. A blue dot marks a message you have not read. It fades once you have had that message and
-all earlier ones of its channel on screen for a moment, in the window you work in; **Settings → Mark
-as read** can leave that to you. Your other devices show the same.
+newest** goes to the end and marks nothing as read. A line there says how many unread messages are
+above, and a click on it leads back to **New**. **Mark all as read** stands beside it, at **New** and in the
+**…** menu. A blue dot marks a message you have not read. It fades once you have had that message on
+screen for a moment, in the window you work in; **Settings → Mark as read** can leave that to you.
+Your other devices show the same.
 
-**Everything**, **Unread** and **Saved** choose what shows, and with Alerts open also **Waiting for
-you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
+**Mark as unread** brings a message's dot back for later. It stays while you go on reading, and also
+when you leave and come back within a few seconds. Once you have closed Channels or had its window out
+of sight for longer than that, the message counts like any other: it is read when you see it again.
+Marked on another device while Channels is open here, it waits the same way. **Mark all as read**
+clears it too. The mobile app does not show it yet, but leaves it alone.
+
+**Everything**, **Unread**, **To do** and **Saved** choose what shows, and with Alerts open also
+**Waiting for you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
 loads them. A message you began to write stays with its channel, and an answer with its message.
 
-Point at a message, or tap it, for its buttons: mark the channel as read up to there,
-save, answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
-message says how long ago it came; point at that for the exact time.
+Point at a message, or tap it, for its buttons: mark it as read or unread, save it, take it as a to-do,
+answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
+message says how long ago it came; point at that for the exact time. A to-do's button becomes
+**Done**. Saved messages and to-dos are [Marks](#marks) too, so **All** in Marks lists them under their
+channel, and they stay when the channel deletes old messages. A to-do that is done goes with the
+others. Only the app shows what you read, saved or took as a to-do: no agent sees it, and neither does the `weavewing` command. A computer with an older version has neither **Mark as unread** nor to-dos.
 
 Type in the search field to find messages. **Show only these** and **Hide these** keep a word, and
 you can add more. Enter keeps the word too, and a **-** before it hides what it finds.

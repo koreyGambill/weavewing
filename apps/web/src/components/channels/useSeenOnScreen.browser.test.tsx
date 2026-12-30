@@ -6,13 +6,15 @@ import { useSeenOnScreen } from "./useSeenOnScreen";
 
 function Rows({
   shown,
+  wanted = ["first", "later"],
   onSeen,
 }: {
   shown: readonly string[];
+  wanted?: readonly string[];
   onSeen: (keys: readonly string[]) => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
-  useSeenOnScreen(viewport, ["first", "later"], onSeen);
+  useSeenOnScreen(viewport, wanted, onSeen);
   return (
     <div ref={viewport} style={{ height: 200, overflow: "auto" }}>
       {shown.map((key) => (
@@ -116,4 +118,17 @@ it("counts a message taller than the page once its end was there, and anew when 
   expect(onSeen).not.toHaveBeenCalled();
   vi.advanceTimersByTime(500);
   expect(onSeen).toHaveBeenCalledExactlyOnceWith(["first"]);
+});
+
+it("can see a message once more after it was read and marked as unread", async () => {
+  using control = controlled();
+  const onSeen = vi.fn();
+  await using screen = await render(<Rows shown={["first"]} onSeen={onSeen} />);
+  control.near(screen.getByText("first").element());
+  vi.advanceTimersByTime(2_000);
+  expect(onSeen).toHaveBeenCalledTimes(1);
+  await screen.rerender(<Rows shown={["first"]} wanted={[]} onSeen={onSeen} />);
+  await screen.rerender(<Rows shown={["first"]} onSeen={onSeen} />);
+  vi.advanceTimersByTime(2_000);
+  expect(onSeen).toHaveBeenCalledTimes(2);
 });

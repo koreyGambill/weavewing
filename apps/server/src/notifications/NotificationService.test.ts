@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type Channel,
   ChannelDispatchInput,
+  ChannelList,
   type ChannelError,
   type ChannelPost,
   GroupId,
@@ -11,11 +12,11 @@ import {
   ProjectId,
   ScheduledTaskId,
   ThreadId,
-  type ChannelList,
   type ChannelSubscription,
   type NotificationSource,
   type NotificationStreamEvent,
 } from "@weave/contracts";
+import { channelReadState, isPostRead } from "@weave/shared/feedPostState";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -37,6 +38,8 @@ const testLayer = Service.layer.pipe(
   Layer.provideMerge(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
 );
 const isChannelDispatch = Schema.is(ChannelDispatchInput);
+const encodeList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
+const decodeList = Schema.decodeUnknownEffect(Schema.fromJsonString(ChannelList));
 const agent = (thread: string): NotificationSource => ({
   kind: "agent",
   threadId: ThreadId.make(thread),
@@ -473,7 +476,7 @@ it.effect("retains the newest 500 feed posts and advances unread independently o
     const input = { name: "reports", title: "Finished report" };
     for (let index = 0; index < 501; index++) {
       if (index > 0 && index % 60 === 0) yield* TestClock.adjust("1 hour");
-      yield* service.postChannel(input, author);
+      yield* service.postChannel(input, { kind: "system", id: "script" });
     }
     const channels = yield* service.listChannels();
     const feed = channels.find((channel) => channel.slug === input.name);
@@ -837,6 +840,263 @@ it.effect("never reads past a snoozed alert, whatever a device asks for", () =>
     // What arrives late moves nothing back, and neither does a snooze of a read alert.
     yield* act(one!.id, { type: "snooze", until: "1970-01-01T03:00:00.000Z" });
     assert.strictEqual(yield* read(one!.id), three!.id);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+/** A channel with `count` posts of a script, and shorthands for what a test does to it. */
+const reports = (count: number) =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const user = { kind: "user", id: "test" } as const;
+    const script = { kind: "system", id: "script" } as const;
+    let channelId!: Channel["id"];
+    for (let index = 1; index <= count; index++)
+      channelId = (yield* service.postChannel({ name: "Reports", title: `Post ${index}` }, script))
+        .channelId;
+    const channel = service
+      .listChannels()
+      .pipe(Effect.map((channels) => channels.find(({ id }) => id === channelId)!));
+    return {
+      service,
+      user,
+      channelId,
+      dispatch: (input: ChannelDispatchInput) => service.dispatchChannel(input, user),
+      /** What was on a screen, with the marks the app saw there. */
+      saw: (...posts: ReadonlyArray<{ readonly postId: number; readonly mark?: number }>) =>
+        service.dispatchChannel({ type: "channel.mark-seen", channelId, posts }, user),
+      mark: (postId: number, seen: boolean) =>
+        service.dispatchChannel({ type: "channel.mark-post", channelId, postId, seen }, user),
+      markOf: (postId: number) =>
+        channel.pipe(
+          Effect.map(({ unreadPosts }) => unreadPosts!.find((post) => post.postId === postId)!),
+        ),
+      readTo: (postId: number, everything?: true) =>
+        service.dispatchChannel(
+          { type: "channel.mark-read", channelId, postId, ...(everything ? { everything } : {}) },
+          user,
+        ),
+      /** Position, posts read ahead of it, posts marked unread, how many are new, and what older apps count. */
+      state: channel.pipe(
+        Effect.map(({ readThroughPostId, seenPosts, unreadPosts, newPostCount, unreadCount }) => [
+          readThroughPostId,
+          seenPosts,
+          unreadPosts?.map(({ postId }) => postId),
+          newPostCount,
+          unreadCount,
+        ]),
+      ),
+    };
+  });
+const posts = (...ids: ReadonlyArray<number>) => ids.map((postId) => ({ postId }));
+
+it.effect("reads single posts and moves the position as far as nothing unread is left", () =>
+  Effect.gen(function* () {
+    const { saw, state } = yield* reports(6);
+    assert.deepStrictEqual(yield* state, [null, [], [], 6, 6]);
+    yield* saw(...posts(3, 5));
+    assert.deepStrictEqual(yield* state, [null, [3, 5], [], 4, 4]);
+    yield* saw(...posts(1, 2));
+    assert.deepStrictEqual(yield* state, [3, [5], [], 2, 2]);
+    yield* saw(...posts(4));
+    assert.deepStrictEqual(yield* state, [5, [], [], 1, 1]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reads a post marked as unread only for an app that saw that very mark", () =>
+  Effect.gen(function* () {
+    const { saw, mark, markOf, readTo, state } = yield* reports(5);
+    yield* readTo(4);
+    yield* mark(2, false);
+    // Older apps, which could not find it, do not count it.
+    assert.deepStrictEqual(yield* state, [4, [], [2], 2, 1]);
+    // Another device had it on screen before that, and its word arrives late.
+    yield* saw({ postId: 2 });
+    assert.deepStrictEqual(yield* state, [4, [], [2], 2, 1]);
+    // One that saw an earlier mark, while the user marked it once more, says nothing about this one.
+    const earlier = yield* markOf(2);
+    yield* mark(2, true);
+    yield* mark(2, false);
+    yield* saw(earlier);
+    assert.deepStrictEqual(yield* state, [4, [], [2], 2, 1]);
+    yield* saw(yield* markOf(2));
+    assert.deepStrictEqual(yield* state, [4, [], [], 1, 1]);
+    // By hand the later action wins, also for a post after the position.
+    yield* saw({ postId: 5 });
+    yield* mark(5, false);
+    assert.deepStrictEqual(yield* state, [5, [], [5], 1, 0]);
+    yield* mark(5, true);
+    assert.deepStrictEqual(yield* state, [5, [], [], 0, 0]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps what was marked unread when an app reads past it, until all is marked read", () =>
+  Effect.gen(function* () {
+    const { mark, readTo, state } = yield* reports(60);
+    yield* readTo(40);
+    for (const id of [10, 35, 55]) yield* mark(id, false);
+    // As today's phone app does for what was on its screen. A late one moves nothing back.
+    yield* readTo(50);
+    assert.deepStrictEqual(yield* state, [50, [], [10, 35, 55], 12, 10]);
+    yield* readTo(20);
+    assert.deepStrictEqual(yield* state, [50, [], [10, 35, 55], 12, 10]);
+    yield* readTo(60);
+    assert.deepStrictEqual(yield* state, [60, [], [10, 35, 55], 3, 0]);
+    yield* readTo(60, true);
+    assert.deepStrictEqual(yield* state, [60, [], [], 0, 0]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("counts alerts to read apart from those that wait, and leaves out sleeping ones", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const user = { kind: "user", id: "test" } as const;
+    for (const title of ["One", "Two", "Three"])
+      yield* service.raise(raiseInput(agent(title), `Issue ${title}`));
+    const channelId = (yield* service.listChannels())[0]!.id;
+    const [three, two, one] = (yield* service.pageChannel({ channelId })).posts;
+    const dispatch = (input: ChannelDispatchInput) => service.dispatchChannel(input, user);
+    /** Position, posts read ahead, how many to read, how many wait. */
+    const state = service
+      .listChannels()
+      .pipe(
+        Effect.map(([alerts]) => [
+          alerts?.readThroughPostId,
+          alerts?.seenPosts,
+          alerts?.newPostCount,
+          alerts?.unreadCount,
+        ]),
+      );
+    const snooze = (postId: number, until: string) =>
+      dispatch({
+        type: "channel.post-action",
+        channelId,
+        postId,
+        action: { type: "snooze", until },
+      });
+    // Dealt with on another device, but nobody read it.
+    yield* dispatch({
+      type: "channel.post-action",
+      channelId,
+      postId: one!.id,
+      action: { type: "acknowledge" },
+    });
+    assert.deepStrictEqual(yield* state, [null, [], 3, 2]);
+    yield* snooze(two!.id, "1970-01-01T01:00:00.000Z");
+    yield* dispatch({
+      type: "channel.mark-seen",
+      channelId,
+      posts: posts(two!.id, three!.id),
+    });
+    assert.deepStrictEqual(yield* state, [null, [three!.id], 1, 1]);
+    yield* dispatch({ type: "channel.mark-read", channelId, postId: three!.id, everything: true });
+    assert.deepStrictEqual(yield* state, [one!.id, [three!.id], 0, 1]);
+    // It wakes while Catch up is still open. The user decided before that.
+    yield* TestClock.adjust("61 minutes");
+    yield* dispatch({
+      type: "channel.mark-read",
+      channelId,
+      postId: three!.id,
+      everything: true,
+      decidedMsAgo: 2 * 60_000,
+    });
+    assert.deepStrictEqual(yield* state, [one!.id, [three!.id], 1, 2]);
+    yield* dispatch({ type: "channel.mark-seen", channelId, posts: posts(two!.id) });
+    assert.deepStrictEqual(yield* state, [three!.id, [], 0, 2]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("tells apps that nothing is read yet, also after the only alert was acknowledged", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    yield* service.raise(raiseInput(agent("One"), "Issue One"));
+    const channelId = (yield* service.listChannels())[0]!.id;
+    const [one] = (yield* service.pageChannel({ channelId })).posts;
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId,
+        postId: one!.id,
+        action: { type: "acknowledge" },
+      },
+      { kind: "user", id: "test" },
+    );
+    // As an app receives it. A position that is absent would say that all is read.
+    const [alerts] = yield* encodeList(yield* service.listChannels()).pipe(
+      Effect.flatMap(decodeList),
+    );
+    assert.deepInclude(alerts, { unreadCount: 0, newPostCount: 1, readThroughPostId: null });
+    const state = channelReadState(alerts!);
+    assert.isFalse(isPostRead(one!.id, state));
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps an alert marked as unread when the older inbox marks all as read", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const user = { kind: "user", id: "test" } as const;
+    for (const title of ["One", "Two"])
+      yield* service.raise(raiseInput(agent(title), `Issue ${title}`));
+    const channelId = (yield* service.listChannels())[0]!.id;
+    const [, one] = (yield* service.pageChannel({ channelId })).posts;
+    const postId = one!.id;
+    yield* service.dispatchChannel(
+      { type: "channel.post-action", channelId, postId, action: { type: "acknowledge" } },
+      user,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-post", channelId, postId, seen: false },
+      user,
+    );
+    assert.strictEqual((yield* service.markAllRead()).count, 1);
+    const [alerts] = yield* service.listChannels();
+    assert.deepStrictEqual(
+      alerts?.unreadPosts?.map((post) => post.postId),
+      [postId],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps saved posts and open to-dos past the channel's limits, whoever saved them", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { service, dispatch, channelId } = yield* reports(5);
+    const flag = (postId: number, type: "flag" | "unflag") =>
+      dispatch({ type: "channel.post-action", channelId, postId, action: { type } });
+    const kept = service
+      .pageChannel({ channelId })
+      .pipe(Effect.map(({ posts }) => posts.map(({ id, mark, flagged }) => [id, mark, flagged])));
+    const bookmark = (postId: number, todo: 0 | 1, doneAt: string | null) =>
+      sql`INSERT INTO message_bookmarks
+        (bookmark_id, thread_id, message_id, passage_key, role, excerpt, todo, flagged_at, done_at)
+        VALUES (${`b${postId}`}, ${`channel:${channelId}`}, ${`channel-post:${channelId}:${postId}`},
+          '', 'assistant', 'Post', ${todo}, '1970-01-01', ${doneAt})`;
+    yield* flag(1, "flag");
+    yield* flag(2, "flag");
+    yield* flag(2, "unflag");
+    yield* bookmark(3, 1, null);
+    yield* bookmark(4, 1, "1970-01-01");
+    // An older build knows nothing but this column.
+    yield* sql`UPDATE notifications SET flagged = 1 WHERE channel_sequence = 5`;
+    assert.deepStrictEqual(yield* kept, [
+      [5, "saved", true],
+      [4, "done", false],
+      [3, "todo", false],
+      [2, undefined, false],
+      [1, "saved", true],
+    ]);
+    yield* sql`UPDATE notifications SET flagged = 0 WHERE channel_sequence = 5`;
+    // Saving a to-do makes it a saved one, and taking a saved one as a to-do ends that.
+    yield* sql`UPDATE message_bookmarks SET todo = 1 WHERE message_id LIKE '%:1'`;
+    assert.deepStrictEqual((yield* kept).at(-1), [1, "todo", false]);
+    yield* sql`UPDATE notifications SET flagged = 1 WHERE channel_sequence = 1`;
+    assert.lengthOf(yield* sql`SELECT 1 FROM message_bookmarks`, 3);
+    yield* TestClock.adjust("100 days");
+    yield* service.postChannel({ name: "Reports", title: "Later" }, { kind: "system", id: "s" });
+    assert.deepStrictEqual(yield* kept, [
+      [6, undefined, false],
+      [3, "todo", false],
+      [1, "saved", true],
+    ]);
   }).pipe(Effect.provide(testLayer)),
 );
 

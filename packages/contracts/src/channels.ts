@@ -216,6 +216,22 @@ export const Channel = Schema.Struct({
   /** The thread that messages from outside this machine may wake here, if the owner allows it. */
   listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
+  /**
+   * Where single posts differ from the read position: read ones after it, and ones anywhere that the
+   * user marked as unread. Each such mark has its own number, by which `channel.mark-seen` names it.
+   * A server that takes that command always sends both lists.
+   */
+  seenPosts: Schema.optionalKey(Schema.Array(ChannelPostId)),
+  unreadPosts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ postId: ChannelPostId, mark: Schema.Int })),
+  ),
+  /**
+   * How many posts the user has yet to read, sent with the two lists. `unreadCount` counts for older
+   * clients: what waits in Alerts, and elsewhere only posts after the position.
+   */
+  newPostCount: Schema.optionalKey(NonNegativeInt),
+  /** Rises with each change of a mark on a post, so that an open list of marks loads them again. */
+  marksRevision: Schema.optionalKey(NonNegativeInt),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
   /**
@@ -321,6 +337,8 @@ export const ChannelPost = Schema.Struct({
   channelId: ChannelId,
   author: ChannelAuthor,
   createdAt: Timestamp,
+  /** Saved, or the user's to-do. Older clients know only `flagged`, which means saved. */
+  mark: Schema.optionalKey(Schema.Literals(["saved", "todo", "done"])),
   flagged: Schema.Boolean,
   notificationSuppressed: Schema.optionalKey(Schema.Boolean),
   acknowledgedAt: Schema.NullOr(Timestamp),
@@ -440,6 +458,8 @@ export const ChannelPostsInput = Schema.Struct({
   notificationId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   unacknowledged: Schema.optionalKey(Schema.Boolean),
   flagged: Schema.optionalKey(Schema.Boolean),
+  /** Only the user's open to-dos, on a server that sends `Channel.seenPosts`. */
+  todo: Schema.optionalKey(Schema.Boolean),
   /** Only posts authored by or about this thread. */
   threadId: Schema.optionalKey(ChannelThreadId),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -459,10 +479,35 @@ export const ChannelDispatchInput = Schema.Union([
     name: ChannelName,
     settings: Schema.optionalKey(ChannelSettings),
   }),
+  /**
+   * The user had these posts on screen, whatever lies before them. One marked as unread is read only
+   * with the number of that mark, so a newer mark stays, and a snoozed alert stays unread.
+   */
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-seen"),
+    channelId: ChannelId,
+    posts: Schema.Array(
+      Schema.Struct({ postId: ChannelPostId, mark: Schema.optionalKey(Schema.Int) }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  }),
+  /** The user marks one post as read or unread by hand. A snoozed alert stays unread. */
+  Schema.Struct({
+    type: Schema.Literal("channel.mark-post"),
+    channelId: ChannelId,
+    postId: ChannelPostId,
+    seen: Schema.Boolean,
+  }),
+  /**
+   * Everything up to this post is read, except snoozed alerts and what the user marked as unread.
+   * With `everything`, the user asked for it, and those marks go too.
+   */
   Schema.Struct({
     type: Schema.Literal("channel.mark-read"),
     channelId: ChannelId,
     postId: ChannelPostId,
+    everything: Schema.optionalKey(Schema.Boolean),
+    /** How long ago the user decided. An alert that slept then stays unread. */
+    decidedMsAgo: Schema.optionalKey(NonNegativeInt),
   }),
   /**
    * The user has seen the answers up to this one: under the post where it was on screen, or, without

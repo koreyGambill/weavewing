@@ -25,6 +25,7 @@ import {
 } from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { modelSelectionCommandType } from "@weave/shared/model";
@@ -217,10 +218,43 @@ const isWorkingShell = (
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
   `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
-const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
-const encodeIncident = Schema.encodeEffect(Schema.fromJsonString(ChannelIncident));
-const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
+const encodeChannelList = Schema.encodeEffect(ChannelList);
+const encodeChannelPage = Schema.encodeEffect(ChannelPostsPage);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+/**
+ * Leaves out what the user has read, saved or taken as a to-do, which only the app shows them. The
+ * command line cannot do without some of these. It gets them blank, since a program that runs it
+ * cannot be told from a person.
+ */
+const channelsFor = (
+  { client }: McpInvocationContext.McpInvocationScope,
+  channels: typeof ChannelList.Encoded,
+) =>
+  channels.map((channel) => ({
+    ...Struct.omit(channel, [
+      "unreadCount",
+      "unreadHasIssues",
+      "unreadAnswers",
+      "readThroughPostId",
+      "seenPosts",
+      "unreadPosts",
+      "newPostCount",
+      "marksRevision",
+      // It rises with a mark on a post, too.
+      "postsRevision",
+    ]),
+    ...(McpInvocationContext.isLocalCli(client) ? { unreadCount: 0, unreadHasIssues: false } : {}),
+  }));
+const postsFor = (
+  { client }: McpInvocationContext.McpInvocationScope,
+  posts: (typeof ChannelPostsPage.Encoded)["posts"],
+) =>
+  posts.map((post) => ({
+    ...Struct.omit(post, ["reminder", "mark", "flagged", "newAnswersFrom"]),
+    ...(McpInvocationContext.isLocalCli(client) ? { flagged: false } : {}),
+  }));
+const encodeIncident = Schema.encodeEffect(Schema.fromJsonString(ChannelIncident));
 const channelFailure = (error: ChannelError) =>
   new OrchestratorMcpFailure({
     code: error.reason === "storage" ? "orchestration_error" : "invalid_request",
@@ -540,6 +574,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
       const random = yield* SecureRandom.SecureRandom;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      // Older command lines always send it, as false.
+      if (input.flagged === true)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only the app shows what the user saved.",
+        });
       if (name === undefined) {
         if (answersBefore !== undefined || Object.keys(input).length > 0) {
           return yield* new OrchestratorMcpFailure({
@@ -550,7 +591,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const channels = yield* notifications
           .listChannels(false)
           .pipe(Effect.mapError(channelFailure));
-        const json = yield* encodeChannelList(channels).pipe(Effect.mapError(unavailable));
+        const json = yield* encodeChannelList(channels).pipe(
+          Effect.flatMap((list) => encodeJson(channelsFor(scope, list))),
+          Effect.mapError(unavailable),
+        );
         return { channels: frameChannelReports(json, yield* random.uuidV4()) };
       }
       if (answersBefore !== undefined && input.postId === undefined) {
@@ -567,11 +611,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
       const json = yield* encodeChannelPage({
         ...page,
-        // What the user saved is theirs alone.
-        posts: page.posts.map(({ reminder: _reminder, ...post }) =>
+        posts: page.posts.map((post) =>
           input.postId === undefined ? listedPost(post) : readPost(post, answersBefore),
         ),
-      }).pipe(Effect.mapError(unavailable));
+      }).pipe(
+        Effect.flatMap((shown) => encodeJson({ ...shown, posts: postsFor(scope, shown.posts) })),
+        Effect.mapError(unavailable),
+      );
       return { reports: frameChannelReports(json, yield* random.uuidV4()) };
     }),
   ),

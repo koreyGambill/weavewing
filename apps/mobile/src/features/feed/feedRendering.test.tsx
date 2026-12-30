@@ -1987,7 +1987,12 @@ it("marks all posts read, goes to the newest, and never acknowledges one", async
   expect(scroller()?.dataset.startsAt).toBe("2");
   vi.mocked(updateFeed).mockResolvedValue(true);
   await act(async () => button()?.click());
-  const read = { type: "channel.mark-read", channelId: alertChannel.id, postId: 4 };
+  const read = {
+    type: "channel.mark-read",
+    channelId: alertChannel.id,
+    postId: 4,
+    everything: true,
+  };
   expect(vi.mocked(updateFeed).mock.calls).toEqual([
     [environmentId, read, false],
     [environmentId, read, false],
@@ -2440,7 +2445,7 @@ it("settles a new answer that the lines under its post hold, and leaves a way to
   feed.sent();
   await feed.press("Mark all read");
   expect(feed.sent()).toEqual([
-    { type: "channel.mark-read", channelId: channel.id, postId: 2 },
+    { type: "channel.mark-read", channelId: channel.id, postId: 2, everything: true },
     answersRead(7),
   ]);
 });

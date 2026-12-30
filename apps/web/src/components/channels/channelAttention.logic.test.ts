@@ -62,3 +62,17 @@ it("counts new answers to the user in a channel whose posts show only in the lis
   const muted = { ...quiet, settings: { ...quiet.settings, unreadDot: "muted" as const } };
   expect(channelBellAttention([muted])).toEqual({ alerts: 0, pendingPosts: 0, unreadPosts: 0 });
 });
+
+it("counts what the user has yet to read, not what older apps are told", () => {
+  const feed: Channel = {
+    ...alerts,
+    kind: "feed",
+    unreadCount: 1,
+    readThroughPostId: 10 as never,
+    seenPosts: [],
+    unreadPosts: [],
+    newPostCount: 2,
+    settings: { ...alerts.settings, mustAcknowledge: false },
+  };
+  expect(channelBellAttention([feed]).unreadPosts).toBe(2);
+});

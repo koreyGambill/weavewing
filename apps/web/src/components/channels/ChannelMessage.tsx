@@ -4,14 +4,17 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import {
+  channelPostMark,
+  markSource,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelReply,
   type EnvironmentId,
+  type MessageFollowUpUpdateInput,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { bodySaysTitle } from "@weave/shared/channelFlow";
+import { bodySaysTitle, isOwnMessage } from "@weave/shared/channelFlow";
 import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import { isChannelPostSnoozed } from "@weave/shared/feedPostState";
@@ -19,7 +22,11 @@ import {
   ArrowUpRightIcon,
   BookmarkIcon,
   CheckIcon,
+  CircleCheckIcon,
   EllipsisIcon,
+  FlagIcon,
+  MailIcon,
+  MailOpenIcon,
   ReplyIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -29,6 +36,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { messageRevealNavigation } from "../../lib/assistantCitationNavigation";
 import { cn } from "../../lib/utils";
+import { messageFollowUpsUpdate, useMessageFollowUpUpdate } from "../../state/messageFollowUps";
 import ChatMarkdown from "../ChatMarkdown";
 import { openInitiative } from "../initiative/openInitiative";
 import { formatSideToolTime } from "../SideToolFrame";
@@ -48,6 +56,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
+import { openChannelPost } from "./channelNavigation";
 import type { channelSender } from "./channelSender";
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ConfirmDelete } from "./ChannelDialogs";
@@ -92,9 +101,11 @@ export type ChannelMessageProps = {
   age: string;
   unread: boolean;
   mustAcknowledge: boolean;
+  /** Its server keeps for single posts whether they are read, and takes to-dos. */
+  single: boolean;
   /** Who took the message on, or why it woke nobody. */
   note: string | null;
-  reminderThreadTitle: string | null;
+  reminderTitle: string | null;
   /** Shown to read only, as on a card of Catch up. */
   quiet: boolean;
   canWrite: boolean;
@@ -273,7 +284,7 @@ function MessageHeading({
 function PostContent({
   environmentId,
   post,
-  reminderThreadTitle,
+  reminderTitle,
   utc,
   onOpenLink,
 }: ChannelMessageProps & {
@@ -335,11 +346,11 @@ function PostContent({
           )}
         </div>
       ) : null}
-      {post.reminder && thread && reminderThreadTitle !== null ? (
+      {post.reminder && reminderTitle !== null ? (
         <SavedMessageLink
           environmentId={environmentId}
-          threadId={ThreadId.make(thread)}
-          threadTitle={reminderThreadTitle}
+          threadId={thread}
+          title={reminderTitle}
           reminder={post.reminder}
         />
       ) : null}
@@ -461,7 +472,12 @@ function PostMarks({
         post={post}
         onEnd={canWrite ? () => act("end-incident") : undefined}
       />
-      {needsAck || snoozed || occurrences > 1 || post.flagged || post.alert?.dismissedAt ? (
+      {needsAck ||
+      snoozed ||
+      occurrences > 1 ||
+      post.flagged ||
+      post.mark ||
+      post.alert?.dismissedAt ? (
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground [&_svg]:size-3.5">
           {needsAck ? (
             <span className="inline-flex items-center gap-1 text-warning-foreground">
@@ -478,6 +494,17 @@ function PostMarks({
             <span className="inline-flex items-center gap-1">
               <BookmarkIcon aria-hidden />
               Saved
+            </span>
+          ) : null}
+          {post.mark === "todo" ? (
+            <span className="inline-flex items-center gap-1">
+              <FlagIcon aria-hidden />
+              To do
+            </span>
+          ) : post.mark === "done" ? (
+            <span className="inline-flex items-center gap-1">
+              <CircleCheckIcon aria-hidden />
+              Done
             </span>
           ) : null}
           {snoozed ? (
@@ -543,6 +570,7 @@ function MessageTools({
   senderId,
   senderThread,
   unread,
+  single,
   canWrite,
   mutate,
   answer,
@@ -573,7 +601,18 @@ function MessageTools({
       postId: post.id,
       action: value,
     });
-  // The server keeps one position per channel and one per post's answers, never a single message.
+  const markSeen = (seen: boolean) =>
+    void mutate(environmentId, {
+      type: "channel.mark-post",
+      channelId: post.channelId,
+      postId: post.id,
+      seen,
+    });
+  const update = useMessageFollowUpUpdate();
+  const canMark = useAtomValue(messageFollowUpsUpdate.permissionAtom(environmentId));
+  const mark = (change: Pick<MessageFollowUpUpdateInput, "action" | "todo">) =>
+    void update(environmentId, { ...channelPostMark(post.channelId, post.id), ...change });
+  // Answers have one position under their post, and so has the channel on older servers.
   const markRead = () =>
     void mutate(
       environmentId,
@@ -597,7 +636,17 @@ function MessageTools({
   const link = reply ? null : parseFeedDestination(post.link);
   return (
     <>
-      {unread && canWrite && (reply !== null || !post.alert) ? (
+      {single && reply === null ? (
+        !canWrite || isOwnMessage(post) || isChannelPostSnoozed(post, now) ? null : unread ? (
+          <ToolButton label="Mark as read" onClick={() => markSeen(true)}>
+            <MailOpenIcon aria-hidden />
+          </ToolButton>
+        ) : (
+          <ToolButton label="Mark as unread" onClick={() => markSeen(false)}>
+            <MailIcon aria-hidden />
+          </ToolButton>
+        )
+      ) : unread && canWrite && (reply !== null || !post.alert) ? (
         <ToolButton label="Mark as read up to here" onClick={markRead}>
           <CheckIcon aria-hidden />
         </ToolButton>
@@ -606,11 +655,28 @@ function MessageTools({
         <ToolButton
           label={post.flagged ? "Remove from saved" : "Save"}
           on={post.flagged}
-          onClick={() => void action({ type: post.flagged ? "unflag" : "flag" })}
+          onClick={() => {
+            if (!single || !canMark) void action({ type: post.flagged ? "unflag" : "flag" });
+            else mark(post.flagged ? { action: "unflag" } : { action: "flag", todo: false });
+          }}
         >
           <BookmarkIcon aria-hidden />
         </ToolButton>
       ) : null}
+      {!changeable || !single || !canMark ? null : post.mark === "todo" ? (
+        <ToolButton label="Done" on onClick={() => mark({ action: "done" })}>
+          <CircleCheckIcon aria-hidden />
+        </ToolButton>
+      ) : (
+        <ToolButton
+          label={post.mark === "done" ? "To do again" : "To do"}
+          onClick={() =>
+            mark(post.mark === "done" ? { action: "reopen" } : { action: "flag", todo: true })
+          }
+        >
+          <FlagIcon aria-hidden />
+        </ToolButton>
+      )}
       {canWrite && !post.alert ? (
         <ToolButton label="Answer" onClick={() => answer(channelKey, post)}>
           <ReplyIcon aria-hidden />
@@ -644,6 +710,9 @@ function MessageTools({
           ) : null}
           {link ? (
             <MenuItem onClick={(event) => onOpenLink(link, event)}>Open link</MenuItem>
+          ) : null}
+          {changeable && single && canMark && (post.mark === "todo" || post.mark === "done") ? (
+            <MenuItem onClick={() => mark({ action: "unflag" })}>Remove from to do</MenuItem>
           ) : null}
           <MenuItem
             onClick={() =>
@@ -710,28 +779,37 @@ function MessageTools({
   );
 }
 
-/** The message a due reminder is about: its thread and how it starts. Opens the thread there. */
+/** The message a due reminder is about: where it is and how it starts. Opens it there. */
 function SavedMessageLink({
   environmentId,
   threadId,
-  threadTitle,
+  title,
   reminder: { messageId, excerpt },
 }: {
   environmentId: EnvironmentId;
-  threadId: ThreadId;
-  threadTitle: string;
+  threadId: string | null;
+  title: string;
   reminder: NonNullable<ChannelPost["reminder"]>;
 }) {
   const navigate = useNavigate();
+  const source = markSource(messageId);
+  if (source.kind !== "channel-post" && threadId === null) return null;
   return (
     <button
       type="button"
-      aria-label={`Open message in ${threadTitle}${excerpt ? `: ${excerpt}` : ""}`}
+      aria-label={`Open message in ${title}${excerpt ? `: ${excerpt}` : ""}`}
       className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      onClick={() => void navigate(messageRevealNavigation(environmentId, threadId, messageId))}
+      onClick={() => {
+        if (source.kind === "channel-post")
+          openChannelPost(environmentId, source.channelId, source.postId);
+        else
+          void navigate(
+            messageRevealNavigation(environmentId, ThreadId.make(threadId!), messageId),
+          );
+      }}
     >
       <span className="block truncate text-xs text-muted-foreground group-hover/saved:underline">
-        {threadTitle}
+        {title}
       </span>
       {excerpt ? <span className="line-clamp-2 group-hover/saved:underline">{excerpt}</span> : null}
     </button>

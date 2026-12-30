@@ -1,4 +1,5 @@
 import type { Channel } from "@weave/contracts";
+import { unreadPostCount } from "@weave/shared/feedPostState";
 
 /** Counts channels eligible to raise the bell and keeps routine unread posts distinct from alerts. */
 export function channelBellAttention(channels: Iterable<Channel>) {
@@ -16,7 +17,7 @@ export function channelBellAttention(channels: Iterable<Channel>) {
       continue;
     }
     if (channel.settings.unreadDot === "muted") continue;
-    if (channel.settings.unreadDot === "bell-and-list") unreadPosts += channel.unreadCount;
+    if (channel.settings.unreadDot === "bell-and-list") unreadPosts += unreadPostCount(channel);
     // An answer to the user is news to them wherever the channel's posts show.
     unreadPosts += channel.unreadAnswers?.count ?? 0;
     if (channel.settings.raiseBell && channel.settings.mustAcknowledge) {
