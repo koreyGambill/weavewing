@@ -7769,6 +7769,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps, on Windows, a worktree whose emptied submodule still holds commits", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const library = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(library);
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "submodule");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/submodule",
+        });
+        const allowFile = ["-c", "protocol.file.allow=always"];
+        yield* git(worktreePath, [...allowFile, "submodule", "add", library, "lib"]);
+        yield* git(worktreePath, ["commit", "-m", "Add library"]);
+        yield* git(worktreePath, ["submodule", "deinit", "--force", "lib"]);
+        const commits = pathService.join(
+          (yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"])).trim(),
+          "modules/lib/HEAD",
+        );
+        assert.isTrue(NodeFS.existsSync(commits));
+        assert.isFalse(NodeFS.existsSync(pathService.join(worktreePath, "lib/.git")));
+
+        // Elsewhere Git itself refuses; on Windows Weavewing deletes the folder.
+        const result = yield* driver
+          .removeWorktree({ cwd, path: worktreePath })
+          .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.result);
+
+        assert.isTrue(Result.isFailure(result));
+        assert.isTrue(NodeFS.existsSync(commits));
+        assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, "README.md")));
+      }),
+    );
+
     it.effect("leaves a folder alone that only shares the worktree's short name", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
