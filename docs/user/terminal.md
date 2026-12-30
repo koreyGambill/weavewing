@@ -60,8 +60,8 @@ elsewhere shows within about two seconds. The page is `Notes.md` in the notes di
 already have there shows as it is. The gear on the page sets that directory, for the notes of threads too.
 Weavewing sends the page to no agent.
 
-If the page changes elsewhere while you have unsaved text, Weavewing keeps yours and lets you load the
-other. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
+If the page changes elsewhere while you have unsaved text, Weavewing keeps yours. One button then copies
+your text and loads the saved page, so you can paste it where it belongs. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
 saved once the computer is back. Closing or reloading the window before that loses the unsaved text.
 
 Throughput and the Workmap's Bitwing tab read the computer the session runs on. An area that this
