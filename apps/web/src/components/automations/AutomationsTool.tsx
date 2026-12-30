@@ -3,7 +3,13 @@ import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { untilLabel } from "@weave/client-runtime/relative-time";
-import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ScheduledTask,
+  type ScopedThreadRef,
+  scriptAutomationOf,
+} from "@weave/contracts";
 import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
@@ -200,6 +206,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         .filter((project) => project.environmentId === environmentId)
         .map((project) => [project.id, project.title] as const),
     );
+  const scriptPaths = inventory.entries.flatMap(({ task }) => scriptAutomationOf(task)?.path ?? []);
   const row = (model: AutomationListRow) => (
     <AutomationRuleRow
       key={automationRowKey(model.environmentId, model.task.id)}
@@ -215,6 +222,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       environmentLabel={
         multipleEnvironments ? (environmentLabels.get(model.environmentId) ?? null) : null
       }
+      scriptPaths={scriptPaths}
       onOpen={() =>
         useThreadContextSidebarStore
           .getState()

@@ -2,7 +2,7 @@ import {
   automationOffForThread,
   type AutomationThreadContext,
 } from "@weave/client-runtime/automations";
-import type { ProjectId, ScheduledTask } from "@weave/contracts";
+import { type ProjectId, type ScheduledTask, scriptAutomationOf } from "@weave/contracts";
 import { MoreHorizontalIcon, PlayIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -18,6 +18,7 @@ import {
   lastRunLabel,
   nextFiring,
   nextFiringLabel,
+  scriptRowName,
 } from "./automationsTool.logic";
 import { compactScheduleLabel } from "./automationsView.logic";
 import { automationRowKey, useAutomationActions } from "./useAutomations";
@@ -57,6 +58,7 @@ export function AutomationRuleRow({
   projectTitles,
   timeZone,
   environmentLabel,
+  scriptPaths,
   onOpen,
   onEdit,
 }: {
@@ -70,10 +72,13 @@ export function AutomationRuleRow({
   timeZone: string | undefined;
   /** Set when the list spans several environments. */
   environmentLabel: string | null;
+  /** Every listed automation's script, to tell two files of one name apart. */
+  scriptPaths: ReadonlyArray<string>;
   onOpen: () => void;
   onEdit: (task: ScheduledTask) => void;
 }) {
   const { task, environmentId } = row;
+  const script = scriptAutomationOf(task);
   const actions = useAutomationActions(environmentId);
   const offHere =
     row.applies === "event" && thread !== null && automationOffForThread(task, thread.threadId);
@@ -148,7 +153,18 @@ export function AutomationRuleRow({
           onClick={onOpen}
         >
           <span className="block font-medium break-words text-foreground">{task.title}</span>
-          <span className="line-clamp-2 break-words text-muted-foreground">{task.prompt}</span>
+          {script === null ? (
+            <span className="line-clamp-2 break-words text-muted-foreground">{task.prompt}</span>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="line-clamp-2 break-words text-muted-foreground" />}
+              >
+                {scriptRowName(script.path, scriptPaths)}
+              </TooltipTrigger>
+              <TooltipPopup>{script.path}</TooltipPopup>
+            </Tooltip>
+          )}
         </button>
         <div className="mt-0.5 space-y-0.5 text-muted-foreground @min-[560px]/side-tool:hidden">
           <p className="break-words">
