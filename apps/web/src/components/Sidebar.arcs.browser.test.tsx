@@ -511,6 +511,8 @@ it("keeps a row's mark in reach under the pointer, away from snooze and settle",
   const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: loose.title });
   const mark = row.getByRole("img", { name: "Blocked: Waits for the app store" });
   await expect.element(mark).toBeVisible();
+  // Rows above it still arrive while the app starts.
+  await untilAtRest(() => String(mark.element().getBoundingClientRect().top));
   const before = mark.element().getBoundingClientRect();
   const titleBefore = row.getByText(loose.title, { exact: true }).element().getBoundingClientRect();
   await userEvent.hover(mark);
