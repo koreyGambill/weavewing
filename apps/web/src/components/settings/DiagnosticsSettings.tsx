@@ -902,6 +902,7 @@ function DiagnosticsSettingsBody() {
   if (!canReadDiagnostics) {
     return (
       <SettingsPageContainer>
+        <ThreadOpeningNotes />
         <p className="text-sm text-muted-foreground">
           {environmentId === null
             ? "Connect an environment to see diagnostics."
@@ -915,6 +916,7 @@ function DiagnosticsSettingsBody() {
 
   return (
     <SettingsPageContainer width="expanded" className="gap-10">
+      <ThreadOpeningNotes />
       <ResourceTelemetryDiagnostics environmentId={environmentId} />
 
       <SettingsSection
@@ -1321,7 +1323,6 @@ function DiagnosticsSettingsBody() {
       {exportFormEnvironmentId === environmentId && (
         <>
           <PhoneTimingsSettings />
-          <ThreadOpeningNotes />
           <TelemetryExportSettings />
         </>
       )}
