@@ -268,8 +268,13 @@ function SnoozeButton(props: {
         if (wake !== null) props.onSnooze(wake);
       }}
     >
-      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-2">
-        <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
+      {/* The menu takes the press and speaks for the button, which only draws it. */}
+      <View
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Button fullWidth size="row" label="Snooze" onPress={() => {}} />
       </View>
     </Menu>
   );

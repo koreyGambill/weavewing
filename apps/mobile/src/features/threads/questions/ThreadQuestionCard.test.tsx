@@ -107,8 +107,10 @@ vi.mock("../../../components/ui/Menu", () => ({
     accessibilityLabel: string;
     actions: readonly { id: string; title: string }[];
     onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    children?: ReactNode;
   }) => (
     <div aria-label={props.accessibilityLabel}>
+      {props.children}
       {props.actions.map(({ id, title }) => (
         <button
           key={id}
@@ -453,6 +455,8 @@ it("pins the note and Snooze, Dismiss and Add to message below the question, onc
   expect(
     [...(footer?.querySelectorAll("button") ?? [])].map((button) => button.textContent),
   ).toEqual([
+    // The shared button, so Snooze has the look Dismiss has.
+    "Snooze",
     "Until I reopen it",
     "For 5 turns",
     "For 1 hour",
