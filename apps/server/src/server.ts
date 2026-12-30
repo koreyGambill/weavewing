@@ -1,4 +1,4 @@
-import { ActsFor, theUser } from "./profiles/callerHome.ts";
+import { layerRequestsAreTheUsers } from "./profiles/requests.ts";
 import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -852,12 +852,6 @@ const layerCommandReadiness = HttpRouter.middleware(
     Effect.flatMap(ServerRuntimeStartup.ServerRuntimeStartup, (startup) =>
       startup.awaitCommandReady.pipe(Effect.orDie, Effect.andThen(httpEffect)),
     ),
-  { global: true },
-);
-
-/** A request is the user's own. One of an agent's names its caller itself, which counts first. */
-const layerRequestsAreTheUsers = HttpRouter.middleware(
-  (httpEffect) => Effect.provideService(httpEffect, ActsFor, theUser),
   { global: true },
 );
 

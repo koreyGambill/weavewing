@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { unstatedCallers } from "./unstatedCallers.ts";
+import { StartedByService, unstatedCallers } from "./unstatedCallers.ts";
 import { isLocalCli, localCliThread, McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 
 /** A thread, whose profile is read when it is needed, or a stored profile; the first has no id. */
@@ -87,14 +87,18 @@ const refuse = Effect.fnUntraced(function* <E, R>(
   yield* Effect.logWarning(error.message);
 });
 const isUnstated = (actor: Actor | undefined) =>
-  actor === undefined ? !unstatedCallers.alwaysFail : "unstated" in actor;
+  actor !== undefined
+    ? Effect.succeed("unstated" in actor)
+    : unstatedCallers.alwaysFail
+      ? StartedByService
+      : Effect.succeed(true);
 
 /** Refuses what holds every profile to an agent's work, and to work that states nobody. */
 export const refuseCaller = Effect.fnUntraced(function* <E, R>(
   hasProfiles: Effect.Effect<boolean, E, R>,
 ) {
   if (yield* isKeptToProfile) yield* refuse(hasProfiles, true);
-  else if (isUnstated(yield* ActsFor)) yield* refuse(hasProfiles);
+  else if (yield* isUnstated(yield* ActsFor)) yield* refuse(hasProfiles);
 });
 
 /**
@@ -115,7 +119,7 @@ export const callerHome = Effect.fnUntraced(function* <E, R>(
   const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
   const actor = scope === undefined ? stated : undefined;
   if (scope === undefined && !isKept(actor)) {
-    if (isUnstated(actor)) yield* refuse(hasProfiles);
+    if (yield* isUnstated(actor)) yield* refuse(hasProfiles);
     return undefined;
   }
   if (isKept(actor) && "homeProfileId" in actor)

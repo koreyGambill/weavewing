@@ -79,7 +79,7 @@ it.effect("fails in a test what a service starts by itself and for nobody", () =
   return Effect.gen(function* () {
     assert.equal(yield* Deferred.await(outcome), "Failure");
     assert.equal(yield* (yield* Sweeper).sweep, "Success", "the test's own call is the user's");
-  }).pipe(Effect.provide(layer), actingFor(theUser));
+  }).pipe(Effect.provide(layer));
 });
 
 /** The product files of the server, by their path from `src`. */
