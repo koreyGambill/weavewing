@@ -314,12 +314,13 @@ export const makeLayer = (root: string, standIns = heldByThreads()) => {
       ThreadLaunchService,
       Effect.map(ThreadManagement.ThreadManagementService, (management) =>
         ThreadLaunchService.of({
-          launch: (input) =>
-            management
+          launch: (input) => {
+            const threadId = input.threadId ?? ThreadId.make(`thread:${input.commandId}`);
+            return management
               .dispatch({
                 type: "thread.create",
                 commandId: input.commandId,
-                threadId: input.threadId!,
+                threadId,
                 projectId: input.projectId,
                 title: input.title,
                 modelSelection: input.modelSelection,
@@ -331,14 +332,15 @@ export const makeLayer = (root: string, standIns = heldByThreads()) => {
                 creationSource: input.creationSource,
               })
               .pipe(
-                Effect.andThen(management.getThreadProjection(input.threadId!)),
+                Effect.andThen(management.getThreadProjection(threadId)),
                 Effect.map((projection) => ({
-                  threadId: input.threadId!,
+                  threadId,
                   projection,
                   resumed: false,
                 })),
                 Effect.orDie,
-              ),
+              );
+          },
         } as Partial<ThreadLaunchService["Service"]> as ThreadLaunchService["Service"]),
       ),
     ).pipe(Layer.provide(threads)),

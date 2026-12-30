@@ -12,6 +12,7 @@ import {
   defaultInstanceIdForDriver,
   EnvironmentId,
   ModelSelection,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
@@ -646,6 +647,7 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.NullOr(Schema.Struct({ id: Schema.String, label: Schema.String })),
   ),
   groupSource: Schema.optionalKey(GroupThreadSource),
+  homeProfileId: Schema.optionalKey(ProfileId),
   checkoutPullRequest: Schema.optionalKey(
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
@@ -776,6 +778,8 @@ export interface DraftSessionState {
   xwingEnvironment?: DraftXwingEnvironment | null;
   /** The group the thread joins when the draft is sent, in the draft's environment. */
   groupSource?: GroupThreadSource;
+  /** The profile it was started in. Absent means the first one. */
+  homeProfileId?: ProfileId;
   /** Linked to the thread when the draft is sent on this branch. */
   checkoutPullRequest?: DraftCheckoutPullRequest;
   promotedTo?: ScopedThreadRef | null;
@@ -894,6 +898,8 @@ interface ComposerDraftStoreState {
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Null leaves the group; omitted keeps it within the same environment. */
       groupSource?: GroupThreadSource | null;
+      /** Null is the first profile; omitted keeps the one it has. */
+      homeProfileId?: ProfileId | null;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -2297,6 +2303,7 @@ function createDraftThreadState(
     ...(existingThread?.groupSource && existingThread.environmentId === projectRef.environmentId
       ? { groupSource: existingThread.groupSource }
       : {}),
+    ...(existingThread?.homeProfileId ? { homeProfileId: existingThread.homeProfileId } : {}),
     ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
     promotedTo: null,
   };
@@ -2361,6 +2368,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.startFromOrigin === right.startFromOrigin &&
     (left.xwingEnvironment?.id ?? null) === (right.xwingEnvironment?.id ?? null) &&
     groupSourcesEqual(left.groupSource, right.groupSource) &&
+    left.homeProfileId === right.homeProfileId &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
@@ -2529,6 +2537,10 @@ function normalizePersistedDraftThreads(
           : {}),
         ...(isGroupThreadSource(candidateDraftThread.groupSource)
           ? { groupSource: candidateDraftThread.groupSource }
+          : {}),
+        ...(typeof candidateDraftThread.homeProfileId === "string" &&
+        candidateDraftThread.homeProfileId.length > 0
+          ? { homeProfileId: ProfileId.make(candidateDraftThread.homeProfileId) }
           : {}),
         ...(candidateDraftThread.environmentSelection === "manual" ||
         candidateDraftThread.environmentSelection === "auto"
@@ -3366,6 +3378,9 @@ function toHydratedDraftThreadState(
       ? { xwingEnvironment: persistedDraftThread.xwingEnvironment }
       : {}),
     ...(persistedDraftThread.groupSource ? { groupSource: persistedDraftThread.groupSource } : {}),
+    ...(persistedDraftThread.homeProfileId
+      ? { homeProfileId: persistedDraftThread.homeProfileId }
+      : {}),
     ...(persistedDraftThread.environmentSelection
       ? { environmentSelection: persistedDraftThread.environmentSelection }
       : {}),
@@ -3656,6 +3671,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : nextProjectRef.environmentId === existing.environmentId
                   ? existing.groupSource
                   : undefined;
+            const nextHome =
+              options.homeProfileId === undefined ? existing.homeProfileId : options.homeProfileId;
             const nextDraftThread: DraftThreadState = {
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
@@ -3682,6 +3699,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               startFromOrigin: nextStartFromOrigin,
               ...(nextXwingEnvironment === null ? {} : { xwingEnvironment: nextXwingEnvironment }),
               ...(nextGroupSource ? { groupSource: nextGroupSource } : {}),
+              ...(nextHome ? { homeProfileId: nextHome } : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
@@ -3700,6 +3718,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftThread.startFromOrigin === existing.startFromOrigin &&
               (nextDraftThread.xwingEnvironment ?? null) === (existing.xwingEnvironment ?? null) &&
               groupSourcesEqual(nextDraftThread.groupSource, existing.groupSource) &&
+              nextDraftThread.homeProfileId === existing.homeProfileId &&
               checkoutPullRequestsEqual(
                 nextDraftThread.checkoutPullRequest,
                 existing.checkoutPullRequest,

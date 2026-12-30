@@ -1,12 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
-import { type Profile, ProfileList, type ScopedThreadRef, WS_METHODS } from "@weave/contracts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
+} from "@weave/client-runtime/state/runtime";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadLinkMetadata,
+  type Profile,
+  ProfileList,
+  type ScopedThreadRef,
+  WS_METHODS,
+} from "@weave/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
@@ -50,17 +62,20 @@ export const profilesAtom = Atom.make((get): ReadonlyArray<Profile> => {
   return list.length < 2 ? NO_PROFILES : list;
 }).pipe(Atom.withLabel("web-profiles"));
 
-/** The profile open in this window, and the thread last open in each. */
+/** A thread, or one being written. */
+const Place = Schema.Union([
+  Schema.Struct({ environmentId: Schema.String, threadId: Schema.String }),
+  Schema.Struct({ draftId: Schema.String }),
+]);
+/** The profile open in this window, and what was last open in each. */
 const WindowProfiles = Schema.Struct({
   open: Schema.NullOr(Schema.String),
-  last: Schema.Record(
-    Schema.String,
-    Schema.Struct({ environmentId: Schema.String, threadId: Schema.String }),
-  ),
+  last: Schema.Record(Schema.String, Place),
 });
 type WindowProfiles = typeof WindowProfiles.Type;
 
 const WINDOW_KEY = "weave:open-profile:v1";
+export type ProfilePlace = ScopedThreadRef | { readonly draftId: DraftId };
 const windowJson = Schema.fromJsonString(WindowProfiles);
 const decodeWindow = Schema.decodeUnknownOption(windowJson);
 const encodeWindow = Schema.encodeSync(windowJson);
@@ -98,11 +113,11 @@ export function readProfiles() {
   return { profiles, open: resolveOpen(profiles, useWindowProfiles.getState().open) };
 }
 
-export const readLastThread = (profile: Profile) =>
-  useWindowProfiles.getState().last[profile.id] as ScopedThreadRef | undefined;
+export const readLastPlace = (profile: Profile) =>
+  useWindowProfiles.getState().last[profile.id] as ProfilePlace | undefined;
 
-/** Opens a profile in this window, and keeps the thread that was open in the one it leaves. */
-export function openProfile(profile: Profile, leaving: ScopedThreadRef | null) {
+/** Opens a profile in this window, and keeps what was open in the one it leaves. */
+export function openProfile(profile: Profile, leaving: ProfilePlace | null) {
   const { open } = readProfiles();
   useWindowProfiles.setState(({ last }) => ({
     open: profile.id,
@@ -114,15 +129,43 @@ export function openProfile(profile: Profile, leaving: ScopedThreadRef | null) {
   rememberWindowProfile();
 }
 
-/** The profile of a thread that the open one does not list. Null when it does, or nobody knows. */
-export function profileElsewhere(ref: ScopedThreadRef): Profile | null {
+const threadHomesRead = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "profiles:thread-homes-read",
+  tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+});
+/** What the server said of threads that the app holds nothing of, such as archived ones. */
+const looked = new Map<string, OrchestrationV2ThreadLinkMetadata>();
+const LOOKUP_WAIT_MS = 2_000;
+
+/** Finds out where a thread lives that the app has not loaded. Does nothing for one it knows. */
+export async function learnHome(ref: ScopedThreadRef) {
+  if (readProfiles().open === null || readThreadShell(ref) !== null) return;
+  const answer = await Promise.race([
+    runAtomCommand(appAtomRegistry, threadHomesRead, {
+      environmentId: ref.environmentId,
+      input: { threadIds: [ref.threadId] },
+    }),
+    // An unreachable computer must not hold the user; the thread's own page says what is wrong.
+    new Promise<null>((resolve) => setTimeout(resolve, LOOKUP_WAIT_MS, null)),
+  ]);
+  const found = answer?._tag === "Success" ? answer.value[ref.threadId] : undefined;
+  if (found !== undefined) looked.set(scopedThreadKey(ref), found);
+}
+
+const readPlace = (place: ProfilePlace) =>
+  "draftId" in place
+    ? useComposerDraftStore.getState().getDraftSession(place.draftId)
+    : (readThreadShell(place) ?? looked.get(scopedThreadKey(place)) ?? null);
+
+/** The profile of what the open one does not list. Null when it does, or nobody knows. */
+export function profileElsewhere(place: ProfilePlace): Profile | null {
   const { profiles, open } = readProfiles();
   if (open === null) return null;
-  const thread = readThreadShell(ref);
+  const thread = readPlace(place);
   if (thread === null || isShownIn(thread, open, profiles)) return null;
   return homeOf(thread, profiles) ?? null;
 }
-export const livesElsewhere = (ref: ScopedThreadRef) => profileElsewhere(ref) !== null;
+export const livesElsewhere = (place: ProfilePlace) => profileElsewhere(place) !== null;
 
 /** For what the user starts: the open profile. The first one is never named. */
 export function homeForNew(): { readonly homeProfileId?: Profile["id"] } {
@@ -132,11 +175,15 @@ export function homeForNew(): { readonly homeProfileId?: Profile["id"] } {
 
 interface Crossing {
   readonly thread: ScopedThreadRef | null;
+  readonly title: string;
+  readonly home: Profile | null;
   readonly asking: boolean;
   readonly answer: (go: boolean) => void;
 }
 export const useCrossing = create<Crossing>(() => ({
   thread: null,
+  title: "",
+  home: null,
   asking: false,
   answer: () => {},
 }));
@@ -158,5 +205,8 @@ export function askToCross(thread: ScopedThreadRef) {
     scopedThreadKey(current.thread) !== scopedThreadKey(thread)
   )
     answerCrossing(false);
-  return new Promise<boolean>((answer) => useCrossing.setState({ thread, asking: true, answer }));
+  const title = readThreadShell(thread)?.title ?? looked.get(scopedThreadKey(thread))?.title ?? "";
+  return new Promise<boolean>((answer) =>
+    useCrossing.setState({ thread, title, home: profileElsewhere(thread), asking: true, answer }),
+  );
 }

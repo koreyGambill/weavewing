@@ -1850,6 +1850,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           isOpen: draftKey === routeDraftIdForRows,
           scopedProjectKeys,
           environmentScope,
+          inProfile: { profiles, open: openProfile },
         })
       ) {
         continue;

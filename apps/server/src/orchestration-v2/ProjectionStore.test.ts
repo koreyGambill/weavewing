@@ -22,6 +22,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
+  ProfileId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2900,6 +2901,11 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       title: "Remote parent",
     },
   });
+  // The app asks where a thread lives that it has not loaded.
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+    '$.homeProfileId', 'personal', '$.shownInProfileIds', json('["work"]'))
+    WHERE thread_id = 'thread:archived'`;
   const deleted = yield* create("thread:deleted", { worktreePath: "/worktrees/deleted" });
   yield* store.apply({
     id: EventId.make("event:thread:deleted:deleted"),
@@ -2932,6 +2938,8 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: {
         title: "Title for thread:archived",
         projectId: ProjectId.make("project:worktree-paths"),
+        homeProfileId: ProfileId.make("personal"),
+        shownInProfileIds: [ProfileId.make("work")],
         subagentParent: { threadId: active.id },
       },
       [remoteChild.id]: {

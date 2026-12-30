@@ -7,16 +7,19 @@ import { useThreadShell } from "~/state/entities";
 import { resolveThreadRouteRef } from "~/threadRoutes";
 import { CrossingDialog } from "./CrossingDialog";
 import { profilesAtom, rememberProfiles } from "./profiles";
-import { followThreadOnScreen, startProfileSwitching } from "./switchProfile";
+import { followPlaceOnScreen, startProfileSwitching } from "./switchProfile";
 
 /** Runs once beside the workspace. With one profile it does nothing. */
 export function ProfileSwitching() {
   const profiles = useAtomValue(profilesAtom);
   const router = useRouter();
   const several = profiles.length > 0;
-  const route = resolveThreadRouteRef(useParams({ strict: false }));
-  const known = useThreadShell(several ? route : null) !== null;
-  const routeKey = route === null ? null : scopedThreadKey(route);
+  const params = useParams({ strict: false });
+  const route = resolveThreadRouteRef(params);
+  const loaded = useThreadShell(several ? route : null) !== null;
+  // A draft is stored here, so it is known from the start.
+  const known = loaded || params.draftId !== undefined;
+  const routeKey = route === null ? (params.draftId ?? null) : scopedThreadKey(route);
   const followed = useRef<string | null>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keeps the last known profiles in browser storage for the next start
   useEffect(() => rememberProfiles(profiles), [profiles]);
@@ -27,7 +30,7 @@ export function ProfileSwitching() {
     // Once per thread, so moving the open one to another profile does not take the user along.
     if (!several || !known || followed.current === routeKey) return;
     followed.current = routeKey;
-    followThreadOnScreen();
+    followPlaceOnScreen();
   }, [several, known, routeKey]);
   return several ? <CrossingDialog /> : null;
 }

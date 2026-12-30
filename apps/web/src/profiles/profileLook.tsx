@@ -61,14 +61,17 @@ export const profileColors = ({ color }: Pick<Profile, "color">) => COLORS[color
 export function ProfileTile({
   profile,
   filled,
+  small = false,
 }: {
   readonly profile: Profile;
   readonly filled: boolean;
+  readonly small?: boolean;
 }) {
   return (
     <span
       className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-md [&_svg]:size-3.5",
+        "inline-flex shrink-0 items-center justify-center",
+        small ? "size-4 rounded-sm [&_svg]:size-2.5" : "size-6 rounded-md [&_svg]:size-3.5",
         profileColors(profile)[filled ? "fill" : "quiet"],
       )}
     >

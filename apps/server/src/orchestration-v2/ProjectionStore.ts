@@ -11673,11 +11673,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly thread_id: ThreadId;
         readonly title: string;
         readonly project_id: ProjectId;
+        readonly home_profile_id: ProfileId | null;
+        readonly shown_in: string | null;
         readonly parent_thread_id: ThreadId | null;
         readonly parent_environment_id: EnvironmentId | null;
         readonly parent_title: string | null;
       }>`
         SELECT thread_id, title, project_id,
+          json_extract(payload_json, '$.homeProfileId') AS home_profile_id,
+          json_extract(payload_json, '$.shownInProfileIds') AS shown_in,
           COALESCE(
             json_extract(payload_json, '$.delegatedFrom.threadId'),
             CASE WHEN json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -11695,6 +11699,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           {
             title: row.title,
             projectId: row.project_id,
+            ...(row.home_profile_id === null ? {} : { homeProfileId: row.home_profile_id }),
+            ...(row.shown_in === null
+              ? {}
+              : { shownInProfileIds: JSON.parse(row.shown_in) as ReadonlyArray<ProfileId> }),
             ...(row.parent_thread_id === null
               ? {}
               : {

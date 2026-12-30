@@ -1,4 +1,3 @@
-import { homeForNew } from "../../profiles/profiles";
 import { focusThreadComposer } from "../waiting/waitingItemComposer";
 import { readThreadShell } from "../../state/entities";
 import * as Schema from "effect/Schema";
@@ -1778,6 +1777,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadId: threadIdForSend,
         project: activeProject,
         groupSource: draftThread?.groupSource,
+        homeProfileId: draftThread?.homeProfileId,
         branch: activeThreadBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
@@ -1907,7 +1907,9 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? {
                     createThread: {
                       projectId: activeProject.id,
-                      ...homeForNew(),
+                      ...(draftThread?.homeProfileId
+                        ? { homeProfileId: draftThread.homeProfileId }
+                        : {}),
                       ...(draftThread?.groupSource ? { groupSource: draftThread.groupSource } : {}),
                       title,
                       modelSelection: threadCreateModelSelection,

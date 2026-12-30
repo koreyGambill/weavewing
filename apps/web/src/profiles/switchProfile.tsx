@@ -4,28 +4,46 @@ import { toastManager } from "~/components/ui/toast";
 import type { AppRouter } from "~/router";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { readThreadShell, readThreadShells } from "~/state/entities";
-import { buildThreadRouteParams, resolveThreadRouteRef } from "~/threadRoutes";
+import {
+  buildDraftThreadRouteParams,
+  buildThreadRouteParams,
+  resolveThreadRouteTarget,
+  type ThreadRouteTarget,
+} from "~/threadRoutes";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import {
   askToCross,
+  learnHome,
   livesElsewhere,
   openProfile,
   profileElsewhere,
-  readLastThread,
+  type ProfilePlace,
+  readLastPlace,
   readProfiles,
   rememberWindowProfile,
 } from "./profiles";
+import { ProfileTile } from "./profileLook";
 import { isShownIn } from "./profiles.logic";
 
 let router: AppRouter | null = null;
 
-const threadOnScreen = () => resolveThreadRouteRef(router?.state.matches.at(-1)?.params ?? {});
+const asPlace = (target: ThreadRouteTarget | null): ProfilePlace | null =>
+  target === null ? null : target.kind === "draft" ? { draftId: target.draftId } : target.threadRef;
 
-const threadAt = (pathname: string): ScopedThreadRef | null => {
+const placeOnScreen = () =>
+  asPlace(resolveThreadRouteTarget(router?.state.matches.at(-1)?.params ?? {}));
+
+const placeAt = (pathname: string): ProfilePlace | null => {
   const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts.length !== 2) return null;
   // Any other page of two parts names no known thread.
-  return parts.length === 2
-    ? resolveThreadRouteRef({ environmentId: parts[0], threadId: parts[1] })
-    : null;
+  return asPlace(
+    resolveThreadRouteTarget(
+      parts[0] === "draft"
+        ? { draftId: parts[1] }
+        : { environmentId: parts[0], threadId: parts[1] },
+    ),
+  );
 };
 
 let note: string | undefined;
@@ -35,13 +53,19 @@ const closeNote = () => {
   note = undefined;
 };
 
-/** Where a profile starts: at its last thread, else at the one it used last. */
-function startOf(profile: Profile): ScopedThreadRef | null {
+/** Where a profile starts: where it was last, else at the thread it used last. */
+function startOf(profile: Profile): ProfilePlace | null {
   const { profiles } = readProfiles();
-  const last = readLastThread(profile);
-  const thread = last === undefined ? null : readThreadShell(last);
-  if (last && thread && thread.archivedAt === null && isShownIn(thread, profile, profiles))
-    return last;
+  const last = readLastPlace(profile);
+  if (last !== undefined) {
+    if ("draftId" in last) {
+      const draft = useComposerDraftStore.getState().getDraftSession(last.draftId);
+      if (draft && draft.promotedTo == null && isShownIn(draft, profile, profiles)) return last;
+    } else {
+      const thread = readThreadShell(last);
+      if (thread && thread.archivedAt === null && isShownIn(thread, profile, profiles)) return last;
+    }
+  }
   const [latest] = readThreadShells()
     .filter(
       (shell) =>
@@ -53,17 +77,22 @@ function startOf(profile: Profile): ScopedThreadRef | null {
   return latest ? { environmentId: latest.environmentId, threadId: latest.id } : null;
 }
 
-/** Opens a profile at `thread`, or where the user left it. */
-export function switchProfile(profile: Profile, thread = startOf(profile)) {
+/** Opens a profile at `place`, or where the user left it. */
+export function switchProfile(profile: Profile, place = startOf(profile)) {
   if (router === null || readProfiles().open?.id === profile.id) return;
   closeNote();
-  openProfile(profile, threadOnScreen());
-  void (thread === null
+  openProfile(profile, placeOnScreen());
+  void (place === null
     ? router.navigate({ to: "/" })
-    : router.navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(thread),
-      }));
+    : "draftId" in place
+      ? router.navigate({
+          to: "/draft/$draftId",
+          params: buildDraftThreadRouteParams(place.draftId),
+        })
+      : router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(place),
+        }));
 }
 
 export function switchToNextProfile() {
@@ -73,12 +102,12 @@ export function switchToNextProfile() {
   switchProfile(profiles[(index + 1) % profiles.length]!);
 }
 
-/** The route leads to a thread of another profile, so that one opens. */
-function follow(thread: ScopedThreadRef, asked: boolean) {
-  const profile = profileElsewhere(thread);
+/** The route leads to a thread or draft of another profile, so that one opens. */
+function follow(place: ProfilePlace, asked: boolean) {
+  const profile = profileElsewhere(place);
   const { open } = readProfiles();
   if (profile === null || open === null) return;
-  const from = threadOnScreen();
+  const from = placeOnScreen();
   closeNote();
   openProfile(profile, from);
   if (!asked) return;
@@ -86,6 +115,8 @@ function follow(thread: ScopedThreadRef, asked: boolean) {
     type: "info",
     title: `Switched to ${profile.name}`,
     description: "This thread lives there.",
+    // Its own color and symbol, as in the question before it.
+    data: { leadingIcon: <ProfileTile profile={profile} filled small />, actionVariant: "outline" },
     actionProps: {
       children: `Back to ${open.name}`,
       onClick: () => switchProfile(open, from ?? undefined),
@@ -102,17 +133,19 @@ export function startProfileSwitching(appRouter: AppRouter) {
     appRouter.history.block({
       enableBeforeUnload: false,
       blockerFn: async ({ nextLocation, action }) => {
-        const to = threadAt(nextLocation.pathname);
-        if (to === null || !livesElsewhere(to) || (action !== "PUSH" && action !== "REPLACE"))
+        const to = placeAt(nextLocation.pathname);
+        if (to === null || "draftId" in to || (action !== "PUSH" && action !== "REPLACE"))
           return false;
+        await learnHome(to);
+        if (!livesElsewhere(to)) return false;
         const go = await askToCross(to);
         allowed = go ? to : null;
         return !go;
       },
     }),
     appRouter.subscribe("onBeforeNavigate", ({ toLocation }) => {
-      const to = threadAt(toLocation.pathname);
-      if (to !== null) follow(to, allowed?.threadId === to.threadId);
+      const to = placeAt(toLocation.pathname);
+      if (to !== null) follow(to, !("draftId" in to) && allowed?.threadId === to.threadId);
       allowed = null;
     }),
     registerCommands({
@@ -145,7 +178,7 @@ export function startProfileSwitching(appRouter: AppRouter) {
 }
 
 /** For a thread that became known only after its route opened, as in a new window. */
-export const followThreadOnScreen = () => {
-  const thread = threadOnScreen();
-  if (thread !== null) follow(thread, false);
+export const followPlaceOnScreen = () => {
+  const place = placeOnScreen();
+  if (place !== null) follow(place, false);
 };

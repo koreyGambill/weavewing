@@ -1,5 +1,11 @@
 import type { EnvironmentId, Group, GroupProjection, Profile, ProfileId } from "@weave/contracts";
 
+/** The user's profiles and the open one, which is null while there is only one. */
+export interface ProfileView {
+  readonly profiles: ReadonlyArray<Profile>;
+  readonly open: Profile | null;
+}
+
 /** What says where a thread, arc or folder belongs. Without a known home it is the first profile's. */
 interface Homed {
   readonly homeProfileId?: ProfileId | undefined;

@@ -5923,6 +5923,9 @@ export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
   projectId: Schema.NullOr(ProjectId),
+  /** As on the shell, for a client that has none of this thread. */
+  homeProfileId: Schema.optionalKey(ProfileId),
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
   subagentParent: Schema.optionalKey(
     Schema.Struct({
       threadId: ThreadId,

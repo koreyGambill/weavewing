@@ -271,7 +271,8 @@ const resolveWelcomeBase = Effect.gen(function* () {
   } as const;
 });
 
-const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
+/** Opens the folder the server was started in, for the user who started it. */
+export const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const randomUUID = random.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -358,7 +359,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     ...(bootstrapProjectId ? { bootstrapProjectId, bootstrapProjectCreated } : {}),
     ...(bootstrapThreadId ? { bootstrapThreadId, bootstrapThreadCreated } : {}),
   } satisfies AutoBootstrapWelcomeTargets;
-});
+}).pipe(actingFor(theUser));
 
 const resolveStartupBrowserTarget = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -593,11 +594,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
             ),
           )
         : Effect.succeed({})
-      ).pipe(
-        Effect.map((targets): AutoBootstrapWelcomeTargets => targets),
-        // The user started Weavewing in this folder.
-        actingFor(theUser),
-      ),
+      ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // A sync lost to a crash or failed dispatch leaves a wrong count on a thread nobody may open

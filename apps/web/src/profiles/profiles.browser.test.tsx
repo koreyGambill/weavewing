@@ -2,9 +2,13 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
   type GroupProjection,
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
+  ThreadId,
 } from "@weave/contracts";
+import * as Effect from "effect/Effect";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -15,13 +19,16 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
   installFakeEnvironment,
+  setFakeServerSettings,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -170,6 +177,68 @@ it("asks before a thread of another profile opens, and offers the way back", asy
   go("frame");
   await expect.poll(at).toBe("frame");
   expect(listed()).toEqual(IN_PERSONAL);
+});
+
+it("asks for a thread that the app has not loaded, too", async () => {
+  await using stack = new AsyncDisposableStack();
+  const archived = ThreadId.make("archived-trip");
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+      Effect.succeed({
+        [archived]: { title: "Last year's trip", projectId: null, homeProfileId: personal },
+      }),
+    ),
+  );
+  const { listed, go, at } = await mount(stack);
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  go(archived);
+  await expect.element(dialog.getByText("Last year's trip")).toBeVisible();
+  await dialog.getByRole("button", { name: "Stay in Work" }).click();
+  await expect.poll(() => dialog.query()).toBeNull();
+  expect(at()).toBe("checkout");
+  go(archived);
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe(archived);
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+});
+
+it("keeps a draft in the profile it was started in, and sends it there", async () => {
+  await using stack = new AsyncDisposableStack();
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.interrupt;
+      },
+    ),
+  );
+  stack.defer(() => useComposerDraftStore.setState(useComposerDraftStore.getInitialState()));
+  const { listed, at, router, row } = await mount(stack);
+  // Else a new thread waits for a project file that no server is there to read.
+  setFakeServerSettings({ defaultThreadEnvMode: "local" });
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await page.getByRole("button", { name: "New thread in render" }).first().click();
+  await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
+  const draft = at();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Book the train");
+  const draftRow = page.getByTestId("sidebar-draft-row");
+
+  await row.getByRole("button", { name: "Work" }).click();
+  await expect.poll(listed).toEqual(IN_WORK);
+  await expect.poll(() => draftRow.elements().length).toBe(0);
+  // Back where the user was, still writing.
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(at).toBe(draft);
+  await expect.element(editor).toHaveTextContent("Book the train");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => launches.length).toBe(1);
+  expect(launches[0]).toMatchObject({ homeProfileId: personal });
 });
 
 it("puts what the user starts into the open profile, and switches from the palette", async () => {

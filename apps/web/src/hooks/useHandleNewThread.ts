@@ -1,3 +1,4 @@
+import { homeForNew } from "../profiles/profiles";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -132,7 +133,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedDraft = (draftId: DraftId) => {
-      setDraftThreadContext(draftId, { groupSource: options?.groupSource ?? null });
+      setDraftThreadContext(draftId, {
+        groupSource: options?.groupSource ?? null,
+        homeProfileId: homeForNew().homeProfileId ?? null,
+      });
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
