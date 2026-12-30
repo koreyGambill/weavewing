@@ -78,11 +78,13 @@ In the desktop app, a list with threads from this computer and from others marks
 one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
 under **Fields**. **Machine** shows the computer's symbol before it.
 
-A thread with a new reply shows the start of that reply on a second line until you open the thread.
-A thread that needs you shows what it asks there instead, and one that failed says so. A reply that came
-long after the question takes the line until you have read it. While you
-point at the list or scroll it, the lines stay as they are, so no row moves under the pointer. To
-hide the line, turn off **Unread reply** under **Fields**.
+Signs at the end of the title say what a thread waits for, how it is going and whether it has a new reply.
+Point at a sign to read the questions, the approval, the error or the start of the reply. To read that in the
+list itself, turn on **What it needs** or **Unread reply** under **Fields**. While you point at the list or
+scroll it, those lines stay as they are, so no row moves under the pointer.
+
+Point at a row to snooze or settle its thread: the buttons take the place of the time, which the row's card
+still shows. To discard an unsent draft, click the pen before the title.
 
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
@@ -130,7 +132,8 @@ the arc page, Workmap and the phone app:
 
 In the thread list, a thread that needs you says so with thin signs instead of the amber disc: a shield for
 an approval, a question mark for questions and a red cross for an error, with a number when several
-questions wait. The green dot shows beside them, at the end of the row.
+questions wait. The green dot shows beside them, at the end of the row. A red cross also marks a thread that a restart cut
+off, and a blue clock one that is back from a snooze; click the clock to clear it.
 
 Point at a mark to read it in words. A thread counts as running while it or any helper under it runs.
 While its computer is offline, the app cannot say, and the thread's mark reads **State unknown**. A
@@ -144,8 +147,7 @@ from this device…**, or use **Remove…** in **Settings → Environments**. Th
 drafts for it, which the confirmation counts. The threads on that server stay. Weavewing never removes
 one by itself.
 
-A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
-says why. A closed folder shows the threads in it as symbols, each with its mark, and says how many
+A closed folder shows the threads in it as symbols, each with its mark, and says how many
 things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
 choose it to open the thread.
 
