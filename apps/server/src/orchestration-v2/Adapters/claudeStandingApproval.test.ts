@@ -39,17 +39,18 @@ it("knows the folder a recorded command runs in, also after a cd", () => {
       folder: folders.get(id),
     });
     const [folder] = action.exact === undefined ? [] : JSON.parse(action.exact);
-    return [input.command, folder, action.kind];
+    expect(action.kind).toBeUndefined();
+    return [input.command, folder];
   });
   expect(offers).toEqual([
-    ["mkdir -p sub", threadFolder, "command"],
-    ["touch a.txt", `${threadFolder}/sub`, "command"],
-    ["cd sub2 2>/dev/null; touch b.txt", undefined, undefined],
-    ["FOO=1 touch c.txt", `${threadFolder}/sub`, "command"],
-    ["(cd .. && touch d.txt)", undefined, undefined],
-    ["touch e.txt", `${threadFolder}/sub`, "command"],
-    ["touch from-helper.txt", threadFolder, "command"],
-    ["touch from-lead.txt", threadFolder, "command"],
+    ["mkdir -p sub", threadFolder],
+    ["touch a.txt", `${threadFolder}/sub`],
+    ["cd sub2 2>/dev/null; touch b.txt", undefined],
+    ["FOO=1 touch c.txt", `${threadFolder}/sub`],
+    ["(cd .. && touch d.txt)", undefined],
+    ["touch e.txt", `${threadFolder}/sub`],
+    ["touch from-helper.txt", threadFolder],
+    ["touch from-lead.txt", threadFolder],
   ]);
 });
 
@@ -64,15 +65,15 @@ it("names the helper that asks, in the hook and in the request alike", () => {
   expect(helper[0]?.agent_id).toBeDefined();
 });
 
-it("offers both choices for an ordinary command, and says what each allows", () => {
+it("offers an ordinary command again, but never all commands", () => {
   const result = bash("npm test");
   expect(labels(result)).toEqual([
     "Always allow this command",
     "Approve once",
     "Decline",
-    "Allow all commands",
     "Cancel",
   ]);
+  expect(result.action.kind).toBeUndefined();
   expect(result.repeat?.allows).toBe("Only `npm test` in this folder.");
   expect(bash("npm test\u202e").repeat?.allows).toBe("Only this exact text in this folder.");
 });
@@ -90,13 +91,10 @@ it("tells commands apart by every flag but the agent's own description", () => {
     expect(bash("npm test", {}, threadFolder, extra).action.exact).not.toBe(plain);
 });
 
-it("keeps Claude's checks and paths outside the thread out of all commands", () => {
-  const reason = { decisionReason: "This command can't be checked before it runs" };
-  expect(bash("make deploy", reason).action).toEqual({ exact: expect.any(String) });
-  expect(labels(bash("make deploy", reason))).not.toContain("Allow all commands");
+it("offers no standing choice for a path outside the thread", () => {
   for (const blockedPath of ["/etc/hosts", "/home/you/shop2/a", "/home/you"])
     expect(bash("touch it", { blockedPath }).action).toEqual({});
-  expect(bash("touch it", { blockedPath: "/home/you/shop/a" }).action.kind).toBe("command");
+  expect(bash("touch it", { blockedPath: "/home/you/shop/a" }).action.exact).toBeDefined();
 });
 
 it("offers nothing standing against the user's own ask rule, a wider rule or an ask needing care", () => {
@@ -107,6 +105,27 @@ it("offers nothing standing against the user's own ask rule, a wider rule or an 
     { defaultToNo: true },
   ]) {
     const result = bash("npm test", ask);
+    expect(result.action).toEqual({});
+    expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
+  }
+});
+
+// What Claude Code 2.1.356 sent with `ask: ["Bash(git push:*)", "Edit(ruled/**)"]` in its settings.
+it("allows nothing standing where one of the user's ask rules is, or may be, the reason", () => {
+  for (const [toolName, toolInput, decisionReasonType] of [
+    ["Bash", { command: "git push" }, "rule"],
+    ["Bash", { command: "echo first && git push" }, "rule"],
+    ["Bash", { command: "git push | cat" }, "subcommandResults"],
+    ["Write", { file_path: `${threadFolder}/ruled/a.txt` }, "rule"],
+    ["WebFetch", { url: "https://example.com" }, "rule"],
+  ] as const) {
+    const result = claudeStandingApproval({
+      toolName,
+      toolInput,
+      ask: { decisionReasonType },
+      threadFolder,
+      folder: threadFolder,
+    });
     expect(result.action).toEqual({});
     expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
   }

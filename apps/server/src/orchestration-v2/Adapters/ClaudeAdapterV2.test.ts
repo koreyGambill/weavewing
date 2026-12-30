@@ -7560,12 +7560,26 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* answer(other, { decision: "decline" });
         }
 
-        const helper = yield* ask("helper-all", "ls", { agentID: "helper" });
+        /** File changes have a choice for all of them, which commands do not. */
+        const edit = Effect.fn("askForEdit")(function* (toolUseID: string, agentID?: string) {
+          const permission = yield* requestWrite(
+            turn,
+            "Edit",
+            { file_path: `/workspace/${toolUseID}` },
+            { toolUseID, ...(agentID === undefined ? {} : { agentID }) },
+          );
+          const recorded =
+            permission.first.type === "request"
+              ? permission.first.event
+              : yield* Queue.take(turn.runtimeRequestReceipts);
+          return { request: recorded.runtimeRequest, decision: permission.decision };
+        });
+        const helper = yield* edit("helper-all", "helper");
         yield* answer(helper, { decision: "acceptForSession" });
-        const helpers = yield* ask("helper-other", "make", { agentID: "helper" });
+        const helpers = yield* edit("helper-other", "helper");
         assert.equal(helpers.request.allowedBy, helper.request.id);
         for (const agentID of [undefined, "sibling"]) {
-          const other = yield* ask(`other-${agentID}`, "make", agentID ? { agentID } : {});
+          const other = yield* edit(`other-${agentID}`, agentID);
           assert.equal(other.request.status, "pending");
           yield* answer(other, { decision: "decline" });
         }
@@ -7585,7 +7599,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     it.effect("forgets what the user allowed when a new Claude process replaces the old", () =>
       Effect.gen(function* () {
         const turn = yield* openPlanTurn("auto");
-        const before = yield* requestWrite(turn, "Bash", { command: "ls" }, { toolUseID: "first" });
+        const before = yield* requestWrite(turn, "WebFetch", {}, { toolUseID: "first" });
         const late = yield* requestWrite(turn, "Edit", {}, { toolUseID: "late" });
         if (before.first.type !== "request" || late.first.type !== "request")
           return assert.fail("not asked");
@@ -7641,7 +7655,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.notStrictEqual(turn.getOpenedOptions(), old);
         const next = { ...turn, canUseTool: turn.getOpenedOptions()!.canUseTool! };
         for (const [tool, input] of [
-          ["Bash", { command: "ls" }],
+          ["WebFetch", {}],
           ["Edit", {}],
         ] as const) {
           const asked = yield* requestWrite(next, tool, input, { toolUseID: `next-${tool}` });

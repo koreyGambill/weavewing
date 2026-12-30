@@ -11,14 +11,19 @@ import { approvalChoices, repeatCommand } from "@weave/shared/waitingApprovals";
 type ClaudeAsk = Pick<
   Parameters<CanUseTool>[2],
   "blockedPath" | "decisionReason" | "defaultToNo" | "matchedAskRule" | "suppressAlwaysAllowRule"
->;
+> & {
+  /** Claude Code sends it and the SDK passes it on, though its callback type leaves it out. */
+  readonly decisionReasonType?: string;
+};
 
 const SHELLS = new Set(["Bash", "PowerShell"]);
+/** One of the user's ask rules, or a command in parts, whose request never says if a rule matched. */
+const MAYBE_ASK_RULE = new Set(["rule", "subcommandResults"]);
 const FILE_EDITORS = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
 
 /**
- * What one of Claude's requests could allow beyond itself, to look up, remember and offer. "All
- * commands" never covers a command Claude gives a reason for, since that means it could not check it.
+ * What one of Claude's requests could allow beyond itself, to look up, remember and offer. Commands
+ * have no choice for all of them: Claude misses an ask rule inside `bash -c` and does not say so.
  */
 export function claudeStandingApproval(input: {
   readonly toolName: string;
@@ -34,17 +39,18 @@ export function claudeStandingApproval(input: {
 } {
   const { toolName, toolInput, ask, threadFolder, folder } = input;
   // The user's own ask rules, and asks Claude marks as needing care or as wider, allow nothing.
-  if (ask.matchedAskRule !== undefined || ask.suppressAlwaysAllowRule || ask.defaultToNo)
+  if (
+    ask.matchedAskRule !== undefined ||
+    MAYBE_ASK_RULE.has(ask.decisionReasonType ?? "") ||
+    ask.suppressAlwaysAllowRule ||
+    ask.defaultToNo
+  )
     return { action: {}, options: approvalChoices() };
   const inThread = (path: string | undefined) =>
     path === undefined || (threadFolder !== null && isInsideFolder(threadFolder, path));
   const shell = SHELLS.has(toolName);
-  const checked = !ask.decisionReason?.trim() && inThread(ask.blockedPath);
-  const kind = shell
-    ? ("command" as const)
-    : FILE_EDITORS.has(toolName)
-      ? ("file-change" as const)
-      : ("tool" as const);
+  const checked = !shell && !ask.decisionReason?.trim() && inThread(ask.blockedPath);
+  const kind = FILE_EDITORS.has(toolName) ? ("file-change" as const) : ("tool" as const);
   const { command, description: _description, ...flags } = toolInput;
   const exact =
     shell && typeof command === "string" && inThread(ask.blockedPath)

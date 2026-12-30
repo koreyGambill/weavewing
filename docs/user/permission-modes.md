@@ -47,7 +47,7 @@ single command itself, so those runs carry no such note.
 
 | Agent                                                   | This command                         | Everything of a kind                             |
 | ------------------------------------------------------- | ------------------------------------ | ------------------------------------------------ |
-| Claude                                                  | Yes                                  | Commands, file changes, each other tool          |
+| Claude                                                  | Yes                                  | File changes, each other tool                    |
 | Codex                                                   | Yes, remembered by Codex itself      | Commands, file changes, network requests         |
 | OpenCode                                                | Yes                                  | Commands, file changes, each other tool          |
 | Pi                                                      | The same request, whatever it is for | No                                               |
@@ -60,11 +60,15 @@ over from the card; add them to your Claude settings instead.
 Codex may remember a single command past a permission change. For the agents that offer only their own
 choice, the agent decides what it covers and for how long.
 
-Some requests always ask, also after **Allow all commands**: for Claude, a command it could not check
-or marks as needing care, a path outside the thread's folder, requests from connected apps, and
-anything your own Claude settings say to ask about; for Codex, input to a program that is already
-running; for
-OpenCode, a path outside the folder and a call it keeps repeating. **Always allow this command** is
+Claude has no **Allow all commands**, because it does not always say when one of your own ask rules
+covers a command. For the same reason, a command made of several parts, or one Claude asks about
+because of such a rule, offers no standing choice at all.
+
+Some requests ask even after you allowed everything of their kind: for Claude, anything it could not check or
+marks as needing care, a path it reports as outside the thread's folder, requests from connected apps,
+and requests it reports as covered by an ask rule in your own Claude settings; for Codex, input to a
+program that is already running; for OpenCode, a path outside the folder and a call it keeps
+repeating. Other commands can still reach files elsewhere without asking. **Always allow this command** is
 missing when the command changes the folder itself or runs outside the thread's folder.
 
 Sending a message to steer or restart the agent declines the request it is waiting on, so Weavewing
