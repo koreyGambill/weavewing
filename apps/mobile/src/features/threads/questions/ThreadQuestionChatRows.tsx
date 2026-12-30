@@ -16,14 +16,15 @@ import {
   useWaitingCardsEnabled,
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
+import { QuestionFollowUpButton } from "../ThreadFollowUps";
 import { questionIndex } from "./questionIndex";
 import { useQuestionsInComposer } from "./questionComposer";
 import { QuestionOptions, StatusBadge, ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * The questions one `question_ask` or `design_ask` call created, where the agent asked them: one
- * line each with its state, which expands to the options and the saved answer, read-only, and
- * offers Answer to open the answer queue at it. Shows the call's own tool row while waiting
+ * line each with its state, which expands to the options and the saved answer, read-only, with
+ * its bookmark and to-do, and offers Answer to open the answer queue at it. Shows the call's own tool row while waiting
  * cards are off or the questions are not loaded.
  */
 export function ThreadQuestionChatRows(props: {
@@ -58,7 +59,7 @@ export function ThreadQuestionChatRows(props: {
         ) : (
           <QuestionChatRow
             key={question.id}
-            environmentId={props.threadRef.environmentId}
+            threadRef={props.threadRef}
             question={question}
             inComposer={inComposer.get(question.id)}
             onOpen={props.onOpenQuestion}
@@ -70,7 +71,7 @@ export function ThreadQuestionChatRows(props: {
 }
 
 function QuestionChatRow(props: {
-  readonly environmentId: QuestionThreadRef["environmentId"];
+  readonly threadRef: QuestionThreadRef;
   readonly question: ThreadQuestion;
   readonly inComposer: "answer" | "discuss" | undefined;
   readonly onOpen: ((questionId: string) => void) | undefined;
@@ -115,7 +116,7 @@ function QuestionChatRow(props: {
       {expanded ? (
         <View className="gap-2 px-3.5 pb-3">
           <QuestionOptions
-            environmentId={props.environmentId}
+            environmentId={props.threadRef.environmentId}
             question={question}
             chosenOptionIds={chosen}
             disabled
@@ -127,16 +128,17 @@ function QuestionChatRow(props: {
               {note}
             </Text>
           ) : null}
-          {answerable && props.onOpen !== undefined ? (
-            <View className="flex-row">
+          <View className="flex-row flex-wrap items-center gap-3">
+            {answerable && props.onOpen !== undefined ? (
               <Button
                 label="Answer"
                 accessibilityLabel={`Answer ${question.id}`}
                 accessibilityHint="Opens the open questions, starting at this one"
                 onPress={() => props.onOpen?.(question.id)}
               />
-            </View>
-          ) : null}
+            ) : null}
+            <QuestionFollowUpButton {...props.threadRef} questionId={question.id} />
+          </View>
         </View>
       ) : null}
     </View>

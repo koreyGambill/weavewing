@@ -556,7 +556,8 @@ function QuestionCard(props: {
             {question.state === "answered" && correction !== undefined ? (
               <StatusBadge status={status} />
             ) : null}
-            {keep}
+            {/* In one line they would leave the question no room. */}
+            {expanded || correction !== undefined ? keep : null}
             {reopenable ? (
               <Button
                 label="Reopen"
