@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../environment/index.ts";
 import { createArcReader } from "../goals/arcReader.ts";
 import { groupKey } from "../goals/goalRequests.ts";
-import { initiativesByThread, isLastKnown, openGoalsByThread } from "../goals/goals.ts";
+import { arcGoals, initiativesByThread, isLastKnown, openGoalsByThread } from "../goals/goals.ts";
 import {
   arcAttention,
   NO_ATTENTION,
@@ -18,7 +18,10 @@ import type { EnvironmentThreadShell } from "./models.ts";
 /** What a row reads of a goal its thread works on. */
 export type ThreadGoal = Pick<Group, "id" | "status" | "statusReason">;
 /** What a row reads of an arc its thread is in. */
-export type ThreadArc = Pick<Group, "id" | "name" | "status">;
+export type ThreadArc = Pick<Group, "id" | "name" | "status"> & {
+  /** How many of its goals are done. */
+  readonly goals: { readonly done: number; readonly total: number };
+};
 
 const NO_GOALS: readonly ThreadGoal[] = [];
 const NO_ARCS: readonly ThreadArc[] = [];
@@ -53,7 +56,28 @@ const sameGoal = (left: ThreadGoal, right: ThreadGoal) =>
   left.statusReason === right.statusReason &&
   isLastKnown(left) === isLastKnown(right);
 const sameArc = (left: ThreadArc, right: ThreadArc) =>
-  left.id === right.id && left.status === right.status && left.name === right.name;
+  left.id === right.id &&
+  left.status === right.status &&
+  left.name === right.name &&
+  left.goals.done === right.goals.done &&
+  left.goals.total === right.goals.total &&
+  isLastKnown(left) === isLastKnown(right);
+
+/** Each thread's arcs with how far they are, counted once per arc. */
+function arcsByThread(projection: GroupProjection): ReadonlyMap<string, readonly ThreadArc[]> {
+  const counted = new Map<string, ThreadArc>();
+  const count = (arc: Group) => {
+    const known = counted.get(arc.id);
+    if (known) return known;
+    const { done, total } = arcGoals(projection.groups, arc);
+    const next = { ...arc, goals: { done, total } };
+    counted.set(arc.id, next);
+    return next;
+  };
+  return new Map(
+    [...initiativesByThread(projection)].map(([thread, arcs]) => [thread, arcs.map(count)]),
+  );
+}
 
 /**
  * What rows and headings read about threads and arcs. Each result stays the same object until what
@@ -100,7 +124,7 @@ export function createThreadStandingAtoms(input: {
   );
   const arcsAtom = steady<readonly ThreadArc[]>(
     "thread-arcs",
-    byThread(initiativesByThread),
+    byThread(arcsByThread),
     sameList(sameArc),
   );
   const readAttention = createArcReader(

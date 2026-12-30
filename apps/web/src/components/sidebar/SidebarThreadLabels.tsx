@@ -3,13 +3,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ThreadLabelDot, ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
+import { ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
 
 function ThreadLabelChip({ label }: { readonly label: string }) {
   return (
     <span className="flex max-w-full min-w-0">
       <Badge size="sm" variant="label" className="max-w-full" style={useThreadLabelStyle(label)}>
-        <ThreadLabelDot label={label} />
         <span className="max-w-40 min-w-0 truncate leading-4">{label}</span>
       </Badge>
     </span>
